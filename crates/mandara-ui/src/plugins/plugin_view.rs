@@ -16,6 +16,8 @@
 //! list's scroll, focus) is keyed by the plugin's node ids and lives only
 //! while the node is drawn.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 mod pointer;
 
 use std::cell::Cell;

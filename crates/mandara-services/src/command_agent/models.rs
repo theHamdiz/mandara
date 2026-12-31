@@ -142,7 +142,7 @@ fn download_into(model: &Model, dir: &std::path::Path, cancel: &AtomicBool, prog
     std::fs::create_dir_all(dir)?;
     let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dir.join("download.lock"))?;
     lock.try_lock()?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = mandara_install::http::config_builder()
         .timeout_resolve(Some(NETWORK_TIMEOUT))
         .timeout_connect(Some(NETWORK_TIMEOUT))
         .timeout_recv_response(Some(NETWORK_TIMEOUT))

@@ -242,217 +242,217 @@ pub const INPUT_OPTIONS: &[(&str, [bool; crate::compositor::Target::ALL.len()])]
         "keyboard.layouts",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "keyboard.repeat",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "keyboard.numlock",
         [
             true, true, true, true, true, false, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "keyboard.per_window_layout",
         [
             false, true, false, true, false, false, false, false, false, false, false,
-            false, false, false, false,
+            false, false, false, false, false,
         ],
     ),
     (
         "mouse.accel_profile",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "mouse.speed",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "mouse.natural_scroll",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "mouse.left_handed",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "mouse.scroll_method",
         [
             true, true, true, false, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "mouse.scroll_factor",
         [
             true, true, true, false, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "mouse.middle_emulation",
         [
             true, true, false, false, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "touchpad.accel_profile",
         [
             true, true, false, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "touchpad.speed",
         [
             true, true, false, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "touchpad.natural_scroll",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "touchpad.left_handed",
         [
             true, true, false, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "touchpad.scroll_method",
         [
             true, true, false, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "touchpad.scroll_factor",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "touchpad.middle_emulation",
         [
             true, true, true, false, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "touchpad.tap_to_click",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "touchpad.tap_and_drag",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "touchpad.drag_lock",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "touchpad.disable_while_typing",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "touchpad.click_method",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "touchpad.disable_with_mouse",
         [
             true, true, false, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "cursor.theme",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "cursor.size",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "cursor.hide_when_typing",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "cursor.hide_after_secs",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
     (
         "cursor.no_hardware_cursors",
         [
             false, false, true, true, false, false, false, false, false, false, false,
-            false, false, false, false,
+            false, false, false, false, false,
         ],
     ),
     (
         "cursor.hide_on_touch",
         [
             false, false, true, false, false, false, false, false, false, false, false,
-            false, false, false, false,
+            false, false, false, false, false,
         ],
     ),
     (
         "focus_follows_mouse",
         [
             true, true, true, true, true, true, false, false, false, false, false,
-            false, false, true, false,
+            false, false, true, false, false,
         ],
     ),
 ];
@@ -2104,7 +2104,7 @@ pub(crate) mod tests {
     #[test]
     fn niri_blocks_are_valid_kdl() {
         let text = emit_niri(&full());
-        kdl::KdlDocument::parse_v1(&text)
+        crate::compositor::niri_document(&text)
             .unwrap_or_else(|e| panic!("invalid KDL v1: {e:?}\n{text}"));
         for needle in [
             "layout \"us,ara\"",
@@ -2610,7 +2610,7 @@ mod dropin_tests {
                 "Niri support of {key}:\n{niri_input}"
             );
             let niri = emit_niri(&managed(&c)).text;
-            kdl::KdlDocument::parse_v1(&niri)
+            crate::compositor::niri_document(&niri)
                 .unwrap_or_else(|e| panic!("{key}: invalid KDL v1: {e:?}\n{niri}"));
             let hypr_input = super::emit_hyprland_conf(&input);
             assert_eq!(
@@ -2808,7 +2808,7 @@ mod dropin_tests {
     fn niri_dropin_with_input_parses() {
         let c = with_extras();
         let text = emit_niri(&managed(&c)).text;
-        let doc = kdl::KdlDocument::parse_v1(&text)
+        let doc = crate::compositor::niri_document(&text)
             .unwrap_or_else(|e| panic!("invalid KDL v1: {e:?}\n{text}"));
         assert!(doc.nodes().iter().any(|n| n.name().value() == "input"));
         assert!(doc.nodes().iter().any(|n| n.name().value() == "cursor"));

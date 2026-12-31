@@ -8,10 +8,32 @@
 //! Opt-in: switched off, Mandara installs nothing and leaves the desktop's
 //! sound settings alone; switching it off puts back what it changed there.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
+use std::cell::Cell;
 use std::sync::Mutex;
 
 use gpui::App;
 use mandara_config::ShellConfig;
+use mandara_config::alerts::SoundsConfig;
 use mandara_i18n::{t, tf, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry};
 use mandara_services::sound_themes::{self, catalog, install};
@@ -92,31 +114,49 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-/// Runs `f` on a thread; the command resolves to its JSON. `after` runs on
-/// the UI thread with the result first (sounds, config).
-fn job(cx: &mut App, f: impl FnOnce() -> Result<Value, String> + Send + 'static, after: impl FnOnce(&Result<Value, String>, &mut App) + 'static) -> Output {
+/// Runs `f`, which reads or changes files, on a thread; the command resolves
+/// to the JSON that `then` makes of its result on the UI thread (sounds,
+/// config).
+fn job<T: Send + 'static>(cx: &mut App, f: impl FnOnce() -> Result<T, String> + Send + 'static, then: impl FnOnce(Result<T, String>, &mut App) -> Result<Value, String> + 'static) -> Output {
     let (tx, rx) = async_channel::bounded(1);
+    let lang = mandara_i18n::requested_language();
     let _ = std::thread::Builder::new().name("mandara-sound-theme".into()).spawn(move || {
-        let _ = tx.send_blocking(f());
+        let _ = tx.send_blocking(mandara_i18n::with_language(Some(lang), f));
     });
     let (out_tx, out) = async_channel::bounded(1);
     cx.spawn(async move |cx| {
         let result = rx.recv().await.unwrap_or_else(|_| Err(t("The service did not reply").to_string()));
-        cx.update(|cx| after(&result, cx));
-        let _ = out_tx.send(result.map(|v| serde_json::to_string_pretty(&v).unwrap_or_default())).await;
+        let answer = cx.update(|cx| then(result, cx));
+        let _ = out_tx.send(answer.map(|v| serde_json::to_string_pretty(&v).unwrap_or_default())).await;
     })
     .detach();
     Output::Pending(out)
 }
 
 /// A finished install: the "Finished" sound.
-fn installed(result: &Result<Value, String>, cx: &mut App) {
+fn installed(result: Result<Value, String>, cx: &mut App) -> Result<Value, String> {
     if result.is_ok() {
         crate::alerts::play_sound(SoundEvent::Complete, cx);
     }
+    result
+}
+
+thread_local! {
+    /// Counts the choices of a theme, so one that is still being checked
+    /// gives way to a later one.
+    static CHOICE: Cell<u64> = const { Cell::new(0) };
+}
+
+/// A new choice of theme.
+fn choose() -> u64 {
+    CHOICE.with(|c| {
+        c.set(c.get() + 1);
+        c.get()
+    })
 }
 
 fn apply(cx: &mut App, theme: Option<String>) -> Value {
+    choose();
     let next = theme.clone().unwrap_or_default();
     update_config(cx, move |c| c.sounds.theme = next);
     let cfg = config(cx).read(cx).get().sounds.clone();
@@ -128,27 +168,32 @@ fn theme_name(spec: &str) -> String {
     catalog::resolve(spec).map(|t| t.theme.to_string()).unwrap_or_else(|| spec.to_string())
 }
 
+/// `sound list` for the sound settings `cfg` (reads every sound folder).
+fn gallery(cfg: &SoundsConfig) -> Value {
+    let installed = sound_themes::installed();
+    let ours: Vec<String> = install::installed(&install::Env::current()).into_iter().map(|i| i.theme).collect();
+    let active = if cfg.theme.trim().is_empty() { None } else { Some(cfg.theme.trim().to_string()) };
+    let catalog: Vec<Value> = catalog::CATALOG
+        .iter()
+        .map(|t| {
+            let have = installed.iter().find(|i| i.name == t.theme);
+            json!({ "id": t.id, "name": t.name, "theme": t.theme, "author": t.author, "license": t.license, "homepage": t.homepage, "origin": mandara_i18n::tr(t.origin), "installed": have.is_some(), "system": have.is_some_and(|i| !i.user), "by_mandara": ours.iter().any(|o| o == t.theme), "active": active.as_deref() == Some(t.theme), "download_bytes": t.asset.size, "url": t.asset.url, "sha256": t.asset.sha256 })
+        })
+        .collect();
+    let others: Vec<&sound_themes::ThemeInfo> = installed.iter().filter(|i| catalog::by_theme_name(&i.name).is_none()).collect();
+    let shown = active.clone().unwrap_or_else(sounds::system_theme);
+    let events: serde_json::Map<String, Value> = SoundEvent::CONFIGURABLE.iter().map(|e| (e.key().to_string(), json!({ "on": e.enabled_in(cfg), "file": sounds::resolve(e, cfg) }))).collect();
+    json!({ "active": active, "playing_from": shown, "catalog": catalog, "other_installed": others, "events": events })
+}
+
 /// `sound list|install|apply|remove|import|play`: the Studio → Themes →
 /// Sounds gallery.
 pub fn register_commands(r: &mut PluginRegistry) {
     r.command(
         ID,
-        CommandSpec::new("sound list", tk("The sound theme catalog (licence, installed, active), other installed themes, and the active theme's sound for each event"), |_, cx| {
-            let installed = sound_themes::installed();
-            let ours: Vec<String> = install::installed(&install::Env::current()).into_iter().map(|i| i.theme).collect();
+        CommandSpec::new_output("sound list", tk("The sound theme catalog (licence, installed, active), other installed themes, and the active theme's sound for each event"), |_, cx| {
             let cfg = config(cx).read(cx).get().sounds.clone();
-            let active = if cfg.theme.trim().is_empty() { None } else { Some(cfg.theme.trim().to_string()) };
-            let catalog: Vec<Value> = catalog::CATALOG
-                .iter()
-                .map(|t| {
-                    let have = installed.iter().find(|i| i.name == t.theme);
-                    json!({ "id": t.id, "name": t.name, "theme": t.theme, "author": t.author, "license": t.license, "homepage": t.homepage, "origin": mandara_i18n::tr(t.origin), "installed": have.is_some(), "system": have.is_some_and(|i| !i.user), "by_mandara": ours.iter().any(|o| o == t.theme), "active": active.as_deref() == Some(t.theme), "download_bytes": t.asset.size, "url": t.asset.url, "sha256": t.asset.sha256 })
-                })
-                .collect();
-            let others: Vec<&sound_themes::ThemeInfo> = installed.iter().filter(|i| catalog::by_theme_name(&i.name).is_none()).collect();
-            let shown = active.clone().unwrap_or_else(sounds::system_theme);
-            let events: serde_json::Map<String, Value> = SoundEvent::CONFIGURABLE.iter().map(|e| (e.key().to_string(), json!({ "on": e.enabled_in(&cfg), "file": sounds::resolve(e, &cfg) }))).collect();
-            Ok(json!({ "active": active, "playing_from": shown, "catalog": catalog, "other_installed": others, "events": events }))
+            Ok(job(cx, move || Ok(gallery(&cfg)), |result, _| result))
         }),
     );
     r.command(
@@ -170,30 +215,46 @@ pub fn register_commands(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new("sound apply", tk("Make an installed sound theme Mandara's (and, with Apply to apps, your apps'); `none` returns to your desktop's own"), |a, cx| {
-            let spec = a.get(0).ok_or("expected a theme (see `sound list`)")?;
+        CommandSpec::new_output("sound apply", tk("Make an installed sound theme Mandara's (and, with Apply to apps, your apps'); `none` returns to your desktop's own"), |a, cx| {
+            let spec = a.get(0).ok_or("expected a theme (see `sound list`)")?.to_string();
             if UNSET.contains(&spec.to_lowercase().as_str()) {
-                return Ok(apply(cx, None));
+                return Ok(Output::Value(apply(cx, None)));
             }
-            let name = theme_name(spec);
-            if !sound_themes::installed().iter().any(|i| i.name == name) {
-                return Err(format!("{name} isn't installed (run `mandara msg sound install {spec}`)"));
-            }
-            Ok(apply(cx, Some(name)))
+            let name = theme_name(&spec);
+            let (choice, was) = (choose(), config(cx).read(cx).get().sounds.theme.clone());
+            Ok(job(
+                cx,
+                move || {
+                    if sound_themes::installed().iter().any(|i| i.name == name) { Ok(name) } else { Err(format!("{name} isn't installed (run `mandara msg sound install {spec}`)")) }
+                },
+                move |name, cx| {
+                    let name = name?;
+                    if CHOICE.with(Cell::get) != choice || config(cx).read(cx).get().sounds.theme != was {
+                        return Err("another sound theme was chosen meanwhile".into());
+                    }
+                    Ok(apply(cx, Some(name)))
+                },
+            ))
         })
         .arg(ArgSpec::required("theme", ArgKind::String, tk("catalog id, theme name, or none")))
         .example("sound apply ocean"),
     );
     r.command(
         ID,
-        CommandSpec::new("sound remove", tk("Remove a sound theme Mandara installed (never one from a package or your own folders)"), |a, cx| {
+        CommandSpec::new_output("sound remove", tk("Remove a sound theme Mandara installed (never one from a package or your own folders)"), |a, cx| {
             let name = theme_name(a.get(0).ok_or("expected a theme (see `sound list`)")?);
-            install::remove(&name, &install::Env::current())?;
-            // A removed theme can't stay the one playing.
-            if config(cx).read(cx).get().sounds.theme.trim() == name {
-                apply(cx, None);
-            }
-            Ok(json!({ "removed": name }))
+            Ok(job(
+                cx,
+                move || install::remove(&name, &install::Env::current()).map(|_| name),
+                |name, cx| {
+                    let name = name?;
+                    // A removed theme can't stay the one playing.
+                    if config(cx).read(cx).get().sounds.theme.trim() == name {
+                        apply(cx, None);
+                    }
+                    Ok(json!({ "removed": name }))
+                },
+            ))
         })
         .arg(ArgSpec::required("theme", ArgKind::String, tk("catalog id or theme name")))
         .example("sound remove ocean"),

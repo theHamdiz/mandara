@@ -13,6 +13,26 @@
 //! `[clipboard]`, the focused app (per-app exclusion) and screen locks.
 //! Everything the panel does is also a `clipboard …` command.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 mod rows;
 mod actions;
 use actions::Actions;
@@ -523,6 +543,19 @@ fn update(ui: &Shared, cx: &mut App, f: impl FnOnce(&mut Ui)) {
     views.notify(cx);
 }
 
+/// [`update`] for a key or wheel step, which often moves nothing.
+fn step(ui: &Shared, cx: &mut App, f: impl FnOnce(&mut Ui)) {
+    let views = {
+        let mut u = ui.borrow_mut();
+        let before = (u.page, u.selected, u.picker.is_some());
+        f(&mut u);
+        (before != (u.page, u.selected, u.picker.is_some())).then(|| u.views.clone())
+    };
+    if let Some(views) = views {
+        views.notify(cx);
+    }
+}
+
 /// Where the arrows land in `order`: the index and entry id, clamped to the
 /// ends, starting at the top for Down and at the bottom for Up when nothing
 /// is selected yet.
@@ -540,7 +573,7 @@ fn step_selection(order: &[u64], current: Option<u64>, delta: isize) -> Option<(
 /// steps past the one on screen (the picker closes: it belongs to a row
 /// that may not be visible any more).
 fn select_step(ui: &Shared, delta: isize, cx: &mut App) {
-    update(ui, cx, |u| {
+    step(ui, cx, |u| {
         let Some((at, id)) = u.next_selection(delta) else {
             u.selected = None;
             return;
@@ -555,7 +588,7 @@ fn select_step(ui: &Shared, delta: isize, cx: &mut App) {
 
 /// Turns pages from wheel distance: up goes to newer rows, down to older.
 fn wheel_step(ui: &Shared, notches: f32, cx: &mut App) {
-    update(ui, cx, |u| u.scroll_page(notches));
+    step(ui, cx, |u| u.scroll_page(notches));
 }
 
 /// Runs what a left click on the selected row does: copy it (or paste it,
@@ -1635,7 +1668,6 @@ pub fn init(cx: &mut App) {
             LAST_SERVICE.with(|l| l.borrow_mut().take());
             return;
         };
-        let config = crate::state::config(cx).read(cx).get().clipboard.clone();
         let focused = match crate::windows::windows(cx) {
             Some(w) => w.read(cx).state.active().map(|t| t.app_id.clone()).unwrap_or_default(),
             None => hub(cx).read(cx).focused.as_ref().map(|c| c.app_id.clone()).unwrap_or_default(),
@@ -1651,14 +1683,24 @@ pub fn init(cx: &mut App) {
         if fresh {
             last = None;
         }
-        let (prev_config, prev_focused) = last.clone().unzip();
-        if prev_config.as_ref() != Some(&config) {
+        let config = {
+            let config = &crate::state::config(cx).read(cx).get().clipboard;
+            (last.as_ref().map(|(known, _)| known) != Some(config)).then(|| config.clone())
+        };
+        let refocused = last.as_ref().map(|(_, known)| known) != Some(&focused);
+        if let Some(config) = &config {
             send(ClipboardCommand::Configure(config.clone()), cx);
         }
-        if prev_focused.as_ref() != Some(&focused) {
+        if refocused {
             send(ClipboardCommand::FocusedApp(focused.clone()), cx);
         }
-        last = Some((config, focused));
+        // Nearly every call finds nothing new.
+        match (&mut last, config) {
+            (Some((_, known)), None) => *known = focused,
+            (Some(known), Some(config)) => *known = (config, focused),
+            (none, Some(config)) => *none = Some((config, focused)),
+            (None, None) => {}
+        }
     };
     sync(cx);
     let sync = std::rc::Rc::new(std::cell::RefCell::new(sync));

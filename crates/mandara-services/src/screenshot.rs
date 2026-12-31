@@ -2,6 +2,12 @@
 //! and/or put on the clipboard — all in-process Rust (capture comes from
 //! [`crate::screencopy`], clipboard from `wl-clipboard-rs`).
 
+mod marks;
+mod veil;
+
+pub use marks::{Annotation, AnnotationKind, Layer, annotate};
+pub use veil::{Hide, Veil};
+
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -233,100 +239,5 @@ mod tests {
         assert_eq!(&encode(&img, ShotFormat::Jpeg, 80).unwrap()[..2], &[0xFF, 0xD8]);
         assert_eq!(&encode(&img, ShotFormat::Webp, 80).unwrap()[8..12], b"WEBP");
         assert_eq!(&encode(&img, ShotFormat::Png, 80).unwrap()[1..4], b"PNG");
-    }
-}
-
-/// A shape drawn over a screenshot, in image pixel coordinates.
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub struct Annotation {
-    pub kind: AnnotationKind,
-    pub from: (f32, f32),
-    pub to: (f32, f32),
-    /// Straight (non-premultiplied) RGBA.
-    pub color: [u8; 4],
-    pub width: f32,
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum AnnotationKind {
-    Arrow,
-    Rect,
-    Ellipse,
-}
-
-/// The arrowhead's two barb end points for an arrow `from → to`.
-pub fn arrow_barbs(from: (f32, f32), to: (f32, f32), width: f32) -> [(f32, f32); 2] {
-    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-    let len = (dx * dx + dy * dy).sqrt().max(1e-3);
-    let (ux, uy) = (dx / len, dy / len);
-    let head = (width * 4.5).max(12.0).min(len * 0.6);
-    let spread = 0.5f32; // ~29°
-    let (c, s) = (spread.cos(), spread.sin());
-    let back = |sign: f32| (to.0 - head * (ux * c - sign * uy * s), to.1 - head * (uy * c + sign * ux * s));
-    [back(1.0), back(-1.0)]
-}
-
-/// Rasterizes `shapes` onto `img` (anti-aliased, round caps and joins).
-pub fn annotate(img: &mut image::RgbaImage, shapes: &[Annotation]) {
-    use tiny_skia::{LineCap, LineJoin, Paint, PathBuilder, PixmapMut, Rect, Stroke, Transform};
-    if shapes.is_empty() {
-        return;
-    }
-    let (w, h) = img.dimensions();
-    // Opaque screenshots: straight RGBA equals premultiplied.
-    let Some(mut pixmap) = PixmapMut::from_bytes(img.as_mut(), w, h) else { return };
-    for s in shapes {
-        let mut pb = PathBuilder::new();
-        let (x0, y0, x1, y1) = (s.from.0.min(s.to.0), s.from.1.min(s.to.1), s.from.0.max(s.to.0), s.from.1.max(s.to.1));
-        match s.kind {
-            AnnotationKind::Arrow => {
-                pb.move_to(s.from.0, s.from.1);
-                pb.line_to(s.to.0, s.to.1);
-                let [a, b] = arrow_barbs(s.from, s.to, s.width);
-                pb.move_to(a.0, a.1);
-                pb.line_to(s.to.0, s.to.1);
-                pb.line_to(b.0, b.1);
-            }
-            AnnotationKind::Rect => {
-                if let Some(r) = Rect::from_ltrb(x0, y0, x1.max(x0 + 1.0), y1.max(y0 + 1.0)) {
-                    pb.push_rect(r);
-                }
-            }
-            AnnotationKind::Ellipse => {
-                if let Some(r) = Rect::from_ltrb(x0, y0, x1.max(x0 + 1.0), y1.max(y0 + 1.0)) {
-                    pb.push_oval(r);
-                }
-            }
-        }
-        let Some(path) = pb.finish() else { continue };
-        let mut paint = Paint::default();
-        let [r, g, b, a] = s.color;
-        paint.set_color_rgba8(r, g, b, a);
-        paint.anti_alias = true;
-        let stroke = Stroke { width: s.width, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
-        pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
-    }
-}
-
-#[cfg(test)]
-mod annotate_tests {
-    use super::*;
-
-    #[test]
-    fn draws_each_shape_kind() {
-        for kind in [AnnotationKind::Arrow, AnnotationKind::Rect, AnnotationKind::Ellipse] {
-            let mut img = image::RgbaImage::from_pixel(100, 100, image::Rgba([0, 0, 0, 255]));
-            annotate(&mut img, &[Annotation { kind, from: (20.0, 20.0), to: (80.0, 80.0), color: [255, 0, 0, 255], width: 4.0 }]);
-            let red = img.pixels().filter(|p| p.0[0] > 200 && p.0[1] < 60).count();
-            assert!(red > 50, "{kind:?} painted {red} red pixels");
-            assert!(img.pixels().all(|p| p.0[3] == 255), "stays opaque");
-        }
-    }
-
-    #[test]
-    fn arrow_barbs_point_back() {
-        let [a, b] = arrow_barbs((0.0, 0.0), (100.0, 0.0), 4.0);
-        assert!(a.0 < 100.0 && b.0 < 100.0);
-        assert!((a.1 + b.1).abs() < 1e-3, "symmetric");
     }
 }

@@ -1,9 +1,9 @@
 # Maintainer: Ahmad Hamdi <ahmad dot hamdi dot emara at gmail dot com>
 
 pkgname=mandara-shell-bin
-pkgver=0.76.0
+pkgver=0.78.1
 pkgrel=1
-pkgdesc="GPU-accelerated, design-first desktop shell for fifteen Wayland compositors, written in Rust"
+pkgdesc="GPU-accelerated, design-first desktop shell for sixteen Wayland compositors, written in Rust"
 arch=('x86_64' 'aarch64')
 url="https://github.com/theHamdiz/mandara"
 license=('GPL-3.0-or-later')
@@ -36,8 +36,8 @@ source_aarch64=("$url/releases/download/v$pkgver/mandara-$pkgver-aarch64-linux-g
                 "$url/releases/download/v$pkgver/mandara-agent-$pkgver-aarch64-linux-gnu.tar.zst"
                 "$url/releases/download/v$pkgver/mandara-wallgen-$pkgver-aarch64-linux-gnu.tar.zst"
                 "$url/releases/download/v$pkgver/mandara-boot-look-$pkgver-aarch64-linux-gnu.tar.zst")
-sha256sums_x86_64=('fdb03ad87267a895a222ce0761b56573a67f05d02e7e8ea0548fc5b790195bfb' '3b77477e2feb7d10029628f783f78e0526b259d677afc738039a4a508bcab5da' '1bfb91b80e1976eda46f2475d069dfbc673533053686cbc3c6825451999ae9d2' '5d6a0e74ab7c0ab8fbb41eda6705bbbe709c0c3f729bd33e3ac1cd51e8f7c4b1')
-sha256sums_aarch64=('775b4cddbaf2688eb693e8fbf3ddf51daeb2fc3227ddec91afe3faa4ab69bb7a' '694618c3ccc64511e68e6472cea15a3bd188f52b10e3d03540a79b85475888b7' 'fbde602103ce6a1315ff2a938178310ad6227dadaeb1aa9d66d4c0a20fbfb30b' '654fc1a4a82d85f53bd6075a32e19b50ddf9996ee1b242d8b8fda5a469a47c97')
+sha256sums_x86_64=('fd35723daafc1871d5cc2528b746bd4bee8b4f04260f9fa10e4c0d1d3e13424b' '2e1a7a740400bbcd11a2ce8fbde626e2c047ab1aa6b192adedee5827fde77355' '4226744c41401d27ccb57ad3732ba74e3097b619df8495a361e6d50feff9c396' '4aee2fa812bf72db3f525bbbefb8c2b0715e202b0f975ff56f3bca47e16d633a')
+sha256sums_aarch64=('045f02f5417a9217e17fd64a2d087da053657804816550cf95105c4e8d067382' 'e5e6a375c699a1fea473a129d1d88b6a9b5e97a685982cecd526610e320f81ae' '3199a4d839c97e2a9ea61c88f06a0a8a9f1441479445ac932c46766d99395223' '2247961b28f2458f78a2db69fe99036066c3da7eb700471e86ae879d188ff612')
 
 package() {
   cd "mandara-$pkgver-$CARCH-linux-gnu"

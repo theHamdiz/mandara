@@ -1791,7 +1791,7 @@ pub struct BarConfig {
     /// the items you added stay ([`crate::bar_items`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout_items: Option<Vec<crate::bar_styles::ItemPlace>>,
-    /// Items you placed or moved yourself (Studio's layout designer):
+    /// Items you placed or moved yourself (Studio's bar builder):
     /// they stay through every preset and Look.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub yours: Vec<String>,
@@ -2598,7 +2598,8 @@ impl IntegrationsConfig {
             fuzzel,
             btop,
             kvantum,
-            kvantum_apply,
+            // `kvantum_apply` only activates the theme written when `kvantum` is on.
+            kvantum_apply: _,
             kitty,
             foot,
             alacritty,
@@ -2623,7 +2624,6 @@ impl IntegrationsConfig {
                 fuzzel,
                 btop,
                 kvantum,
-                kvantum_apply,
                 kitty,
                 foot,
                 alacritty,
@@ -2642,6 +2642,16 @@ impl IntegrationsConfig {
 #[cfg(test)]
 mod units_tests {
     use super::*;
+
+    #[test]
+    fn any_app_ignores_kvantum_apply_without_kvantum() {
+        let mut cfg = IntegrationsConfig::default();
+        assert!(!cfg.any_app());
+        cfg.kvantum_apply = true;
+        assert!(!cfg.any_app());
+        cfg.kvantum = true;
+        assert!(cfg.any_app());
+    }
 
     #[test]
     fn temperature_and_speed_conversions() {

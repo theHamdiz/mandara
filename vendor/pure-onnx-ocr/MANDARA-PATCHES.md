@@ -7,23 +7,22 @@ Mandara's text recognition (`crates/mandara-services/src/ocr.rs`), and wired
 in through the workspace's `[patch.crates-io]`. The dependency and API
 changes are listed below.
 
-## 1. No default features of `image` and `imageproc` (`Cargo.toml`)
+## 1. No default features of `image` and `tract-onnx` (`Cargo.toml`)
 
-Upstream depends on `image = "0.25"` and `imageproc = "0.25"` with their
-default features. Cargo unifies features across the build, so that turned on
-every codec of the `image` crate in the whole shell, the AVIF *encoder*
-(`ravif`) included, although nothing in Mandara writes AVIF and the engine
-itself never decodes a file: Mandara hands it pixels in memory
-(`OcrEngine::run_from_image`). Both now have `default-features = false` and
-keep only `rayon` (imageproc's default, and the parallel pixel iterators the
-default gave `image`). The codecs the shell decodes are chosen by the crates
-that decode them (`image` in the workspace manifest, GPUI's patch 3). This
-removes `ravif`, `avif-serialize`, `imgref` and `loop9` from the build, and
-with GPUI's patch 3 the EXR, QOI, DDS, HDR, TGA and farbfeld decoders.
+Upstream depends on `image = "0.25"` with its default features. Cargo unifies
+features across the build, so that turned on every codec of the `image` crate
+in the whole shell, the AVIF *encoder* (`ravif`) included, although nothing in
+Mandara writes AVIF and the engine itself never decodes a file: Mandara hands
+it pixels in memory (`OcrEngine::run_from_image`). `image` now has
+`default-features = false`. The codecs the shell decodes are chosen by the
+crates that decode them (`image` in the workspace manifest, GPUI's patch 3).
+This removes `ravif`, `avif-serialize`, `imgref` and `loop9` from the build.
+
+`tract-onnx`'s default is `transformers`, the attention operators of language
+models. The text detector and reader are convolutional and use none.
 
 The engine's own `run_from_path` / `run_from_bytes` decode with whichever
-codecs the build has, which in Mandara are PNG, JPEG, WebP, GIF, BMP, ICO,
-TIFF and PNM.
+codecs the build has, which in Mandara are PNG, JPEG, WebP, GIF, BMP and ICO.
 
 ## 2. No `time` dependency (`Cargo.toml`)
 
@@ -33,19 +32,24 @@ engine's clock is `std::time::Instant` (`web_time::Instant` in browsers, see
 `powerfmt` and `num-conv` out of the build; nothing else in Mandara links
 them.
 
-## 3. Shared geometry dependencies (`Cargo.toml`, `src/crop.rs`)
+## 3. The two geometry operations instead of `imageproc` (`src/geometry.rs`, `src/crop.rs`, `src/postprocessing.rs`)
 
-`imageproc` 0.27 uses the RNG and iterator versions already linked by the
-shell, replacing the separate versions pulled in by 0.25. Its contour
-tracing and bicubic projection remain the OCR engine's geometry operations.
-The crop adapter passes `Projection` by value and names
-`Border::Constant(Rgb([0, 0, 0]))` explicitly, preserving the previous black
-padding outside the source image. Parallel row processing remains enabled.
+The engine used two functions of `imageproc`: contour tracing and the bicubic
+perspective warp. The crate brought `nalgebra`, `simba`, `rand_distr` and
+their helpers with it. `src/geometry.rs` holds just those two (its header
+carries imageproc's MIT notice, in full in `LICENSE-MIT-imageproc`).
 
-`crates/mandara-services/tests/ocr_geometry.rs` checks interior pixels,
-outside-image padding, vertical-line orientation and detection contours
-without loading inference models. The tract dependencies stay on the same
-patch version as Mandara's depth engine.
+- Contours are the same, point for point, on 135,759 contours traced from
+  noise and overlapping blobs.
+- The projection solves its eight equations in `f64` with pivoting.
+  `imageproc` solved them in `f32` and lost precision on some rotated text
+  boxes: over 1,500 random boxes its corners were up to 3 px off, and here
+  they land exactly. Boxes it solved well give the same pixels.
+
+`crates/mandara-services/tests/ocr_geometry.rs` checks interior pixels, the
+black padding outside the image, vertical-line orientation and detection
+contours without loading inference models. The tract dependencies stay on the
+same patch version as Mandara's depth engine.
 
 ## Packaging changes
 
@@ -59,7 +63,7 @@ dev-dependencies, sets `publish = false` and declares its own empty
 
 To move to a new upstream release, copy its `src/` (minus `src/bin/`), carry
 the dependency versions over into this `Cargo.toml` and keep these patches:
-patch 1 (no default features of `image` and `imageproc`) and patch 2 (no
-`time`: upstream's manifest still lists it, so leave it out again unless
-the new sources really use it), plus patch 3's geometry dependency and
-explicit border adapter while upstream uses the older API.
+patch 1 (no default features of `image` and `tract-onnx`), patch 2 (no `time`:
+upstream's manifest still lists it, so leave it out again unless the new
+sources really use it) and patch 3 (`src/geometry.rs` in place of
+`imageproc`).

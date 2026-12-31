@@ -6,6 +6,180 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.78.2 — 2026-12-31
+
+Every built-in plugin was gone through, line by line, to do less work: the bar,
+its panels, the sidebar and the desktop now draw only what changed. Video
+wallpapers and screen recordings use what your processor is best at, and updates
+bring the build that fits it.
+
+### Improved
+
+- **The bar and its panels are lighter on your processor.** Going through the
+  bar, every default panel, the sidebar and the launcher now takes 29% less
+  processor time for drawing and 36% fewer memory requests, and the bar by
+  itself 11% and 29% less. The sidebar needs 68% less while it's open and the
+  weather panel 60%: a moving sky no longer draws the cards around it again. The
+  busy network and resources panels need 28% and 39% less. Memory stays as it
+  was. Measured with release builds of before and after, side by side on one
+  computer.
+- **Video is about five times lighter on the processor.** Playing AV1 without the
+  graphics card's help, and encoding screen recordings and generated video
+  wallpapers, now runs on code made for AVX2, AVX-512 or ARM's NEON. Mandara
+  checks what your processor has while it runs, so every download gets it. For the
+  same 1080p clip on a Ryzen 9 9950X, decoding took 58 ms instead of 319 ms and
+  encoding 2.1 s instead of 10.7 s.
+- **You get the build for your processor.** Updates now move a plain x86-64 install
+  to the build for AVX2 processors when yours is one, as `mandara install` already
+  does; that single update downloads the full package. There, shrinking a 4K
+  picture takes about half the time. On Arch, `mandara-shell-bin` follows the
+  `-march` in your `makepkg.conf`.
+- **Plugins rest when you can't see them.** Panels you closed or replaced stop
+  their timers and lookups at once, and pictures they loaded are let go.
+- **Downloads leave the dock alone.** A file on its way no longer makes the dock
+  read its folders again and again.
+
+### Fixed
+
+- **Playing with a controller keeps the screens on.** Compositors don't count
+  controllers as input, so screens could dim, lock or go dark in the middle of a
+  game. A button or stick now counts like the mouse does, and a worn stick that
+  drifts doesn't keep the screens on all night. Thanks to @mqrkin for the report.
+- **Mini stats shows the temperature** on Linux.
+- **The Share chip pulses** while your screen is shared, as it was meant to.
+- **The presentation timer counts from its first second** instead of standing
+  still for a minute.
+- **Copying a link in Feeds says so.**
+- **Studio → Maintenance no longer warns about app themes that are already
+  exported.** *App theme files* now looks where each app's theme really goes,
+  stays quiet when no app follows Mandara's colours, and notices when a single
+  file is missing. Thanks to @BerniceHole.
+
+### Under the hood
+
+- Every file that registers a plugin starts with the rules this review came
+  down to, and a test checks that they stay. They are explained in
+  [Rules for plugin code](docs/performance.md#rules-for-plugin-code).
+
+## 0.78.1 — 2026-12-31
+
+A quick fix for everyone who uses Mandara's fonts in their other apps.
+
+### Fixed
+
+- **Firefox opens again with Mandara's fonts.** With *Fontconfig* or *Web
+  browsers* switched on under Studio → Typography → System fonts, Firefox could
+  crash before its window appeared. Mandara now writes a much smaller font rule,
+  which also makes each font lookup quicker, and it replaces the old one by
+  itself the next time the shell starts. Then open Firefox again.
+
+## 0.78.0 — 2026-12-30
+
+Studio's Bars page gets a bar builder, and the System pages, Applications,
+Plugins and Compositor are tidied into tabs. Mandara runs on Zoolander, the
+sixteenth compositor it supports natively, window rules can decide how a window
+opens, the dock can preview an app's windows, you can draw on a screenshot before
+you take it, the calendar takes events of your own, four lifelike pets can sit on
+your desktop, and the visualizer follows your sound to another output.
+
+### New
+
+- **Add your own events to the calendar.** Open the clock, pick a day and press
+  **+** (or `N`): give the event a title, make it last all day or set its times,
+  and let it repeat if you like. Press one of your events to change or delete it.
+  They show up and get their dot like any other calendar's, those with a time
+  remind you before they start, and they stay in a file on your computer. `mandara msg calendar event add "Dentist" 2027-01-05
+  09:30` does it from a terminal. Thanks to @amirhossein-fzl for the idea.
+- **Mandara runs on Zoolander.** PikaOS's compositor gets its own driver: each
+  monitor's workspaces on its bar, the layout pill (a click takes the next one),
+  windows you can move between workspaces, and a shortcut sheet read from the
+  running config. Your config stays yours; `mandara setup --compositor zoolander`
+  shows the one line that starts Mandara. It follows Zoolander's published
+  protocol and hasn't met a running Zoolander yet, so tell us how it does on
+  yours.
+- **Window rules say how a window opens.** Open an app in fullscreen, maximized
+  or without taking the focus: three new options under Studio → Compositor →
+  Window rules, for Niri, MangoWM and Hyprland. Thanks to @TheDifferentOne.
+- **Window previews on the dock.** Hovering over a running app in the dock can
+  show live thumbnails of its open windows above the maximum zoom height, with a
+  click to switch and a close button on each card. Turn it on in Studio → Dock →
+  Behaviour → *Window previews*, and adjust the card width and how many sit side
+  by side. Thanks to @Mesyme.
+- **Pick what a middle click does in the dock.** Open another window of the app,
+  as before, or close the one in front: Studio → Dock → Behaviour → *Middle
+  click*. Thanks to @kamikaze211 for the idea.
+- **Right-click an app in the launcher.** A small menu opens with the app's own
+  actions, such as a private window or its profile manager, next to Open, New
+  Window, Keep in Dock and Pin in Launcher. The Menu key or Shift+F10 opens it
+  for the selected app, in every launcher look. Thanks to @amirhossein-fzl for
+  the idea.
+- **Real-looking desktop pets.** The old drawing makes way for a cat, a dog, a
+  rabbit and a fox with fur, whiskers and bright eyes. They breathe, blink, look
+  around, swing their tail, sway to your music, sleep after midnight and enjoy a
+  click. Pick a coat and a name, and set their size from 40 to 400 px with the
+  slider in Studio → Desktop → Widgets; a new pet starts small.
+- **Draw on a screenshot before you take it.** The capture toolbar has a pen, a
+  highlighter, arrows, boxes, circles and numbered steps, in eight colours and
+  three thicknesses, with undo and redo. Blur or pixelate what is private: it is
+  hidden in the saved picture itself, and in the text you copy from it. Thanks
+  to @amirhossein-fzl for the idea.
+- **A bar builder in Studio.** Studio → Bars → Items is now one place for your
+  bars: add one, pick it, and see it drawn on your screen with its items. Drag
+  items on the drawing or in the lists below it, move the bar to another edge
+  with a click, rename, copy or switch it off, and jump straight to its presets,
+  layout, look and behaviour.
+
+### Improved
+
+- **Bars → Behaviour and Sidebars are tidied up.** Behaviour keeps what the mouse
+  does together, and the shortcuts menu is one list of rows you can move, switch
+  off or add to. Sidebars asks what each edge holds, then shows one thing at a
+  time. The two kinds have names you can tell apart: the *Widget sidebar* slides
+  out with tabs and widgets, the *Regular sidebar* is a slim bar of items.
+- **The Compositor page has tabs.** Overview, Look, Window rules (with a count),
+  Layouts and the generated file each get their own, and you only see the ones
+  your compositor can use. A window rule's options are one even list.
+- **The session menu's preview shows where it opens.** Standing menus sit at the
+  edge of the card or panel they come from, and rows run across the top.
+- **The System pages in Studio are easy to look through.** Displays, Audio &
+  Media, Network & Bluetooth, Power & Idle, Input and Date, Time & Location are
+  split into tabs with a few short groups each, like the Desktop pages. Every tab
+  has its own link, such as `mandara studio displays/night-light`.
+- **Applications and Plugins use the same tabs, with counters.** A small number
+  beside a tab says how much it holds: installed apps, plugins, rules, hooks. It
+  turns amber when something waits for you, such as plugin updates.
+- **A calmer Studio.** Home and every other page lose the coloured squares around
+  their icons: icons stand plainly beside their text, cards are one clean surface
+  with thin lines between their rows, and figures stand in line. Quick settings
+  are simple rows with a switch, and every page of Studio is listed on Home, one
+  click away.
+- **Studio is lighter to use.** Only the tab you look at is built. Scrolling
+  Displays or Audio & Media now takes about 40% less processor work per frame,
+  Network & Bluetooth 30% and Power & Idle 20%, with far fewer short-lived memory
+  allocations (45% fewer on Displays, about 70% fewer on Audio & Media and
+  Network). While one of those pages is open, Studio holds 5 to 7% less memory.
+
+### Fixed
+
+- **Repeating events carry on past a clock change at midnight.** Where the clocks
+  jump at midnight, as in Cairo, a repeating event could stop on that day.
+- **Space and Enter press a control once.** On some panels one key press counted
+  twice, so a switch turned on and straight off again.
+- **A hidden dock stays out while your pointer rests on the screen edge.** It
+  used to open and close over and over there, most of all on Niri. Thanks to
+  @TheDifferentOne.
+- **Videos without a title show up in Media.** Celluloid and other players send
+  only the file's address when a video has no title of its own; Mandara now shows
+  the file's name, with the usual controls. Thanks to @TheDifferentOne.
+- **An app's name shows again when you come back to it in the dock.** Leaving
+  the dock from an icon and returning to the same one showed no name.
+- **The launcher's list stays where you scrolled it.** Moving the mouse to an app
+  after scrolling only highlights it; the list no longer jumps back. Thanks to
+  @oh-wind.
+- **The visualizer keeps up when you switch outputs.** Move what plays to a
+  headset or another speaker and the bars follow it, with no more repeated
+  “Permission denied” lines in PipeWire's log. Thanks to @Asanilo.
+
 ## 0.77.0 — 2026-12-30
 
 Studio's desktop pages are tidied into tabs, so every setting is a glance away.

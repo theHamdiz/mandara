@@ -33,6 +33,8 @@
 //! short-lived threads. Results for a plugin that unloaded or cancelled
 //! are dropped.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -44,7 +46,7 @@ use mandara_plugins::wasm::{ImageEntry, ImageOrigin, RenderContext, Request, Sur
 use serde_json::{Value, json};
 
 use super::{after_call, discovered, instance, loaded, views_of};
-use crate::hub::hub;
+use crate::hub::{Domains, hub};
 
 pub(crate) mod live;
 mod budget;
@@ -560,7 +562,15 @@ fn subscribe_media(plugin: &str, id: u64, cx: &mut App) {
     MEDIA_SUBS.with(|s| s.borrow_mut().entry(plugin.to_string()).or_default().push(id));
     let watching = MEDIA_WATCH.with(|w| w.borrow().is_some());
     if !watching {
-        let subscription = cx.observe(&hub(cx), |_, cx| media_changed(cx));
+        let hub = hub(cx);
+        let mut seen = hub.read(cx).revision(Domains::MEDIA);
+        let subscription = cx.observe(&hub, move |hub, cx| {
+            // The hub speaks for every service; only the player's news counts.
+            let now = hub.read(cx).revision(Domains::MEDIA);
+            if std::mem::replace(&mut seen, now) != now {
+                media_changed(cx);
+            }
+        });
         MEDIA_WATCH.with(|w| *w.borrow_mut() = Some((subscription, Value::Null)));
     }
     // The first update is the state now.
@@ -568,7 +578,7 @@ fn subscribe_media(plugin: &str, id: u64, cx: &mut App) {
     deliver(plugin, id, Ok(snapshot), cx);
 }
 
-/// The hub changed: send the new track to every subscriber when it
+/// The player changed: send the new track to every subscriber when it
 /// differs from the last one sent (positions move without notifying).
 fn media_changed(cx: &mut App) {
     let key = hub(cx).read(cx).media.as_ref().map(|m| json!([m.status as u8, m.title, m.artist, m.album, m.length.map(|l| l.as_millis() as u64), m.position.as_millis() as u64, m.volume, m.art_path]));
@@ -866,6 +876,8 @@ fn call_plugin(caller: &str, callee: &str, op: &str, payload: &serde_json::Map<S
         None => Err(format!("`{callee}` couldn't be loaded")),
     };
     after_call(callee, &shared, cx);
+    // The call may have changed what the plugin shows.
+    views_of(callee).notify(cx);
     let body = answer?;
     serde_json::from_str(&body).map_err(|_| format!("`{callee}` answered with invalid JSON"))
 }
@@ -901,7 +913,9 @@ fn topic_value(topic: &str, cx: &mut App) -> Value {
         "wallpaper" => json!({ "name": cfg.wallpaper.path.as_deref().map(file_name) }),
         "windows" => run(&["window", "list"], cx),
         "workspaces" => run(&["workspace", "list"], cx),
-        "power" => run(&["power", "status"], cx),
+        // `power status` answers later, from a thread, which a look at the
+        // state now can't wait for: the topic has no value, so nothing runs.
+        "power" => Value::Null,
         "live-wallpaper" => live::snapshot(cx),
         _ => Value::Null,
     }

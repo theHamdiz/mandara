@@ -38,7 +38,7 @@
   <a href="docs/building.md#build-fingerprint"><img src="https://img.shields.io/badge/100%25-Rust-8B5CF6?logo=rust&logoColor=E9E5FF&labelColor=0B1026" alt="100% Rust"/></a>
   <a href="docs/desktop.md"><img src="https://img.shields.io/badge/Wayland-native-22D3EE?logo=wayland&logoColor=E9E5FF&labelColor=0B1026" alt="Wayland native"/></a>
   <a href="docs/performance.md"><img src="https://img.shields.io/badge/GPU-GPUI%20%C2%B7%20wgpu%20%C2%B7%20Vulkan-8B5CF6?labelColor=0B1026" alt="GPU rendered"/></a>
-  <a href="docs/install.md#compositors"><img src="https://img.shields.io/badge/MangoWM%20%C2%B7%20Niri%20%C2%B7%20Hyprland%20%C2%B7%20Umbriel%20%C2%B7%20Sway%20%C2%B7%20River%20Classic%20%C2%B7%20KWin%20%C2%B7%20Aqueous%20%C2%B7%20labwc%20%C2%B7%20COSMIC%20%C2%B7%20DriftWM%20%C2%B7%20Jay%20%C2%B7%20Pinnacle%20%C2%B7%20scroll%20%C2%B7%20dwl-first--class-22D3EE?labelColor=0B1026" alt="MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl"/></a>
+  <a href="docs/install.md#compositors"><img src="https://img.shields.io/badge/MangoWM%20%C2%B7%20Niri%20%C2%B7%20Hyprland%20%C2%B7%20Umbriel%20%C2%B7%20Sway%20%C2%B7%20River%20Classic%20%C2%B7%20KWin%20%C2%B7%20Aqueous%20%C2%B7%20labwc%20%C2%B7%20COSMIC%20%C2%B7%20DriftWM%20%C2%B7%20Jay%20%C2%B7%20Pinnacle%20%C2%B7%20scroll%20%C2%B7%20dwl%20%C2%B7%20Zoolander-first--class-22D3EE?labelColor=0B1026" alt="MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl, Zoolander"/></a>
   <a href="docs/plugins.md"><img src="https://img.shields.io/badge/plugins-111%20built--in%20%2B%20WebAssembly-8B5CF6?labelColor=0B1026" alt="111 built-in plugins plus WebAssembly"/></a>
   <a href="docs/languages.md"><img src="https://img.shields.io/badge/languages-21%20%C2%B7%20RTL%20Arabic%2C%20Persian%2C%20Urdu-22D3EE?labelColor=0B1026" alt="21 languages"/></a>
   <br/>
@@ -69,7 +69,7 @@ Studio. Panels move with spring physics, and changes appear as you make them.
 
 Written in Rust on [GPUI](https://github.com/zed-industries/zed), Mandara brings
 the bar, dock, launcher, widgets and everyday desktop tools together in one
-native program. It runs on **MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll and dwl**.
+native program. It runs on **MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl and Zoolander**.
 
 You can ask for changes, too. Enable optional local AI control and type
 `!switch to dark mode` in the launcher. Review the action, then press Enter.
@@ -96,8 +96,8 @@ and tick off tasks where they sit.
 
 | | |
 |---|---|
-| **What** | Bar, dynamic island, dock, launcher, side bars, sidebar, notifications, on-screen displays, wallpapers, widgets, lock screen, login manager and settings app |
-| **Compositors** | Fifteen native drivers, including River Classic 0.3, DriftWM bookmarks, Pinnacle tags, scroll and dwl; your compositor's own tags, workspaces and windows |
+| **What** | Bar, dynamic island, dock, launcher, widget and regular sidebars, notifications, on-screen displays, wallpapers, widgets, lock screen, login manager and settings app |
+| **Compositors** | Sixteen native drivers, including River Classic 0.3, DriftWM bookmarks, Pinnacle tags, scroll, dwl and Zoolander; your compositor's own tags, workspaces and windows |
 | **Built with** | 100 % Rust, one binary (`mandara`), GPU-rendered with GPUI and wgpu |
 | **Resources** | [Measurements and current limits](docs/performance.md); the 100 MiB startup and operation target remains open |
 | **Settings** | Live in Mandara Studio (`mandara studio`), saved to `~/.config/mandara/config.toml`; [thirteen colour launcher icons](docs/configuration.md#launcher-button-artwork) |
@@ -113,7 +113,8 @@ and tick off tasks where they sit.
    own tags, workspaces, columns or bookmarks. Your config gets at most one
    include line, checked by the compositor's validator and rolled back on error.
 2. **Everyday tools, built in.** Clipboard history, screenshots across all
-   displays, screen recording, offline OCR, polkit prompts,
+   displays that you can draw on before you take them, screen recording,
+   offline OCR, a calendar with events of your own, polkit prompts,
    [panel images](docs/panel-images.md), encrypted [backups](docs/backups.md)
    with Btrfs snapshots, [app permissions](docs/app-permissions.md) and signed
    updates.
@@ -200,7 +201,7 @@ and tick off tasks where they sit.
 ## Desktop widgets
 
 Put your day on your desktop with dozens of widgets: clocks, events, weather,
-music, tasks, quick toggles and a desk cat. Give each a glass or solid plate,
+music, tasks, quick toggles and a pet: a cat, dog, rabbit or fox. Give each a glass or solid plate,
 a circle, flower, scalloped or torn-paper shape, and a washi-tape or polaroid
 frame. Choose Western or Eastern Arabic digits, Gregorian or Hijri dates,
 and the language of day names. Switch on only the widget plugins you want,
@@ -214,7 +215,7 @@ Al-Dossary, Abdulrashid Sufi and Abdul Basit Abdul Samad.
 <table>
 <tr>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/widgets-desk-light.webp"/><img src="docs/screenshots/widgets-desk.webp" alt="Desktop widgets: a cookie analog clock, a quote, a month calendar, a taped to-do list on torn paper, a sticky note, the focus timer and upcoming events" width="100%"/></picture><br/><sub><b>Your day</b>: tick tasks, start the timer, see what's next.</sub></td>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/widgets-music-light.webp"/><img src="docs/screenshots/widgets-music.webp" alt="Music widgets: a turning record, a pocket player, a cover cut to a flower, a side pill, an LED meter, a dot-matrix clock and the desk cat" width="100%"/></picture><br/><sub><b>What's playing</b>, painted six ways, with the desk cat bobbing along.</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/widgets-music-light.webp"/><img src="docs/screenshots/widgets-music.webp" alt="Music widgets: a turning record, a pocket player, a cover cut to a flower, a side pill, an LED meter, a dot-matrix clock and a ginger cat sitting by them" width="100%"/></picture><br/><sub><b>What's playing</b>, painted six ways, with a desk pet swaying along.</sub></td>
 </tr>
 <tr>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/widgets-sky-light.webp"/><img src="docs/screenshots/widgets-sky.webp" alt="A sky dashboard over the sea at golden hour: the sun's arc with sunrise and sunset rising over the horizon, a clock, a weather disc, the next hours as a temperature curve, tonight's moon and a day-and-night globe" width="100%"/></picture><br/><sub><b>The sky</b>: the sun's arc, the moon, the globe and the weather, as one dashboard.</sub></td>

@@ -152,17 +152,7 @@ impl StudioView {
             .border_1()
             .border_color(if selected { p.primary.with_alpha(ALPHA_60).hsla() } else { p.on_surface.with_alpha(ALPHA_6).hsla() })
             .child(icon("grid", ICON_12_PX, p.on_surface_variant.with_alpha(ALPHA_60)).into_any_element())
-            .child(
-                div()
-                    .size(px(DIM_30_PX))
-                    .flex_none()
-                    .rounded(px(RADIUS_10_PX))
-                    .row()
-                    .items_center()
-                    .justify_center()
-                    .bg(p.surface_container_high.hsla())
-                    .child(any_icon(&tab.icon, ICON_15_PX, if selected { p.primary } else { p.on_surface })),
-            )
+            .child(super::grouped::mark_any(&tab.icon, if selected { p.primary } else { p.on_surface_variant }))
             .child(div().flex_1().min_w(px(0.0)).child(name_field))
             // "Delete?" takes the count's room.
             .when(!confirming, |el| {
@@ -350,7 +340,7 @@ impl StudioView {
                 .text_size(px(TEXT_11_5_PX))
                 .text_color(p.on_surface_variant.hsla())
                 .child(icon("bell", ICON_13_PX, p.on_surface_variant))
-                .child(div().flex_1().min_w(px(0.0)).child(mandara_ui::bidi::paragraph(t("Notifications is a built-in tab after yours (switch it under Behaviour)"))))
+                .child(div().flex_1().min_w(px(0.0)).child(mandara_ui::bidi::paragraph(t("Notifications is a built-in tab after yours. Turn it on or off in Settings."))))
         });
         let list = div()
             .when(!self.stack_rows, |el| el.w(px(TAB_LIST_W_PX)).flex_none())
@@ -366,14 +356,14 @@ impl StudioView {
         let icons_open = self.sidebar_tabs.icons_open;
         let icon_button = div()
             .id("studio-tab-icon")
-            .size(px(DIM_40_PX))
+            .size(px(DIM_36_PX))
             .flex_none()
-            .rounded(px(RADIUS_12_PX))
+            .rounded(px(RADIUS_10_PX))
             .row()
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .bg(if icons_open { p.primary.with_alpha(ALPHA_16).hsla() } else { p.surface_container_high.hsla() })
+            .when(icons_open, |el| el.bg(p.primary.with_alpha(ALPHA_16).hsla()))
             .hover(|s| s.bg(p.primary.with_alpha(ALPHA_10).hsla()))
             .child(any_icon(&tab.icon, ICON_22_PX, p.primary))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -436,15 +426,11 @@ impl StudioView {
         let picks: Vec<AnyElement> = widgets.iter().map(|(m, on)| self.widget_row(m, sel, tab.cards.contains(&m.id), *on, scale, p, cx)).collect();
         let empty = picks.is_empty();
         let picker = div()
-            .p(px(SPACE_10_PX))
-            .rounded(px(RADIUS_16_PX))
-            .bg(p.on_surface.with_alpha(ALPHA_3).hsla())
-            .border_1()
-            .border_color(p.on_surface.with_alpha(ALPHA_6).hsla())
+            .p(px(SPACE_12_PX))
             .row()
             .flex_col()
             .gap(px(SPACE_6_PX))
-            .child(div().text_size(px(TEXT_10_5_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface_variant.with_alpha(ALPHA_80).hsla()).child(t("Add a widget")))
+            .child(div().px(px(SPACE_4_PX)).text_size(px(TEXT_11_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface_variant.with_alpha(ALPHA_80).hsla()).child(t("Add a widget")))
             .child(div().child(search))
             .child({
                 let (scroll, bar) = mandara_ui::scrollbar::keyed("studio-widget-picker");
@@ -454,18 +440,14 @@ impl StudioView {
             .when(empty, |el| el.child(div().p(px(SPACE_8_PX)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(tf("No widgets match “{query}”", &[("query", &query)]))));
         // (The side bars' designer, on the same page, draws its own items' menu.)
         let menu = if self.tab_menu_open() { self.plugin_menu(cfg, p, window, cx) } else { None };
-        let detail = div().flex_1().min_w(px(0.0)).row().flex_col().gap(px(SPACE_10_PX)).child(head).children(icon_grid).child(lane).child(picker);
+        let detail = div().flex_1().min_w(px(0.0)).row().flex_col().gap(px(SPACE_10_PX)).child(head).children(icon_grid).child(super::grouped::group(vec![div().p(px(SPACE_8_PX)).child(lane).into_any_element(), picker.into_any_element()], false, p));
         div()
             .row()
             .flex_col()
             .gap(px(SPACE_12_PX))
             .child(
                 div()
-                    .px(px(SPACE_6_PX))
-                    .row()
-                    .flex_col()
-                    .gap(px(SPACE_3_PX))
-                    .child(div().text_size(px(TEXT_12_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.primary.hsla()).child(t("Sidebar tabs")))
+                    .px(px(SPACE_4_PX))
                     .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Make tabs, name them, give them an icon and put any widget on any of them. The open sidebar follows at once.")))),
             )
             .child(div().row().when(self.stack_rows, |el| el.flex_col()).gap(px(SPACE_12_PX)).items_start().child(list).child(detail))

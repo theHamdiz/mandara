@@ -257,6 +257,22 @@ fn self_update_and_plugin_updates_end_to_end() {
     assert_eq!(info.full.as_ref().map(|f| f.file.as_str()), Some(tarball_name.as_str()));
     assert_eq!(info.patch.as_ref().map(|p| p.download.file.as_str()), Some(patch_name.as_str()));
 
+    // A computer that can run a better build than the installed one gets it,
+    // whole; without one in the release it keeps its own, patch included.
+    let better = su::check_for(&base, OLD, &[sibling.clone(), target.clone()]).unwrap();
+    assert_eq!((better.target.as_str(), better.full.as_ref().map(|f| f.file.as_str())), (sibling.as_str(), Some(sibling_tarball_name.as_str())));
+    assert!(better.patch.is_none(), "a patch only fits the build it was made from");
+    let kept = su::check_for(&base, OLD, &["other-build".into(), target.clone()]).unwrap();
+    assert_eq!((&kept.target, &kept.full, &kept.patch), (&info.target, &info.full, &info.patch));
+    // Nor when the release lists it but its archive isn't there.
+    let mut unfinished: serde_json::Value = serde_json::from_slice(&release(true)).unwrap();
+    unfinished["assets"].as_array_mut().unwrap().retain(|a| a["name"] != sibling_tarball_name.as_str());
+    let latest = format!("/repos/{}/releases/latest", su::REPO);
+    routes.lock().unwrap().insert(latest.clone(), unfinished.to_string().into_bytes());
+    let kept = su::check_for(&base, OLD, &[sibling.clone(), target.clone()]).unwrap();
+    assert_eq!((&kept.target, &kept.full, &kept.patch), (&info.target, &info.full, &info.patch));
+    routes.lock().unwrap().insert(latest, release(true));
+
     // The other platform's install gets its own tarball, patch and binary
     // hash from the same release, and its patch rebuilds its own binary.
     let other = su::check_with(&base, OLD, &sibling).unwrap();

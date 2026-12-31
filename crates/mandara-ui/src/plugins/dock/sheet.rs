@@ -10,6 +10,8 @@
 //! if no further frame arrives — a closed popover must never linger as an
 //! invisible full-screen surface that swallows the dock's reveal strip.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -17,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
-use gpui::{AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, Window, WindowOptions, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, RenderImage, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, WindowOptions, div, prelude::FluentBuilder as _, px};
 use mandara_core::{FrameClock, SpringConfig, SpringValue, SurfaceRole, ToGpui};
 use mandara_theme::{Color, MandaraPalette};
 
@@ -35,7 +37,7 @@ const CLOSE_DEADLINE: Duration = Duration::from_millis(900);
 /// still gets a readable panel).
 const GLASS_MIN_ALPHA: f32 = 0.86;
 /// Item menu geometry.
-const MENU_W: f32 = 236.0;
+pub const MENU_W: f32 = 236.0;
 const MENU_ROW_H: f32 = 30.0;
 const MENU_PAD: f32 = 6.0;
 const MENU_SEP_H: f32 = 7.0;
@@ -44,7 +46,7 @@ const MENU_ROW_RADIUS: f32 = 8.0;
 const MENU_ROW_PAD: f32 = 9.0;
 const MENU_GAP: f32 = 9.0;
 const MENU_GLYPH: f32 = 14.0;
-const MENU_EDGE: f32 = 8.0;
+pub const MENU_EDGE: f32 = 8.0;
 const DIVIDER_ALPHA: f32 = 0.08;
 const HOVER_ALPHA: f32 = 0.08;
 /// An item menu sits a step lighter than the panel it opens over.
@@ -224,6 +226,20 @@ pub fn menu_height(rows: &[MenuRow]) -> f32 {
     MENU_PAD * 2.0 + rows.len() as f32 * MENU_ROW_H + rows.iter().filter(|r| r.sep).count() as f32 * MENU_SEP_H
 }
 
+/// How the rows of a menu that keys move through are marked: the row marked
+/// now, what tells the view that the pointer came onto (or left) a row, and
+/// the list's scroll position in a menu taller than the screen.
+pub struct MenuMarks<V> {
+    pub row: Option<usize>,
+    pub hover: Rc<dyn Fn(&mut V, usize, bool, &mut Context<V>)>,
+    pub scroll: ScrollHandle,
+}
+
+/// The child of a menu's list that row `row` is (its hairlines count too).
+pub fn menu_child(rows: &[MenuRow], row: usize) -> usize {
+    row + rows.iter().take(row + 1).filter(|r| r.sep).count()
+}
+
 /// An item menu at `at` (surface coordinates, kept on `screen`); a click
 /// on row `i` calls `on(i)`.
 pub fn item_menu<V: 'static>(rows: Vec<MenuRow>, at: (f32, f32), screen: (f32, f32), palette: &MandaraPalette, fill: Color, on: MenuHandler<V>, cx: &mut Context<V>) -> AnyElement {
@@ -232,11 +248,21 @@ pub fn item_menu<V: 'static>(rows: Vec<MenuRow>, at: (f32, f32), screen: (f32, f
     let left = if crate::bidi::rtl() { at.0 - MENU_W } else { at.0 };
     let x = left.clamp(MENU_EDGE, (screen.0 - MENU_W - MENU_EDGE).max(MENU_EDGE));
     let y = if at.1 + h + MENU_EDGE > screen.1 { (at.1 - h).max(MENU_EDGE) } else { at.1 };
+    menu_card(&rows, (x, y, MENU_W, h), None, palette, fill, on, cx).into_any_element()
+}
+
+/// The card of an item menu, filling `rect` (surface coordinates). Without
+/// `marks` the pointer alone marks a row.
+pub fn menu_card<V: 'static>(rows: &[MenuRow], rect: (f32, f32, f32, f32), marks: Option<MenuMarks<V>>, palette: &MandaraPalette, fill: Color, on: MenuHandler<V>, cx: &mut Context<V>) -> gpui::Stateful<gpui::Div> {
+    let (x, y, w, h) = rect;
     let accent = readable(palette.primary, palette);
-    let mut list = div().flex().flex_col();
-    for (i, r) in rows.into_iter().enumerate() {
+    let mut list = div().id("dock-item-menu-rows").flex().flex_col();
+    if let Some(marks) = marks.as_ref().filter(|_| h < menu_height(rows)) {
+        list = list.size_full().overflow_y_scroll().track_scroll(&marks.scroll);
+    }
+    for (i, r) in rows.iter().enumerate() {
         if r.sep {
-            list = list.child(div().h(px(MENU_SEP_H)).flex().items_center().child(div().w_full().h(px(1.0)).bg(palette.on_surface.with_alpha(DIVIDER_ALPHA).hsla())));
+            list = list.child(div().h(px(MENU_SEP_H)).flex_none().flex().items_center().child(div().w_full().h(px(1.0)).bg(palette.on_surface.with_alpha(DIVIDER_ALPHA).hsla())));
         }
         let tint = if r.danger { palette.urgent_coral } else { palette.on_surface_variant };
         let on = on.clone();
@@ -244,13 +270,30 @@ pub fn item_menu<V: 'static>(rows: Vec<MenuRow>, at: (f32, f32), screen: (f32, f
             div()
                 .id(("dock-item-menu", i))
                 .h(px(MENU_ROW_H))
+                .flex_none()
                 .px(px(MENU_ROW_PAD))
                 .rounded(px(crate::style::radius(MENU_ROW_RADIUS)))
                 .row()
                 .items_center()
                 .gap(px(MENU_GAP))
                 .cursor_pointer()
-                .hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla()))
+                .map(|el| match &marks {
+                    None => el.hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())),
+                    Some(marks) => {
+                        let (onto, off) = (marks.hover.clone(), marks.hover.clone());
+                        el.role(gpui::Role::MenuItem)
+                            .aria_label(r.label.clone())
+                            .when(marks.row == Some(i), |el| el.aria_active_descendant().bg(accent.with_alpha(crate::kit::alpha::SELECTED).hsla()))
+                            // Only a pointer that moves marks a row: not one
+                            // resting where the menu opens or scrolls.
+                            .on_mouse_move(cx.listener(move |this, _: &MouseMoveEvent, _, cx| onto(this, i, true, cx)))
+                            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                                if !*over {
+                                    off(this, i, false, cx);
+                                }
+                            }))
+                    }
+                })
                 .child(icon(r.glyph, MENU_GLYPH, tint))
                 .child(div().flex_1().min_w(px(0.0)).text_start().truncate().text_size(px(text::BODY_S)).when(r.danger, |el| el.text_color(palette.urgent_coral.hsla())).child(r.label.clone()))
                 .when_some(r.check, |el, on| el.child(div().size(px(MENU_GLYPH)).when(on, |el| el.child(icon("check", MENU_GLYPH, accent)))))
@@ -264,7 +307,7 @@ pub fn item_menu<V: 'static>(rows: Vec<MenuRow>, at: (f32, f32), screen: (f32, f
         .absolute()
         .left(px(x))
         .top(px(y))
-        .w(px(MENU_W))
+        .w(px(w))
         .h(px(h))
         .p(px(MENU_PAD))
         .rounded(px(crate::style::radius(MENU_RADIUS)))
@@ -272,7 +315,6 @@ pub fn item_menu<V: 'static>(rows: Vec<MenuRow>, at: (f32, f32), screen: (f32, f
         .shadow(panel_shadow(palette, 1.0))
         .font_weight(FontWeight::NORMAL)
         .child(list)
-        .into_any_element()
 }
 
 // ── Thumbnails ──────────────────────────────────────────────────────────
@@ -434,6 +476,7 @@ mod tests {
     fn menus_are_as_tall_as_their_rows() {
         let rows = vec![MenuRow::new("Open", "play"), MenuRow::new("Trash", "trash").sep().danger()];
         assert_eq!(menu_height(&rows), MENU_PAD * 2.0 + MENU_ROW_H * 2.0 + MENU_SEP_H);
+        assert_eq!((menu_child(&rows, 0), menu_child(&rows, 1)), (0, 2), "the hairline is a child of the list too");
     }
 
     #[test]

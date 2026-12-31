@@ -48,30 +48,35 @@ border and its parallel row processing.
 Keep Git installed when building from a checkout. Cargo uses the Git client
 to fetch pinned GitHub dependencies, including the first build on Nix runners.
 
+## Processor code
+
+The AV1 decoder and encoder carry hand-written code for AVX2, AVX-512 (assembled
+by [nasm](https://nasm.us), needed to build on x86-64) and NEON, and pick what
+the processor has while running. So every build is fast at video, also the plain
+x86-64 one. Measured on a Ryzen 9 9950X with a 1080p clip, against the same
+build without that code: decoding took 58 ms instead of 319 ms, encoding 2.1 s
+instead of 10.7 s. `cargo test -p mandara-media --test processor_code`,
+with and without `--features asm`, checks that both decode to the same pictures.
+
+The rest of Mandara gets faster with the x86-64-v3 build
+(`RUSTFLAGS="-C target-cpu=x86-64-v3"`): shrinking a 4K picture took 48% less
+time, reading a wallpaper's colours 20%, writing WebP 17%. A build for AVX-512
+(`x86-64-v4`) gained at most a few percent more, so none is released.
+
 ## Build options: memory allocator
 
-The `mandara` binary picks its global allocator at build time with exactly
-one `alloc-*` feature of `mandara-app`:
-
-| Feature | Allocator | Notes |
-|---|---|---|
-| `alloc-system-tuned` (default) | glibc malloc, tuned | no C allocator: at most 2 arenas, `malloc_trim(0)` every 30 s |
-| `alloc-jemalloc` | jemalloc | C (`tikv-jemallocator`); background purge thread, 2 arenas, short decay |
-| `alloc-mimalloc` | mimalloc v3 | C, vendored by the `mimalloc` crate |
-| `alloc-mimalloc-v2` | mimalloc v2 | the previous mimalloc line |
-| `alloc-system` | glibc malloc | untouched, for comparison |
+Mandara uses the system's malloc. The default feature `alloc-system-tuned` of
+`mandara-app` tunes glibc's: at most 2 arenas, a fixed mmap threshold, and a
+trim after large caches are released. `--no-default-features` builds with glibc
+malloc untouched, for comparison:
 
 ```bash
-# the default (tuned system allocator)
-cargo build --release -p mandara-app
-# jemalloc instead (needs a C compiler)
-cargo build --release -p mandara-app --no-default-features --features alloc-jemalloc
+cargo build --release -p mandara-app --no-default-features
 ```
 
-The allocator only serves Rust allocations; the C libraries the shell loads
-(Mesa, FreeType, fontconfig) keep using glibc malloc. The startup log names
-the allocator (`config: … (allocator: …)`). The measurements behind the
-default are in [docs/releasing.md](releasing.md#memory-allocator).
+The startup log names the allocator (`config: … (allocator: …)`). The
+measurements behind the default, against mimalloc and jemalloc, are in
+[docs/releasing.md](releasing.md#memory-allocator).
 
 The workspace contains these crates:
 
@@ -81,7 +86,7 @@ The workspace contains these crates:
 | `mandara-core` | layer-shell surfaces, input masking, springs, OKLCH |
 | `mandara-config` | reactive config store, compositor emitters |
 | `mandara-theme` | HCT + OKLCH engine, presets, app theme templates |
-| `mandara-compositor` | MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll and dwl drivers |
+| `mandara-compositor` | MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl and Zoolander drivers |
 | `mandara-services` | D-Bus services, audio, spectrum, OCR, screenshots, recording, Wallhaven, marketplace |
 | `mandara-plugins` | plugin registry, commands, WebAssembly host |
 | `mandara-i18n` | localization |

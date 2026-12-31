@@ -3,6 +3,8 @@
 //! source icons, relative times, unread dots and thumbnails; search and
 //! an unread filter; and the reader, all keyboard-driven.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -17,7 +19,7 @@ use mandara_plugins::PanelCx;
 use mandara_theme::{Color, MandaraPalette};
 
 use super::super::extras::{CONTROL_H, Segment, monogram, name_color, search_box, segmented, toast};
-use super::super::panel_fx::{WASH_FAINT, WASH_SOFT, alpha, empty_state, header, pill_button, readable, wash};
+use super::super::panel_fx::{WASH_FAINT, WASH_SOFT, alpha, empty_state, header, pill_button, readable, redraw_in, wash};
 use super::images::{self, Fit};
 use super::library::{Filter, FeedRow, Item, Scope};
 use super::reader::{self, Body};
@@ -173,6 +175,8 @@ impl View {
         if self.context.progress() > 0.0 {
             if !self.shown.replace(true) { self.focus.focus(window, cx); }
             super::opened(cx);
+            // Left open and idle, it still refreshes what falls due.
+            if let Some(wait) = super::next_look(cx) { redraw_in(wait, window, cx); }
         } else if self.shown.replace(false) {
             super::closed(cx);
         }
@@ -227,7 +231,7 @@ impl View {
         let filters = segmented("feeds-filter", [(Filter::All, t("All")), (Filter::Unread, t("Unread"))].into_iter().map(|(value, label)| Segment {
             label: label.into(), icon: None, active: filter == value,
             on_click: Rc::new(move |_, cx| { let hub = super::hub(); { let mut h = hub.borrow_mut(); h.ui.filter = value; h.ui.selected = None; } let views = hub.borrow().views.clone(); views.notify(cx); }),
-        }).collect(), palette);
+        }), palette);
         let controls = div().row().items_center().gap(px(tokens::SM)).child(search_box("feeds-search-clear", &self.search, query, palette, cx)).child(div().w(px(SEGMENT_W)).flex_none().child(filters));
         let mut pane = div().size_full().flex().flex_col().gap(px(tokens::SM)).child(controls);
         let (items, loading, problem) = {
@@ -435,10 +439,10 @@ fn reader_pane(url: &str, link: &str, pictures: Pictures, images: &images::Share
         .child(icon_button("feeds-unread", if read { "circle" } else { "check" }, TOOL_BTN, fg, None, move |_, cx| super::set_read(item, !read, cx)))
         .child(icon_button("feeds-copy", "copy", TOOL_BTN, fg, None, move |_, cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(copy.clone()));
-            super::hub().borrow().flash.show(true, t("Link copied"));
+            super::say(true, t("Link copied"), cx);
         }))
-        .child(icon_button("feeds-browser", "external", TOOL_BTN, accent, None, move |_, _| {
-            if let Err(error) = super::open_in_browser(&browse) { super::hub().borrow().flash.show(false, error); }
+        .child(icon_button("feeds-browser", "external", TOOL_BTN, accent, None, move |_, cx| {
+            if let Err(error) = super::open_in_browser(&browse) { super::say(false, error, cx); }
         }));
     let mono = crate::fonts::fonts(cx).mono.clone();
     let width = (f32::from(window.viewport_size().width).min(super::PANEL_W) - PAD * 2.0 - SIDEBAR_W - GAP - READER_PAD * 2.0 - tokens::MD).max(metrics::ROW_H);

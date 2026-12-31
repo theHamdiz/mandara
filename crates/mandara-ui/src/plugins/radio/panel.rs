@@ -11,18 +11,20 @@
 //! actually shown; frames are scheduled only while it is visible, and
 //! only as often as what moves needs.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Entity, EntityId, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder as _, px, size,
+    AnyElement, App, AppContext as _, Bounds, BoxShadow, Entity, EntityId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled,
+    Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::{ToGpui, oklab_gradient};
 use mandara_i18n::{Lang, t, tf, tk, tn, tr};
 use mandara_plugins::PanelCx;
-use mandara_services::radio::{Category, Status, Station, directory};
+use mandara_services::radio::{Category, Player, Status, Station, directory};
 use mandara_services::spectrum::BANDS;
 use mandara_theme::{Color, MandaraPalette};
 
@@ -30,6 +32,7 @@ use crate::plugins::extras::{CONTROL_H, Flash, Segment, caption, search_box, seg
 use crate::plugins::panel_fx::{
     ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, Cached, PanelShape, WASH_SOFT, alpha, chip, empty_state, glass_card, glow, partner, pill_button, readable, redraw_in, volume_slider, wash,
 };
+use crate::plugins::visualizer::live_glow;
 use super::{Settings, Shared, Tab, art, existing, model, settings};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -82,6 +85,8 @@ const TRANSPORT_H: f32 = 56.0;
 const PLAY_PX: f32 = 54.0;
 const PLAY_ICON_PX: f32 = 20.0;
 const PLAY_GLOW: (f32, f32, f32) = (0.3, 12.0, 26.0);
+/// How far the glow reaches past the button at its loudest.
+const PLAY_GLOW_REACH_PX: f32 = 60.0;
 const SKIP_PX: f32 = 40.0;
 const SIDE_BUTTON_PX: f32 = 36.0;
 const VOLUME_H: f32 = 40.0;
@@ -239,20 +244,19 @@ impl View {
         size_cell.set(size(px(PANEL_W), px(height)));
     }
 
-    fn fields(&self, shared: &Shared, cx: &mut App) -> (Entity<TextField>, Entity<TextField>, Entity<TextField>) {
+    fn fields(&self, cx: &mut App) -> (Entity<TextField>, Entity<TextField>, Entity<TextField>) {
         let mut slot = self.fields.borrow_mut();
         let f = slot.get_or_insert_with(|| {
-            let views = shared.borrow().views.clone();
-            let v2 = views.clone();
-            let search = cx.new(|cx| TextField::new(String::new(), t("Search stations, shelves, countries…"), true, Rc::new(move |_, _, cx| views.notify(cx)), cx));
+            let search = cx.new(|cx| TextField::new(String::new(), t("Search stations, shelves, countries…"), true, Rc::new(|_, _, cx| super::changed(cx)), cx));
             let name = cx.new(|cx| TextField::new(String::new(), t("Station name"), true, Rc::new(|_, _, _| {}), cx));
-            let url = cx.new(|cx| TextField::new(String::new(), t("https://… stream, .pls or .m3u address"), true, Rc::new(move |_, _, cx| v2.notify(cx)), cx));
+            let url = cx.new(|cx| TextField::new(String::new(), t("https://… stream, .pls or .m3u address"), true, Rc::new(|_, _, cx| super::changed(cx)), cx));
             Fields { search, name, url }
         });
         (f.search.clone(), f.name.clone(), f.url.clone())
     }
 
     pub(crate) fn render(&self, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
+        super::views().track(window);
         let visible = self.p.progress() > 0.0;
         // Nothing is made for a panel that isn't shown.
         let Some(shared) = (if visible { Some(model(cx)) } else { existing(cx) }) else {
@@ -264,8 +268,6 @@ impl View {
         } else if self.opened.get().is_none() {
             self.opened.set(Some(Instant::now()));
         }
-        let views = shared.borrow().views.clone();
-        views.track(window);
         let s = settings(cx);
         let reduced = crate::state::config(cx).read(cx).get().motion.reduced(mandara_core::spring::system_reduced_motion());
         let player = shared.borrow().player.clone();
@@ -275,20 +277,21 @@ impl View {
         // the only one, and the meter's row is given back.
         let external = external([Kind::Volume]);
         let sound = if visible { own_sound(&shared, window, cx) } else { None };
+        // The meter's bars and the play button's glow move on their own; the
+        // panel is drawn again only for the buffer and the sleep timer.
+        let moves = visible && status == Status::Playing && s.meter && external.is_some() && !reduced;
         if visible {
-            if status == Status::Playing && s.meter && external.is_some() && !reduced {
-                redraw_in(METER_FRAME, window, cx);
-            } else if status.active() {
+            if status.active() {
                 redraw_in(STATUS_FRAME, window, cx);
             } else if player.sleep_remaining().is_some() {
                 redraw_in(SLEEP_FRAME, window, cx);
             }
         }
-        let (search, name_field, url_field) = self.fields(&shared, cx);
+        let (search, name_field, url_field) = self.fields(cx);
         let radius = PanelShape::of(cx).inner(PAD);
         let p = &self.p;
-        let hero = self.hero(&shared, &s, external.as_ref(), status, buffering, reduced, radius, palette);
-        let transport = self.transport(&shared, &s, status, external.is_some(), palette);
+        let hero = self.hero(&shared, &s, external.as_ref(), status, buffering, moves, reduced, radius, palette);
+        let transport = self.transport(&shared, &s, status, buffering, external.is_some(), moves, palette);
         let volume = volume_row(&shared, sound, palette);
         let tab = shared.borrow().tab;
         let tabs = tabs(&shared, tab, palette);
@@ -314,7 +317,7 @@ impl View {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn hero(&self, shared: &Shared, s: &Settings, external: Option<&External>, status: Status, buffering: bool, reduced: bool, radius: f32, palette: &MandaraPalette) -> AnyElement {
+    fn hero(&self, shared: &Shared, s: &Settings, external: Option<&External>, status: Status, buffering: bool, moves: bool, reduced: bool, radius: f32, palette: &MandaraPalette) -> AnyElement {
         let m = shared.borrow();
         let player = &m.player;
         let (tune, title, info, attempt, error) = player.with(|snap| (snap.tune.as_ref().map(|t| (t.id.clone(), t.name.clone())), snap.title.clone(), snap.info.clone(), snap.attempt, snap.error.clone()));
@@ -398,7 +401,7 @@ impl View {
             });
         let hero_h = hero_height(external.is_some());
         Self::set_height(&self.size_cell, panel_height(hero_h));
-        let meter = external.filter(|_| s.meter && error_line.is_none()).map(|external| self.meter(external, &player_level(shared), status, reduced, a, b, palette));
+        let meter = external.filter(|_| s.meter && error_line.is_none()).map(|external| self.meter(external, shared.borrow().player.clone(), buffering, moves, reduced, (a, b), palette));
         glass_card(palette)
             .h(px(hero_h))
             .rounded(px(radius))
@@ -413,26 +416,40 @@ impl View {
             .into_any_element()
     }
 
-    fn meter(&self, _: &External, level: &f32, status: Status, reduced: bool, a: Color, b: Color, palette: &MandaraPalette) -> AnyElement {
-        let playing = status == Status::Playing;
-        let t = self.opened.get().map_or(0.0, |o| o.elapsed().as_secs_f64());
-        let lvl = meter_share(*level);
-        let bars = (0..METER_BARS).map(move |i| {
-            let k = i as f32;
-            let h = if playing && !reduced {
-                METER_MIN_PX + (METER_H_PX - METER_MIN_PX) * lvl * meter_sway(k, t)
-            } else if playing {
-                METER_MIN_PX + (METER_H_PX - METER_MIN_PX) * lvl * METER_STILL
-            } else {
-                METER_MIN_PX
-            };
-            let c = a.mix(b, k / METER_BARS as f32);
-            div().w(px(METER_BAR_W_PX)).h(px(h)).rounded_full().bg(if playing { c.hsla() } else { palette.on_surface.with_alpha(METER_IDLE_ALPHA).hsla() })
-        });
-        div().h(px(METER_H_PX)).ltr_row().items_end().justify_between().children(bars).into_any_element()
+    /// The level meter. While it `moves` it repaints itself, until the station
+    /// no longer plays as drawn (`buffering`): the panel is then drawn again.
+    fn meter(&self, _: &External, player: Player, buffering: bool, moves: bool, reduced: bool, (a, b): (Color, Color), palette: &MandaraPalette) -> AnyElement {
+        let playing = player.status() == Status::Playing;
+        let idle = palette.on_surface.with_alpha(METER_IDLE_ALPHA).hsla();
+        let inks: [Hsla; METER_BARS] = std::array::from_fn(|i| if playing { a.mix(b, i as f32 / METER_BARS as f32).hsla() } else { idle });
+        let opened = self.opened.get();
+        let paint = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+            let level = playing.then(|| meter_share(player.level()));
+            let t = opened.filter(|_| !reduced).map(|o| o.elapsed().as_secs_f64());
+            let (width, bottom) = (f32::from(bounds.size.width), bounds.bottom());
+            for (i, ink) in inks.iter().enumerate() {
+                let (x, h) = (bar_left(i, width), bar_height(i, level, t));
+                let bar = Bounds::new(point(bounds.left() + px(x), bottom - px(h)), size(px(METER_BAR_W_PX), px(h)));
+                window.paint_quad(gpui::fill(bar, *ink).corner_radii(px(METER_BAR_W_PX.min(h) / 2.0)));
+            }
+            plays_on(&player, buffering)
+        };
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                if moves {
+                    window.paint_live(bounds, METER_FRAME, Rc::new(paint), cx);
+                } else {
+                    paint(bounds, window, cx);
+                }
+            },
+        )
+        .w_full()
+        .h(px(METER_H_PX))
+        .into_any_element()
     }
 
-    fn transport(&self, shared: &Shared, s: &Settings, status: Status, glows: bool, palette: &MandaraPalette) -> AnyElement {
+    fn transport(&self, shared: &Shared, s: &Settings, status: Status, buffering: bool, glows: bool, moves: bool, palette: &MandaraPalette) -> AnyElement {
         let accent = readable(palette.primary, palette);
         let active = status.active();
         let fav_id = shared.borrow().player.with(|snap| snap.tune.as_ref().map(|t| t.id.clone()));
@@ -440,6 +457,10 @@ impl View {
         // Beside a slider that is the visualizer the glow stays still: the
         // panel shows the sound once.
         let level = if glows { player_level(shared) } else { 0.0 };
+        let live = moves.then(|| {
+            let player = shared.borrow().player.clone();
+            live_glow(PLAY_PX, PLAY_GLOW_REACH_PX, METER_FRAME, move || plays_on(&player, buffering).then(|| play_glow(accent, player.level())))
+        });
         let play = div()
             .id("radio-play")
             .size(px(PLAY_PX))
@@ -447,25 +468,25 @@ impl View {
             .rounded_full()
             .cursor_pointer()
             .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, palette.primary, partner(palette.primary).with_lightness(palette.primary.lightness())))
-            .when(active, |el| el.shadow(vec![glow(accent.with_alpha(PLAY_GLOW.0 + level.min(0.3)), PLAY_GLOW.1 + level * PLAY_GLOW.2, 0.0, 1.0)]))
+            .when(active && !moves, |el| el.shadow(vec![play_glow(accent, level)]))
             .flex()
             .items_center()
             .justify_center()
             .child(icon(if active { "pause" } else { "play" }, PLAY_ICON_PX, palette.on_primary))
-            .on_click(|_, window, cx| {
+            .on_click(|_, _, cx| {
                 super::toggle(cx);
-                window.refresh();
+                super::changed(cx);
             });
         let flash = self.flash.clone();
         let fav = {
             let id = fav_id.clone();
             let flash = flash.clone();
-            icon_button("radio-fav", "heart", SIDE_BUTTON_PX, if favourite { readable(palette.urgent_coral, palette) } else { palette.on_surface_variant }, favourite.then(|| palette.urgent_coral.with_alpha(alpha(super::super::panel_fx::TINT_FILL, palette))), move |window, cx| {
+            icon_button("radio-fav", "heart", SIDE_BUTTON_PX, if favourite { readable(palette.urgent_coral, palette) } else { palette.on_surface_variant }, favourite.then(|| palette.urgent_coral.with_alpha(alpha(super::super::panel_fx::TINT_FILL, palette))), move |_, cx| {
                 if let Some(id) = &id {
                     let flash = flash.clone();
                     super::toggle_favourite(id, cx, move |e, _| flash.show(false, e));
                 }
-                window.refresh();
+                super::changed(cx);
             })
         };
         let sleeping = shared.borrow().player.sleep_remaining();
@@ -490,11 +511,11 @@ impl View {
             .hover(|st| st.bg(wash(WASH_SOFT, palette).hsla()))
             .child(icon("moon", SIDE_BUTTON_PX * 0.48, if sleeping.is_some() { accent } else { palette.on_surface_variant }))
             .when(sleeping.is_some(), |el| el.child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(accent.hsla()).child(sleep_label)))
-            .on_click(move |_, window, cx| {
+            .on_click(move |_, _, cx| {
                 // Off → the chosen length; on → off.
                 let on = existing(cx).is_some_and(|m| m.borrow().player.sleep_remaining().is_some());
                 super::set_sleep(if on { None } else { Some(minutes) }, cx);
-                window.refresh();
+                super::changed(cx);
             });
         div()
             .h(px(TRANSPORT_H))
@@ -507,19 +528,43 @@ impl View {
                     .ltr_row()
                     .items_center()
                     .gap(px(tokens::LG))
-                    .child(icon_button("radio-prev", "previous", SKIP_PX, palette.on_surface, None, |window, cx| {
+                    .child(icon_button("radio-prev", "previous", SKIP_PX, palette.on_surface, None, |_, cx| {
                         super::previous(cx);
-                        window.refresh();
+                        super::changed(cx);
                     }))
-                    .child(play)
-                    .child(icon_button("radio-next", "next", SKIP_PX, palette.on_surface, None, |window, cx| {
+                    .child(div().relative().flex_none().children(live).child(play))
+                    .child(icon_button("radio-next", "next", SKIP_PX, palette.on_surface, None, |_, cx| {
                         super::next(cx);
-                        window.refresh();
+                        super::changed(cx);
                     })),
             )
             .child(div().w(px(SIDE_BUTTON_PX * 2.0 + tokens::SM)))
             .into_any_element()
     }
+}
+
+/// The play button's glow at the radio's `level`.
+fn play_glow(accent: Color, level: f32) -> BoxShadow {
+    glow(accent.with_alpha(PLAY_GLOW.0 + level.min(0.3)), PLAY_GLOW.1 + level * PLAY_GLOW.2, 0.0, 1.0)
+}
+
+/// Whether the station still plays the way the panel shows it: what moves on
+/// its own ends when it doesn't.
+fn plays_on(player: &Player, buffering: bool) -> bool {
+    player.status() == Status::Playing && player.buffering() == buffering
+}
+
+/// Where the meter's bar `i` starts in a row `width` wide: the first and the
+/// last touch its ends, the others share the room between them.
+fn bar_left(i: usize, width: f32) -> f32 {
+    (width - METER_BAR_W_PX).max(0.0) * i as f32 / (METER_BARS - 1) as f32
+}
+
+/// How tall bar `i` is for the meter's share `level` (`None` when nothing
+/// plays), `t` seconds after the panel opened (`None` keeps the bars still).
+fn bar_height(i: usize, level: Option<f32>, t: Option<f64>) -> f32 {
+    let share = level.map_or(0.0, |level| level * t.map_or(METER_STILL, |t| meter_sway(i as f32, t)));
+    METER_MIN_PX + (METER_H_PX - METER_MIN_PX) * share
 }
 
 /// The shelf of `id` with the model already borrowed elsewhere.
@@ -555,9 +600,9 @@ fn volume_row(shared: &Shared, sound: Option<Sound>, palette: &MandaraPalette) -
         let m = shared.borrow();
         (m.player.volume(), m.player.muted())
     };
-    let slider = volume_slider("radio-volume", volume, if muted { "volume-mute" } else { "volume-high" }, muted, sound, palette, |v, window, cx| {
+    let slider = volume_slider("radio-volume", volume, if muted { "volume-mute" } else { "volume-high" }, muted, sound, palette, |v, _, cx| {
         super::set_volume(v, cx);
-        window.refresh();
+        super::changed(cx);
     });
     div()
         .h(px(VOLUME_H))
@@ -565,9 +610,9 @@ fn volume_row(shared: &Shared, sound: Option<Sound>, palette: &MandaraPalette) -
         .items_center()
         .gap(px(tokens::SM))
         .child(div().flex_1().min_w(px(0.0)).child(slider))
-        .child(icon_button("radio-mute", if muted { "volume-mute" } else { "volume-low" }, MUTE_PX, if muted { readable(palette.urgent_coral, palette) } else { palette.on_surface_variant }, None, |window, cx| {
+        .child(icon_button("radio-mute", if muted { "volume-mute" } else { "volume-low" }, MUTE_PX, if muted { readable(palette.urgent_coral, palette) } else { palette.on_surface_variant }, None, |_, cx| {
             super::toggle_mute(cx);
-            window.refresh();
+            super::changed(cx);
         }))
         .into_any_element()
 }
@@ -579,7 +624,7 @@ fn tabs(shared: &Shared, tab: Tab, palette: &MandaraPalette) -> AnyElement {
             label: SharedString::from(tr(label)),
             icon: Some(icon_name),
             active: tab == which,
-            on_click: Rc::new(move |window, cx| {
+            on_click: Rc::new(move |_, cx| {
                 {
                     let mut m = shared.borrow_mut();
                     m.tab = which;
@@ -587,8 +632,7 @@ fn tabs(shared: &Shared, tab: Tab, palette: &MandaraPalette) -> AnyElement {
                         m.editor = super::Editor::default();
                     }
                 }
-                let _ = cx;
-                window.refresh();
+                super::changed(cx);
             }),
         }
     };
@@ -606,10 +650,10 @@ fn station_row(index: usize, st: Station<'_>, current: Option<&str>, favourite: 
     let fav = {
         let id = id.clone();
         let flash = flash.clone();
-        icon_button(("radio-row-fav", index), "heart", ROW_ACTION_PX, if favourite { readable(palette.urgent_coral, palette) } else { palette.on_surface_variant.with_alpha(0.6) }, None, move |window, cx| {
+        icon_button(("radio-row-fav", index), "heart", ROW_ACTION_PX, if favourite { readable(palette.urgent_coral, palette) } else { palette.on_surface_variant.with_alpha(0.6) }, None, move |_, cx| {
             let flash = flash.clone();
             super::toggle_favourite(&id, cx, move |e, _| flash.show(false, e));
-            window.refresh();
+            super::changed(cx);
         })
     };
     let play_id = id.clone();
@@ -637,9 +681,9 @@ fn station_row(index: usize, st: Station<'_>, current: Option<&str>, favourite: 
         )
         .when_some(edit, |el, edit| el.child(icon_button(("radio-row-edit", index), "pencil", ROW_ACTION_PX, palette.on_surface_variant, None, move |window, cx| edit(window, cx))))
         .child(fav)
-        .on_click(move |_, window, cx| {
+        .on_click(move |_, _, cx| {
             super::play(&play_id, cx);
-            window.refresh();
+            super::changed(cx);
         })
         .into_any_element()
 }
@@ -677,10 +721,10 @@ fn favourites(shared: &Shared, s: &Settings, palette: &MandaraPalette, flash: &F
         .child(caption(tn("1 favourite", "{n} favourites", lib.favourites.len(), &[("n", &lib.favourites.len())]), palette))
         .child({
             let shared = shared.clone();
-            pill_button("radio-manage", Some(if manage { "check" } else { "pencil" }), if manage { t("Done") } else { t("Reorder") }, accent, palette, move |window, _| {
+            pill_button("radio-manage", Some(if manage { "check" } else { "pencil" }), if manage { t("Done") } else { t("Reorder") }, accent, palette, move |_, cx| {
                 let on = !shared.borrow().manage;
                 shared.borrow_mut().manage = on;
-                window.refresh();
+                super::changed(cx);
             })
         });
     let body: AnyElement = if manage {
@@ -702,15 +746,15 @@ fn favourites(shared: &Shared, s: &Settings, palette: &MandaraPalette, flash: &F
                         .child(art::tile(st.id(), st.name(), st.category(), s.art, ROW_ART_PX, crate::style::radius(ROW_ART_RADIUS_PX), palette))
                         .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY)).child(st.name().to_string()))
                         .when(i > 0, |el| {
-                            el.child(icon_button(("radio-up", i), "chevron-up", ROW_ACTION_PX, palette.on_surface_variant, None, move |window, cx| {
+                            el.child(icon_button(("radio-up", i), "chevron-up", ROW_ACTION_PX, palette.on_surface_variant, None, move |_, cx| {
                                 super::move_favourite(&up, -1, cx);
-                                window.refresh();
+                                super::changed(cx);
                             }))
                         })
                         .when(i + 1 < count, |el| {
-                            el.child(icon_button(("radio-down", i), "chevron-down", ROW_ACTION_PX, palette.on_surface_variant, None, move |window, cx| {
+                            el.child(icon_button(("radio-down", i), "chevron-down", ROW_ACTION_PX, palette.on_surface_variant, None, move |_, cx| {
                                 super::move_favourite(&down, 1, cx);
-                                window.refresh();
+                                super::changed(cx);
                             }))
                         }),
                 )
@@ -741,9 +785,9 @@ fn favourites(shared: &Shared, s: &Settings, palette: &MandaraPalette, flash: &F
                         .hover(|st| st.bg(wash(WASH_SOFT, palette).hsla()))
                         .child(art::tile(st.id(), st.name(), st.category(), s.art, TILE_ART_PX, crate::style::radius(TILE_ART_RADIUS_PX), palette))
                         .child(div().max_w(px(TILE_W_PX - tokens::SM)).truncate().text_size(px(text::LABEL)).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(if on { accent.hsla() } else { palette.on_surface.hsla() }).child(st.name().to_string()))
-                        .on_click(move |_, window, cx| {
+                        .on_click(move |_, _, cx| {
                             super::play(&play_id, cx);
-                            window.refresh();
+                            super::changed(cx);
                         }),
                 )
             }))
@@ -793,18 +837,18 @@ fn stations(shared: &Shared, s: &Settings, search: &Entity<TextField>, palette: 
     let mut chips: Vec<AnyElement> = Vec::with_capacity(Category::ALL.len() + 1);
     {
         let shared = shared.clone();
-        chips.push(shelf_chip(("radio-shelf", usize::MAX), t("All").into(), "grid", chosen.is_none(), palette, move |window, _| {
+        chips.push(shelf_chip(("radio-shelf", usize::MAX), t("All").into(), "grid", chosen.is_none(), palette, move |_, cx| {
             shared.borrow_mut().category = None;
-            window.refresh();
+            super::changed(cx);
         }));
     }
     let custom_present = m.lib.as_ref().is_some_and(|l| !l.custom.is_empty());
     for c in Category::ALL.into_iter().filter(|c| s.categories[c.index()] && (*c != Category::Other || custom_present)) {
         let shared = shared.clone();
-        chips.push(shelf_chip(("radio-shelf", c.index()), tr(c.label()).into(), c.icon(), chosen == Some(c), palette, move |window, _| {
-            let mut m = shared.borrow_mut();
-            m.category = if m.category == Some(c) { None } else { Some(c) };
-            window.refresh();
+        chips.push(shelf_chip(("radio-shelf", c.index()), tr(c.label()).into(), c.icon(), chosen == Some(c), palette, move |_, cx| {
+            let chosen = shared.borrow().category;
+            shared.borrow_mut().category = (chosen != Some(c)).then_some(c);
+            super::changed(cx);
         }));
     }
     let shelves = div().id("radio-shelves").flex_none().overflow_x_scroll().row().gap(px(SHELF_GAP_PX)).children(chips);
@@ -823,9 +867,9 @@ fn stations(shared: &Shared, s: &Settings, search: &Entity<TextField>, palette: 
         }
         let edit: Option<Rc<dyn Fn(&mut Window, &mut App)>> = st.is_custom().then(|| {
             let (shared, id) = (shared.clone(), st.id().to_string());
-            Rc::new(move |window: &mut Window, cx: &mut App| {
-                open_editor(&shared, Some(&id), cx);
-                window.refresh();
+            Rc::new(move |_: &mut Window, cx: &mut App| {
+                open_editor(&shared, Some(&id));
+                super::changed(cx);
             }) as Rc<dyn Fn(&mut Window, &mut App)>
         });
         rows.push(station_row(i, st, current.as_deref(), lib.is_favourite(st.id()), s, palette, flash, edit));
@@ -839,9 +883,9 @@ fn stations(shared: &Shared, s: &Settings, search: &Entity<TextField>, palette: 
         if dir.query != query.trim() || (!dir.busy && dir.results.is_empty() && dir.error.is_none()) {
             let q = query.clone();
             dir_rows.push(
-                pill_button("radio-dir-search", Some("globe"), tf("Search radio-browser.info for “{q}”", &[("q", &query.trim())]), accent, palette, move |window, cx| {
+                pill_button("radio-dir-search", Some("globe"), tf("Search radio-browser.info for “{q}”", &[("q", &query.trim())]), accent, palette, move |_, cx| {
                     super::search_directory(&q, cx);
-                    window.refresh();
+                    super::changed(cx);
                 })
                 .into_any_element(),
             );
@@ -917,15 +961,15 @@ fn found_row(i: usize, f: &directory::Found, current: Option<&str>, palette: &Ma
                 .child(div().text_size(px(text::CAPTION)).text_color(palette.on_surface_variant.hsla()).truncate().child(sub.join(" · "))),
         )
         .child(icon("play", ROW_ACTION_PX * 0.45, palette.on_surface_variant))
-        .on_click(move |_, window, cx| {
+        .on_click(move |_, _, cx| {
             super::play_found(&found, cx);
-            window.refresh();
+            super::changed(cx);
         })
         .into_any_element()
 }
 
 /// Opens the editor on one of your stations (or a new one).
-fn open_editor(shared: &Shared, id: Option<&str>, cx: &mut App) {
+fn open_editor(shared: &Shared, id: Option<&str>) {
     let mut m = shared.borrow_mut();
     m.tab = Tab::Add;
     m.editor = super::Editor { editing: id.map(str::to_string), ..super::Editor::default() };
@@ -934,7 +978,6 @@ fn open_editor(shared: &Shared, id: Option<&str>, cx: &mut App) {
     drop(m);
     // The editor's fields are filled from the station.
     PENDING_FILL.with(|p| *p.borrow_mut() = Some(existing.map(|c| (c.name, c.url)).unwrap_or_default()));
-    let _ = cx;
 }
 
 /// Puts `name` and `url` in the editor's fields on its next render.
@@ -978,9 +1021,9 @@ fn editor(shared: &Shared, name: &Entity<TextField>, url: &Entity<TextField>, pa
     let order = std::iter::once(Category::Other).chain(Category::ALL.into_iter().filter(|c| *c != Category::Other));
     let shelves = div().id("radio-edit-shelves").flex_none().overflow_x_scroll().row().gap(px(SHELF_GAP_PX)).children(order.map(|c| {
         let shared = shared.clone();
-        shelf_chip(("radio-edit-shelf", c.index()), tr(c.label()).into(), c.icon(), chosen == c, palette, move |window, _| {
+        shelf_chip(("radio-edit-shelf", c.index()), tr(c.label()).into(), c.icon(), chosen == c, palette, move |_, cx| {
             shared.borrow_mut().editor.category = Some(c);
-            window.refresh();
+            super::changed(cx);
         })
     }));
     let save = {
@@ -993,7 +1036,7 @@ fn editor(shared: &Shared, name: &Entity<TextField>, url: &Entity<TextField>, pa
         } else {
             t("Test and add")
         };
-        pill_button("radio-edit-save", Some(if testing { "refresh" } else { "check" }), label, accent, palette, move |window, cx| {
+        pill_button("radio-edit-save", Some(if testing { "refresh" } else { "check" }), label, accent, palette, move |_, cx| {
             if shared.borrow().editor.testing.is_some() {
                 return;
             }
@@ -1001,17 +1044,19 @@ fn editor(shared: &Shared, name: &Entity<TextField>, url: &Entity<TextField>, pa
             let u = url.read(cx).value.trim().to_string();
             let c = shared.borrow().editor.category.unwrap_or(Category::Other);
             let _ = super::test_and_save(n, u, c, editing.clone(), cx);
-            window.refresh();
+            super::changed(cx);
         })
     };
     let remove = editing.clone().map(|id| {
         let shared = shared.clone();
-        pill_button("radio-edit-remove", Some("trash"), t("Remove"), readable(palette.urgent_coral, palette), palette, move |window, cx| {
+        pill_button("radio-edit-remove", Some("trash"), t("Remove"), readable(palette.urgent_coral, palette), palette, move |_, cx| {
             super::remove_station(&id, cx);
-            let mut m = shared.borrow_mut();
-            m.editor = super::Editor::default();
-            m.tab = Tab::Stations;
-            window.refresh();
+            {
+                let mut m = shared.borrow_mut();
+                m.editor = super::Editor::default();
+                m.tab = Tab::Stations;
+            }
+            super::changed(cx);
         })
     });
     let status: Option<AnyElement> = match (&result, checked) {
@@ -1061,10 +1106,8 @@ const SIDE_TINT_FALLOFF: f32 = 0.5;
 pub(super) fn sidebar(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
     let s = settings(cx);
     let accent = readable(palette.primary, palette);
+    super::views().track(window);
     let shared = existing(cx);
-    if let Some(m) = &shared {
-        m.borrow().views.track(window);
-    }
     let (status, tune, title) = shared.as_ref().map_or((Status::Stopped, None, None), |m| m.borrow().player.with(|snap| (snap.status, snap.tune.as_ref().map(|t| (t.id.clone(), t.name.clone())), snap.title.clone())));
     let (volume, muted, favourite) = shared.as_ref().map_or((mandara_services::radio::player::DEFAULT_VOLUME, false, false), |m| {
         let m = m.borrow();
@@ -1096,21 +1139,21 @@ pub(super) fn sidebar(palette: &MandaraPalette, window: &mut Window, cx: &mut Ap
         .items_center()
         .justify_center()
         .child(icon(if active { "pause" } else { "play" }, SIDE_PLAY_PX * SIDE_PLAY_GLYPH, palette.on_primary))
-        .on_click(|_, window, cx| {
+        .on_click(|_, _, cx| {
             super::toggle(cx);
-            window.refresh();
+            super::changed(cx);
         });
     let heart = tune.as_ref().map(|(id, _)| {
         let id = id.clone();
-        icon_button("radio-side-fav", "heart", SIDE_HEART_PX, if favourite { readable(palette.urgent_coral, palette) } else { palette.on_surface_variant }, None, move |window, cx| {
+        icon_button("radio-side-fav", "heart", SIDE_HEART_PX, if favourite { readable(palette.urgent_coral, palette) } else { palette.on_surface_variant }, None, move |_, cx| {
             super::toggle_favourite(&id, cx, |e, _| tracing::warn!("radio: {e}"));
-            window.refresh();
+            super::changed(cx);
         })
     });
     let sound = shared.as_ref().and_then(|shared| own_sound(shared, window, cx));
-    let slider = volume_slider("radio-side-volume", volume, if muted { "volume-mute" } else { "volume-high" }, muted, sound, palette, |v, window, cx| {
+    let slider = volume_slider("radio-side-volume", volume, if muted { "volume-mute" } else { "volume-high" }, muted, sound, palette, |v, _, cx| {
         super::set_volume(v, cx);
-        window.refresh();
+        super::changed(cx);
     });
     card(palette)
         .bg(oklab_gradient(ANGLE_DOWN_DEG, palette.surface_container.mix(a, tint), palette.surface_container.mix(b, tint * SIDE_TINT_FALLOFF)))
@@ -1147,14 +1190,14 @@ pub(super) fn sidebar(palette: &MandaraPalette, window: &mut Window, cx: &mut Ap
                 .items_center()
                 .justify_center()
                 .gap(px(tokens::LG))
-                .child(icon_button("radio-side-prev", "previous", SIDE_SKIP_PX, palette.on_surface, None, |window, cx| {
+                .child(icon_button("radio-side-prev", "previous", SIDE_SKIP_PX, palette.on_surface, None, |_, cx| {
                     super::previous(cx);
-                    window.refresh();
+                    super::changed(cx);
                 }))
                 .child(play)
-                .child(icon_button("radio-side-next", "next", SIDE_SKIP_PX, palette.on_surface, None, |window, cx| {
+                .child(icon_button("radio-side-next", "next", SIDE_SKIP_PX, palette.on_surface, None, |_, cx| {
                     super::next(cx);
-                    window.refresh();
+                    super::changed(cx);
                 })),
         )
         .child(slider)
@@ -1180,6 +1223,20 @@ mod tests {
                     assert!(moved <= most, "bar {k} after {days} days: {moved} > {most}");
                 }
             }
+        }
+    }
+
+    /// The meter's bars fill its row from end to end and stay inside it.
+    #[test]
+    fn the_meter_fills_its_row() {
+        let width = 360.0;
+        assert_eq!(bar_left(0, width), 0.0);
+        assert!((bar_left(METER_BARS - 1, width) + METER_BAR_W_PX - width).abs() < 1e-3);
+        assert_eq!(bar_left(METER_BARS - 1, 0.0), 0.0, "no room yet");
+        for i in 0..METER_BARS {
+            assert_eq!(bar_height(i, None, Some(4.0)), METER_MIN_PX, "nothing plays");
+            assert!((METER_MIN_PX..=METER_H_PX).contains(&bar_height(i, Some(1.0), Some(4.0))));
+            assert_eq!(bar_height(i, Some(0.5), None), bar_height(0, Some(0.5), None), "still bars are level");
         }
     }
 

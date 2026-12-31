@@ -90,7 +90,7 @@ impl StudioView {
                 (None, true) => String::new(),
                 (None, false) => changelog::plain(&r.summary),
             };
-            let chevron = icon(if expanded { "arrow-down" } else { mandara_ui::bidi::dir_icon("chevron-right") }, ICON_14_PX, p.on_surface_variant);
+            let chevron = icon(if expanded { "chevron-down" } else { mandara_ui::bidi::dir_icon("chevron-right") }, ICON_14_PX, p.on_surface_variant);
             let head = grouped::row(Some("release-notes"), label).caption(caption).accent(expanded).trailing(chevron).render(false, mono.clone(), p);
             rows.push(
                 div()
@@ -102,7 +102,7 @@ impl StudioView {
                         this.updates.whats_new = if this.updates.whats_new.as_deref() == Some(version.as_str()) { None } else { Some(version.clone()) };
                         cx.notify();
                     })))
-                    .when(expanded, |el| el.child(div().pad_start(px(GROUP_ROW_PAD_X_PX + GROUP_TILE_PX + GROUP_ROW_GAP_PX)).pad_end(px(GROUP_ROW_PAD_X_PX)).pb(px(SPACE_16_PX)).child(release_notes(r, p))))
+                    .when(expanded, |el| el.child(div().pad_start(px(GROUP_ROW_PAD_X_PX + GROUP_MARK_PX + GROUP_ROW_GAP_PX)).pad_end(px(GROUP_ROW_PAD_X_PX)).pb(px(SPACE_16_PX)).child(release_notes(r, p))))
                     .into_any_element(),
             );
         }

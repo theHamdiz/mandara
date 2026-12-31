@@ -160,7 +160,7 @@ impl WallpaperTab {
 
 impl super::page_tabs::PageTab for WallpaperTab {
     fn slug(self) -> &'static str { WallpaperTab::slug(self) }
-    fn label(self) -> String { WallpaperTab::label(self).to_string() }
+    fn label(self) -> &'static str { WallpaperTab::label(self) }
     fn icon(self) -> &'static str { WallpaperTab::icon(self) }
 }
 
@@ -1028,7 +1028,7 @@ impl StudioView {
             .row()
             .items_center()
             .gap(px(SPACE_14_PX))
-            .child(div().size(px(DIM_44_PX)).flex_none().rounded(px(RADIUS_14_PX)).row().items_center().justify_center().bg(if on { p.primary.hsla() } else { p.surface_container_high.hsla() }).child(icon(if on { "play" } else { "pause" }, ICON_17_PX, if on { p.on_primary } else { p.on_surface_variant })))
+            .child(crate::app::grouped::mark(if on { "play" } else { "pause" }, if on { p.primary } else { p.on_surface_variant }))
             .child(
                 div()
                     .flex_1()

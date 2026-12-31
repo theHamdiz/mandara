@@ -27,6 +27,26 @@
 //! `progress fail <id> [message…]`, `progress remove <id>`, `progress list`,
 //! `progress clear`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::f32::consts::TAU;
 use std::rc::Rc;
@@ -34,7 +54,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Background, Bounds, Entity, FontWeight, Global, IntoElement, ParentElement, SharedString, Styled, Window, canvas, div, fill, point,
+    AnyElement, App, AppContext as _, Background, Bounds, Entity, FontWeight, Global, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, canvas, div, fill, point,
     prelude::FluentBuilder as _, px, relative, size,
 };
 use mandara_config::ShellConfig;
@@ -48,7 +68,7 @@ use serde_json::json;
 
 use super::extras::caption;
 use super::panel_fx::{ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, duration_short, empty_state, glass_card, header, partner, percent_text, pill_button, readable, redraw_in, wash, WASH_TRACK};
-use super::{fn_view, follow, json};
+use super::{follow, json, model_view};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::ring;
@@ -219,9 +239,19 @@ fn cached_gradient(color: Color) -> Background {
     })
 }
 
+/// Where the shimmer's segment lies in `track`, `at` seconds into its sweep.
+fn shimmer(track: Bounds<Pixels>, at: f32, rtl: bool) -> Bounds<Pixels> {
+    let w = track.size.width * SHIMMER_W;
+    // It runs from where reading starts.
+    let start = track.size.width * ((at * SHIMMER_PER_S).fract() * (1.0 + SHIMMER_W) - SHIMMER_W);
+    let x = if rtl { track.right() - start - w } else { track.left() + start };
+    Bounds::new(point(x, track.top()), size(w, track.size.height))
+}
+
 /// The panel's progress bar: an OKLCH gradient fill, or a shimmer sweeping
-/// the track while the amount is unknown.
-fn progress_bar(fraction: Option<f64>, color: Color, palette: &MandaraPalette) -> AnyElement {
+/// the track while the amount is unknown. The shimmer moves on its own as
+/// long as the panel shows: the rows around it stay as they are.
+fn progress_bar(fraction: Option<f64>, color: Color, palette: &MandaraPalette, panel: &PanelCx) -> AnyElement {
     let track = div().relative().w_full().h(px(BAR_TRACK_H)).rounded_full().overflow_hidden().bg(wash(WASH_TRACK, palette).hsla());
     let fill = cached_gradient(color);
     match fraction {
@@ -231,8 +261,18 @@ fn progress_bar(fraction: Option<f64>, color: Color, palette: &MandaraPalette) -
             track.when(crate::bidi::rtl(), |el| el.row()).child(div().h_full().w(relative(f)).min_w(px(if f > 0.0 { BAR_TRACK_H } else { 0.0 })).rounded_full().bg(fill)).into_any_element()
         }
         None => {
-            let pos = (clock_s() * SHIMMER_PER_S).fract() * (1.0 + SHIMMER_W) - SHIMMER_W;
-            track.child(div().absolute().top_0().h_full().inset_start(relative(pos)).w(relative(SHIMMER_W)).rounded_full().bg(fill)).into_any_element()
+            let (panel, rtl) = (panel.clone(), crate::bidi::rtl());
+            let sweep = canvas(
+                |_, _, _| (),
+                move |bounds, _, window, cx| {
+                    let paint = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+                        window.paint_quad(gpui::fill(shimmer(bounds, clock_s(), rtl), fill).corner_radii(bounds.size.height / 2.0));
+                        panel.progress() > 0.0
+                    };
+                    window.paint_live(bounds, ANIMATION_FRAME, Rc::new(paint), cx);
+                },
+            );
+            track.child(sweep.absolute().inset_0()).into_any_element()
         }
     }
 }
@@ -272,7 +312,7 @@ fn row_text(task: &Task, now: i64) -> RowText {
     }
 }
 
-fn row(i: usize, r: &RowText, now: i64, palette: &MandaraPalette, mono: &SharedString) -> AnyElement {
+fn row(i: usize, r: &RowText, now: i64, palette: &MandaraPalette, mono: &SharedString, panel: &PanelCx) -> AnyElement {
     let base = r.state.color(now, palette);
     let tint = readable(base, palette);
     let id = r.id.to_string();
@@ -309,7 +349,7 @@ fn row(i: usize, r: &RowText, now: i64, palette: &MandaraPalette, mono: &SharedS
                     }))
                 }),
         )
-        .child(progress_bar(r.fraction, base, palette))
+        .child(progress_bar(r.fraction, base, palette, panel))
         .child(
             div()
                 .row()
@@ -355,23 +395,17 @@ impl PanelView {
     fn render(&self, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
         let now = now_ms();
         let m = model(cx);
-        let (rows, more, running, waiting, finished, any_unknown, next) = {
+        let (rows, more, running, waiting, finished, next) = {
             let pr = m.read(cx);
             let b = &pr.board;
             let more = b.tasks.len().saturating_sub(MAX_ROWS);
             let rows = self.cache.borrow_mut().get(b, pr.rev, now);
             let running = b.running().count();
             let waiting = b.waiting().count();
-            // A cached row with no fraction is an indeterminate (shimmering)
-            // task. The rows are already the ordered, visible ones, so this
-            // avoids a second scan over the whole board every render.
-            let any_unknown = rows.iter().any(|r| r.fraction.is_none());
-            (rows, more, running, waiting, b.tasks.len() - running - waiting, any_unknown, b.next_change(now))
+            (rows, more, running, waiting, b.tasks.len() - running - waiting, b.next_change(now))
         };
         if self.p.progress() > 0.0 {
-            if any_unknown {
-                redraw_in(ANIMATION_FRAME, window, cx);
-            } else if running > 0 || waiting > 0 {
+            if running > 0 || waiting > 0 {
                 // A waiting task has no stall deadline, so `next` cannot keep
                 // its elapsed-second text fresh. Refresh once per second; the
                 // waiting light and progress track stay stationary.
@@ -408,7 +442,7 @@ impl PanelView {
                 .flex()
                 .flex_col()
                 .gap(px(ROW_GAP))
-                .children(rows.iter().enumerate().map(|(i, r)| reveal(&self.p, i + 1, row(i, r, now, palette, &mono))))
+                .children(rows.iter().enumerate().map(|(i, r)| reveal(&self.p, i + 1, row(i, r, now, palette, &mono, &self.p))))
                 .when(more > 0, |el| el.child(caption(tf("+{n} more (mandara msg progress list)", &[("n", &more)]), palette).h(px(MORE_H)).flex().items_center().justify_center()))
                 .into_any_element()
         };
@@ -510,34 +544,41 @@ enum LightMode {
 
 /// The eight-cell running light: cells stay in place and breathe in
 /// brightness while a task is active, or hold steady for idle / done / failed.
-/// Painted as one canvas so a 33 ms frame rebuilds one element, not eight
-/// layout nodes with eight colour conversions.
+/// One canvas paints them; while they breathe, only they are painted again.
 fn running_light(color: Color, mode: LightMode, look: &LightLook) -> AnyElement {
     let (width, height, gap) = (look.width, look.height, look.gap);
     let (period, phase) = (look.period, look.phase);
     let (min_alpha, max_alpha, idle_alpha) = (look.min_alpha, look.max_alpha, look.idle_alpha);
     let total = width * LIGHT_CELLS as f32 + gap * (LIGHT_CELLS as f32 - 1.0);
     let radius = px(width.min(height) * 0.5);
+    let paint = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+        // Monotonic seconds: Unix seconds in f32 lose the fractional part
+        // at this magnitude, so the pulse would appear frozen for minutes.
+        let seconds = clock_s();
+        for i in 0..LIGHT_CELLS {
+            let alpha = match mode {
+                LightMode::Idle => idle_alpha,
+                LightMode::Solid => max_alpha,
+                LightMode::Pulse => {
+                    // A small phase offset gives a soft ripple without any
+                    // cell travelling left or right.
+                    let p = seconds / period * TAU - i as f32 * phase;
+                    min_alpha + (max_alpha - min_alpha) * (0.5 + 0.5 * p.cos())
+                }
+            };
+            let x = px(i as f32 * (width + gap));
+            let rect = Bounds::new(bounds.origin + point(x, px(0.0)), size(px(width), px(height)));
+            window.paint_subpixel_quad(fill(rect, color.with_alpha(alpha).hsla()).corner_radii(radius));
+        }
+        true
+    };
     canvas(
         |_, _, _| (),
-        move |bounds, _, window, _| {
-            // Monotonic seconds: Unix seconds in f32 lose the fractional part
-            // at this magnitude, so the pulse would appear frozen for minutes.
-            let seconds = clock_s();
-            for i in 0..LIGHT_CELLS {
-                let alpha = match mode {
-                    LightMode::Idle => idle_alpha,
-                    LightMode::Solid => max_alpha,
-                    LightMode::Pulse => {
-                        // A small phase offset gives a soft ripple without any
-                        // cell travelling left or right.
-                        let p = seconds / period * TAU - i as f32 * phase;
-                        min_alpha + (max_alpha - min_alpha) * (0.5 + 0.5 * p.cos())
-                    }
-                };
-                let x = px(i as f32 * (width + gap));
-                let rect = Bounds::new(bounds.origin + point(x, px(0.0)), size(px(width), px(height)));
-                window.paint_subpixel_quad(fill(rect, color.with_alpha(alpha).hsla()).corner_radii(radius));
+        move |bounds, _, window, cx| {
+            if matches!(mode, LightMode::Pulse) {
+                window.paint_live(bounds, ANIMATION_FRAME, Rc::new(paint), cx);
+            } else {
+                paint(bounds, window, cx);
             }
         },
     )
@@ -595,10 +636,7 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
             let d = crate::style::bar_icon(BAR_RING_PX);
             let ring_el = match fraction {
                 Some(f) => ring(f as f32, d, BAR_RING_STROKE_PX, color, track).into_any_element(),
-                None => {
-                    redraw_in(ANIMATION_FRAME, window, cx);
-                    running_light(color, LightMode::Pulse, &look)
-                }
+                None => running_light(color, LightMode::Pulse, &look),
             };
             chip.child(ring_el)
                 .when_some(fraction, |el, f| el.child(div().font_weight(FontWeight::SEMIBOLD).child(percent_text(f as f32))))
@@ -638,11 +676,11 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Task progress"), tk("A bar pill that scripts, builds and AI agents report progress to"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
         let m = model(cx);
-        let bar = fn_view(None, bar_view, window, cx);
+        let bar = model_view(None, bar_view, window, cx);
         follow(&bar, &m, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(panel_height(0, false)))));
         let view = PanelView { p: panel_cx.clone(), size_cell: size_cell.clone(), cache: RefCell::default() };
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         follow(&panel, &m, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }
     });
@@ -764,6 +802,16 @@ mod tests {
         assert_eq!(ordered_brightness(0.4, 0.8), (0.4, 0.8));
         // A reversed pair collapses to a steady light at the maximum.
         assert_eq!(ordered_brightness(0.9, 0.2), (0.2, 0.2));
+    }
+
+    #[test]
+    fn the_shimmer_enters_where_reading_starts() {
+        let track = Bounds::new(point(px(10.0), px(5.0)), size(px(100.0), px(6.0)));
+        let ltr = shimmer(track, 0.0, false);
+        assert!((f32::from(ltr.right()) - 10.0).abs() < 0.01, "just outside, on the left");
+        let rtl = shimmer(track, 0.0, true);
+        assert!((f32::from(rtl.left()) - 110.0).abs() < 0.01, "just outside, on the right");
+        assert_eq!((ltr.top(), ltr.size), (rtl.top(), rtl.size));
     }
 
     /// A locale change rebuilds text; a theme frame reuses it with live semantic colours.

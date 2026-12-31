@@ -208,7 +208,7 @@ mod tests {
             }
             assert_eq!(mango.matches("window_rule=").count(), RULES.len());
             let niri = super::super::compositor_page::preview_text(Target::Niri, &c, None);
-            kdl::KdlDocument::parse_v1(&niri).unwrap_or_else(|e| panic!("{e:?}\n{niri}"));
+            mandara_config::compositor::niri_document(&niri).unwrap_or_else(|e| panic!("{e:?}\n{niri}"));
             assert!(niri.contains(&format!("width {}", preset.3)), "{niri}");
             let hypr = mandara_config::compositor::emit_hyprland_conf(&mandara_config::compositor::ManagedConfig {
                 config: &c,

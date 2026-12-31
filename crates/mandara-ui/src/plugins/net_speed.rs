@@ -11,6 +11,26 @@
 //! (`[plugins.settings.net-speed]`): `unit` (`bytes` / `bits`),
 //! `public_ip_url`, `speed_test_mb`, `bar_upload`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::net::IpAddr;
@@ -32,7 +52,7 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::extras::{Flash, Segment, caption, segmented, toast};
-use super::fn_view;
+use super::model_view;
 use super::panel_fx::{
     Cached, HEADER_H, History, PanelShape, SECTION_H_PX, SMALL_ICON_PX, ViewSet, WASH_FAINT, chip, glass_card, glow, header, partner, pill_button,
     readable, redraw_in, section, sparkline, wash,
@@ -337,6 +357,15 @@ impl Live {
         self.rates = Vec::new();
     }
 
+    /// The rates as the bar writes them.
+    fn bar_text(&self, unit: Unit) -> (String, String) {
+        (rate_text(self.total.0, unit), rate_text(self.total.1, unit))
+    }
+
+    fn panel_open(&self) -> bool {
+        self.panel_seen.is_some_and(|t| t.elapsed() < PANEL_SEEN + self.every)
+    }
+
     /// Folds a counter sample taken off the UI thread into the rates;
     /// history accumulates only while the panel shows.
     fn apply(&mut self, next: Sample, panel: bool) {
@@ -375,8 +404,9 @@ fn live() -> Rc<RefCell<Live>> {
 /// Marks a view as on screen and keeps the 1 Hz sampler running while any
 /// is. The sampler reads `/proc/net/dev` (and, while the panel shows, the
 /// local addresses) on the background executor, applies the result and
-/// notifies just this plugin's views; it ends — and its handle drops —
-/// once no view has rendered for [`SAMPLER_IDLE`].
+/// notifies just this plugin's views, and only when what they show changed
+/// or to learn whether one is still on screen; it ends — and its handle
+/// drops — once no view has rendered for [`SAMPLER_IDLE`].
 fn keep_sampling(l: &Rc<RefCell<Live>>, window: &Window, cx: &mut App) {
     let mut lb = l.borrow_mut();
     lb.views.track(window);
@@ -386,16 +416,18 @@ fn keep_sampling(l: &Rc<RefCell<Live>>, window: &Window, cx: &mut App) {
     }
     let live = l.clone();
     lb.sampler = Some(cx.spawn(async move |cx| {
+        // Whether the last sample asked the views to draw.
+        let mut asked = true;
         loop {
-            let every = cx.update(|cx| sample_every(cx));
+            let (every, unit) = cx.update(|cx| (sample_every(cx), unit(crate::state::config(cx).read(cx).get())));
             let (idle, panel, want_addr) = {
                 let mut lb = live.borrow_mut();
                 lb.every = every;
                 let idle = lb.seen.is_none_or(|t| t.elapsed() > SAMPLER_IDLE + every);
-                let panel = lb.panel_seen.is_some_and(|t| t.elapsed() < PANEL_SEEN + every);
+                let panel = lb.panel_open();
                 (idle, panel, panel && !lb.addresses_loading && lb.addresses_at.is_none_or(|t| t.elapsed() > ADDR_EVERY))
             };
-            if idle {
+            if idle && asked {
                 break;
             }
             if !panel {
@@ -407,15 +439,19 @@ fn keep_sampling(l: &Rc<RefCell<Live>>, window: &Window, cx: &mut App) {
             let next = cx.background_executor().spawn(async move { (Sample::now(), want_addr.then(ns::local_addresses)) }).await;
             let views = {
                 let mut lb = live.borrow_mut();
+                let before = lb.bar_text(unit);
                 lb.apply(next.0, panel);
                 if let Some(addresses) = next.1 {
                     lb.addresses = addresses;
                     lb.addresses_at = Some(Instant::now());
                     lb.addresses_loading = false;
                 }
-                lb.views.clone()
+                asked = panel || lb.panel_open() || lb.bar_text(unit) != before || lb.seen.is_none_or(|t| t.elapsed() + every >= SAMPLER_IDLE);
+                asked.then(|| lb.views.clone())
             };
-            views.notify_async(cx);
+            if let Some(views) = views {
+                views.notify_async(cx);
+            }
             cx.background_executor().timer(every).await;
         }
         let mut lb = live.borrow_mut();
@@ -1162,7 +1198,7 @@ fn status_output() -> Output {
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Network speed"), tk("Live upload and download rates, public IP and a speed test"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
-        let bar = fn_view(None, bar_view, window, cx);
+        let bar = model_view(None, bar_view, window, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(panel_height(1)))));
         // Learn how many interfaces the panel lists (off the UI thread) so
         // it opens at its final height.
@@ -1180,7 +1216,7 @@ pub fn register(r: &mut PluginRegistry) {
             .detach();
         }
         let view = View { p: panel_cx.clone(), size_cell: size_cell.clone(), flash: Flash::default() };
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }
     });
     r.command(ID, CommandSpec::new_output("net-speed status", tk("Current download / upload rates (bytes per second) and per-interface figures"), |_, _| Ok(status_output())));
@@ -1233,6 +1269,18 @@ mod tests {
         settings.insert("public_ip_url".into(), toml::Value::String("  ".into()));
         assert_eq!(unit(&config), Unit::Bytes);
         assert_eq!(endpoint(&config), ns::DEFAULT_PUBLIC_IP_URL);
+    }
+
+    #[test]
+    fn the_bar_reads_the_same_while_rates_wobble() {
+        let mut live = Live::new();
+        live.total = (1_500_000.0, 0.0);
+        let before = live.bar_text(Unit::Bytes);
+        live.total = (1_500_100.0, 0.0);
+        assert_eq!(live.bar_text(Unit::Bytes), before);
+        live.total = (3_000_000.0, 0.0);
+        assert_ne!(live.bar_text(Unit::Bytes), before);
+        assert!(!live.panel_open());
     }
 
     #[test]

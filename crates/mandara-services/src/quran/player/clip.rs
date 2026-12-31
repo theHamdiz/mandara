@@ -1,13 +1,12 @@
 //! Packet decoding and accurate chapter intervals.
 
 use mandara_i18n::t;
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{Decoder, DecoderOptions};
-use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
+use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
-use symphonia::core::units::{Time, TimeBase};
+use symphonia::core::units::{TimeBase, Timestamp};
 
 use super::super::audio::{Observer, Prepared};
 
@@ -18,14 +17,16 @@ const MP3_PREROLL_FRAMES: u64 = 2 * 1152;
 /// One ayah's file, decoded packet by packet.
 pub(super) struct Clip {
     format: Box<dyn FormatReader>,
-    decoder: Box<dyn Decoder>,
+    decoder: Box<dyn AudioDecoder>,
     track: u32,
     pub(super) rate: u32,
     time_base: TimeBase,
+    /// Encoder delay left in a file played whole; its packets start at minus this.
+    delay: i64,
     path: std::path::PathBuf,
     position: u64,
     end: Option<u64>,
-    buf: Option<SampleBuffer<f32>>,
+    buf: Vec<f32>,
     /// The last packet's frames as stereo, and how many are used.
     frames: Vec<[f32; 2]>,
     used: usize,
@@ -40,14 +41,14 @@ impl Clip {
         let mss = MediaSourceStream::new(Box::new(file), Default::default());
         let mut hint = Hint::new();
         hint.with_extension("mp3");
-        let options = FormatOptions { enable_gapless: prepared.interval.is_some(), ..FormatOptions::default() };
-        let probed = symphonia::default::get_probe().format(&hint, mss, &options, &MetadataOptions::default()).map_err(|e| format!("{}: {e}", path.display()))?;
-        let format = probed.format;
-        let track = format.default_track().ok_or_else(|| format!("{}: no audio", path.display()))?;
-        let decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(|e| format!("{}: {e}", path.display()))?;
-        let rate = track.codec_params.sample_rate.filter(|rate| *rate != 0).unwrap_or(44_100);
-        let time_base = track.codec_params.time_base.unwrap_or_else(|| TimeBase::new(1, rate));
-        let mut clip = Self { track: track.id, format, decoder, rate, time_base, path: path.clone(), position: 0, end: None, buf: None, frames: Vec::new(), used: 0 };
+        let format = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default()).map_err(|e| format!("{}: {e}", path.display()))?;
+        let track = format.default_track(TrackType::Audio).ok_or_else(|| format!("{}: no audio", path.display()))?;
+        let params = track.codec_params.as_ref().and_then(|params| params.audio()).ok_or_else(|| format!("{}: no audio", path.display()))?;
+        let options = AudioDecoderOptions::default().gapless(prepared.interval.is_some());
+        let decoder = symphonia::default::get_codecs().make_audio_decoder(params, &options).map_err(|e| format!("{}: {e}", path.display()))?;
+        let rate = params.sample_rate.filter(|rate| *rate != 0).unwrap_or(44_100);
+        let time_base = track.time_base.or_else(|| TimeBase::try_from_recip(rate)).ok_or_else(|| format!("{}: no audio", path.display()))?;
+        let mut clip = Self { track: track.id, delay: if prepared.interval.is_some() { 0 } else { track.delay.unwrap_or(0).into() }, format, decoder, rate, time_base, path: path.clone(), position: 0, end: None, buf: Vec::new(), frames: Vec::new(), used: 0 };
         clip.select(prepared, skip, observer)?;
         Ok(clip)
     }
@@ -70,7 +71,9 @@ impl Clip {
         }
         observer.check()?;
         let seek = start.saturating_sub(MP3_PREROLL_FRAMES);
-        self.format.seek(SeekMode::Accurate, SeekTo::Time { time: Time::new(seek / u64::from(self.rate), (seek % u64::from(self.rate)) as f64 / f64::from(self.rate)), track_id: Some(self.track) }).map_err(|e| e.to_string())?;
+        let ts = i64::try_from(frame_timestamp(seek, self.time_base, self.rate)).map_err(|_| t("The recitation timing could not be matched to the recording"))? - self.delay;
+        let ts = Timestamp::new(ts);
+        self.format.seek(SeekMode::Accurate, SeekTo::Timestamp { ts, track_id: self.track }).map_err(|e| e.to_string())?;
         self.decoder.reset();
         self.frames.clear();
         self.used = 0;
@@ -106,13 +109,13 @@ impl Clip {
     fn refill(&mut self) -> bool {
         loop {
             let packet = match self.format.next_packet() {
-                Ok(p) => p,
-                Err(_) => return false,
+                Ok(Some(p)) => p,
+                Ok(None) | Err(_) => return false,
             };
-            if packet.track_id() != self.track {
+            if packet.track_id != self.track {
                 continue;
             }
-            let Some(position) = packet_frame(packet.ts(), self.time_base, self.rate) else {
+            let Some(position) = packet_frame(packet.pts.get().saturating_add(self.delay), self.time_base, self.rate) else {
                 return false;
             };
             let decoded = match self.decoder.decode(&packet) {
@@ -121,17 +124,10 @@ impl Clip {
                 Err(symphonia::core::errors::Error::DecodeError(_)) => continue,
                 Err(_) => return false,
             };
-            let spec = *decoded.spec();
-            let channels = spec.channels.count().max(1);
-            if self.buf.as_ref().is_none_or(|b| b.capacity() < decoded.capacity() * channels) {
-                self.buf = Some(SampleBuffer::new(decoded.capacity() as u64, spec));
-            }
-            let Some(buf) = self.buf.as_mut() else {
-                return false;
-            };
-            buf.copy_interleaved_ref(decoded);
+            let channels = decoded.num_planes().max(1);
+            decoded.copy_to_vec_interleaved(&mut self.buf);
             self.frames.clear();
-            self.frames.extend(buf.samples().chunks(channels).map(|f| match f {
+            self.frames.extend(self.buf.chunks(channels).map(|f| match f {
                 [m] => [*m, *m],
                 [l, r, ..] => [*l, *r],
                 [] => [0.0, 0.0],
@@ -162,10 +158,18 @@ impl Clip {
     }
 }
 
-/// A packet timestamp as a frame index at `rate` (`None` on overflow).
-fn packet_frame(timestamp: u64, time_base: TimeBase, rate: u32) -> Option<u64> {
-    let value = u128::from(timestamp).checked_mul(u128::from(time_base.numer))?.checked_mul(u128::from(rate))? / u128::from(time_base.denom);
+/// The frame index at `rate` of a packet's first kept sample (`None` on
+/// overflow). A packet that begins in the encoder delay has a time below
+/// zero, and the decoder trims it to zero.
+fn packet_frame(timestamp: i64, time_base: TimeBase, rate: u32) -> Option<u64> {
+    let timestamp = u128::from(timestamp.max(0).unsigned_abs());
+    let value = timestamp.checked_mul(u128::from(time_base.numer.get()))?.checked_mul(u128::from(rate))? / u128::from(time_base.denom.get());
     u64::try_from(value).ok()
+}
+
+/// The track's own time for a frame index at `rate`.
+fn frame_timestamp(frame: u64, time_base: TimeBase, rate: u32) -> u128 {
+    u128::from(frame) * u128::from(time_base.denom.get()) / (u128::from(time_base.numer.get()) * u128::from(rate))
 }
 
 /// The first frame (after `skip`, never past the end) and the end frame
@@ -290,7 +294,10 @@ mod tests {
         assert_eq!(bounds(&prepared, 44_100, 100).unwrap(), (100, None));
         prepared.interval = Some(Interval { start_time: 0, end_time: u64::MAX });
         assert!(bounds(&prepared, 44_100, 0).is_err());
-        assert_eq!(packet_frame(1152, TimeBase::new(1, 44_100), 44_100), Some(1152));
+        let base = TimeBase::try_from_recip(44_100).unwrap();
+        assert_eq!(packet_frame(1152, base, 44_100), Some(1152));
+        assert_eq!(packet_frame(-576, base, 44_100), Some(0));
+        assert_eq!(frame_timestamp(1152, base, 44_100), 1152);
     }
 }
 

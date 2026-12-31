@@ -1,6 +1,6 @@
 # README widgets "What's playing": a turning record, a pocket player, a
 # cover cut to a flower, a side pill, an LED meter, a dot-matrix clock and
-# the desk cat.
+# a desk pet.
 # `cargo xtask sandbox up --config xtask/src/sandbox/setups/widgets-music.toml --size 2880x1620 --scale 2`,
 # then the wallpaper once:
 #   sandbox msg wallgen generate mesh --palette montaza-twilight --seed 0x30 --size 2880x1620 --format png --no-apply
@@ -101,7 +101,7 @@ depth = "front"
 [[desktop.widgets.items]]
 id = "music-cat"
 kind = "pet"
-size = 170.0
+size = 110.0
 
 [desktop.widgets.items.place]
 anchor = "bottom-right"

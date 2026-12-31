@@ -23,6 +23,26 @@
 //! add|remove <ref>|bookmarks|play <ref|surah>|pause|resume|stop|download|
 //! status|remove|editions`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 pub mod art;
 mod panel;
 mod reader;
@@ -34,7 +54,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use chrono::Local;
-use gpui::{AnyElement, App, AppContext as _, FontWeight, Global, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, Window, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, App, AppContext as _, Bounds, FontWeight, Global, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement, Styled, Task, Window, canvas, div, point, prelude::FluentBuilder as _, px, size};
 use mandara_core::ToGpui;
 use mandara_i18n::{Lang, t, tf, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, DesktopWidgetType, Output, PluginInstance, PluginManifest, PluginRegistry, Zone};
@@ -46,9 +66,9 @@ use mandara_services::quran::{Quran, Ref, Selection, Translation, daily};
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::{Value, json};
 
-use super::panel_fx::{ViewSet, arabic_digits, partner, redraw_in};
+use super::panel_fx::{EXPIRY_MARGIN, ViewSet, arabic_digits, partner, redraw_in};
 use super::at_rest::{self, Rest, Rests};
-use super::{fn_view, plugin_lang};
+use super::{model_view, plugin_lang};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
@@ -76,7 +96,7 @@ const WAVE_LEVEL_MIN: f32 = 0.25;
 const WAVE_RATE: f32 = 5.2;
 const WAVE_RATE_STEP: f32 = 0.9;
 const WAVE_PHASE_STEP: f32 = 1.3;
-/// The wave redraws this often while a recitation plays.
+/// The wave moves this often while a recitation plays.
 const CHIP_FRAME: Duration = Duration::from_millis(40);
 /// Paused: the wave rests at this share of its height and alpha.
 const PAUSED_SCALE: f32 = 0.45;
@@ -809,9 +829,26 @@ pub(crate) fn toggle_pause(shared: &Shared) -> bool {
     p.pause() || p.resume()
 }
 
+/// What the panel says of a recitation's download: the whole percent
+/// (`None` inside while its size isn't known yet).
+fn download_percent(s: &Snapshot) -> Option<Option<u64>> {
+    s.download.map(|d| (d.total > 0).then(|| d.done.saturating_mul(100) / d.total))
+}
+
 fn on_player(shared: &Shared, ev: Event, cx: &mut App) {
     let snap = shared.borrow().player.snapshot();
     let before = shared.borrow().playback.current();
+    // Its bytes arrive many times a second; the panel shows whole percents.
+    if matches!(ev, Event::Download(_)) {
+        let mut m = shared.borrow_mut();
+        let same = download_percent(&m.playback) == download_percent(&snap);
+        m.playback = snap;
+        drop(m);
+        if !same {
+            changed(shared, cx);
+        }
+        return;
+    }
     match &ev {
         Event::Error(e) => shared.borrow_mut().play_error = Some(e.clone()),
         Event::Ayah(g) => {
@@ -954,38 +991,63 @@ thread_local! {
     static WAVE_T0: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
+/// The wave's bar heights at `level`, `seconds` after it started moving
+/// (`None`: paused, at rest).
+fn wave_heights(level: f32, seconds: Option<f32>) -> [f32; WAVE_BARS] {
+    let scale = if seconds.is_some() { 1.0 } else { PAUSED_SCALE };
+    let lift = (level * WAVE_LEVEL_GAIN).clamp(WAVE_LEVEL_MIN, 1.0) * scale;
+    std::array::from_fn(|i| {
+        let k = i as f32;
+        let phase = seconds.unwrap_or(0.0) * (WAVE_RATE + k * WAVE_RATE_STEP) + k * WAVE_PHASE_STEP;
+        WAVE_MIN_PX + (WAVE_MAX_PX - WAVE_MIN_PX) * lift * (0.55 + 0.45 * phase.sin())
+    })
+}
+
+/// The recitation's wave. Only its bars are painted again while it moves:
+/// the bar around it stays as it is.
+fn wave(player: Player, moving_since: Option<Instant>, accent: Color) -> impl IntoElement {
+    let alpha = if moving_since.is_some() { 1.0 } else { PAUSED_SCALE + 0.2 };
+    let inks: [gpui::Hsla; WAVE_BARS] = std::array::from_fn(|i| accent.mix(partner(accent), i as f32 / WAVE_BARS as f32).with_alpha(alpha).hsla());
+    let paint = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+        let heights = wave_heights(player.level(), moving_since.map(|t| t.elapsed().as_secs_f32()));
+        for (i, (h, ink)) in heights.into_iter().zip(inks).enumerate() {
+            let at = point(bounds.left() + px(i as f32 * (WAVE_BAR_W_PX + WAVE_BAR_GAP_PX)), bounds.top() + (bounds.size.height - px(h)) / 2.0);
+            window.paint_quad(gpui::fill(Bounds::new(at, size(px(WAVE_BAR_W_PX), px(h))), ink).corner_radii(px(WAVE_BAR_W_PX / 2.0)));
+        }
+        true
+    };
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            if moving_since.is_some() {
+                window.paint_live(bounds, CHIP_FRAME, Rc::new(paint), cx);
+            } else {
+                paint(bounds, window, cx);
+            }
+        },
+    )
+    .flex_none()
+    .w(px(WAVE_BARS as f32 * (WAVE_BAR_W_PX + WAVE_BAR_GAP_PX) - WAVE_BAR_GAP_PX))
+    .h(px(WAVE_MAX_PX))
+}
+
 fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
     let shared = model(cx);
-    shared.borrow().views.track(window);
-    let (snap, level) = {
+    let (current, status, player) = {
         let m = shared.borrow();
-        (m.playback.clone(), m.player.level())
+        m.views.track(window);
+        (m.playback.current(), m.playback.status, m.player.clone())
     };
-    let size = crate::style::bar_icon(BAR_ICON_PX);
     let ink = palette.on_surface_variant;
-    let current = snap.current().filter(|_| snap.status != Status::Stopped);
     let Some(g) = current else {
         WAVE_T0.with(|c| c.set(None));
-        return icon("book", size, ink).into_any_element();
+        return icon("book", crate::style::bar_icon(BAR_ICON_PX), ink).into_any_element();
     };
-    let accent = gold(palette);
-    let playing = matches!(snap.status, Status::Playing | Status::Loading);
-    let scale = if playing { 1.0 } else { PAUSED_SCALE };
+    let playing = matches!(status, Status::Playing | Status::Loading);
     let t0 = WAVE_T0.with(|c| {
         let t = c.get().unwrap_or_else(Instant::now);
         c.set(Some(t));
         t
-    });
-    if playing {
-        redraw_in(CHIP_FRAME, window, cx);
-    }
-    let tt = t0.elapsed().as_secs_f32();
-    let lift = (level * WAVE_LEVEL_GAIN).clamp(WAVE_LEVEL_MIN, 1.0) * scale;
-    let bars = (0..WAVE_BARS).map(|i| {
-        let k = i as f32;
-        let phase = if playing { tt * (WAVE_RATE + k * WAVE_RATE_STEP) + k * WAVE_PHASE_STEP } else { k * WAVE_PHASE_STEP };
-        let h = WAVE_MIN_PX + (WAVE_MAX_PX - WAVE_MIN_PX) * lift * (0.55 + 0.45 * phase.sin());
-        div().w(px(WAVE_BAR_W_PX)).h(px(h)).rounded_full().bg(accent.mix(partner(accent), k / WAVE_BARS as f32).with_alpha(if playing { 1.0 } else { PAUSED_SCALE + 0.2 }).hsla())
     });
     let label = book(&shared).and_then(|b| b.q.at(g)).map(|r| digits(r.to_string())).unwrap_or_default();
     div()
@@ -993,9 +1055,19 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
         .items_center()
         .gap(px(BAR_GAP_PX))
         .font_features(tabular_nums())
-        .child(div().h(px(WAVE_MAX_PX)).flex().items_center().gap(px(WAVE_BAR_GAP_PX)).children(bars))
+        .child(wave(player, playing.then_some(t0), gold(palette)))
         .child(div().text_color(if playing { palette.on_surface.hsla() } else { ink.hsla() }).child(label))
         .into_any_element()
+}
+
+/// Draws the current view again at the next local midnight, for what is
+/// picked by the day.
+pub(crate) fn redraw_at_midnight(window: &mut Window, cx: &mut App) {
+    let now = Local::now();
+    let midnight = now.date_naive().succ_opt().and_then(|d| d.and_hms_opt(0, 0, 0)).and_then(|t| t.and_local_timezone(Local).earliest());
+    if let Some(left) = midnight.and_then(|m| (m - now).to_std().ok()) {
+        redraw_in(left + EXPIRY_MARGIN, window, cx);
+    }
 }
 
 // ── Sidebar card ─────────────────────────────────────────────────────────
@@ -1003,6 +1075,7 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
 fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
     let shared = model(cx);
     shared.borrow().views.track(window);
+    redraw_at_midnight(window, cx);
     shared.borrow_mut().shown.card = true;
     ensure(&shared, cx);
     let f = fonts(cx);
@@ -1471,8 +1544,8 @@ pub fn register(r: &mut PluginRegistry) {
             let shared = model(cx);
             // The content downloads when the plugin is first switched on.
             ensure(&shared, cx);
-            let bar = fn_view(None, plugin_lang::in_language(own_lang, bar_view), window, cx);
-            let sidebar = fn_view(None, plugin_lang::in_language(own_lang, sidebar_view), window, cx);
+            let bar = model_view(None, plugin_lang::in_language(own_lang, bar_view), window, cx);
+            let sidebar = model_view(None, plugin_lang::in_language(own_lang, sidebar_view), window, cx);
             let panel = panel::build(panel_cx, window, cx);
             PluginInstance {
                 bar: Some(bar),
@@ -1515,6 +1588,26 @@ pub(crate) fn surah_title(book: &Book, n: u16) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_download_speaks_in_whole_percents() {
+        let at = |done, total| Snapshot { download: Some(player::DownloadProgress { done, total }), ..Snapshot::default() };
+        assert_eq!(download_percent(&Snapshot::default()), None);
+        assert_eq!(download_percent(&at(10, 0)), Some(None));
+        assert_eq!(download_percent(&at(500, 1000)), download_percent(&at(509, 1000)));
+        assert_ne!(download_percent(&at(509, 1000)), download_percent(&at(510, 1000)));
+    }
+
+    #[test]
+    fn the_wave_rests_lower_than_it_plays_and_stays_in_its_box() {
+        assert_eq!(wave_heights(1.0, None), wave_heights(1.0, None));
+        for (rest, plays) in wave_heights(1.0, None).into_iter().zip(wave_heights(1.0, Some(0.0))) {
+            assert!(rest < plays);
+        }
+        for tenth in 0..100 {
+            assert!(wave_heights(1.0, Some(tenth as f32 / 10.0)).iter().all(|h| (WAVE_MIN_PX..WAVE_MAX_PX + 0.01).contains(h)));
+        }
+    }
 
     fn tiny() -> Quran {
         serde_json::from_value(json!({"format":1,"edition":"quran-uthmani","bismillah":"","surahs":[{"number":1,"name":"الفاتحة","transliteration":"Al-Fatihah","meaning":"The Opening","revelation":"makki","ayahs":1,"first":1}],"ayahs":[{"text":"كلمة","juz":1,"page":1,"hizb_quarter":1,"sajda":false}],"juz_starts":[{"surah":1,"ayah":1}]})).unwrap()

@@ -5,6 +5,8 @@
 //! unpins it. Opened from the dock (right-click empty dock space) as a
 //! small overlay; Studio → Dock embeds the same ranking in its own modal.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::HashSet;
 use std::rc::Rc;
 

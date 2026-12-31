@@ -207,9 +207,8 @@ resources through these controls:
 - **Hand-tuned glibc malloc.** We benchmarked mimalloc v2 and v3, jemalloc
   and glibc on the real shell. Tuned glibc won: at most 2 malloc arenas
   (`M_ARENA_MAX`) instead of one per thread, and a `malloc_trim(0)` every 30
-  seconds that hands freed pages back to the kernel. It needs no C
-  allocator in the build. The other allocators stay one cargo feature away
-  ([numbers](releasing.md#memory-allocator)).
+  seconds that hands freed pages back to the kernel. It needs no other
+  allocator in the build ([numbers](releasing.md#memory-allocator)).
 - **A patched GPUI renderer.** `vendor/gpui_wgpu` is GPUI's wgpu renderer
   with six Mandara patches ([details and measurements](../vendor/gpui_wgpu/MANDARA-PATCHES.md)):
   path and anti-aliasing textures allocated lazily and sized to what is
@@ -337,3 +336,40 @@ Presentation mode watches only its enabled and automatic-sharing choices.
 Soundscapes and progress text caches include their resolved language, while
 progress colours resolve from the live palette. Progress grouping traverses
 borrowed tasks without allocating an ordering list.
+
+## Rules for plugin code
+
+Every file that registers a plugin starts with these rules, written for AI
+agents and for people alike, and the other files under
+`crates/mandara-ui/src/plugins/` point here. Each rule is a mistake that was
+made in a plugin and fixed. The test `plugin_rules` checks that the text is
+there. For a new plugin, let it add the text:
+
+```bash
+MANDARA_PLUGIN_RULES_WRITE=1 cargo test -p mandara-ui --test plugin_rules
+```
+
+1. **Redraw only for what is shown.** `model_view` redraws for the theme, the
+   settings and the shell's own state. `domain_view(Domains::…)` adds the parts
+   of the hub you name, so name exactly those the view reads. Follow any other
+   entity with `follow`, or with `follow_with` when only some of its changes
+   show. Don't add a view that redraws for every change in the shell, such as a
+   window title or a volume step. Before narrowing a view, list everything it
+   reads, helpers included. An update that no longer arrives is a bug.
+2. **Tell one view, not all of them.** `cx.refresh_windows()` and
+   `window.refresh()` draw everything again. Notify the view that changed, and
+   only if something visible changed. The test names the few places that may.
+3. **No repeated work per frame.** Borrow settings, state and lists. Parsing,
+   sorting and formatting happen when their input changes, and the result is
+   kept by that input.
+4. **Move small things on their own.** `Window::paint_live` repaints a pulse, a
+   countdown or a chart without the view around it. `panel_fx::redraw_in` wakes
+   a view at its next visible step. A timer started in every frame piles up.
+5. **Nothing goes on unseen.** Timers, polls, threads, sound taps and decoded
+   pictures end when the panel closes or the plugin is switched off, and rest
+   while the screen is locked or dark.
+6. **The UI thread only draws.** Files, processes, the network and parsing run
+   in the background, and read no more than is shown.
+7. **Measure.** Compare release builds of before and after: time on the
+   processor, allocations and memory. Memory is never saved by making something
+   slower, and Mandara keeps its tuned glibc allocator.

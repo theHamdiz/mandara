@@ -9,6 +9,8 @@
 //! under it as under every other item, so it looks native in every bar
 //! style. A click still opens the plugin's panel.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::{App, Bounds, Div, IntoElement, ParentElement, SharedString, Styled, canvas, div, fill, point, px, size};
 use mandara_config::bar_display::{self, BarDisplay, BluetoothBar, NetworkBar, NotificationsBar, ResourcesBar};
 use mandara_core::ToGpui as _;

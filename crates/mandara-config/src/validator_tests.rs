@@ -62,7 +62,11 @@ fn configs() -> Vec<(&'static str, CompositorConfig, bool)> {
         no_shadow: Some(true),
         confine_pointer: Some(false),
         force_tiled_state: Some(true),
+        fullscreen: Some(false),
+        maximized: Some(false),
+        no_focus: Some(false),
     });
+    full.window_rules.push(WindowRule { app_id: Some("^mpv$".into()), fullscreen: Some(true), maximized: Some(true), no_focus: Some(true), ..Default::default() });
     full.window_rules.push(WindowRule { app_id: Some("^org\\.gnome\\.Calculator$".into()), floating: Some(true), ..Default::default() });
     full.niri = NiriOptions {
         default_column_width: Some(0.5),

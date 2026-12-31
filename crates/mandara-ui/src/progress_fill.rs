@@ -203,6 +203,12 @@ impl ProgressFill {
         Visual { fill, tone, check: self.check.value().max(0.0), animating: moving, wake_in }
     }
 
+    /// How much longer the finished look stays at `at`, while it shows.
+    fn hold_left(&self, at: Instant) -> Option<Duration> {
+        let Phase::Succeeded(since) = self.phase else { return None };
+        Some(SUCCESS_HOLD.saturating_sub(at.saturating_duration_since(since)))
+    }
+
     /// Whether anything shows (a fill, red or green).
     pub fn active(&self) -> bool {
         self.phase != Phase::Idle
@@ -228,7 +234,9 @@ pub fn language_pack(lang: mandara_i18n::Lang) -> (Observed, Option<String>) {
 
 /// Every language card's fill in one place: steps them all for this frame
 /// and returns each one's look and line. Asks for the next animation frame
-/// while one moves; `wake` is called with the delay of a success hold's end.
+/// while one moves; `wake` is called every frame with the time each finished
+/// look has left, so a caller that keeps only its earliest redraw still ends
+/// the later ones.
 #[derive(Default)]
 pub struct LanguageFills(std::collections::HashMap<mandara_i18n::Lang, ProgressFill>);
 
@@ -244,7 +252,7 @@ impl LanguageFills {
             if v.animating {
                 window.request_animation_frame();
             }
-            if let Some(after) = v.wake_in {
+            if let Some(after) = f.hold_left(now) {
                 wake(after);
             }
             out.insert(lang, (v, line));
@@ -371,6 +379,24 @@ mod tests {
         assert!(wake.is_some_and(|w| w <= SUCCESS_HOLD), "one wake-up for the end of the hold");
         let after = f.frame(false, at + SUCCESS_HOLD);
         assert_eq!((after.tone, after.fill, f.phase()), (Tone::None, 0.0, Phase::Idle));
+    }
+
+    /// A redraw that comes before the end of the hold still learns when the
+    /// hold ends.
+    #[test]
+    fn a_hold_says_what_is_left_of_it_every_time() {
+        let t0 = Instant::now();
+        let mut f = ProgressFill::default();
+        f.observe(Observed::Working, t0);
+        assert_eq!(f.hold_left(t0), None);
+        f.observe(Observed::Done, t0);
+        f.frame(true, t0);
+        assert_eq!(f.hold_left(t0), Some(SUCCESS_HOLD));
+        let later = t0 + SUCCESS_HOLD / 2;
+        f.frame(true, later);
+        assert_eq!(f.hold_left(later), Some(SUCCESS_HOLD / 2));
+        f.frame(true, t0 + SUCCESS_HOLD);
+        assert_eq!(f.hold_left(t0 + SUCCESS_HOLD), None);
     }
 
     #[test]

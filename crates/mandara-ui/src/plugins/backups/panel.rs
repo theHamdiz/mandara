@@ -1,5 +1,7 @@
 //! A quiet archive timeline with live operation progress and restore-to-copy actions.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::rc::Rc;
 use gpui::{AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px};
@@ -22,10 +24,8 @@ const RADIUS_PX: f32 = 18.0;
 const PROGRESS_H: f32 = 5.0;
 
 fn button(id: impl Into<SharedString>, glyph: &'static str, label: impl Into<SharedString>, p: &MandaraPalette, action: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
-    let action: super::super::panel_fx::controls::Action = std::rc::Rc::new(action);
-    let click = action.clone();
     // In a row of its own, so a column does not stretch it.
-    div().flex_none().row().child(super::super::panel_fx::controls::keyboard(pill_button(id.into(), Some(glyph), label, readable(p.primary, p), p, move |window, cx| click(window, cx)), p, action)).into_any_element()
+    div().flex_none().row().child(super::super::panel_fx::controls::focusable(pill_button(id.into(), Some(glyph), label, readable(p.primary, p), p, action), p)).into_any_element()
 }
 
 fn snapshot(row: &super::timeline::Row, busy: bool, model: &Shared, p: &MandaraPalette) -> AnyElement {
@@ -110,7 +110,7 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
         let shared = model.clone();
         super::super::extras::Segment { label: label.into(), icon: Some(glyph), active: selected_page == page || page == Page::Cleanup && selected_page == Page::Maintenance,
             on_click: Rc::new(move |_, cx| { shared.borrow_mut().select_page(page); if page == Page::Archive { jobs::refresh(&shared, true, cx); } shared.borrow().views.notify(cx); }) }
-    }).collect(), p);
+    }), p);
     body = body.child(navigation);
     if selected_page != Page::Archive {
         if let Some(error) = &state.error { body = body.child(div().text_size(px(text::BODY_S)).text_color(p.warning_amber.hsla()).child(crate::bidi::paragraph(error.clone()))); }

@@ -15,6 +15,26 @@
 //! fetched while the panel is open. Commands: `services list|failed|status|
 //! logs|start|stop|restart|enable|disable`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
@@ -31,7 +51,7 @@ use mandara_services::systemd::{self, Health, JournalLine, Scope, Unit, UnitActi
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
-use super::model_view as fn_view;
+use super::model_view;
 use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_CHIP_PX, HEADER_H, PARTNER_HUE_DEG, PanelShape, SMALL_ICON_PX, ViewSet, scroll_list,
     alpha, empty_state, glass_card, glow, header, readable, redraw_in,
@@ -99,8 +119,6 @@ fn list_refresh(cx: &App) -> Duration {
 const ARM: Duration = Duration::from_secs(3);
 /// Badge counts above this read "99+".
 const BADGE_MAX: usize = 99;
-/// Re-render cadence while a Stop / Disable press is armed.
-const ARM_TICK: Duration = Duration::from_millis(500);
 /// Height changes smaller than this don't resize the panel.
 const SIZE_EPSILON_PX: f32 = 0.5;
 
@@ -272,6 +290,8 @@ struct Model {
     status: Option<(bool, String, Instant)>,
     /// The chip and panel views; async results notify only these.
     views: ViewSet,
+    /// The panel views alone, for changes the chip doesn't show.
+    panels: ViewSet,
     /// Panels of this plugin currently open (any monitor).
     open_panels: usize,
 }
@@ -293,6 +313,7 @@ impl Model {
             busy: HashMap::new(),
             status: None,
             views: ViewSet::default(),
+            panels: ViewSet::default(),
             open_panels: 0,
         }
     }
@@ -317,15 +338,42 @@ impl Model {
         self.armed.get(&(key.clone(), action)).is_some_and(|t| t.elapsed() < ARM)
     }
 
-    fn absorb_list(&mut self, scope: Scope, result: Result<Vec<Unit>, String>) {
+    /// When the next armed press lapses.
+    fn armed_for(&self) -> Option<Duration> {
+        self.armed.values().map(|at| ARM.saturating_sub(at.elapsed())).min()
+    }
+
+    /// Records a landed list. An unchanged one keeps the shown list, so the
+    /// open panel neither filters nor draws hundreds of units again.
+    fn absorb_list(&mut self, scope: Scope, result: Result<Vec<Unit>, String>) -> Landed {
+        let mut landed = Landed::default();
         if let Ok(units) = &result {
-            self.failed.insert(scope, units.iter().filter(|u| u.health() == Health::Failed).count());
+            let failed = units.iter().filter(|u| u.health() == Health::Failed).count();
+            landed.failed = self.failed.insert(scope, failed) != Some(failed);
         }
-        self.lists.insert(scope, result.map(Rc::new));
-        self.generation = self.generation.wrapping_add(1);
+        let same = match (self.lists.get(&scope), &result) {
+            (Some(Ok(old)), Ok(new)) => **old == *new,
+            (Some(Err(old)), Err(new)) => old == new,
+            _ => false,
+        };
+        if !same {
+            self.lists.insert(scope, result.map(Rc::new));
+            self.generation = self.generation.wrapping_add(1);
+            landed.list = true;
+        }
         self.listed_at.insert(scope, Instant::now());
         self.listing.remove(&scope);
+        landed
     }
+}
+
+/// What a landed unit list changed on screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Landed {
+    /// The scope's failed count (the chip and the scope dots).
+    failed: bool,
+    /// The units, or why they can't be read.
+    list: bool,
 }
 
 type Shared = Rc<RefCell<Model>>;
@@ -334,6 +382,12 @@ type Shared = Rc<RefCell<Model>>;
 fn notify(m: &Shared, cx: &mut App) {
     let views = m.borrow().views.clone();
     views.notify(cx);
+}
+
+/// Re-renders the panels of `m` for a change the chip doesn't show.
+fn notify_panels(m: &Shared, cx: &mut App) {
+    let panels = m.borrow().panels.clone();
+    panels.notify(cx);
 }
 
 thread_local! {
@@ -404,8 +458,7 @@ fn journal_lines(cx: &App) -> usize {
 }
 
 fn default_scope(cx: &App) -> Scope {
-    let s: String = crate::state::config(cx).read(cx).snapshot().plugins.setting(ID, "default_scope", "system".to_string());
-    Scope::parse(&s).unwrap_or(Scope::System)
+    crate::state::config(cx).read(cx).get().plugins.setting_str(ID, "default_scope").and_then(Scope::parse).unwrap_or(Scope::System)
 }
 
 fn alert_enabled(cx: &App) -> bool {
@@ -428,16 +481,21 @@ fn refresh_list(m: &Shared, scope: Scope, force: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
         let result = rx.recv().await.unwrap_or_else(|_| Err(t("The service did not reply").into()));
         if let Some(m) = weak.upgrade() {
-            {
+            let landed = {
                 let mut mb = m.borrow_mut();
-                mb.absorb_list(scope, result);
+                let landed = mb.absorb_list(scope, result);
                 // A list landing after every panel closed only updates
                 // the chip's failed count.
                 if mb.open_panels == 0 {
                     mb.free_panel_data();
                 }
+                landed
+            };
+            if landed.failed {
+                cx.update(|cx| notify(&m, cx));
+            } else if landed.list {
+                cx.update(|cx| notify_panels(&m, cx));
             }
-            cx.update(|cx| notify(&m, cx));
         }
     })
     .detach();
@@ -468,7 +526,7 @@ fn load_journal(m: &Shared, key: UnitKey, cx: &mut App) {
                     mb.journal.loading = false;
                 }
             }
-            cx.update(|cx| notify(&m, cx));
+            cx.update(|cx| notify_panels(&m, cx));
         }
     })
     .detach();
@@ -513,8 +571,11 @@ fn run_action(m: &Shared, key: UnitKey, action: UnitAction, cx: &mut App) {
         }
         cx.update(|cx| {
             refresh_list(&m, key.0, true, cx);
-            load_journal(&m, key.clone(), cx);
-            notify(&m, cx);
+            // A closed panel has dropped its journal: nothing shows it.
+            if m.borrow().open_panels > 0 {
+                load_journal(&m, key.clone(), cx);
+            }
+            notify_panels(&m, cx);
         });
     })
     .detach();
@@ -730,7 +791,7 @@ fn unit_row(u: &Unit, index: usize, scope: Scope, m: &Shared, palette: &MandaraP
             if now {
                 load_journal(&m2, key.clone(), cx);
             }
-            notify(&m2, cx);
+            notify_panels(&m2, cx);
         })
         .into_any_element()
 }
@@ -776,7 +837,7 @@ fn action_button(m: &Shared, key: &UnitKey, action: UnitAction, palette: &Mandar
             } else {
                 m.borrow_mut().armed.insert((key.clone(), action), Instant::now());
             }
-            notify(&m, cx);
+            notify_panels(&m, cx);
         })
         .into_any_element()
 }
@@ -867,7 +928,7 @@ fn journal_view(m: &Shared, key: &UnitKey, palette: &MandaraPalette, radius: f32
                 )
                 .child(icon_button("svc-journal-refresh", "refresh", JOURNAL_HEAD_H, palette.on_surface_variant, None, move |_, cx| {
                     load_journal(&m2, k2.clone(), cx);
-                    notify(&m2, cx);
+                    notify_panels(&m2, cx);
                 })),
         )
         .child(div().h(px(JOURNAL_H)).rounded(px(radius)).bg(palette.on_surface.with_alpha(alpha(JOURNAL_WELL, palette)).hsla()).child(body))
@@ -1024,7 +1085,7 @@ fn scope_toggle(m: &Shared, current: Scope, palette: &MandaraPalette) -> AnyElem
                     mb.selected = None;
                 }
                 refresh_list(&m, which, false, cx);
-                notify(&m, cx);
+                notify_panels(&m, cx);
             })
     };
     div()
@@ -1069,7 +1130,7 @@ fn filter_segments(m: &Shared, palette: &MandaraPalette) -> AnyElement {
             .child(crate::bidi::paragraph(tr(label)))
             .on_click(move |_, _, cx| {
                 m.borrow_mut().filter = which;
-                notify(&m, cx);
+                notify_panels(&m, cx);
             })
     };
     let types = {
@@ -1095,7 +1156,7 @@ fn filter_segments(m: &Shared, palette: &MandaraPalette) -> AnyElement {
                     mb.all_types = !mb.all_types;
                     mb.selected = None;
                 }
-                notify(&m, cx);
+                notify_panels(&m, cx);
             })
     };
     let group = |children: Vec<AnyElement>| {
@@ -1123,8 +1184,8 @@ fn filter_segments(m: &Shared, palette: &MandaraPalette) -> AnyElement {
         .into_any_element()
 }
 
-fn search_box(field: &Entity<TextField>, query: &str, palette: &MandaraPalette, cx: &mut App) -> AnyElement {
-    let f = field.clone();
+fn search_box(m: &Shared, field: &Entity<TextField>, query: &str, palette: &MandaraPalette, cx: &mut App) -> AnyElement {
+    let (m, f) = (m.clone(), field.clone());
     let focused = crate::components::inputs::embed(field, cx);
     crate::components::inputs::search_frame(div(), SEARCH_RADIUS_PX, focused, palette)
         .flex_1()
@@ -1138,9 +1199,12 @@ fn search_box(field: &Entity<TextField>, query: &str, palette: &MandaraPalette, 
         .child(icon("search", SEARCH_ICON_PX, palette.on_surface_variant))
         .child(div().flex_1().min_w(px(0.0)).child(field.clone()))
         .when(!query.is_empty(), |el| {
-            el.child(icon_button("svc-clear", "close", CLEAR_BUTTON_PX, palette.on_surface_variant, None, move |window, cx| {
-                f.update(cx, |f, _| f.set(""));
-                window.refresh();
+            el.child(icon_button("svc-clear", "close", CLEAR_BUTTON_PX, palette.on_surface_variant, None, move |_, cx| {
+                f.update(cx, |f, cx| {
+                    f.set("");
+                    cx.notify();
+                });
+                notify_panels(&m, cx);
             }))
         })
         .into_any_element()
@@ -1185,36 +1249,8 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
 
 // ── Panel ────────────────────────────────────────────────────────────────
 
-/// How often an open panel checks (without re-rendering) whether the
-/// host has closed it.
-const CLOSE_POLL: Duration = Duration::from_secs(1);
 /// Panel height without the unit list (or its footer).
 const FIXED_H: f32 = PAD * 2.0 + HEADER_H + GAP + TILE_H + GAP + SEARCH_H + CONTROLS_GAP;
-
-/// Runs a panel's clean-up once the host has fully closed it: armed by
-/// the first visible render, it polls the host-set progress (no renders)
-/// and stops itself after `on_close`.
-#[derive(Clone, Default)]
-struct CloseWatch(Rc<Cell<bool>>);
-
-impl CloseWatch {
-    /// Starts watching `p` unless already watching; reports whether it did.
-    fn arm(&self, p: &PanelCx, on_close: impl FnOnce(&mut App) + 'static, cx: &mut App) -> bool {
-        if self.0.replace(true) {
-            return false;
-        }
-        let (flag, p) = (self.0.clone(), p.clone());
-        cx.spawn(async move |cx| {
-            while p.progress() > 0.0 {
-                cx.background_executor().timer(CLOSE_POLL).await;
-            }
-            flag.set(false);
-            cx.update(on_close);
-        })
-        .detach();
-        true
-    }
-}
 
 struct View {
     p: PanelCx,
@@ -1223,7 +1259,10 @@ struct View {
     size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>,
     /// Filtered / sorted rows of the shown list (see [`VisibleCache`]).
     cache: Rc<RefCell<Option<VisibleCache>>>,
-    watch: CloseWatch,
+    /// The close watch of this panel runs.
+    watching: Rc<Cell<bool>>,
+    /// The timed list refresh of this panel runs.
+    refreshing: Rc<Cell<bool>>,
     /// Height of the last loaded panel: a reopened panel shows its loading
     /// placeholder at this height, so nothing reflows when units arrive.
     last_h: Cell<f32>,
@@ -1233,32 +1272,56 @@ impl View {
     /// Frees panel-only data (lists, journal, row cache) when the last
     /// panel closes; the chip keeps its failed counts.
     fn watch_close(&self, cx: &mut App) {
-        let (m, cache) = (self.m.clone(), self.cache.clone());
-        let armed = self.watch.arm(
-            &self.p,
-            move |_| {
-                *cache.borrow_mut() = None;
-                let mut mb = m.borrow_mut();
-                mb.open_panels = mb.open_panels.saturating_sub(1);
-                if mb.open_panels == 0 {
-                    mb.free_panel_data();
-                }
-            },
-            cx,
-        );
-        if armed {
-            self.m.borrow_mut().open_panels += 1;
+        if self.watching.get() {
+            return;
         }
+        self.m.borrow_mut().open_panels += 1;
+        let (m, cache) = (self.m.clone(), self.cache.clone());
+        super::panel_fx::visibility::on_close(&self.p, &self.watching, cx, move |_| {
+            *cache.borrow_mut() = None;
+            let mut mb = m.borrow_mut();
+            mb.open_panels = mb.open_panels.saturating_sub(1);
+            if mb.open_panels == 0 {
+                mb.free_panel_data();
+            }
+        });
+    }
+
+    /// Asks for the shown scope's units again and again while the panel is
+    /// open; only a changed list draws it.
+    fn keep_refreshing(&self, cx: &mut App) {
+        if self.refreshing.replace(true) {
+            return;
+        }
+        let (p, m, refreshing) = (self.p.downgrade(), Rc::downgrade(&self.m), self.refreshing.clone());
+        cx.spawn(async move |cx| {
+            loop {
+                let every = cx.update(|cx| list_refresh(cx));
+                cx.background_executor().timer(every).await;
+                let Some(m) = m.upgrade().filter(|_| p.progress().is_some_and(|p| p > 0.0)) else { break };
+                cx.update(|cx| {
+                    let scope = m.borrow().scope;
+                    let scope = scope.unwrap_or_else(|| default_scope(cx));
+                    refresh_list(&m, scope, false, cx);
+                });
+            }
+            refreshing.set(false);
+        })
+        .detach();
     }
 
     fn render(&self, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
         let m = &self.m;
-        m.borrow().views.track(window);
+        {
+            let mb = m.borrow();
+            mb.views.track(window);
+            mb.panels.track(window);
+        }
         let scope = m.borrow().scope.unwrap_or_else(|| default_scope(cx));
         if self.p.progress() > 0.0 {
             self.watch_close(cx);
             refresh_list(m, scope, false, cx);
-            redraw_in(list_refresh(cx), window, cx);
+            self.keep_refreshing(cx);
         }
         let shape = PanelShape::of(cx);
         let card_r = shape.inner(PAD);
@@ -1275,8 +1338,8 @@ impl View {
                 mb.status = None;
             }
             mb.armed.retain(|_, at| at.elapsed() < ARM);
-            if !mb.armed.is_empty() {
-                redraw_in(ARM_TICK, window, cx);
+            if let Some(left) = mb.armed_for() {
+                redraw_in(left + EXPIRY_MARGIN, window, cx);
             }
             mb.status.clone()
         };
@@ -1371,7 +1434,7 @@ impl View {
         };
         let head = header("server", accent, t("Services"), subtitle, palette, Some(scope_toggle(m, scope, palette)));
 
-        let controls = div().row().items_center().gap(px(tokens::SM)).child(search_box(&self.field, &query, palette, cx)).child(filter_segments(m, palette));
+        let controls = div().row().items_center().gap(px(tokens::SM)).child(search_box(m, &self.field, &query, palette, cx)).child(filter_segments(m, palette));
 
         let list: AnyElement = if empty {
             let (glyph, title, hint) = match &listing {
@@ -1482,16 +1545,16 @@ fn action_command(action: UnitAction) -> (&'static str, &'static str, &'static s
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Services"), tk("systemd units: failed alerts, start, stop, enable and journal"), None).opt_in(), |window, cx, panel_cx| {
         let m = model(cx);
-        // Typing re-renders this plugin's views only.
-        let views = m.borrow().views.clone();
+        // Typing re-renders this plugin's panels only.
+        let views = m.borrow().panels.clone();
         let field = cx.new(|cx| TextField::new(String::new(), t("Search units…"), true, Rc::new(move |_, _, cx| views.notify(cx)), cx));
         let bar_model = m.clone();
-        let bar = fn_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
+        let bar = model_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
         // The first open reserves the loading height (see View::render).
         let initial_h = FIXED_H + LIST_MAX_H;
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(initial_h))));
-        let view = View { p: panel_cx.clone(), m, field, size_cell: size_cell.clone(), cache: Rc::default(), watch: CloseWatch::default(), last_h: Cell::new(initial_h) };
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let view = View { p: panel_cx.clone(), m, field, size_cell: size_cell.clone(), cache: Rc::default(), watching: Rc::default(), refreshing: Rc::default(), last_h: Cell::new(initial_h) };
+        let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }
     });
     r.command(
@@ -1607,6 +1670,29 @@ mod tests {
         let paths: HashSet<&str> = UnitAction::ALL.into_iter().map(|a| action_command(a).0).collect();
         assert_eq!(paths.len(), UnitAction::ALL.len());
         assert!(paths.iter().all(|p| p.starts_with("services ")));
+    }
+
+    #[test]
+    fn an_unchanged_list_draws_nothing() {
+        let list = |state: &str| Ok(vec![unit("a.service", "", state), unit("b.service", "", "active")]);
+        let mut m = Model::new();
+        assert_eq!(m.absorb_list(Scope::System, list("active")), Landed { failed: true, list: true });
+        let generation = m.generation;
+        assert_eq!(m.absorb_list(Scope::System, list("active")), Landed::default());
+        assert_eq!(m.generation, generation, "the filtered rows stay valid");
+        assert!(m.listed_at.contains_key(&Scope::System) && m.listing.is_empty());
+        assert_eq!(m.absorb_list(Scope::System, list("inactive")), Landed { failed: false, list: true });
+        assert_eq!(m.absorb_list(Scope::System, list("failed")), Landed { failed: true, list: true });
+        assert_eq!(m.absorb_list(Scope::System, Err("gone".into())), Landed { failed: false, list: true });
+        assert_eq!(m.absorb_list(Scope::System, Err("gone".into())), Landed::default());
+    }
+
+    #[test]
+    fn an_armed_press_asks_for_one_redraw_when_it_lapses() {
+        let mut m = Model::new();
+        assert_eq!(m.armed_for(), None);
+        m.armed.insert(((Scope::User, "a.service".into()), UnitAction::Stop), Instant::now());
+        assert!(m.armed_for().is_some_and(|left| left <= ARM && left > ARM / 2));
     }
 
     #[test]

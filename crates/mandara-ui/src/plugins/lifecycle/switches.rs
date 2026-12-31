@@ -1,5 +1,7 @@
 //! Lifecycle follows plugin switches without retaining their settings tables.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_config::PluginsConfig;
 
 struct Selection {

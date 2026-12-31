@@ -11,13 +11,17 @@
 //!   the keyboard (arrows by day and week, Page Up / Down by month, with
 //!   Shift by year, Home or T for today) and `calendar goto`.
 //! - **Agenda:** today shows what's coming up; any other day lists its own
-//!   events, with the one in progress marked.
+//!   events, with the one in progress marked. The plus over the month (or N)
+//!   adds an event of your own, and pressing one of yours changes it: the
+//!   form ([`super::event_form`]) takes the agenda's place meanwhile.
 //!
 //! Labels are cached against what they show (the minute, the month on
 //! screen, the calendars' generation), so a frame only lays out cached
 //! strings. The slide is the only animation and requests frames only while
 //! it moves; the panel ticks once a second while it is open and not at all
 //! when it is closed.
+
+// AI agents: follow the rules for plugin code in docs/performance.md.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -32,19 +36,20 @@ use mandara_config::ShellConfig;
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui, oklab_gradient};
 use mandara_i18n::{t, tf};
 use mandara_plugins::PanelCx;
-use mandara_services::calendar::Occurrence;
+use mandara_services::calendar::{Occurrence, day_start};
 use mandara_theme::{Color, MandaraPalette};
 use smallvec::SmallVec;
 
 use super::days::{self, GRID_DAYS, GRID_WEEKS, WEEK_DAYS, YEAR_MONTHS};
+use super::event_form;
 use super::{AGENDA_ROWS_RANGE, DEFAULT_AGENDA_ROWS, until_next_tick, week_start_days};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
-use crate::kit::{reveal, text, tokens};
+use crate::kit::{reveal_box, text, tokens};
 use crate::plugins::panel_fx::{
     ANGLE_DIAGONAL_DEG, ANGLE_RIGHT_DEG, HALF_TURN_DEG, PanelShape, SMALL_ICON_PX, TINT_FILL, TINT_HOVER, ViewSet, WASH_FAINT, WASH_SOFT,
-    alpha, glass_card, glow, partner, pill_button, readable, redraw_in, rim, wash,
+    alpha, controls, glass_card, glow, partner, pill_button, readable, redraw_in, rim, wash,
 };
 use crate::style::ClipRounded as _;
 use crate::widgets::clock as fmt;
@@ -56,7 +61,7 @@ pub(super) const PANEL_W_PX: f32 = 372.0;
 const PAD_PX: f32 = tokens::LG;
 const GAP_PX: f32 = tokens::MD;
 /// Inner padding of the month and agenda cards.
-const CARD_PAD_PX: f32 = 14.0;
+pub(super) const CARD_PAD_PX: f32 = 14.0;
 
 /// Hero: height, inner padding, gradient angle and its two tones (dark /
 /// light theme: lightness, share of the accent's chroma, chroma cap for the
@@ -128,6 +133,10 @@ const WEEK_COL_PX: f32 = 28.0;
 const MONTH_H_PX: f32 = CARD_PAD_PX * 2.0 + TITLE_ROW_PX + HEAD_GAP_PX + WEEKDAY_ROW_PX + GRID_WEEKS as f32 * DISC_H_PX + (GRID_WEEKS - 1) as f32 * WEEK_GAP_PX;
 /// The panel without an agenda: its size before the first frame.
 pub(super) const PANEL_MIN_H_PX: f32 = PAD_PX * 2.0 + HERO_H_PX + GAP_PX + MONTH_H_PX;
+
+/// What the bar and the screen's edge keep of its height. A panel that
+/// doesn't fit the rest leaves the hero out while the form is open.
+const SCREEN_MARGIN_PX: f32 = 96.0;
 
 /// Agenda: head row, event row, the gap between rows, the empty line, the
 /// time column, the calendar stripe and the "now" fill.
@@ -208,6 +217,8 @@ pub(crate) struct Nav {
     /// turned.
     wheel: f32,
     wheel_at: Option<Instant>,
+    /// The panel takes the keyboard at the next frame (the form it had went).
+    take_keyboard: bool,
     views: ViewSet,
 }
 
@@ -222,6 +233,7 @@ thread_local! {
             clock: FrameClock::new(),
             wheel: 0.0,
             wheel_at: None,
+            take_keyboard: false,
             views: ViewSet::default(),
         }))
     };
@@ -236,24 +248,46 @@ pub(crate) fn selected() -> NaiveDate {
     nav().borrow().selected
 }
 
-/// Shows `date`: selects it and turns to its month, sliding in from the
-/// side the month lies on.
-pub(crate) fn go_to(date: NaiveDate, cx: &mut App) {
-    let n = nav();
-    let views = {
-        let mut s = n.borrow_mut();
-        s.selected = date;
-        let month = days::month_start(date);
-        if month != s.view {
-            let dir = days::months_between(s.view, month).signum() as f32;
-            s.view = month;
-            s.slide.snap_to(dir);
-            s.slide.set_target(0.0);
-            s.clock.idle();
-        }
-        s.views.clone()
-    };
+/// Draws the open panels again.
+pub(super) fn refresh(cx: &mut App) {
+    let views = nav().borrow().views.clone();
     views.notify(cx);
+}
+
+/// Gives the keyboard back to the month.
+pub(super) fn take_keyboard() {
+    nav().borrow_mut().take_keyboard = true;
+}
+
+impl Nav {
+    /// Turns to `date`'s month, sliding in from the side it lies on.
+    fn show_month(&mut self, date: NaiveDate) {
+        let month = days::month_start(date);
+        if month != self.view {
+            let dir = days::months_between(self.view, month).signum() as f32;
+            self.view = month;
+            self.slide.snap_to(dir);
+            self.slide.set_target(0.0);
+            self.clock.idle();
+        }
+    }
+
+    fn select(&mut self, date: NaiveDate) {
+        self.selected = date;
+        self.show_month(date);
+    }
+}
+
+/// Shows `date`: selects it and turns to its month.
+pub(crate) fn go_to(date: NaiveDate, cx: &mut App) {
+    nav().borrow_mut().select(date);
+    refresh(cx);
+}
+
+/// [`go_to`] for a day the person picked: it goes to the event form too,
+/// when that is open.
+pub(crate) fn pick(date: NaiveDate, cx: &mut App) {
+    go_to(event_form::pick(date).unwrap_or(date), cx);
 }
 
 /// [`go_to`] for a closed panel: the next opening shows `date`.
@@ -262,23 +296,37 @@ pub(crate) fn hold(date: NaiveDate, cx: &mut App) {
     nav().borrow_mut().hold = true;
 }
 
-/// Turns `months` pages from the selected day.
+/// Turns `months` pages from the selected day. While the event form is open
+/// this only looks: the event keeps its day until one is picked.
 fn turn(months: i32, cx: &mut App) {
+    if event_form::is_open() {
+        let n = nav();
+        let mut s = n.borrow_mut();
+        let month = days::add_months(s.view, months);
+        s.show_month(month);
+        drop(s);
+        return refresh(cx);
+    }
     go_to(days::add_months(selected(), months), cx);
 }
 
 /// Moves the selection by `n` days.
 fn step_days(n: i64, cx: &mut App) {
-    let to = selected() + TimeDelta::days(n);
-    go_to(to, cx);
+    if let Some(to) = selected().checked_add_signed(TimeDelta::days(n)) {
+        pick(to, cx);
+    }
 }
 
 /// A new opening: back to today, unless `calendar goto` asked for a day.
 fn opened() {
+    let form = event_form::reopened();
     let n = nav();
     let mut s = n.borrow_mut();
     if std::mem::take(&mut s.hold) {
         return;
+    }
+    if let Some(day) = form {
+        return s.select(day);
     }
     let today = Local::now().date_naive();
     s.selected = today;
@@ -321,11 +369,13 @@ enum Step {
     Days(i64),
     Months(i32),
     Today,
+    /// Add an event on the selected day.
+    Add,
 }
 
 /// What `key` does: arrows move by day and week (left and right follow the
 /// reading direction), Page Up / Down by month (a year with Shift), Home
-/// or T back to today.
+/// or T back to today, N a new event.
 fn key_step(key: &str, shift: bool, rtl: bool) -> Option<Step> {
     let forward = if rtl { -1 } else { 1 };
     let pages = if shift { YEAR_MONTHS } else { 1 };
@@ -337,26 +387,38 @@ fn key_step(key: &str, shift: bool, rtl: bool) -> Option<Step> {
         "pageup" => Step::Months(-pages),
         "pagedown" => Step::Months(pages),
         "home" | "t" => Step::Today,
+        "n" => Step::Add,
         _ => return None,
     })
 }
 
 /// Keyboard navigation; `true` when the key was used.
-fn key(e: &KeyDownEvent, cx: &mut App) -> bool {
+fn key(e: &KeyDownEvent, window: &Window, cx: &mut App) -> bool {
+    let m = e.keystroke.modifiers;
+    if m.control || m.alt || m.platform || event_form::keeps_arrows(window, cx) {
+        return false;
+    }
     let Some(step) = key_step(e.keystroke.key.as_str(), e.keystroke.modifiers.shift, crate::bidi::rtl()) else { return false };
     match step {
         Step::Days(n) => step_days(n, cx),
-        Step::Months(n) => turn(n, cx),
-        Step::Today => go_to(Local::now().date_naive(), cx),
+        Step::Months(n) => pick(days::add_months(selected(), n), cx),
+        Step::Today => pick(Local::now().date_naive(), cx),
+        Step::Add if event_form::is_open() || !events_on(cx) => return false,
+        Step::Add => event_form::open_new(selected(), cx),
     }
     true
+}
+
+/// Whether the calendar shows events, so one can be added.
+fn events_on(cx: &App) -> bool {
+    crate::state::config(cx).read(cx).get().calendar.enabled
 }
 
 // ── Cached labels ────────────────────────────────────────────────────────
 
 /// Display options read once per frame.
 #[derive(Clone, Copy, PartialEq)]
-struct Opts {
+pub(super) struct Opts {
     week_start: u32,
     eastern: bool,
     hijri: bool,
@@ -368,7 +430,7 @@ struct Opts {
 }
 
 impl Opts {
-    fn of(cfg: &ShellConfig, cx: &App) -> Self {
+    pub(super) fn of(cfg: &ShellConfig, cx: &App) -> Self {
         let week_start = week_start_days(cx);
         let arabic_ui = cfg.general.locale.is_arabic();
         Self {
@@ -383,7 +445,7 @@ impl Opts {
         }
     }
 
-    fn num(&self, s: &str) -> SharedString {
+    pub(super) fn num(&self, s: &str) -> SharedString {
         days::digits(s, self.eastern).into()
     }
 
@@ -522,35 +584,25 @@ impl Grid {
 /// Event dots per grid cell, in each calendar's colour.
 #[derive(Default)]
 struct Dots {
-    key: Option<(u64, NaiveDate, bool, Vec<String>)>,
+    key: Option<(u64, NaiveDate, bool, String, Vec<String>)>,
     cells: Vec<SmallVec<[Option<Color>; MAX_DOTS]>>,
-}
-
-/// Midnight starting `day`, local time.
-fn local_midnight(day: NaiveDate) -> Option<DateTime<Local>> {
-    day.and_hms_opt(0, 0, 0).and_then(|t| t.and_local_timezone(Local).earliest())
-}
-
-/// The enabled calendars' colours, in load order (event `source` indexes).
-fn source_colors(cfg: &ShellConfig) -> Vec<Option<Color>> {
-    cfg.calendar.sources.iter().filter(|s| s.enabled).map(|s| Color::from_hex(s.color.trim()).ok()).collect()
 }
 
 impl Dots {
     fn update(&mut self, first: NaiveDate, cfg: &ShellConfig, cx: &App) {
         let generation = crate::calendar::store(cx).map_or(0, |s| s.read(cx).generation);
-        let key = (generation, first, cfg.calendar.enabled, cfg.calendar.sources.iter().filter(|s| s.enabled).map(|s| s.color.clone()).collect());
-        if self.key.as_ref() == Some(&key) {
+        let c = &cfg.calendar;
+        let colors = || c.sources.iter().filter(|s| s.enabled).map(|s| &s.color);
+        if self.key.as_ref().is_some_and(|(g, f, on, own, theirs)| (*g, *f, *on, own) == (generation, first, c.enabled, &c.my_events_color) && theirs.iter().eq(colors())) {
             return;
         }
-        self.key = Some(key);
+        self.key = Some((generation, first, c.enabled, c.my_events_color.clone(), colors().cloned().collect()));
         self.cells = vec![SmallVec::new(); GRID_DAYS];
         let Some(store) = crate::calendar::store(cx).filter(|_| cfg.calendar.enabled) else { return };
         let end = first + TimeDelta::days(GRID_DAYS as i64);
-        let (Some(from), Some(to)) = (local_midnight(first), local_midnight(end)) else { return };
-        let colors = source_colors(cfg);
-        for o in store.read(cx).between(from, to) {
-            let color = colors.get(o.source).copied().flatten();
+        let colors = crate::calendar::SourceColors::of(&cfg.calendar);
+        for o in store.read(cx).between(day_start(first), day_start(end)) {
+            let color = colors.get(o.source);
             // Every day the event touches (multi-day events too).
             let last = (o.end - TimeDelta::seconds(1)).date_naive().max(o.start.date_naive());
             let mut d = o.start.date_naive().max(first);
@@ -575,12 +627,16 @@ struct AgendaRow {
     detail: SharedString,
     color: Option<Color>,
     now: bool,
+    /// The event's id when it is one of the person's own.
+    own: Option<SharedString>,
 }
 
 /// The agenda card's content.
 #[derive(Default)]
 struct Agenda {
-    key: Option<(u64, i64, NaiveDate, Opts, (bool, bool, u32, i64))>,
+    key: Option<(u64, i64, NaiveDate, Opts, (bool, bool, u32, i64), (bool, bool))>,
+    /// The colour one's own events were listed in.
+    own_color: String,
     show: bool,
     title: SharedString,
     badge: Option<SharedString>,
@@ -594,23 +650,24 @@ impl Agenda {
         let generation = store.as_ref().map_or(0, |s| s.read(cx).generation);
         let limit = cfg.plugins.setting(crate::plugins::clock::ID, "agenda_rows", DEFAULT_AGENDA_ROWS).clamp(AGENDA_ROWS_RANGE.0, AGENDA_ROWS_RANGE.1);
         let opts = (cfg.calendar.enabled, cfg.calendar.hide_past, cfg.calendar.agenda_days, limit);
-        let key = (generation, fmt::local_stamp(now, false), selected, o, opts);
-        if self.key == Some(key) {
+        let key = (generation, fmt::local_stamp(now, false), selected, o, opts, (cfg.general.clock_24h, cfg.datetime.leading_zero_12h));
+        if self.key == Some(key) && self.own_color == cfg.calendar.my_events_color {
             return;
         }
         self.key = Some(key);
+        self.own_color.clone_from(&cfg.calendar.my_events_color);
         let today = now.date_naive();
         let is_today = selected == today;
         let has_sources = cfg.calendar.enabled && store.as_ref().is_some_and(|s| s.read(cx).has_sources());
         // Today is "what's next"; any other day is that day.
         let (from, to) = if is_today { (today, today + TimeDelta::days(i64::from(cfg.calendar.agenda_days.max(1)))) } else { (selected, selected + TimeDelta::days(1)) };
-        let events: Vec<Occurrence> = match (has_sources, store, local_midnight(from), local_midnight(to)) {
-            (true, Some(store), Some(from), Some(to)) => {
-                store.read(cx).between(from, to).into_iter().filter(|e| !(is_today && cfg.calendar.hide_past && e.end <= *now)).take(usize::try_from(limit).unwrap_or(0)).collect()
+        let events: Vec<Occurrence> = match store {
+            Some(store) if has_sources => {
+                store.read(cx).between(day_start(from), day_start(to)).into_iter().filter(|e| !(is_today && cfg.calendar.hide_past && e.end <= *now)).take(usize::try_from(limit).unwrap_or(0)).collect()
             }
             _ => Vec::new(),
         };
-        let colors = source_colors(cfg);
+        let colors = crate::calendar::SourceColors::of(&cfg.calendar);
         let pattern = cfg.datetime.automatic_time(cfg.general.clock_24h, false);
         let time = |at: &DateTime<Local>| o.num(&fmt::format_with(at, &pattern, "%H:%M"));
         self.rows = events
@@ -630,8 +687,9 @@ impl Agenda {
                     sub,
                     title: e.summary.clone().into(),
                     detail: e.location.clone().into(),
-                    color: colors.get(e.source).copied().flatten(),
+                    color: colors.get(e.source),
                     now: !e.all_day && e.start <= *now && *now < e.end,
+                    own: (e.source == mandara_services::calendar::OWN && !e.uid.is_empty()).then(|| e.uid.clone().into()),
                 }
             })
             .collect();
@@ -829,6 +887,8 @@ struct GridFrame<'a> {
     view: NaiveDate,
     slide: f32,
     week_numbers: bool,
+    /// Offers a new event on the selected day.
+    add: bool,
     opts: Opts,
 }
 
@@ -863,7 +923,8 @@ fn month_card(g: GridFrame<'_>, palette: &MandaraPalette, radius: f32, cx: &App)
                 .truncate()
                 .child(g.grid.title.clone()),
         )
-        .when(away, |el| el.child(pill_button("cal-today", Some("undo"), t("Today"), accent, palette, |_, cx| go_to(Local::now().date_naive(), cx))))
+        .when(away, |el| el.child(pill_button("cal-today", Some("undo"), t("Today"), accent, palette, |_, cx| pick(Local::now().date_naive(), cx))))
+        .when(g.add, |el| el.child(nav_button("cal-add", "plus", palette, |cx| event_form::open_new(selected(), cx))))
         .child(nav_button("cal-prev", "chevron-left", palette, |cx| turn(-1, cx)))
         .child(nav_button("cal-next", "chevron-right", palette, |cx| turn(1, cx)));
     // The Hijri months the page spans, across the card's full width.
@@ -946,7 +1007,7 @@ fn month_card(g: GridFrame<'_>, palette: &MandaraPalette, radius: f32, cx: &App)
                     div().size(px(DOT_PX)).rounded_full().bg(col.with_alpha(col.alpha() * if c.in_month || is_today { 1.0 } else { OTHER_MONTH_ALPHA }).hsla())
                 })))
             })
-            .on_click(move |_, _, cx| go_to(date, cx));
+            .on_click(move |_, _, cx| pick(date, cx));
         div().flex_1().min_w(px(0.0)).flex().justify_center().child(disc)
     });
     let mut cells = cells.collect::<Vec<_>>().into_iter();
@@ -1019,7 +1080,7 @@ fn agenda_card(a: &Agenda, palette: &MandaraPalette, radius: f32, nf: Option<Sha
             .child(icon("calendar", SMALL_ICON_PX, palette.on_surface_variant))
             .child(div().min_w(px(0.0)).truncate().child(a.empty.clone()))
     } else {
-        div().flex().flex_col().gap(px(AGENDA_ROW_GAP_PX)).children(a.rows.iter().map(|r| agenda_row(r, accent, palette, nf.clone())))
+        div().flex().flex_col().gap(px(AGENDA_ROW_GAP_PX)).children(a.rows.iter().enumerate().map(|(i, r)| agenda_row(i, r, accent, palette, nf.clone())))
     };
     glass_card(palette).rounded(px(radius)).p(px(CARD_PAD_PX)).flex().flex_col().child(head).child(body).into_any_element()
 }
@@ -1042,10 +1103,11 @@ fn badge(label: SharedString, tint: Color, palette: &MandaraPalette) -> AnyEleme
         .into_any_element()
 }
 
-fn agenda_row(r: &AgendaRow, accent: Color, palette: &MandaraPalette, nf: Option<SharedString>) -> AnyElement {
+fn agenda_row(i: usize, r: &AgendaRow, accent: Color, palette: &MandaraPalette, nf: Option<SharedString>) -> AnyElement {
     let stripe = r.color.map_or(accent, |c| readable(c, palette));
     let muted = palette.on_surface_variant.hsla();
-    div()
+    let row = div()
+        .id(("agenda-row", i))
         .h(px(AGENDA_ROW_PX))
         .px(px(AGENDA_ROW_PAD_PX))
         .rounded(px(crate::style::radius(tokens::MD)))
@@ -1075,8 +1137,19 @@ fn agenda_row(r: &AgendaRow, accent: Color, palette: &MandaraPalette, nf: Option
                 .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).whitespace_nowrap().truncate().child(r.title.clone()))
                 .when(!r.detail.is_empty(), |el| el.child(div().text_size(px(text::LABEL)).text_color(muted).whitespace_nowrap().truncate().child(r.detail.clone()))),
         )
-        .when(r.now, |el| el.child(badge(t("Now").into(), stripe, palette)))
-        .into_any_element()
+        .when(r.now, |el| el.child(badge(t("Now").into(), stripe, palette)));
+    // One's own events open; the others are read-only.
+    let Some(uid) = r.own.clone() else { return row.into_any_element() };
+    let hover = wash(WASH_SOFT, palette);
+    controls::action(row.cursor_pointer().hover(move |s| s.bg(hover.hsla())), palette, Rc::new(move |_, cx| event_form::open_own(&uid, cx))).into_any_element()
+}
+
+/// Whether the hero shows, and the panel's height, with `below` px under the
+/// month and `room` px on the screen. Only the open form pushes it out.
+fn panel_height(month: f32, below: f32, form: bool, room: f32) -> (bool, f32) {
+    let bare = PAD_PX * 2.0 + month + below;
+    let whole = bare + HERO_H_PX + GAP_PX;
+    if form && whole > room { (false, bare) } else { (true, whole) }
 }
 
 /// Builds the panel's render function. `size` receives the height the
@@ -1094,6 +1167,12 @@ pub(super) fn view(p: PanelCx, size_cell: Rc<Cell<Size<Pixels>>>, focus: FocusHa
             focus.focus(window, cx);
         }
         let n = nav();
+        if std::mem::take(&mut n.borrow_mut().take_keyboard) {
+            focus.focus(window, cx);
+        }
+        if let Some(day) = event_form::follow_focus(window, cx) {
+            n.borrow_mut().select(day);
+        }
         let (view, selected, slide) = {
             let mut s = n.borrow_mut();
             s.views.track(window);
@@ -1120,14 +1199,27 @@ pub(super) fn view(p: PanelCx, size_cell: Rc<Cell<Size<Pixels>>>, focus: FocusHa
         c.agenda.update(&now, selected, o, &cfg, cx);
 
         let week_numbers = cfg.datetime.week_numbers;
-        let agenda_h = if c.agenda.show { GAP_PX + c.agenda.height() } else { 0.0 };
-        let want = size(px(PANEL_W_PX + if week_numbers { WEEK_COL_PX } else { 0.0 }), px(PAD_PX * 2.0 + HERO_H_PX + GAP_PX + month_height(&o) + agenda_h));
+        let radius = PanelShape::of(cx).inner(PAD_PX);
+        let today = now.date_naive();
+        let width = PANEL_W_PX + if week_numbers { WEEK_COL_PX } else { 0.0 };
+        let pattern = if event_form::is_open() { cfg.datetime.automatic_minutes(cfg.general.clock_24h) } else { "" };
+        let form = event_form::card(&event_form::Frame { opts: o, pattern, today, width: width - PAD_PX * 2.0, radius, numbers: num_font(&o, cx) }, palette, window, cx);
+        let below = match &form {
+            Some((_, h)) => GAP_PX + h,
+            None if c.agenda.show => GAP_PX + c.agenda.height(),
+            None => 0.0,
+        };
+        let month_h = month_height(&o);
+        let room = f32::from(window.viewport_size().height) - SCREEN_MARGIN_PX;
+        let (show_hero, want_h) = panel_height(month_h, below, form.is_some(), room);
+        let want = size(px(width), px(want_h));
         if size_cell.get() != want {
             size_cell.set(want);
         }
-        let radius = PanelShape::of(cx).inner(PAD_PX);
-        let today = now.date_naive();
-        let frame = GridFrame { grid: &c.grid, dots: &c.dots, today, selected, view, slide, week_numbers, opts: o };
+        let frame = GridFrame { grid: &c.grid, dots: &c.dots, today, selected, view, slide, week_numbers, add: form.is_none() && cfg.calendar.enabled, opts: o };
+        // Blocks keep their height while a low screen scrolls them.
+        let scrolls = form.is_some() && want_h > room;
+        let block = |i| reveal_box(&p, i).when(scrolls, |el| el.flex_none());
         div()
             .id("clock-panel")
             .size_full()
@@ -1136,14 +1228,24 @@ pub(super) fn view(p: PanelCx, size_cell: Rc<Cell<Size<Pixels>>>, focus: FocusHa
             .flex_col()
             .gap(px(GAP_PX))
             .track_focus(&focus)
-            .on_key_down(|e: &KeyDownEvent, _, cx| {
-                if key(e, cx) {
+            .capture_key_down(|e: &KeyDownEvent, window, cx| {
+                if event_form::capture(e, window, cx) {
                     cx.stop_propagation();
                 }
             })
-            .child(reveal(&p, 0, hero(&c.hero, palette, radius, num_font(&o, cx), cx)))
-            .child(reveal(&p, 1, month_card(frame, palette, radius, cx)))
-            .when(c.agenda.show, |el| el.child(reveal(&p, 2, agenda_card(&c.agenda, palette, radius, num_font(&o, cx)))))
+            .on_key_down(|e: &KeyDownEvent, window, cx| {
+                if key(e, window, cx) {
+                    cx.stop_propagation();
+                }
+            })
+            // A screen too low for the form scrolls it.
+            .when(scrolls, |el| el.overflow_y_scroll())
+            .when(show_hero, |el| el.child(block(0).child(hero(&c.hero, palette, radius, num_font(&o, cx), cx))))
+            .child(block(1).child(month_card(frame, palette, radius, cx)))
+            .map(|el| match form {
+                Some((form, _)) => el.child(block(2).child(form)),
+                None => el.when(c.agenda.show, |el| el.child(block(2).child(agenda_card(&c.agenda, palette, radius, num_font(&o, cx))))),
+            })
             .into_any_element()
     }
 }
@@ -1156,8 +1258,17 @@ mod tests {
     fn heights_add_up() {
         let mut a = Agenda::default();
         assert_eq!(a.height(), CARD_PAD_PX * 2.0 + AGENDA_HEAD_PX + AGENDA_EMPTY_PX, "an empty day keeps one line");
-        a.rows = (0..3).map(|_| AgendaRow { time: "".into(), sub: "".into(), title: "".into(), detail: "".into(), color: None, now: false }).collect();
+        a.rows = (0..3).map(|_| AgendaRow { time: "".into(), sub: "".into(), title: "".into(), detail: "".into(), color: None, now: false, own: None }).collect();
         assert_eq!(a.height(), CARD_PAD_PX * 2.0 + AGENDA_HEAD_PX + AGENDA_ROW_PX * 3.0 + AGENDA_ROW_GAP_PX * 2.0);
+    }
+
+    #[test]
+    fn only_a_form_that_does_not_fit_pushes_the_hero_out() {
+        let bare = PAD_PX * 2.0 + 300.0 + 200.0;
+        let whole = bare + HERO_H_PX + GAP_PX;
+        assert_eq!(panel_height(300.0, 200.0, true, whole), (true, whole));
+        assert_eq!(panel_height(300.0, 200.0, true, whole - 1.0), (false, bare));
+        assert_eq!(panel_height(300.0, 200.0, false, whole - 1.0), (true, whole), "the month alone stays as it was");
     }
 
     #[test]
@@ -1184,6 +1295,7 @@ mod tests {
         assert_eq!(key_step("pageup", false, false), Some(Step::Months(-1)));
         assert_eq!(key_step("pagedown", true, false), Some(Step::Months(YEAR_MONTHS)));
         assert_eq!(key_step("home", false, false), Some(Step::Today));
+        assert_eq!(key_step("n", false, false), Some(Step::Add));
         assert_eq!(key_step("escape", false, false), None, "Esc still closes the panel");
     }
 

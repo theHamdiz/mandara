@@ -435,6 +435,22 @@ impl DockClickBehavior {
     pub const ALL: [Self; 2] = [Self::FocusCycle, Self::MinimizeRestore];
 }
 
+/// What a middle-click on a running app does (`dock.middle_click`). An app
+/// without windows opens either way.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockMiddleClick {
+    /// Open another window.
+    #[default]
+    NewWindow,
+    /// Close the app's focused window, or its first one.
+    CloseWindow,
+}
+
+impl DockMiddleClick {
+    pub const ALL: [Self; 2] = [Self::NewWindow, Self::CloseWindow];
+}
+
 /// How the dock shows and hides, auto-hide included (`[dock.motion] reveal`).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -693,6 +709,12 @@ pub struct DockConfig {
     pub motion: DockMotion,
     /// App names above the icons on hover.
     pub tooltips: bool,
+    /// Show window thumbnail previews above running apps on hover.
+    pub window_previews: bool,
+    /// Width of each window preview card, logical px.
+    pub preview_width: f32,
+    /// Most window preview cards shown side by side before scrolling.
+    pub preview_count: u32,
     /// What the name label is made of.
     pub tooltip_style: TooltipStyle,
     /// Pointer rest on an icon before its name shows, ms.
@@ -707,6 +729,8 @@ pub struct DockConfig {
     pub spring_feel: DockSpringFeel,
     /// Left-click on a running app: focus/cycle or minimize/restore.
     pub click_behavior: DockClickBehavior,
+    /// Middle-click on a running app: another window, or close one.
+    pub middle_click: DockMiddleClick,
     /// Bake irregular theme icons into freestanding squircles (disk-cached).
     pub auto_squircle: bool,
 
@@ -801,6 +825,9 @@ impl Default for DockConfig {
             bounce_only_music: false,
             motion: DockMotion::default(),
             tooltips: true,
+            window_previews: false,
+            preview_width: crate::taskbar::defaults::PREVIEW_WIDTH_PX,
+            preview_count: crate::taskbar::defaults::PREVIEW_COUNT as u32,
             tooltip_style: TooltipStyle::Pill,
             tooltip_delay_ms: defaults::DOCK_TOOLTIP_DELAY_MS,
             hover_lift: defaults::DOCK_HOVER_LIFT_PX,
@@ -809,6 +836,7 @@ impl Default for DockConfig {
             magnify_spread: defaults::DOCK_MAGNIFY_SPREAD,
             spring_feel: DockSpringFeel::default(),
             click_behavior: DockClickBehavior::default(),
+            middle_click: DockMiddleClick::default(),
             auto_squircle: true,
             stacks: vec![DockStack::default()],
             stack_items: defaults::DOCK_STACK_ITEMS,
@@ -956,6 +984,8 @@ impl DockConfig {
             refraction: ranges::REFRACTION.clamp(self.refraction, d.refraction),
             grain: self.grain.sanitized(),
             hover_lift: ranges::HOVER_LIFT.clamp(self.hover_lift, d.hover_lift),
+            preview_width: crate::taskbar::ranges::PREVIEW_WIDTH.clamp(self.preview_width, d.preview_width),
+            preview_count: count(self.preview_count, crate::taskbar::ranges::PREVIEW_COUNT),
             tooltip_delay_ms: ms(self.tooltip_delay_ms, ranges::TOOLTIP_DELAY_MS),
             show_delay_ms: ms(self.show_delay_ms, ranges::SHOW_DELAY_MS),
             hide_delay_ms: ms(self.hide_delay_ms, ranges::HIDE_DELAY_MS),
@@ -1479,6 +1509,7 @@ mod tests {
             ids(&DockClickBehavior::ALL),
             ["focus-cycle", "minimize-restore"]
         );
+        assert_eq!(ids(&DockMiddleClick::ALL), ["new-window", "close-window"]);
     }
 
     #[test]
@@ -1486,6 +1517,7 @@ mod tests {
         let old: DockConfig = toml::from_str("icon_size = 48\nmagnification = true\n").unwrap();
         assert_eq!(old.spring_feel, DockSpringFeel::Crisp);
         assert_eq!(old.click_behavior, DockClickBehavior::FocusCycle);
+        assert_eq!(old.middle_click, DockMiddleClick::NewWindow);
         assert!(old.auto_squircle);
         assert_eq!(DockConfig::default().icon_size, defaults::DOCK_ICON_PX);
         assert_eq!(DockSpringFeel::Crisp.magnify(), (1900.0, 74.0));
@@ -1564,5 +1596,26 @@ mod tests {
         d.displays = DockDisplays::Listed;
         d.monitors = vec!["HDMI-A-1".into()];
         assert!(d.shows_on("HDMI-A-1", 1) && !d.shows_on("DP-1", 0));
+    }
+
+    #[test]
+    fn window_previews_defaults_clamping_and_round_trip() {
+        let d = DockConfig::default();
+        assert!(!d.window_previews);
+        assert_eq!(d.preview_width, crate::taskbar::defaults::PREVIEW_WIDTH_PX);
+        assert_eq!(d.preview_count, crate::taskbar::defaults::PREVIEW_COUNT as u32);
+
+        let wild = DockConfig {
+            window_previews: true,
+            preview_width: 999.0,
+            preview_count: 99,
+            ..d
+        };
+        let s = wild.sanitized();
+        assert!(s.window_previews);
+        assert_eq!(s.preview_width, crate::taskbar::ranges::PREVIEW_WIDTH.max);
+        assert_eq!(s.preview_count, crate::taskbar::ranges::PREVIEW_COUNT.max as u32);
+        let rt: DockConfig = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
+        assert_eq!((rt.window_previews, rt.preview_width, rt.preview_count), (true, s.preview_width, s.preview_count));
     }
 }

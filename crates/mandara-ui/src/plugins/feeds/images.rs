@@ -4,6 +4,8 @@
 //! physical size it is drawn at; decoded images live in a small LRU
 //! budget and are all released when the panel closes.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::PathBuf;

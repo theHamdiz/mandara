@@ -10,6 +10,26 @@
 //! are read only while the panel is open. Commands:
 //! `containers list|stats|logs|start|stop|restart|pause|unpause`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
@@ -28,7 +48,7 @@ use mandara_services::containers::{
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::{Value, json};
 
-use super::model_view as fn_view;
+use super::model_view;
 use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, History, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, scroll_list,
     glow, header, meter, partner, readable, redraw_in, sparkline,
@@ -111,8 +131,6 @@ fn hot_cpu(cx: &App) -> f32 {
 const KIB: u64 = 1024;
 /// Percent per whole (CPU sums are in percent of one core).
 const PERCENT: f32 = 100.0;
-/// Re-render cadence while a Stop press is armed.
-const ARM_TICK: Duration = Duration::from_millis(500);
 /// Height changes smaller than this don't resize the panel.
 const SIZE_EPSILON_PX: f32 = 0.5;
 /// Initial panel height before the first layout.
@@ -327,6 +345,8 @@ struct Shared {
     generation: Cell<u64>,
     /// The chip and panel views; poller changes notify only these.
     views: ViewSet,
+    /// The panel views alone, for changes the chip doesn't show.
+    panels: ViewSet,
     /// Panels of this plugin currently open (any monitor).
     open: Cell<usize>,
 }
@@ -334,6 +354,12 @@ struct Shared {
 impl Shared {
     fn snapshot(&self) -> Rc<Snapshot> {
         self.snap.borrow().clone()
+    }
+
+    /// What the chip shows: whether the engine answers, and how many
+    /// containers run.
+    fn face(&self) -> (bool, usize) {
+        chip_face(&self.snap.borrow())
     }
 
     /// Copies the poller's snapshot after it changed. While no panel is
@@ -378,6 +404,11 @@ impl Shared {
     }
 }
 
+/// Whether the engine answered, and the running containers.
+fn chip_face(snap: &Snapshot) -> (bool, usize) {
+    (snap.error.is_none() && snap.listed.is_some(), snap.running())
+}
+
 thread_local! {
     static SHARED: RefCell<Weak<Shared>> = const { RefCell::new(Weak::new()) };
 }
@@ -393,15 +424,20 @@ fn shared(cx: &mut App) -> Rc<Shared> {
     let every = list_every(cx);
     monitor.set_list_every(every);
     let changed = monitor.changed.clone();
-    let s = Rc::new(Shared { monitor, pref: Cell::new(pref), list_every: Cell::new(every), snap: RefCell::default(), generation: Cell::new(0), views: ViewSet::default(), open: Cell::new(0) });
+    let s = Rc::new(Shared { monitor, pref: Cell::new(pref), list_every: Cell::new(every), snap: RefCell::default(), generation: Cell::new(0), views: ViewSet::default(), panels: ViewSet::default(), open: Cell::new(0) });
     s.absorb();
     let weak = Rc::downgrade(&s);
     // Ends when the poller stops (every holder dropped its monitor).
+    let mut drawn = s.face();
     cx.spawn(async move |cx| {
         while changed.recv().await.is_ok() {
             let Some(s) = weak.upgrade() else { break };
             s.absorb();
-            cx.update(|cx| s.views.notify(cx));
+            // Live readings change with every poll; the chip shows none.
+            let face = s.face();
+            let views = if face == drawn { &s.panels } else { &s.views };
+            drawn = face;
+            cx.update(|cx| views.notify(cx));
         }
     })
     .detach();
@@ -490,6 +526,11 @@ impl Ui {
     fn armed(&self, key: &Key) -> bool {
         self.armed.get(key).is_some_and(|t| t.elapsed() < ARM)
     }
+
+    /// When the next armed Stop press lapses.
+    fn armed_for(&self) -> Option<Duration> {
+        self.armed.values().map(|at| ARM.saturating_sub(at.elapsed())).min()
+    }
 }
 
 type UiRc = Rc<RefCell<Ui>>;
@@ -546,7 +587,7 @@ fn run(ui: &UiRc, sh: &Rc<Shared>, targets: Targets, action: Action, cx: &mut Ap
             })
             .collect()
     };
-    sh.views.notify(cx);
+    sh.panels.notify(cx);
     let (ui, sh) = (ui.clone(), sh.clone());
     cx.spawn(async move |cx| {
         let mut errors: Vec<String> = Vec::new();
@@ -570,7 +611,7 @@ fn run(ui: &UiRc, sh: &Rc<Shared>, targets: Targets, action: Action, cx: &mut Ap
             };
             u.status = Some((errors.is_empty(), msg, Instant::now()));
         }
-        cx.update(|cx| sh.views.notify(cx));
+        cx.update(|cx| sh.panels.notify(cx));
     })
     .detach();
 }
@@ -595,7 +636,7 @@ fn open_logs(ui: &UiRc, sh: &Rc<Shared>, c: &Container, cx: &mut App) {
             _ => u.logs = Some(LogsView { id: c.id.clone(), name: c.name.clone(), image: c.image.clone(), lines: None, loading: true, scroll: ScrollHandle::new() }),
         }
     }
-    sh.views.notify(cx);
+    sh.panels.notify(cx);
     let rx = sh.monitor.logs(&c.id, tail);
     let (ui, sh, id) = (ui.clone(), sh.clone(), c.id.clone());
     cx.spawn(async move |cx| {
@@ -607,7 +648,7 @@ fn open_logs(ui: &UiRc, sh: &Rc<Shared>, c: &Container, cx: &mut App) {
             l.loading = false;
             l.scroll.scroll_to_bottom();
         }
-        cx.update(|cx| sh.views.notify(cx));
+        cx.update(|cx| sh.panels.notify(cx));
     })
     .detach();
 }
@@ -964,7 +1005,7 @@ fn stop_button(key: Key, targets: Targets, ui: &UiRc, sh: &Rc<Shared>, palette: 
                 run(&ui, &sh, targets.clone(), Action::Stop, cx);
             } else {
                 ui.borrow_mut().armed.insert(key.clone(), Instant::now());
-                sh.views.notify(cx);
+                sh.panels.notify(cx);
             }
         })
         .into_any_element()
@@ -1182,7 +1223,7 @@ fn project_rows(g: &Group, snap: &Snapshot, ui: &UiRc, sh: &Rc<Shared>, palette:
                     u.expanded.insert(name2.clone());
                 }
             }
-            sh2.views.notify(cx);
+            sh2.panels.notify(cx);
         })
         .into_any_element();
     let mut out = vec![head];
@@ -1260,8 +1301,8 @@ fn segmented<T: Copy + PartialEq + 'static>(id: &'static str, items: &[(T, &'sta
         .into_any_element()
 }
 
-fn search_box(field: &Entity<TextField>, query: &str, palette: &MandaraPalette, cx: &mut App) -> AnyElement {
-    let f = field.clone();
+fn search_box(sh: &Rc<Shared>, field: &Entity<TextField>, query: &str, palette: &MandaraPalette, cx: &mut App) -> AnyElement {
+    let (sh, f) = (sh.clone(), field.clone());
     let focused = crate::components::inputs::embed(field, cx);
     crate::components::inputs::search_frame(div(), SEARCH_RADIUS_PX, focused, palette)
         .flex_1()
@@ -1275,9 +1316,12 @@ fn search_box(field: &Entity<TextField>, query: &str, palette: &MandaraPalette, 
         .child(icon("search", SEARCH_ICON_PX, palette.on_surface_variant))
         .child(div().flex_1().min_w(px(0.0)).child(field.clone()))
         .when(!query.is_empty(), |el| {
-            el.child(icon_button("ctr-clear", "close", CLEAR_BUTTON_PX, palette.on_surface_variant, None, move |window, cx| {
-                f.update(cx, |f, _| f.set(""));
-                window.refresh();
+            el.child(icon_button("ctr-clear", "close", CLEAR_BUTTON_PX, palette.on_surface_variant, None, move |_, cx| {
+                f.update(cx, |f, cx| {
+                    f.set("");
+                    cx.notify();
+                });
+                sh.panels.notify(cx);
             }))
         })
         .into_any_element()
@@ -1375,7 +1419,7 @@ fn logs_sheet(ui: &UiRc, sh: &Rc<Shared>, snap: &Snapshot, radius: f32, palette:
         icon_button("ctr-logs-back", "arrow", LOG_BUTTON_PX, palette.on_surface_variant, Some(palette.on_surface.with_alpha(LOG_BUTTON_FILL_ALPHA)), move |_, cx| {
             // Closing the sheet frees its lines.
             ui.borrow_mut().logs = None;
-            sh.views.notify(cx);
+            sh.panels.notify(cx);
         })
     };
     let reload = container.map(|c| {
@@ -1452,35 +1496,6 @@ fn logs_sheet(ui: &UiRc, sh: &Rc<Shared>, snap: &Snapshot, radius: f32, palette:
 
 // ── Panel ────────────────────────────────────────────────────────────────
 
-/// How often an open panel checks (without re-rendering) whether the
-/// host has closed it.
-const CLOSE_POLL: Duration = Duration::from_secs(1);
-
-/// Runs a panel's clean-up once the host has fully closed it: armed by
-/// the first visible render, it polls the host-set progress (no renders)
-/// and stops itself after `on_close`.
-#[derive(Clone, Default)]
-struct CloseWatch(Rc<Cell<bool>>);
-
-impl CloseWatch {
-    /// Starts watching `p` unless already watching; reports whether it did.
-    fn arm(&self, p: &PanelCx, on_close: impl FnOnce(&mut App) + 'static, cx: &mut App) -> bool {
-        if self.0.replace(true) {
-            return false;
-        }
-        let (flag, p) = (self.0.clone(), p.clone());
-        cx.spawn(async move |cx| {
-            while p.progress() > 0.0 {
-                cx.background_executor().timer(CLOSE_POLL).await;
-            }
-            flag.set(false);
-            cx.update(on_close);
-        })
-        .detach();
-        true
-    }
-}
-
 struct View {
     p: PanelCx,
     sh: Rc<Shared>,
@@ -1489,7 +1504,8 @@ struct View {
     size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>,
     /// Filtered / grouped rows (see [`RowsCache`]).
     rows: Rc<RefCell<Option<RowsCache>>>,
-    watch: CloseWatch,
+    /// The close watch of this panel runs.
+    watching: Rc<Cell<bool>>,
 }
 
 impl View {
@@ -1498,31 +1514,28 @@ impl View {
     /// stats in the shared snapshot. The chip keeps its counts; the panel
     /// keeps its last height so reopening doesn't reflow.
     fn watch_close(&self, cx: &mut App) {
-        let (ui, rows, sh) = (self.ui.clone(), self.rows.clone(), self.sh.clone());
-        let armed = self.watch.arm(
-            &self.p,
-            move |_| {
-                {
-                    let mut u = ui.borrow_mut();
-                    u.logs = None;
-                    u.cpu = History::new(HISTORY);
-                    u.mem = History::new(HISTORY);
-                    u.armed.clear();
-                    u.status = None;
-                }
-                *rows.borrow_mut() = None;
-                sh.open.set(sh.open.get().saturating_sub(1));
-                if sh.open.get() == 0 {
-                    sh.absorb();
-                }
-            },
-            cx,
-        );
-        if armed {
-            self.sh.open.set(self.sh.open.get() + 1);
-            // Pick up the full snapshot (live stats) for the open panel.
-            self.sh.absorb();
+        if self.watching.get() {
+            return;
         }
+        self.sh.open.set(self.sh.open.get() + 1);
+        // Pick up the full snapshot (live stats) for the open panel.
+        self.sh.absorb();
+        let (ui, rows, sh) = (self.ui.clone(), self.rows.clone(), self.sh.clone());
+        super::panel_fx::visibility::on_close(&self.p, &self.watching, cx, move |_| {
+            {
+                let mut u = ui.borrow_mut();
+                u.logs = None;
+                u.cpu = History::new(HISTORY);
+                u.mem = History::new(HISTORY);
+                u.armed.clear();
+                u.status = None;
+            }
+            *rows.borrow_mut() = None;
+            sh.open.set(sh.open.get().saturating_sub(1));
+            if sh.open.get() == 0 {
+                sh.absorb();
+            }
+        });
     }
 
     fn set_height(&self, height: f32) {
@@ -1534,6 +1547,7 @@ impl View {
     fn render(&self, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
         let (ui, sh) = (&self.ui, &self.sh);
         sh.views.track(window);
+        sh.panels.track(window);
         sh.sync(cx);
         if self.p.progress() > 0.0 {
             self.watch_close(cx);
@@ -1556,8 +1570,8 @@ impl View {
                 u.status = None;
             }
             u.armed.retain(|_, at| at.elapsed() < ARM);
-            if !u.armed.is_empty() {
-                redraw_in(ARM_TICK, window, cx);
+            if let Some(left) = u.armed_for() {
+                redraw_in(left + EXPIRY_MARGIN, window, cx);
             }
             if !stopped_too {
                 u.filter = Filter::Running;
@@ -1590,7 +1604,7 @@ impl View {
             let sh2 = sh.clone();
             trailing = trailing.child(segmented("ctr-engine", &items, current, palette, move |e, _, cx| {
                 sh2.monitor.use_engine(e);
-                sh2.views.notify(cx);
+                sh2.panels.notify(cx);
             }));
         }
         if snap.error.is_none() && ui.borrow().logs.is_none() {
@@ -1619,7 +1633,7 @@ impl View {
                             let mut u = ui2.borrow_mut();
                             u.grouped = !u.grouped;
                         }
-                        sh2.views.notify(cx);
+                        sh2.panels.notify(cx);
                     }),
             );
         }
@@ -1756,12 +1770,12 @@ impl View {
         let list_h = if empty { EMPTY_H } else { list_h.min(LIST_MAX_H) };
         self.set_height(base_h + SEARCH_H + CONTROLS_GAP_PX + COLS_H + COLUMNS_GAP_PX + list_h + if more > 0 { FOOTER_H } else { 0.0 });
 
-        let mut controls = div().row().items_center().gap(px(tokens::SM)).child(search_box(&self.field, &query, palette, cx));
+        let mut controls = div().row().items_center().gap(px(tokens::SM)).child(search_box(sh, &self.field, &query, palette, cx));
         if stopped_too {
             let (ui2, sh2) = (ui.clone(), sh.clone());
             controls = controls.child(segmented("ctr-filter", &[(Filter::Running, tk("Running"), "play"), (Filter::All, tk("All"), "list-check")], filter, palette, move |f, _, cx| {
                 ui2.borrow_mut().filter = f;
-                sh2.views.notify(cx);
+                sh2.panels.notify(cx);
             }));
         }
 
@@ -1883,14 +1897,13 @@ pub fn register(r: &mut PluginRegistry) {
         // Prime the installed-RAM figure off the UI thread.
         cx.background_executor().spawn(async { host_memory() }).detach();
         let bar_sh = sh.clone();
-        let bar = fn_view(
+        let bar = model_view(
             None,
             move |palette, window, cx| {
                 bar_sh.views.track(window);
                 bar_sh.sync(cx);
                 let snap = bar_sh.snapshot();
-                let running = snap.running();
-                let ok = snap.error.is_none() && snap.listed.is_some();
+                let (ok, running) = chip_face(&snap);
                 let tint = if ok && running > 0 { palette.on_surface } else { palette.on_surface_variant.with_alpha(CHIP_IDLE_ALPHA) };
                 div()
                     .flex()
@@ -1903,12 +1916,12 @@ pub fn register(r: &mut PluginRegistry) {
             window,
             cx,
         );
-        // Typing re-renders this plugin's views only.
-        let views = sh.views.clone();
+        // Typing re-renders this plugin's panels only.
+        let views = sh.panels.clone();
         let field = cx.new(|cx| TextField::new(String::new(), t("Name, image or project…"), true, Rc::new(move |_, _, cx| views.notify(cx)), cx));
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(INITIAL_H))));
-        let view = View { p: panel_cx.clone(), sh, ui: Rc::new(RefCell::new(Ui::default())), field, size_cell: size_cell.clone(), rows: Rc::default(), watch: CloseWatch::default() };
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let view = View { p: panel_cx.clone(), sh, ui: Rc::new(RefCell::new(Ui::default())), field, size_cell: size_cell.clone(), rows: Rc::default(), watching: Rc::default() };
+        let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }
     });
     r.command(
@@ -2015,6 +2028,20 @@ mod tests {
     fn ports_render_published_first() {
         assert_eq!(port_label(&api::Port { private: 80, public: Some(8080), ip: String::new(), proto: "tcp".into() }), "8080→80");
         assert_eq!(port_label(&api::Port { private: 5432, public: None, ip: String::new(), proto: "tcp".into() }), "5432/tcp");
+    }
+
+    #[test]
+    fn live_readings_do_not_change_the_chip() {
+        let mut snap = Snapshot::default();
+        assert_eq!(chip_face(&snap), (false, 0), "still connecting");
+        snap.listed = Some(Instant::now());
+        let face = chip_face(&snap);
+        assert_eq!(face, (true, 0));
+        snap.live.insert("a".into(), api::Live { cpu: Some(12.0), ..Default::default() });
+        snap.listed = Some(Instant::now());
+        assert_eq!(chip_face(&snap), face);
+        snap.error = Some(api::ApiError::NoEngine);
+        assert_ne!(chip_face(&snap), face);
     }
 
     #[test]

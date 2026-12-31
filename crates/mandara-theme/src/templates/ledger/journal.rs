@@ -57,12 +57,68 @@ pub(super) enum Pending {
     },
 }
 
+const MISSING_RESTORE_BACKUP_ERROR: &str =
+    "an interrupted theme restore is missing its original backup";
+
+fn missing_apply_backup_error(backup: &Path, path: &Path, record: Option<&Path>) -> String {
+    let record = record.map_or_else(String::new, |record| {
+        format!(
+            "; once it is resolved, delete {} to let theme syncing continue (Mandara then forgets which files it manages)",
+            record.display()
+        )
+    });
+    format!(
+        "an interrupted theme write is missing its original backup {}, and {} has changed since; check that {} still holds your own settings{record}",
+        backup.display(),
+        path.display(),
+        path.display(),
+    )
+}
+
 impl Pending {
     pub(super) fn owner(&self) -> &str {
         match self {
             Self::Apply { next, .. } => &next.app,
             Self::Block { next, .. } => &next.app,
             Self::Restore { entry, .. } => &entry.app,
+        }
+    }
+
+    /// Checks whether this interrupted journal entry is in a fail-closed state
+    /// that [`Ledger::read`] refuses to settle automatically. Purely read-only.
+    pub(super) fn fail_closed_error(&self, record: Option<&Path>) -> io::Result<Option<String>> {
+        match self {
+            Self::Apply {
+                path,
+                original,
+                moved: Some(backup),
+                ..
+            } => {
+                let current = SlotStamp::at(path)?;
+                if exists(backup) || &current == original {
+                    return Ok(None);
+                }
+                Ok(Some(missing_apply_backup_error(backup, path, record)))
+            }
+            Self::Restore {
+                path,
+                entry,
+                backup_stamp,
+            } => {
+                let Some(backup) = &entry.backup else {
+                    return Ok(None);
+                };
+                let current = SlotStamp::at(path)?;
+                let restored = backup_stamp
+                    .as_ref()
+                    .zip(current.as_ref())
+                    .is_some_and(|(backup, current)| backup.same_file(current));
+                if restored || exists(backup) {
+                    return Ok(None);
+                }
+                Ok(Some(MISSING_RESTORE_BACKUP_ERROR.into()))
+            }
+            Self::Apply { moved: None, .. } | Self::Block { .. } => Ok(None),
         }
     }
 }
@@ -237,17 +293,10 @@ impl Ledger {
                         // the user's original is gone, so any guess could
                         // overwrite their data. Name everything needed to
                         // resolve it by hand; the record stays pending.
-                        let record = self.record.as_deref().map_or_else(String::new, |record| {
-                            format!(
-                                "; once it is resolved, delete {} to let theme syncing continue (Mandara then forgets which files it manages)",
-                                record.display()
-                            )
-                        });
-                        return Err(io::Error::other(format!(
-                            "an interrupted theme write is missing its original backup {}, and {} has changed since; check that {} still holds your own settings{record}",
-                            backup.display(),
-                            path.display(),
-                            path.display(),
+                        return Err(io::Error::other(missing_apply_backup_error(
+                            backup,
+                            path,
+                            self.record.as_deref(),
                         )));
                     }
                     None if untouched && original.is_some() => previous.clone(),
@@ -280,9 +329,7 @@ impl Ledger {
                     Some(_) if backup_stamp.as_ref().zip(current.as_ref()).is_some_and(|(backup, current)| backup.same_file(current)) => true,
                     Some(backup) if exists(backup) => false,
                     Some(_) => {
-                        return Err(io::Error::other(
-                            "an interrupted theme restore is missing its original backup",
-                        ));
+                        return Err(io::Error::other(MISSING_RESTORE_BACKUP_ERROR));
                     }
                     None => current.is_none(),
                 };

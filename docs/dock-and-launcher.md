@@ -122,6 +122,15 @@
   It learns what you open (frecency, kept on this computer, with up to 1,024
   recent ranking entries), shows pinned
   and recent apps first, and lists desktop actions (*New Private Window*).
+  **An app's own menu:** right-click an app, or press the **Menu** key or
+  **Shift+F10** on the selected one, in every look. It has *Open*, *New
+  Window* when the app already runs and *Open* would bring its window
+  forward, the app's own actions (*New Private Window*, *Open Profile
+  Manager*…) in your language when the app translates them, *Keep in Dock* or
+  *Remove from Dock* while the dock is on, and *Pin in Launcher* or *Unpin
+  from Launcher* (also Ctrl+P). ↑ and ↓, Home and End move through it and
+  Enter runs an entry; Esc or a click beside it closes only the menu, and
+  typing goes on with the search. Pinning leaves the launcher open.
   **Everyday words:** *Files*, *File manager* and *Folders* find skwir,
   Mandara's Files app, and *Music*, *Music player* and *Songs* find Playhead,
   its Music app, in English and in the language you use Mandara in,

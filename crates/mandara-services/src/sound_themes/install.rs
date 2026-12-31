@@ -120,6 +120,20 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// Holds the manifest at `path` for a change, from loading it to saving
+    /// it, against other threads and Studio, until the file is dropped.
+    pub fn lock(path: &Path) -> Result<std::fs::File, String> {
+        let hold = || {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path.with_extension("lock"))?;
+            lock.lock()?;
+            Ok::<_, std::io::Error>(lock)
+        };
+        hold().map_err(|e| format!("{}: {e}", path.display()))
+    }
+
     pub fn load(path: &Path) -> Self {
         std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
@@ -439,6 +453,7 @@ fn finish(src: &Path, bounds: &Path, aliases: &[(&str, &str)], out: &Path, budge
 /// Mandara's own earlier copy, and records it.
 fn put_in_place(built: &Path, name: &str, source: Source, sha256: &str, env: &Env) -> Result<Installed, String> {
     let target = env.sounds.join(name);
+    let _held = Manifest::lock(&env.manifest)?;
     let mut manifest = Manifest::load(&env.manifest);
     let ours = manifest.get(name).is_some();
     if std::fs::symlink_metadata(&target).is_ok() {
@@ -579,7 +594,7 @@ pub fn download_url(url: &str, cache: &Path, progress: &dyn Fn(Progress), cancel
     }
     crate::offline::check()?;
     std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_connect(Some(CONNECT_TIMEOUT)).timeout_recv_body(Some(BODY_TIMEOUT)).https_only(true).build().into();
+    let agent: ureq::Agent = mandara_install::http::config_builder().timeout_connect(Some(CONNECT_TIMEOUT)).timeout_recv_body(Some(BODY_TIMEOUT)).https_only(true).build().into();
     let mut response = agent.get(url).header("User-Agent", concat!("mandara-shell/", env!("CARGO_PKG_VERSION"))).call().map_err(|e| tf("Download failed: {error}", &[("error", &e)]))?;
     let total = response.body().content_length().unwrap_or(0).min(MAX_DOWNLOAD);
     let mut reader = response.body_mut().with_config().limit(MAX_DOWNLOAD + 1).reader();
@@ -637,6 +652,7 @@ pub fn import_url(url: &str, env: &Env, progress: &dyn Fn(Progress), cancel: &At
 /// Removes a theme Mandara installed. Folders Mandara didn't install are
 /// refused, and only the exact folder it recorded is deleted.
 pub fn remove(theme: &str, env: &Env) -> Result<Installed, String> {
+    let _held = Manifest::lock(&env.manifest)?;
     let mut manifest = Manifest::load(&env.manifest);
     let refused = || tf("{theme} wasn't installed by Mandara, so it stays", &[("theme", &theme)]);
     let Some(entry) = manifest.get(theme).cloned() else { return Err(refused()) };

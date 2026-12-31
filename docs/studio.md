@@ -15,7 +15,7 @@ Its last logical window size is remembered in
 The compositor still controls window placement and tiling.
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-home-light.webp"/><img src="screenshots/studio-home.webp" alt="Studio Home: a greeting over the wallpaper, live shell status, the theme with one-click switching, quick settings, recent changes and a card per group" width="100%"/></picture>
+  <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-home-light.webp"/><img src="screenshots/studio-home.webp" alt="Studio Home: a greeting over the wallpaper, live shell status, the theme with one-click switching, quick settings, recent changes and every page by group" width="100%"/></picture>
   <br/><sub><b>Home</b>: a widget dashboard with live shell status, the current theme and its one-click switches, quick settings and recent changes</sub>
 </p>
 
@@ -31,16 +31,19 @@ The compositor still controls window placement and tiling.
 
 <table>
 <tr>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-nav-light.webp"/><img src="screenshots/studio-nav.webp" alt="The sidebar with two groups folded, beside the Dock page" width="100%"/></picture><br/><sub><b>Navigation</b>: grouped, collapsible, searchable</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-nav-light.webp"/><img src="screenshots/studio-nav.webp" alt="The grouped sidebar beside the Dock page and its tabs" width="100%"/></picture><br/><sub><b>Navigation</b>: grouped, collapsible, searchable</sub></td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-desktop-widgets-light.webp"/><img src="screenshots/studio-desktop-widgets.webp" alt="Desktop, Widgets tab: a live preview of the desktop beside the list of placed widgets, with the settings for all widgets below" width="100%"/></picture><br/><sub><b>Desktop</b>: the preview and your widgets</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-bar-light.webp"/><img src="screenshots/studio-bar.webp" alt="Bars: the presets, each with a small drawing of its shape and a line about it" width="100%"/></picture><br/><sub><b>Bars</b>: one click for a whole bar</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-bar-light.webp"/><img src="screenshots/studio-bar.webp" alt="Bars, Items tab: the bar builder with the bar drawn on the screen, its edge, and its items in three lists" width="100%"/></picture><br/><sub><b>Bars</b>: build each bar in one place</sub></td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-plugins-light.webp"/><img src="screenshots/studio-plugins.webp" alt="Plugins → Installed: the Mandara plugins with on / off counts, filter chips and switches" width="100%"/></picture><br/><sub><b>Plugins → Installed</b></sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-power-menu-light.webp"/><img src="screenshots/studio-power-menu.webp" alt="Power & Idle: session menu editor" width="100%"/></picture><br/><sub><b>Power &amp; Idle</b>: the session menu editor</sub></td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-power-menu-light.webp"/><img src="screenshots/studio-power-menu.webp" alt="Power &amp; Idle, Session menu tab: the entries, with the menu drawn at the edge it opens from" width="100%"/></picture><br/><sub><b>Power &amp; Idle</b>: the session menu editor</sub></td>
 <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-about-light.webp"/><img src="screenshots/studio-about.webp" alt="About: the version, how many plugins, commands and languages are built in, and updates" width="100%"/></picture><br/><sub><b>About</b>: version and binary-patch updates</sub></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-compositor-light.webp"/><img src="screenshots/studio-compositor.webp" alt="Compositor, Window rules tab: common rules to add, and a rule with one line per option and the compositors that have it" width="100%"/></picture><br/><sub><b>Compositor</b>: window rules, one line per option</sub></td>
 </tr>
 <tr>
 <td colspan="2" align="center"><picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-home-ar-light.webp"/><img src="screenshots/studio-home-ar.webp" alt="العربية: right to left, «ستوديو المندرة»" width="100%"/></picture><br/><sub><b>العربية</b>: every page mirrored right to left, «ستوديو المندرة»</sub></td>
@@ -67,7 +70,7 @@ ultra-wide.
   templates (browse, review, import and edit app templates),
   wallpaper (per display, light / dark, slideshow, depth clock),
   typography, motion (spring tuning, reduce motion).
-- **Desktop**: a drag-and-drop **layout designer** with one-click presets,
+- **Desktop**: a drag-and-drop **bar builder** with one-click presets,
   bar behaviour, sidebar and hot corners, dock, launcher, Alt-Tab switcher,
   notifications (rules, quiet hours) and on-screen displays.
 - **System**: displays and night light, audio (per-app mixer and outputs,
@@ -90,28 +93,36 @@ ultra-wide.
 Open any page directly: `mandara studio displays`,
 `mandara studio plugins --plugin weather --settings`.
 
-Every page of the **Desktop** group is split into tabs: a few short groups at
-a time, open from the start (Bars → Sidebars is the longer one: its first
-group opens, the rest wait). A tab has a link of its own:
+Every page of the **Desktop** group, and the ones of **System** with settings of
+their own, are split into tabs, as are Applications and Plugins: a few short groups at
+a time, open from the start. A tab has a link of its own:
 `mandara studio dock/appearance`, `launcher/search`,
 `notifications/do-not-disturb`, `window-switcher/screen-time`,
-`on-screen-displays/indicators`, `bars/presets`. Search results name the page,
-the tab and the group a setting is in.
+`on-screen-displays/indicators`, `bars/presets`, `displays/night-light`,
+`audio/devices`, `network/vpn`, `power/hooks`. Search results name the page,
+the tab and the group a setting is in. A small number beside a tab counts what
+it holds (your rules, folders, hooks, installed apps and plugins), in amber
+when something waits for you, such as plugin updates. A page builds and reads
+only the tab you have open.
 
 **Bars** has eight tabs. Items, Presets, Layout, Appearance and Behaviour are
 about one bar; Sidebars, Drop-down panels, and Edges & corners are about the
-whole desktop. **Items** opens with the
-bar manager: one row per bar (name, edge, item count, on/off), a click
-selects the bar the five tabs edit, and *Add bar*, *Duplicate*, the
-arrows and *Remove* arrange them (the first is the primary bar). With two or
-more bars, the other four tabs start with a line to switch between them. A *side bar* is a
-slim bar of items down a screen edge, like the top bar standing on its
-side; the *sidebar* is the panel that slides out with tabs and cards.
-**Sidebars** sets up both: pick what each edge holds (nothing, a side bar
-or the sidebar), and the settings below show only what you picked. Open
-it directly with `mandara studio bars --tab sidebars` or
+whole desktop. **Items** is the
+bar builder: your bars in a row (a click picks the one the five tabs edit,
+a drag reorders them, *Add bar* starts a new one; the first is the primary
+bar), the picked bar drawn on a small screen with its items, then its name,
+its edge, the arrows, *Duplicate*, *Remove* and its switch, its zones as
+lists, and links to its other tabs that say what each is set to. With two or
+more bars, the other four tabs start with a line to switch between them. The
+*widget sidebar* is the panel that slides out with tabs and widgets; a
+*regular sidebar* is a slim bar of items down a screen edge, like the top bar
+standing on its side.
+**Sidebars** sets up both: pick what each edge holds (nothing, a regular
+sidebar or the widget sidebar), then switch between *Widget sidebar* and
+*Regular sidebar* below, and between what it holds (*Tabs and widgets*, or
+*Items*) and its *Settings*. Open it directly with `mandara studio bars --tab sidebars` or
 `mandara msg studio bars/sidebars`; `bars/sidebars/side-bar` and
-`bars/sidebars/sidebar` scroll to the side bar or the sidebar panel. The
+`bars/sidebars/sidebar` show the regular or the widget sidebar. The
 older `bars/side-bars` and `bars/sidebar` links and the `mandara studio
 sidebar` shortcut still lead there; `bars/bar` and `mandara studio bar` open
 **Items**.
@@ -147,7 +158,7 @@ popup's look and what it shows). A closed section shows a one-line preview
 of what's inside and how many settings it holds, or how many you've
 changed, and its **Reset** works without opening it. The first settings
 section on a page starts open, and every section of a page split into short
-tabs (the Desktop group, except Bars → Sidebars); the long extras (designed themes, the tag
+tabs (the Desktop and System groups); the long extras (designed themes, the tag
 studio, each display's shell surfaces, sound previews) start closed.
 **Expand all** / **Collapse all** sit next to the title of pages with
 several sections, search results open everything, and Studio remembers
@@ -175,7 +186,7 @@ how many of its settings match, and pages without matches fade.
 | ← / → · ↑ / ↓ (a slider focused; ← / → mirrored in RTL) | Step the slider |
 | PgUp / PgDn · Home / End (a slider focused) | A tenth of its range · its ends |
 
-<picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-nav-light.webp"/><img src="screenshots/studio-nav.webp" alt="The sidebar with two groups folded, beside the Dock page"/></picture>
+<picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-nav-light.webp"/><img src="screenshots/studio-nav.webp" alt="The grouped sidebar beside the Dock page and its tabs"/></picture>
 
 ## Pages
 
@@ -194,12 +205,11 @@ The landing page, laid out like a widget dashboard:
   wallpaper, a sun / moon button that flips light and dark, and swatches of
   the designed themes: one click switches. *All themes* opens Themes.
 * **Quick settings** — light / dark and bar style as choices, then night
-  light, reduce motion and high contrast as tiles (the whole tile flips it;
-  a tile that can't apply in your setup says why).
+  light, reduce motion and high contrast as switches (one that can't apply in
+  your setup says why).
 * **Recent changes** — the newest edits made in Studio with how long ago and
-  an Undo, the number of saved profiles and shortcuts to Profiles & Backups.
-* **Browse settings** — a card per group with its icon, summary and a pill
-  for each of its pages.
+  an Undo, your saved profiles and a button to Profiles & Backups.
+* **Browse settings** — every page by group, one click each.
 
 The two rows of widgets sit side by side on wide windows and stack on
 narrow ones; everything mirrors for right-to-left languages.
@@ -250,8 +260,8 @@ do not leave an extra translucent rectangle around the window.
 
 | Page | What it covers |
 |---|---|
-| **Bars** | Eight tabs keep related controls together: **Items** (the bars you have, the layout designer with every plugin, seconds in the clock), **Presets**, **Layout** (position, height, spacing, the screen frame and which displays show the bar), **Appearance** (material, border and shadow, text and icons, capsules), **Behaviour** (auto-hide, what clicks and scrolling do, the shortcuts menu a right-click can open), **Sidebars** (what each side edge holds — nothing, a side bar or the sidebar — picked from small previews, a preset's rail shown with a link to its preset; then *Side bar on the left/right*: plugin groups, pinning, shape and material; and *Sidebar panel*: widget tabs and cards, layout, appearance and motion), **Drop-down panels** (main menu, panel geometry, material and animation), and **Edges & corners** (hover triggers, hover menus or the sidebar on an edge, hot corners and rounded screen corners). |
-| **Dock** | A macOS-style dock. Five tabs, with a live preview above the settings that change how it looks. **Apps** (on / off, a hint and *Show it now* when auto-hide keeps it out of sight, the apps kept in the dock with icons: drag to reorder, × to remove, **Add app…** opens a searchable picker of installed apps with pinned ones checked; running apps, open-app indicators, recent apps and how many, notification badges, progress bars, window count, most apps, only this display's windows, the **launcher button** — listed and dragged with the apps, **Add the launcher** brings it back —, the **now-playing chip** — album art, title and play / pause at the dock's end while music plays), **Layout** (*Placement*: position, alignment, sharing the bar's edge; *Size & spacing*: size, padding, icon spacing, distance from the edge; *Magnification*: its size and spread, spring feel, hover lift), **Behaviour** (*Auto-hide*: off / on / when a window overlaps, reveal and hide delays, slide speed, keep windows clear, above fullscreen; *Launching*: what a click does, minimize windows into application icon, animate opening applications, bounce for attention; *Names on hover*: the name label — pill or the dock's material — and its delay), **Folders** (each stack with View as Automatic / Fan / Grid / List, Sort by date added / modified / name / kind, Display as Stack / Folder, add a folder; *Stacks & Trash*: Trash, files per stack, files in a fan — Automatic always fans the newest that many files, however big the folder — and show file names; *Applications folder*: on / off — a folder on the right of the dock that opens a Launchpad-style grid of your apps, with search, category chips and a right-click menu, and installs apps dropped on it — view as Grid / List, order A–Z / Most used / Categories, icon size) and **Appearance** (*Dock material*: Classic glass or Liquid glass, with gloss and refraction, glass opacity and accent tint; *Border & shadow*: corner radius, border, shadow, specular rim; *Grain*: None / Fine / Film / Paper fibre / Speckle with its strength, size, contrast and colour; *Icons*: separators and their style, not-running opacity, squircle icons; settings that don't apply right now are locked with the reason). Which displays show it is set under Displays. On the dock itself: right-click an icon for its windows, New Window and the app's actions, **Options ▸ Keep in Dock ✓ / Open at Login ✓ / Show in Files** (and Uninstall… for apps Mandara installed), Show All Windows, Hide and Quit (Force Quit once a quit didn't take, or with Alt held); right-click empty dock space for Add app…, Keep the launcher in the Dock, auto-hide and magnification; drag icons to reorder, a running app into the pinned ones to keep it, or away from the dock to remove it; drop files on an app to open them with it, on the Trash to trash them, and installable apps on the dock or the Applications folder to install them. Click a stack for its fan (the newest files on an arc that pops up out of the icon as one piece, names in pills, *Open Downloads · N more* (the folder in your file manager) at the top) or its grid (arrow keys, Enter, type to filter, right-click for Open / Show in Files / Move to Trash); the dock stays out while a stack, the Applications grid or a menu is open. |
+| **Bars** | Eight tabs keep related controls together: **Items** (the bar builder: your bars, the picked one drawn on your screen with its items, and every plugin that can join it; seconds in the clock), **Presets**, **Layout** (position, height, spacing, the screen frame and which displays show the bar), **Appearance** (material, border and shadow, text and icons, capsules), **Behaviour** (auto-hide, what clicks and scrolling do, the shortcuts menu a right-click can open), **Sidebars** (what each side edge holds — nothing, a regular sidebar or the widget sidebar — picked from small previews, a preset's rail shown with a link to its preset; then *Widget sidebar*: its tabs and widgets, or its layout, appearance and motion; and *Regular sidebar*: its plugin groups, or its pinning, shape and material), **Drop-down panels** (main menu, panel geometry, material and animation), and **Edges & corners** (hover triggers, hover menus or the sidebar on an edge, hot corners and rounded screen corners). |
+| **Dock** | A macOS-style dock. Five tabs, with a live preview above the settings that change how it looks. **Apps** (on / off, a hint and *Show it now* when auto-hide keeps it out of sight, the apps kept in the dock with icons: drag to reorder, × to remove, **Add app…** opens a searchable picker of installed apps with pinned ones checked; running apps, open-app indicators, recent apps and how many, notification badges, progress bars, window count, most apps, only this display's windows, the **launcher button** — listed and dragged with the apps, **Add the launcher** brings it back —, the **now-playing chip** — album art, title and play / pause at the dock's end while music plays), **Layout** (*Placement*: position, alignment, sharing the bar's edge; *Size & spacing*: size, padding, icon spacing, distance from the edge; *Magnification*: its size and spread, spring feel, hover lift), **Behaviour** (*Auto-hide*: off / on / when a window overlaps, reveal and hide delays, slide speed, keep windows clear, above fullscreen; *Launching*: what a click and a middle click do, minimize windows into application icon, animate opening applications, bounce for attention; *Names on hover*: the name label — pill or the dock's material — and its delay; *Window previews*: thumbnails of a running app's windows above its icon, off by default, with their width and how many sit side by side), **Folders** (each stack with View as Automatic / Fan / Grid / List, Sort by date added / modified / name / kind, Display as Stack / Folder, add a folder; *Stacks & Trash*: Trash, files per stack, files in a fan — Automatic always fans the newest that many files, however big the folder — and show file names; *Applications folder*: on / off — a folder on the right of the dock that opens a Launchpad-style grid of your apps, with search, category chips and a right-click menu, and installs apps dropped on it — view as Grid / List, order A–Z / Most used / Categories, icon size) and **Appearance** (*Dock material*: Classic glass or Liquid glass, with gloss and refraction, glass opacity and accent tint; *Border & shadow*: corner radius, border, shadow, specular rim; *Grain*: None / Fine / Film / Paper fibre / Speckle with its strength, size, contrast and colour; *Icons*: separators and their style, not-running opacity, squircle icons; settings that don't apply right now are locked with the reason). Which displays show it is set under Displays. On the dock itself: right-click an icon for its windows, New Window and the app's actions, **Options ▸ Keep in Dock ✓ / Open at Login ✓ / Show in Files** (and Uninstall… for apps Mandara installed), Show All Windows, Hide and Quit (Force Quit once a quit didn't take, or with Alt held); right-click empty dock space for Add app…, Keep the launcher in the Dock, auto-hide and magnification; drag icons to reorder, a running app into the pinned ones to keep it, or away from the dock to remove it; drop files on an app to open them with it, on the Trash to trash them, and installable apps on the dock or the Applications folder to install them. Click a stack for its fan (the newest files on an arc that pops up out of the icon as one piece, names in pills, *Open Downloads · N more* (the folder in your file manager) at the top) or its grid (arrow keys, Enter, type to filter, right-click for Open / Show in Files / Move to Trash); the dock stays out while a stack, the Applications grid or a menu is open. |
 | **Launcher** | Six tabs. **Looks**: Classic, Grid and Beacon as three cards of exactly the same size (a miniature, the name, a two-to-three-line description and tags for the layout and placement), a click applies one; **Preview** opens the launcher; the launcher button's icon picker is under them. **Placement**: a small screen diagram with the bar along its edge and seven clickable spots — top left / middle / right, the center of the screen, bottom left / middle / right (the screen's own sides, also in right-to-left languages) — the chosen one highlighted, a line on how it looks with your bar (grows out of the bar like its panels, a floating card under floating pills, or "the bar is on the other edge" when it opens from the bare screen edge; a note when the dock makes it float above the dock, click only), and **Preview** to open it, with **Size & placement** under it (align to the launcher button, search field, width / height when attached and in the center). **Search**: a row per kind of result (emoji, open windows, clipboard, files…) with its prefix, whether plain searches include it and its switch; the skwird file index, ranking, and what the ranking has learnt. **Results**: style, layout, visible results, app icons, the grid and the Beacon bar. **Apps**: pinned and hidden apps, your own names and icons, slash commands and skills. **Behaviour**: on / off, dim, keyboard only, remembering the last search, launch prefix and systemd scopes. |
 | **Window Switcher** | Three tabs: **Window switcher** (the shortcut, switch on release, which windows it lists), **Appearance** (style, previews, titles, size) and **Screen time** (its switch, what it records, daily limits per app). *Group by workspace* (next to *This workspace only*, off by default) lists windows in one labelled section per workspace, in order, the one you're on marked and each monitor named when there are several. The Alt+Tab part belongs to the Window switcher plugin (on by default): switched off, its two tabs offer it and Alt+Tab stays bound but opens nothing until it is back on (the offer says so). A shell started before Window switcher was a plugin still opens it on Alt+Tab: then the page says so, with **Restart shell**. Switching it off and straight back on restarts it in the shell, closing an open switcher and letting its previews go. Screen time, its own plugin, keeps its tab. |
 | **Notifications** | Four tabs: **Popups** (*Try it* sends a sample of each urgency; whether Mandara handles notifications, placement, size, content and how long each urgency stays), **Do not disturb** (what still comes through, screen sharing, fullscreen apps, quiet hours), **Rules** (per app) and **History** (what is kept and for how long). |
@@ -265,14 +275,14 @@ all displays disconnect and restores its surfaces when a display returns.
 
 | Page | What it covers |
 |---|---|
-| **Displays** | **Arrangement**: the canvas, a card per display under it with two or more (also one that's off), Apply / Reset with a keep-or-revert countdown, and the selected display's power, resolution, refresh rate, scale, rotation and adaptive sync in aligned rows; **Shell on each display** (bar, dock, OSDs, launcher & pop-ups, sidebar on hover, notifications, wallpaper); **Profiles** as same-size cards (Apply, save the current arrangement in it, Rename, Delete, *Connected*), *Save as profile* (the name is ready to type over; of several for the same monitors the one used last applies by itself), keep after restart and the revert / auto-profile settings; **Monitor brightness** (DDC/CI); **Night light**. The arrangement, profiles and monitor brightness belong to the Displays plugin (on by default): switched off, your screens stay as they are, the page offers the plugin in their place, and a change still being tested keeps its **Keep** and **Revert**. How the brightness keys move external monitors, and software dimming, stay on the page. |
-| **Audio & Media** | Per-app mixer and outputs, default devices (rename, hide), volume step and ceiling, ignored players, shell sounds, the equalizer, visualizer and lyrics. |
-| **Network & Bluetooth** | Connection details, the network password dialog, VPNs (WireGuard / OpenVPN import), hotspot with QR, saved networks, static IP / DNS; Bluetooth devices, pairing dialog, auto-connect, adapter. |
-| **Power & Idle** | Status, idle timeouts (mains / battery), lock behaviour, idle commands, battery alerts (the Power panel's style, Classic or Modern, and the bar battery's pulses: coral while critical, a gentle breath while charging) and profiles, the power menu editor (entries, style, and the dock's **Position**: opposite the sidebar, left, right, top center or bottom center — at the top or bottom it hangs from the bar there, one piece with it in the edge-frame styles and a card next to a floating bar, or from the screen edge when the bar is elsewhere, which the preview says; the grid always opens in the middle, and so do the **Cards**, separate floating cards in a **Row** or a **Column** under *Card layout*, which locks the position with that reason), event hooks. The hooks belong to the Automations plugin (on by default): switched off, none runs, and its offer takes their place. |
-| **Input** | Keyboard layouts and labels, repeat, Num Lock; mouse and touchpad; focus follows mouse. The cursor lives on Themes → Cursors (a card here links there). Belongs to the Input devices plugin (on by default): switched off, your devices behave as before and the page offers the plugin. |
+| **Displays** | Four tabs. **Arrangement**: the canvas, a card per display under it with two or more (also one that's off), Apply / Reset with a keep-or-revert countdown, and the selected display's power, resolution, refresh rate, scale, rotation and adaptive sync in aligned rows; **Profiles** as same-size cards (Apply, save the current arrangement in it, Rename, Delete, *Connected*), *Save as profile* (the name is ready to type over; of several for the same monitors the one used last applies by itself), keep after restart and the revert / auto-profile settings; **Shell on each display** (bar, dock, OSDs, launcher & pop-ups, sidebar on hover, notifications, wallpaper); **Brightness** (external monitors over DDC/CI, and software dimming); **Night light**. The arrangement, profiles and monitor brightness belong to the Displays plugin (on by default): switched off, your screens stay as they are, the page offers the plugin in their place, and a change still being tested keeps its **Keep** and **Revert**. How the brightness keys move external monitors, and software dimming, stay on the page. |
+| **Audio & Media** | Four tabs: **Volume** (the per-app mixer, volume step and ceiling, mute everything), **Devices** (outputs and inputs: choose, rename, hide; which output each app uses; the equalizer), **Media** (the visualizer with a live preview, lyrics, ignored players) and **Sounds** (which events make one, with a preview each). |
+| **Network & Bluetooth** | Four tabs: **Connections** (each device's details, saved networks with static IP / DNS, joining a hidden network, the password dialog), **VPN** (profiles, WireGuard / OpenVPN import), **Hotspot** (with its QR code) and **Bluetooth** (devices, pairing dialog, auto-connect, adapter). |
+| **Power & Idle** | Four tabs. **When idle**: status, timeouts (mains / battery), lock behaviour, idle commands; **Battery**: battery alerts (the Power panel's style, Classic or Modern, and the bar battery's pulses: coral while critical, a gentle breath while charging) and power profiles; **Session menu**: its editor (entries, style, and the dock's **Position**: opposite the sidebar, left, right, top center or bottom center — at the top or bottom it hangs from the bar there, one piece with it in the edge-frame styles and a card next to a floating bar, or from the screen edge when the bar is elsewhere, which the preview says; the grid always opens in the middle, and so do the **Cards**, separate floating cards in a **Row** or a **Column** under *Card layout*, which locks the position with that reason); **Hooks**: your commands per event. The hooks belong to the Automations plugin (on by default): switched off, none runs, and its offer takes their place. |
+| **Input** | Three tabs: **Keyboard** (layouts and labels, repeat, Num Lock), **Mouse** (with focus follows mouse) and **Touchpad**. The cursor lives on Themes → Cursors (a card here links there). Belongs to the Input devices plugin (on by default): switched off, your devices behave as before and the page offers the plugin. |
 | **Keyboard Shortcuts** | Two tabs. **Mandara** holds the shell's shortcuts, chord capture and conflict detection; **Add a shortcut** starts from an action, and **Program** runs your command. **Compositor** detects the running compositor, lists its native bindings and supported includes, and searches by keys, action or source. The virtualized list fills the available height; the value editor sits beside it in wide windows. Narrow windows switch between the list and editor, keeping both at full height. Select a row to edit individual values, then **Save**, **Cancel** or **Undo**. Page Up / Page Down follows the visible row count. Clean selections switch directly; save or cancel a changed draft before switching. Clashes with Mandara's shortcuts are marked. Saves preserve surrounding text and symlinks, take timestamped backups, reject stale sources and use native validation where available. Computed or unsupported bindings explain why they are read-only. Scanning never executes configuration scripts. Open it with `mandara studio shortcuts/compositor`. Belongs to the Keyboard shortcuts plugin (on by default): switched off, every shortcut keeps working and the page offers the plugin instead of the editors. A Compositor **Save** or **Undo** still waiting to write (for another save, the checker or a lock) when the plugin goes off, here or from the terminal, even off and straight back on, stops and writes nothing of its own; one already writing is published completely or rolled back, and its **Undo** works once the plugin is back on. If a file can't be put back, the transaction record is kept and the next **Save** or **Undo** puts it back first (even one the switch-off stops); that error, with the backup, still reaches you as a notification after the plugin went off. A save that applied but couldn't remove the record reports that error and offers no **Undo**. On River a save patches the mapping's line in your `init` (with the same backup, record and **Undo**), then applies it live through `riverctl`. |
-| **Date, Time & Location** | The system clock (time zone with search, set time automatically, and a one-click fix when it doesn't match your location's time zone), clock and date formats, the calendar's week numbers, weekend days, Hijri dates and Eastern Arabic numerals, the digits and calendar of the desktop clocks and widgets, calendar subscriptions and reminders, the shared location (weather and prayer times follow it unless they have their own), weather. The clock side belongs to the Date, time & location plugin (on by default). Switched off, the clock keeps its formats and time zone; the system clock card, *Leading zero*, the *Formats* rows (bar and lock screen time and date, date language), *Week numbers*, *Weekend*, *Hijri dates in the clock panel* and *Eastern Arabic numerals in the clock panel* wait behind its offer. The *24-hour clock*, *Show seconds*, *Date in the bar*, *Week starts on*, the desktop clocks' *Digits* and *Calendar*, calendar events and reminders, location and weather stay. The Clock plugin's settings (Studio → Plugins → Clock) list the bar clock's rows with its formats and calendar options (all of the above but the lock screen formats); those formats leave it too while Date, time & location is off. |
-| **Applications** | Installed apps (search, hide, rename, install from files by picker or drag and drop, uninstall with optional leftover cleanup), default apps, apps at login, how apps are launched. Default apps and apps at login belong to the Default apps & startup plugin (on by default): switched off, both stay as they are and its offer takes their place. |
+| **Date, Time & Location** | Three tabs, **Clock**, **Calendar** and **Weather** (with the location): the system clock (time zone with search, set time automatically, and a one-click fix when it doesn't match your location's time zone), clock and date formats, the calendar's week numbers, weekend days, Hijri dates and Eastern Arabic numerals, the digits and calendar of the desktop clocks and widgets, calendar subscriptions and reminders, the shared location (weather and prayer times follow it unless they have their own), weather. The clock side belongs to the Date, time & location plugin (on by default). Switched off, the clock keeps its formats and time zone; the system clock card, *Leading zero*, the *Formats* rows (bar and lock screen time and date, date language), *Week numbers*, *Weekend*, *Hijri dates in the clock panel* and *Eastern Arabic numerals in the clock panel* wait behind its offer. The *24-hour clock*, *Show seconds*, *Date in the bar*, *Week starts on*, the desktop clocks' *Digits* and *Calendar*, calendar events and reminders, location and weather stay. The Clock plugin's settings (Studio → Plugins → Clock) list the bar clock's rows with its formats and calendar options (all of the above but the lock screen formats); those formats leave it too while Date, time & location is off. |
+| **Applications** | Five tabs: installed apps (search, hide, rename, install from files by picker or drag and drop, uninstall with optional leftover cleanup), default apps, apps at login, how apps are launched, and Mandara's own apps. Default apps and apps at login belong to the Default apps & startup plugin (on by default): switched off, both stay as they are and its offer takes their place. |
 
 ### Security & accounts
 
@@ -297,7 +307,7 @@ and verifies models, and provides a dry-run test bench. See
 | Page | What it covers |
 |---|---|
 | **Plugins** | A plugin store: Discover (featured hero, curated shelves, search with filter chips), Installed, Updates, Community (the GitHub marketplace) and Develop (the authoring handbook and validator); per-plugin product pages and settings modals, which hold each plugin's own options (clipboard history, screenshot, weather, prayer times…) — including refresh intervals, how many rows a list shows and alert thresholds (Resources, Process hunter, Containers, Services, Drives, Network speed, Network, Clock, To-do, Bluetooth, Authenticator). To-do adds its default list, show completed, sort order and what the bar counts; Notes its default topic, the notes folder (point it at a synced folder or an Obsidian vault), preview by default and the editor font and size. [Configuration](configuration.md) lists every setting by page. Every Mandara plugin can be switched off (it then stops everything it runs: bar item, sidebar card, launcher entries, background polling) or **removed** from the detail modal: off, out of the bar and sidebar, and parked under *Removed Mandara plugins* (their store cards offer *Add back*) until **Restore** puts it back where it was. Core plugins (launcher, session menu, main menu) show *Always on*. While a plugin is off or removed, the settings it gates leave its settings modal (and its count), and the modal offers *Turn on* (or *Restore*) above whatever still shows; its product page says its settings wait for it. The dock, mini stats, screen time and prayer times ship off. |
-| **Compositor** | The page of the **Compositor** plugin (first-party, on by default). An **overview** first: the running compositor, whether Mandara writes its drop-in and whether your config includes it, with **Add include line**, **Write now** and **Reload compositor** (River reads no drop-in: Mandara sends it its settings as commands, so instead of an include line you add the startup line the page shows to your River init), and which compositor the page edits, in two rows: the seven Mandara writes a drop-in for and the eight that keep their own settings. Then the **Config doctor** (your compositor's own checker on your config: problems by file and line, explained, with reversible fixes), Integration switches, the compositor's own settings (MangoWM tags and layouts, Niri columns, Hyprland layout), **Window rules** with one-click common rules and pattern checks as you type, and **Window look** with one-click looks, gaps, borders, rounding and effects; written to `~/.config/mandara/generated/`. With "Manage compositor drop-in" off, the settings it would write are locked and say why. KWin uses native Plasma protocols; its compositor settings remain in Plasma System Settings. Aqueous is followed over its IPC socket; its settings stay in its own files in `~/.config/aqueous`, which Mandara never writes. labwc and COSMIC are followed over standard Wayland protocols; their settings stay in `~/.config/labwc` and in COSMIC Settings. DriftWM is followed over its IPC socket; its settings stay in `~/.config/driftwm/config.toml`. Jay is followed over standard Wayland protocols and Pinnacle over its own socket; their settings stay in `~/.config/jay/config.toml` (only the opt-in Jay template under App themes changes its colours there, with a backup and undo) and in your Pinnacle config program. dwl's settings are in the `config.h` it is built from. For these eight the page says where their settings live instead of showing settings that would write nothing. Switched off in Studio → Plugins, Mandara stops syncing its drop-in automatically and checks nothing (switched back on, it checks your config again); workspaces, windows, the overview and keyboard shortcuts keep working, and native bindings edited in the **Compositor** tab of Keyboard Shortcuts are still saved to your compositor's config (on River, applied to the running River), and such a save can also update a drop-in Mandara already wrote; shortcuts in the **Mandara** tab are kept in Mandara's settings and reach the compositors Mandara writes settings for only while both the plugin and "Manage compositor drop-in" are on. |
+| **Compositor** | The page of the **Compositor** plugin (first-party, on by default), in up to five tabs; a compositor shows only the ones it can use. **Overview**: the running compositor, whether Mandara writes its drop-in and whether your config includes it, with **Add include line**, **Write now** and **Reload compositor** (River reads no drop-in: Mandara sends it its settings as commands, so instead of an include line you add the startup line the page shows to your River init), and which compositor the page edits, in two rows: the seven Mandara writes a drop-in for and the nine that keep their own settings. Then the **Config doctor** (your compositor's own checker on your config: problems by file and line, explained, with reversible fixes) and the Integration switches. **Look**: one-click looks, gaps, borders, rounding and effects. **Window rules**, with their number on the tab (floating, fullscreen, maximized, focus, opacity and more; what a compositor can't do is greyed out) with one-click common rules and pattern checks as you type. **Layouts**: MangoWM's tags and layouts, Niri's columns and outputs, Hyprland's layout. **Generated file**: what Mandara writes to `~/.config/mandara/generated/`. Links: `compositor/look`, `compositor/rules`, `compositor/layouts`, `compositor/file`. With "Manage compositor drop-in" off, the settings it would write are locked and say why. KWin uses native Plasma protocols; its compositor settings remain in Plasma System Settings. Aqueous is followed over its IPC socket; its settings stay in its own files in `~/.config/aqueous`, which Mandara never writes. labwc and COSMIC are followed over standard Wayland protocols; their settings stay in `~/.config/labwc` and in COSMIC Settings. DriftWM is followed over its IPC socket; its settings stay in `~/.config/driftwm/config.toml`. Jay is followed over standard Wayland protocols and Pinnacle over its own socket; their settings stay in `~/.config/jay/config.toml` (only the opt-in Jay template under App themes changes its colours there, with a backup and undo) and in your Pinnacle config program. dwl's settings are in the `config.h` it is built from, Zoolander's in your own Lua program in `~/.config/zoolander`. For these nine the page says where their settings live instead of showing settings that would write nothing. Switched off in Studio → Plugins, Mandara stops syncing its drop-in automatically and checks nothing (switched back on, it checks your config again); workspaces, windows, the overview and keyboard shortcuts keep working, and native bindings edited in the **Compositor** tab of Keyboard Shortcuts are still saved to your compositor's config (on River, applied to the running River), and such a save can also update a drop-in Mandara already wrote; shortcuts in the **Mandara** tab are kept in Mandara's settings and reach the compositors Mandara writes settings for only while both the plugin and "Manage compositor drop-in" are on. |
 
 ### Mandara
 
@@ -344,11 +354,12 @@ and verifies models, and provides a dry-run test bench. See
   custom `#rrggbb` / `oklch(L C H)`) and shadow / glow. The switch on each
   chip turns a widget off without losing it. Every edit reaches the shell
   at once. Nothing runs while the list is empty.
-- **Layout designer** (Bars → Items): the bar's **Left / Center / Right** zones
+- **Bar builder** (Bars → Items): the picked bar is drawn on its edge in its
+  own style over your wallpaper, your other bars as slim strips that a click
+  picks. Under the drawing, the bar's **Left / Center / Right** zones
   (*Top / Middle / Bottom* when the bar stands on a side edge) are columns
   with their plugins stacked in order, side by side on a wide window and
-  one under the other on a narrow one; while side bars are on, their top /
-  middle / bottom groups flank the screen under them. Drag an item to
+  one under the other on a narrow one. On the drawing or in the lists, drag an item to
   reorder it or move it to another zone, the eye hides it for now (it keeps
   its place, and the eye brings it back), × takes it off, and a click opens
   a menu: *Move up*, *Move down*, *Move to …*, *Hide*, *Remove from bar*,
@@ -362,7 +373,7 @@ and verifies models, and provides a dry-run test bench. See
   filters as you type (names and ids that hold what you typed first,
   name starts ahead of the rest; a fuzzy match for typos when nothing
   does; then the category and description). Plugins on the bar show their zone, plugins that are off
-  say so. Click one for *Add to Left / Center / Right* (and the side bars
+  say so. Click one for *Add to Left / Center / Right* (and the regular sidebars
   while they're on) or *Details*, or drag it onto a zone; placing a plugin
   turns it on, and dropping a bar item on the list takes it off the bar.
   The chosen bar preset stays highlighted when you keep your own items.
@@ -382,7 +393,7 @@ and verifies models, and provides a dry-run test bench. See
   island; on the edge frame it rounds the hover chips (and the frame's ends
   when *Float the edge frame* is on). *Flare radius* is the concave curve
   where the edge frame meets the screen sides, panels and the sidebar.
-  *Panel radius* rounds drop-down panels; *Corner radius* (Bars → Sidebars → Sidebar panel) rounds
+  *Panel radius* rounds drop-down panels; *Corner radius* (Bars → Sidebars → Widget sidebar → Settings) rounds
   floating or non-edge-frame side panels and the power dock. Themes →
   *Corner roundness* multiplies every one of them and every card, chip,
   button and row radius in the shell (0 = square, 2 = extra round); nested
@@ -465,14 +476,16 @@ and verifies models, and provides a dry-run test bench. See
   to the bar) and timeouts per urgency, a rules editor with one-click rules
   for recent apps, quiet modes, history limits; every OSD kind; indicator
   ignore lists.
-- **Audio & Media**: per-app mixer (the row of the player the media panel
+- **Audio & Media**, in four tabs (*Volume*, *Devices*, *Media*, *Sounds*):
+  per-app mixer (the row of the player the media panel
   follows sets that player's own volume when it allows it, as in the shell),
   default devices you can rename and hide, per-app outputs (calls to the
   headset, music to speakers), volume step and 100 % / 150 % ceiling,
   ignored media players, shell sounds with previews, and the equalizer
   when its plugin is on (presets, a preset per output, your presets with
   import and export).
-- **Displays**: drag monitors on an arrangement canvas (edges snap), pick
+- **Displays**, in four tabs (*Arrangement*, *Shell*, *Brightness*, *Night
+  light*): drag monitors on an arrangement canvas (edges snap), pick
   resolution, refresh rate, scale, rotation, adaptive sync and on / off over
   `wlr-output-management` (MangoWM, Niri, Hyprland). Every change applies
   with a 15-second "Keep or revert" countdown, which ends early when the
@@ -495,7 +508,7 @@ and verifies models, and provides a dry-run test bench. See
   displays whose edge opens the sidebar when the pointer rests on it; its
   button and shortcut open it on every display. External monitor brightness
   works over DDC/CI (pure Rust, `/dev/i2c-*`, needs the `i2c` group).
-- **Night light**: warm screens from sunset to sunrise (your location),
+- **Night light** (Displays → Night light): warm screens from sunset to sunrise (your location),
   fixed times or always, with eased transitions, gamma and night dimming,
   and pauses for fullscreen windows or chosen apps. Pure-Rust
   `wlr-gamma-control` (MangoWM, Hyprland, Sway, scroll, dwl, and Niri on a real tty
@@ -578,7 +591,8 @@ and verifies models, and provides a dry-run test bench. See
   yourself or the last administrator, and polkit asks for a password when
   it's needed. Try it safely with fictional accounts:
   `mandara studio users --demo`.
-- **Network & Bluetooth**: connection details (addresses, gateway, DNS,
+- **Network & Bluetooth**, in four tabs (*Connections*, *VPN*, *Hotspot*,
+  *Bluetooth*): connection details (addresses, gateway, DNS,
   MAC, speed); VPNs with a connect switch, plus importing WireGuard `.conf`
   / OpenVPN `.ovpn` files into NetworkManager (`.ovpn` needs
   NetworkManager's OpenVPN plugin, which the installer offers); a Wi-Fi
@@ -704,7 +718,7 @@ and verifies models, and provides a dry-run test bench. See
 
 ### Input and applications
 
-- **Input**: keyboard layouts (search, variants, order, switch shortcut,
+- **Input**, in three tabs (*Keyboard*, *Mouse*, *Touchpad*): keyboard layouts (search, variants, order, switch shortcut,
   short bar labels like EN / ع), repeat delay / rate, Num Lock, mouse and
   touchpad (acceleration, speed, natural scrolling, tap-to-click, drag
   lock, disable while typing, scroll and click method, left-handed),
@@ -824,7 +838,10 @@ and verifies models, and provides a dry-run test bench. See
   redacted) and import, reset any page to defaults, and a redacted support
   report.
 - **Maintenance**: health checks with one-click repair, model and font
-  downloads, cache cleanup, backups and factory reset. Its icon-theme check
+  downloads, cache cleanup, backups and factory reset. Its app-theme check
+  follows the **App templates** plugin, active app selections, and exported
+  ledger and cache files, leaving a damaged ownership ledger for manual
+  recovery rather than retrying a refused re-export. Its icon-theme check
   flags a missing selected theme; **Themes** opens **Themes → Icons** so
   you can choose another. **Repair all** leaves that choice alone, and only
   fetches the OCR models for your Screenshot text recognition setting (or
@@ -998,7 +1015,7 @@ Deeper links:
 
 ```bash
 mandara studio typography/library                # Typography → Font library
-mandara studio power/hooks                       # status, timeouts, idle, commands, battery, menu, hooks
+mandara studio power/hooks                       # tabs: idle, battery, session-menu, hooks; also idle's parts: timeouts, commands
 mandara studio themes/cursors                    # Themes → Cursors (also `themes/cursor`, `cursor`)
 mandara studio themes/icons                      # Themes → Icons (also `icons`, `icon-themes`)
 mandara studio plugins --plugin weather          # a plugin's detail modal (plugins/weather)

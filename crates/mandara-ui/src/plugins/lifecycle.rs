@@ -18,6 +18,8 @@
 //! * the Alt-Tab switcher's overlay and previews: [`super::window_switcher::stop`];
 //! * screen-time tracking and the dock check the registry themselves.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

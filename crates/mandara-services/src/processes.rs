@@ -114,6 +114,8 @@ pub struct Sampler {
     users: HashMap<u32, String>,
     #[cfg(not(target_os = "freebsd"))]
     reader: ProcReader,
+    /// Names, CPU and memory only.
+    light: bool,
 }
 
 impl Sampler {
@@ -121,9 +123,15 @@ impl Sampler {
         Self::default()
     }
 
+    /// For a list of the busiest programs: leaves every command line and
+    /// owner empty, which saves opening two more files for each process.
+    pub fn light() -> Self {
+        Self { light: true, ..Self::default() }
+    }
+
     /// All processes (kernel threads excluded), CPU relative to the last call.
     pub fn sample(&mut self) -> Vec<Process> {
-        if self.users.is_empty() {
+        if self.users.is_empty() && !self.light {
             self.users = read_users();
         }
         let hz = clock_ticks() as f32;
@@ -132,14 +140,14 @@ impl Sampler {
         let elapsed = self.at.map(|t| now.duration_since(t).as_secs_f32()).unwrap_or(0.0);
         let mut out = Vec::with_capacity(self.prev.len());
         #[cfg(target_os = "freebsd")]
-        freebsd::read_all(&self.users, &mut out);
+        freebsd::read_all((!self.light).then_some(&self.users), &mut out);
         #[cfg(not(target_os = "freebsd"))]
         {
             let Ok(dir) = std::fs::read_dir("/proc") else { return out };
             let page = page_size();
             for entry in dir.flatten() {
                 let Some(pid) = entry.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
-                let Some(p) = read_process(pid, &self.users, &mut self.reader, page) else { continue };
+                let Some(p) = read_process(pid, (!self.light).then_some(&self.users), &mut self.reader, page) else { continue };
                 out.push(p);
             }
         }
@@ -206,7 +214,7 @@ fn read_users() -> HashMap<u32, String> {
 #[cfg(not(target_os = "freebsd"))]
 /// One process, or `None` for kernel threads and vanished pids. Kernel
 /// threads are recognized from `stat` alone, before any other file is read.
-fn read_process(pid: u32, users: &HashMap<u32, String>, reader: &mut ProcReader, page: u64) -> Option<Process> {
+fn read_process(pid: u32, users: Option<&HashMap<u32, String>>, reader: &mut ProcReader, page: u64) -> Option<Process> {
     use std::os::unix::fs::MetadataExt as _;
     let stat = reader.read_text(pid, "stat")?;
     // `pid (comm) state ppid …` — comm may contain spaces and parentheses.
@@ -223,13 +231,17 @@ fn read_process(pid: u32, users: &HashMap<u32, String>, reader: &mut ProcReader,
     if ppid == KTHREADD_PID || pid == KTHREADD_PID {
         return None;
     }
+    let ticks = utime + stime;
+    let Some(users) = users else {
+        return Some(Process { pid, ppid, name, cmdline: String::new(), user: String::new(), uid: 0, rss, cpu: 0.0, state, ticks });
+    };
     let cmdline = reader
         .read_bytes(pid, "cmdline")
         .map(command_line)
         .unwrap_or_default();
     // The owner of `/proc/<pid>` is the process's uid (one stat, no parsing).
     let uid = std::fs::metadata(reader.path(pid, "")).map(|m| m.uid()).unwrap_or(0);
-    Some(Process { pid, ppid, name, cmdline, user: users.get(&uid).cloned().unwrap_or_else(|| uid.to_string()), uid, rss, cpu: 0.0, state, ticks: utime + stime })
+    Some(Process { pid, ppid, name, cmdline, user: users.get(&uid).cloned().unwrap_or_else(|| uid.to_string()), uid, rss, cpu: 0.0, state, ticks })
 }
 
 fn command_line(bytes: &[u8]) -> String {

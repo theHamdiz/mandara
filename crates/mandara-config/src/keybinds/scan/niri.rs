@@ -156,7 +156,7 @@ fn walk(
         *bytes <= MAX_TOTAL_BYTES,
         mandara_i18n::t("The shortcut configuration is too large to edit.")
     );
-    let document = kdl::KdlDocument::parse_v1(&text)?;
+    let document = crate::compositor::niri_document(&text)?;
     if !scan.sources.iter().any(|source| source.target == real) {
         ensure!(
             scan.sources.len() < MAX_FILES,
@@ -197,7 +197,7 @@ fn walk(
                             "mod-key-nested" => &mut scan.niri.as_mut().expect("Niri scan").nested,
                             _ => continue,
                         };
-                        let value = setting.get(0).and_then(kdl::KdlValue::as_string)
+                        let value = setting.get(0).and_then(|entry| entry.value().as_string())
                             .and_then(modifier_name).ok_or_else(|| anyhow::anyhow!(mandara_i18n::t("Some compositor shortcuts cannot be resolved safely. Edit them in their source configuration first.")))?;
                         *modifier = Some(value);
                     }

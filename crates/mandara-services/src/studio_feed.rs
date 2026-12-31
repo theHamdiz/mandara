@@ -822,7 +822,7 @@ struct Picture {
 /// `etag`: the tag of the copy at hand, to be sent only a newer one.
 fn get_image(url: &str, limit: u64, etag: Option<&str>) -> Result<Picture, String> {
     crate::offline::check()?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = mandara_install::http::config_builder()
         .timeout_global(Some(REQUEST_TIMEOUT))
         .https_only(true)
         .max_redirects(0)
@@ -905,7 +905,7 @@ fn get(url: &str, limit: u64, accept: &str) -> Result<Vec<u8>, String> {
 
 fn get_status(url: &str, limit: u64, accept: &str) -> Result<(u16, Vec<u8>), String> {
     crate::offline::check()?;
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let agent: ureq::Agent = mandara_install::http::config_builder()
         .timeout_global(Some(REQUEST_TIMEOUT))
         .http_status_as_error(false)
         .build()

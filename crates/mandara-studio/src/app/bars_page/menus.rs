@@ -14,9 +14,14 @@ use mandara_ui::bidi::Bidi as _;
 use mandara_ui::state::update_config;
 
 use super::super::StudioView;
-use super::super::compositor_page::{button, heading};
+use super::super::apps_page::icon_button;
+use super::super::compositor_page::{button, chip, heading};
+use super::super::grouped;
 use mandara_config::desktop_menu::CustomError;
 use crate::tokens::*;
+
+/// A control with nothing to do right now.
+const OFF_ALPHA: f32 = ALPHA_35;
 
 const BAR_LABEL: &str = "bar-menu-custom-label";
 const BAR_COMMAND: &str = "bar-menu-custom-command";
@@ -103,7 +108,7 @@ fn edit_selected_bar(
 fn open_name(open: EdgeOpen) -> &'static str {
     match open {
         EdgeOpen::Menu => tk("Shortcuts menu"),
-        EdgeOpen::Sidebar => tk("Sidebar"),
+        EdgeOpen::Sidebar => tk("Widget sidebar"),
     }
 }
 
@@ -115,9 +120,10 @@ impl StudioView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let items = cfg.bar_menu.items();
-        let list = item_rows(
+        let mut rows = item_rows(
             "bar-menu",
             &items,
+            self.stack_rows,
             p,
             cx,
             |c, i, up| {
@@ -126,100 +132,57 @@ impl StudioView {
             |c, i, on| c.bar_menu.set_enabled(i, on),
             |c, i| c.bar_menu.remove_custom(i),
         );
-        let placed: Vec<String> = cfg
-            .bar()
-            .left
-            .iter()
-            .chain(cfg.bar().center.iter())
-            .chain(cfg.bar().right.iter())
-            .cloned()
-            .collect();
-        let mut caps = div().row().flex_col().gap(px(SPACE_6_PX));
-        for id in placed {
-            let on = cfg.bar().item_capsule.iter().any(|c| c == &id);
-            let id_click = id.clone();
-            caps = caps.child(
-                div()
-                    .row()
-                    .items_center()
-                    .gap(px(SPACE_8_PX))
-                    .child(div().flex_1().child(id.clone()))
-                    .child(
-                        super::super::keyboard::switch(
-                            SharedString::from(format!("bar-capsule-{id}")),
-                            id.clone(),
-                            on,
-                            p,
-                        )
-                        .on_click(cx.listener(
-                            move |_, _: &ClickEvent, _, cx| {
-                                let id = id_click.clone();
-                                update_config(cx, move |c| {
-                                    edit_selected_bar(c, |bar| {
-                                        if let Some(at) =
-                                            bar.item_capsule.iter().position(|x| x == &id)
-                                        {
-                                            bar.item_capsule.remove(at);
-                                        } else {
-                                            bar.item_capsule.push(id);
-                                        }
-                                    });
-                                });
-                            },
-                        )),
-                    ),
-            );
-        }
-        let saved = mandara_config::profiles::list();
-        let mut profiles = div().row().flex_wrap().gap(px(SPACE_6_PX));
-        for profile in saved {
-            let name = profile.name.clone();
-            let already = items.iter().any(|i| i.profile.eq_ignore_ascii_case(&name));
-            profiles = profiles.child(
-                menu_button(
-                    SharedString::from(format!("bar-menu-profile-{name}")),
-                    "layers",
-                    name.clone(),
-                    !already,
-                    p,
-                )
-                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                    let name = name.clone();
-                    update_config(cx, move |c| c.bar_menu.add_profile(&name));
-                })),
-            );
-        }
-        let using_menu = cfg.bar().right_click == mandara_config::surfaces::BarRightClick::Menu;
+        rows.extend(self.profile_row(&items, p, cx));
+        rows.push(custom_form(BAR_LABEL, BAR_COMMAND, "bar-menu-add", room(&items), self.stack_rows, p, cx, |c, item| c.bar_menu.add_custom(item)));
+        let opens = if let Some(why) = crate::registry::surface_settings::locked("/bar/right_click", cfg) {
+            // Clicks on the empty bar pass through to the windows below.
+            grouped::status(t(why), p.on_surface_variant, p)
+        } else if cfg.bar().right_click == mandara_config::surfaces::BarRightClick::Menu {
+            grouped::status(t("Opens on right-click"), p.success_emerald, p)
+        } else {
+            menu_button("bar-menu-use-right-click", "pointer", t("Open on right-click"), false, p)
+                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                    update_config(cx, |c| {
+                        edit_selected_bar(c, |bar| {
+                            bar.right_click = mandara_config::surfaces::BarRightClick::Menu;
+                        });
+                    });
+                }))
+                .into_any_element()
+        };
+        let menu = grouped::section(
+            grouped::header(t("Shortcuts menu"), Some(t("What the menu offers, top to bottom. Add your own programs at the end.").into()), vec![opens], p),
+            grouped::group(rows, true, p),
+        );
         div()
             .row()
             .flex_col()
-            .gap(px(SPACE_12_PX))
-            .child(heading(t("Shortcuts menu"), t("What a right-click opens when Bars → Right-click is Shortcuts menu. Turn rows off, reorder them, add a saved profile, or add a program."), p))
-            .when(!using_menu, |el| {
-                el.child(
-                    menu_button(
-                        "bar-menu-use-right-click",
-                        "menu",
-                        t("Use the shortcuts menu on right-click"),
-                        true,
-                        p,
-                    )
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                        update_config(cx, |c| {
-                            edit_selected_bar(c, |bar| {
-                                bar.right_click = mandara_config::surfaces::BarRightClick::Menu;
-                            });
-                        });
-                    })),
-                )
-            })
-            .child(list)
-            .child(custom_form(BAR_LABEL, BAR_COMMAND, "bar-menu-add", items.iter().filter(|i| i.id == BarMenuItemId::Custom).count() < ranges::MAX_CUSTOM, p, cx, |c, item| c.bar_menu.add_custom(item)))
-            .child(heading(t("A saved profile"), t("Adds a row that applies that profile."), p))
-            .child(profiles)
-            .child(heading(t("Capsule on one item"), t("A capsule under just these bar items, without turning capsules on for the whole group."), p))
-            .child(caps)
+            .gap(px(SPACE_26_PX))
+            .child(menu)
+            .children(item_capsules(cfg, p, cx))
             .into_any_element()
+    }
+
+    /// The saved profiles the menu doesn't have yet, to add with a click.
+    fn profile_row(&mut self, items: &[BarMenuItem], p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let missing: Vec<String> = mandara_config::profiles::list()
+            .into_iter()
+            .map(|profile| profile.name)
+            .filter(|name| !items.iter().any(|i| i.profile.eq_ignore_ascii_case(name)))
+            .collect();
+        if missing.is_empty() {
+            return None;
+        }
+        let row = missing.into_iter().fold(grouped::row(Some("layers"), t("A saved profile")).caption(t("Adds a row that applies that profile.")), |row, name| {
+            row.trailing(
+                menu_button(SharedString::from(format!("bar-menu-profile-{name}")), "plus", name.clone(), false, p)
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        let name = name.clone();
+                        update_config(cx, move |c| c.bar_menu.add_profile(&name));
+                    })),
+            )
+        });
+        Some(row.render(true, SharedString::default(), p))
     }
 
     pub(super) fn edge_menu_editor(
@@ -229,170 +192,108 @@ impl StudioView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let menus = cfg.edges.menus.clone();
-        let mut list = div().row().flex_col().gap(px(SPACE_12_PX));
+        let mut list = div().row().flex_col().gap(px(SPACE_22_PX));
         for (i, menu) in menus.iter().enumerate() {
             let on = menu.enabled;
             let edge = menu.edge;
             let open = menu.open;
             let items = menu.as_bar_menu().items();
-            let mut block = div()
-                .p(px(SPACE_10_PX))
-                .rounded(px(RADIUS_12_PX))
-                .bg(p.surface_container_high.with_alpha(ALPHA_50).hsla())
-                .row()
-                .flex_col()
-                .gap(px(SPACE_8_PX))
-                .child(
-                    div()
-                        .row()
-                        .items_center()
-                        .gap(px(SPACE_8_PX))
-                        .child(div().flex_1().child(format!(
-                            "{} · {}",
-                            t(edge_name(edge)),
-                            t(open_name(open))
-                        )))
-                        .child(
-                            menu_button(
-                                SharedString::from(format!("edge-menu-{i}-side")),
-                                "arrow-right",
-                                t("Next edge"),
-                                false,
-                                p,
-                            )
-                            .on_click(cx.listener(
-                                move |_, _: &ClickEvent, _, cx| {
-                                    update_config(cx, move |c| {
-                                        let taken: Vec<EdgeSide> = c
-                                            .edges
-                                            .menus
-                                            .iter()
-                                            .enumerate()
-                                            .filter(|(at, _)| *at != i)
-                                            .map(|(_, menu)| menu.edge)
-                                            .collect();
-                                        if let Some(m) = c.edges.menus.get_mut(i) {
-                                            for _ in 0..4 {
-                                                m.edge = match m.edge {
-                                                    EdgeSide::Left => EdgeSide::Right,
-                                                    EdgeSide::Right => EdgeSide::Top,
-                                                    EdgeSide::Top => EdgeSide::Bottom,
-                                                    EdgeSide::Bottom => EdgeSide::Left,
-                                                };
-                                                if !taken.contains(&m.edge) {
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                    });
-                                },
-                            )),
-                        )
-                        .child(
-                            menu_button(
-                                SharedString::from(format!("edge-menu-{i}-open")),
-                                "layers",
-                                t(open_name(open)),
-                                false,
-                                p,
-                            )
-                            .on_click(cx.listener(
-                                move |_, _: &ClickEvent, _, cx| {
-                                    update_config(cx, move |c| {
-                                        if let Some(m) = c.edges.menus.get_mut(i) {
-                                            m.open = match m.open {
-                                                EdgeOpen::Menu => EdgeOpen::Sidebar,
-                                                EdgeOpen::Sidebar => EdgeOpen::Menu,
-                                            };
-                                        }
-                                    });
-                                },
-                            )),
-                        )
-                        .child(
-                            super::super::keyboard::switch(
-                                SharedString::from(format!("edge-menu-{i}-on")),
-                                t(edge_name(edge)),
-                                on,
-                                p,
-                            )
-                            .on_click(cx.listener(
-                                move |_, _: &ClickEvent, _, cx| {
-                                    update_config(cx, move |c| {
-                                        if let Some(m) = c.edges.menus.get_mut(i) {
-                                            m.enabled = !on;
-                                        }
-                                    });
-                                },
-                            )),
-                        )
-                        .child(
-                            menu_button(
-                                SharedString::from(format!("edge-menu-{i}-del")),
-                                "trash",
-                                t("Remove"),
-                                false,
-                                p,
-                            )
-                            .on_click(cx.listener(
-                                move |_, _: &ClickEvent, _, cx| {
-                                    update_config(cx, move |c| {
-                                        if i < c.edges.menus.len() {
-                                            c.edges.menus.remove(i);
-                                        }
-                                    });
-                                },
-                            )),
-                        ),
-                );
-            if open == EdgeOpen::Menu {
-                block = block.child(item_rows(
+            let name: SharedString = t(edge_name(edge)).into();
+            let controls = vec![
+                menu_button(SharedString::from(format!("edge-menu-{i}-side")), "arrow-right", t("Next edge"), false, p)
+                    .on_click(cx.listener(
+                move |_, _: &ClickEvent, _, cx| {
+                    update_config(cx, move |c| {
+                        let taken: Vec<EdgeSide> = c
+                            .edges
+                            .menus
+                            .iter()
+                            .enumerate()
+                            .filter(|(at, _)| *at != i)
+                            .map(|(_, menu)| menu.edge)
+                            .collect();
+                        if let Some(m) = c.edges.menus.get_mut(i) {
+                            for _ in 0..4 {
+                                m.edge = match m.edge {
+                                    EdgeSide::Left => EdgeSide::Right,
+                                    EdgeSide::Right => EdgeSide::Top,
+                                    EdgeSide::Top => EdgeSide::Bottom,
+                                    EdgeSide::Bottom => EdgeSide::Left,
+                                };
+                                if !taken.contains(&m.edge) {
+                                    break;
+                                }
+                            }
+                        }
+                    });
+                },
+                            ))
+                    .into_any_element(),
+                menu_button(SharedString::from(format!("edge-menu-{i}-open")), "layers", t(open_name(open)), false, p)
+                    .on_click(cx.listener(
+                move |_, _: &ClickEvent, _, cx| {
+                    update_config(cx, move |c| {
+                        if let Some(m) = c.edges.menus.get_mut(i) {
+                            m.open = match m.open {
+                                EdgeOpen::Menu => EdgeOpen::Sidebar,
+                                EdgeOpen::Sidebar => EdgeOpen::Menu,
+                            };
+                        }
+                    });
+                },
+                            ))
+                    .into_any_element(),
+                small_button(format!("edge-menu-{i}-del"), "trash", t("Remove"), true, true, p)
+                    .on_click(cx.listener(
+                move |_, _: &ClickEvent, _, cx| {
+                    update_config(cx, move |c| {
+                        if i < c.edges.menus.len() {
+                            c.edges.menus.remove(i);
+                        }
+                    });
+                },
+                            ))
+                    .into_any_element(),
+                super::super::keyboard::switch(SharedString::from(format!("edge-menu-{i}-on")), name.clone(), on, p)
+                    .on_click(cx.listener(
+                move |_, _: &ClickEvent, _, cx| {
+                    update_config(cx, move |c| {
+                        if let Some(m) = c.edges.menus.get_mut(i) {
+                            m.enabled = !on;
+                        }
+                    });
+                },
+                            ))
+                    .into_any_element(),
+            ];
+            let head = grouped::header(name, Some(t(open_name(open)).into()), controls, p);
+            let block = if open == EdgeOpen::Menu {
+                let mut rows = item_rows(
                     &format!("edge-menu-{i}"),
                     &items,
+                    self.stack_rows,
                     p,
                     cx,
-                    move |c, at, up| {
-                        if let Some(m) = c.edges.menus.get_mut(i) {
-                            let mut bar = m.as_bar_menu();
-                            bar.move_item(at, up);
-                            m.set_items(bar);
-                        }
-                    },
-                    move |c, at, on| {
-                        if let Some(m) = c.edges.menus.get_mut(i) {
-                            let mut bar = m.as_bar_menu();
-                            bar.set_enabled(at, on);
-                            m.set_items(bar);
-                        }
-                    },
-                    move |c, at| {
-                        if let Some(m) = c.edges.menus.get_mut(i) {
-                            let mut bar = m.as_bar_menu();
-                            bar.remove_custom(at);
-                            m.set_items(bar);
-                        }
-                    },
-                ));
-                block = block.child(custom_form(
+                    move |c, at, up| edit_edge_menu(c, i, |bar| {
+                        bar.move_item(at, up);
+                    }),
+                    move |c, at, on| edit_edge_menu(c, i, |bar| bar.set_enabled(at, on)),
+                    move |c, at| edit_edge_menu(c, i, |bar| bar.remove_custom(at)),
+                );
+                rows.push(custom_form(
                     &format!("edge-menu-{}-label", edge_name(edge)),
                     &format!("edge-menu-{}-command", edge_name(edge)),
                     &format!("edge-menu-{}-add", edge_name(edge)),
-                    items
-                        .iter()
-                        .filter(|it| it.id == BarMenuItemId::Custom)
-                        .count()
-                        < ranges::MAX_CUSTOM,
+                    room(&items),
+                    self.stack_rows,
                     p,
                     cx,
-                    move |c, item| {
-                        if let Some(m) = c.edges.menus.get_mut(i) {
-                            let mut bar = m.as_bar_menu();
-                            bar.add_custom(item);
-                            m.set_items(bar);
-                        }
-                    },
+                    move |c, item| edit_edge_menu(c, i, |bar| bar.add_custom(item)),
                 ));
-            }
+                grouped::section(head, grouped::group(rows, true, p)).into_any_element()
+            } else {
+                head
+            };
             list = list.child(block);
         }
         div()
@@ -401,7 +302,8 @@ impl StudioView {
             .gap(px(SPACE_12_PX))
             .child(heading(t("Hover menus"), t("Rest the pointer on a screen edge to open a shortcuts menu or the sidebar. Each shortcuts menu has its own items."), p))
             .child(list)
-            .child(menu_button("edge-menu-add", "plus", t("Add a hover menu"), menus.len() < ranges::MAX_EDGE_MENUS, p).on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+            .child(div().row().child(menu_button("edge-menu-add", "plus", t("Add a hover menu"), false, p)
+                .when(menus.len() >= ranges::MAX_EDGE_MENUS, |el| el.opacity(OFF_ALPHA)).on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                 update_config(cx, |c| {
                     if c.edges.menus.len() < ranges::MAX_EDGE_MENUS {
                         c.edges.menus.push(EdgeMenu {
@@ -410,168 +312,172 @@ impl StudioView {
                         });
                     }
                 });
-            })))
+            }))))
             .into_any_element()
     }
 }
 
+/// Edits the items of the hover menu at `i`.
+fn edit_edge_menu(c: &mut ShellConfig, i: usize, edit: impl FnOnce(&mut mandara_config::bar_menu::BarMenuConfig)) {
+    if let Some(menu) = c.edges.menus.get_mut(i) {
+        let mut bar = menu.as_bar_menu();
+        edit(&mut bar);
+        menu.set_items(bar);
+    }
+}
+
+/// Whether a menu takes another program of your own.
+fn room(items: &[BarMenuItem]) -> bool {
+    items.iter().filter(|i| i.id == BarMenuItemId::Custom).count() < ranges::MAX_CUSTOM
+}
+
+/// A bare icon button, dimmed and still while it has nothing to do.
+fn small_button(id: String, glyph: &'static str, hint: &'static str, danger: bool, on: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+    super::super::keyboard::key_target(icon_button(id.into(), glyph, hint, danger, p), p)
+        .role(gpui::Role::Button)
+        .aria_label(hint)
+        .when(!on, |el| el.opacity(OFF_ALPHA).cursor_default())
+}
+
+/// The bar's items, each a chip that is on while it has its own capsule.
+fn item_capsules(cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<StudioView>) -> Option<AnyElement> {
+    let bar = cfg.bar();
+    let chips: Vec<AnyElement> = [&bar.left, &bar.center, &bar.right]
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(n, id)| {
+            let on = bar.item_capsule.contains(id);
+            let name = cx.global::<mandara_plugins::PluginRegistry>().manifest(id).map_or_else(|| id.clone(), |m| m.display_name().to_string());
+            let id = id.clone();
+            super::super::keyboard::switch_role(super::super::keyboard::key_target(chip(format!("bar-capsule-{n}"), name.clone(), on, p), p), name, on)
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    let id = id.clone();
+                    update_config(cx, move |c| {
+                        edit_selected_bar(c, |bar| {
+                            if let Some(at) = bar.item_capsule.iter().position(|x| *x == id) {
+                                bar.item_capsule.remove(at);
+                            } else {
+                                bar.item_capsule.push(id);
+                            }
+                        });
+                    });
+                }))
+                .into_any_element()
+        })
+        .collect();
+    if chips.is_empty() {
+        return None;
+    }
+    let body = div().px(px(GROUP_ROW_PAD_X_PX)).py(px(SPACE_14_PX)).row().flex_wrap().gap(px(SPACE_8_PX)).children(chips);
+    Some(
+        grouped::section(
+            grouped::header(t("Capsule on one item"), Some(t("A capsule under just these bar items, without turning capsules on for the whole group.").into()), Vec::new(), p),
+            grouped::group(vec![body.into_any_element()], false, p),
+        )
+        .into_any_element(),
+    )
+}
+
+/// A menu's items as rows of a group: move, remove (your own) and switch.
 fn item_rows(
     prefix: &str,
     items: &[BarMenuItem],
+    stack: bool,
     p: &MandaraPalette,
     cx: &mut Context<StudioView>,
     move_item: impl Fn(&mut ShellConfig, usize, bool) + Copy + 'static,
     set_enabled: impl Fn(&mut ShellConfig, usize, bool) + Copy + 'static,
     remove: impl Fn(&mut ShellConfig, usize) + Copy + 'static,
-) -> AnyElement {
-    let n = items.len();
-    let mut list = div().row().flex_col().gap(px(SPACE_6_PX));
-    for (i, item) in items.iter().enumerate() {
-        let on = item.enabled;
-        let label = item_label(item);
-        let detail = (item.id == BarMenuItemId::Custom).then(|| item.command_line());
-        list = list.child(
-            div()
-                .p(px(SPACE_8_PX))
-                .rounded(px(RADIUS_12_PX))
-                .bg(p.surface_container_high.with_alpha(ALPHA_50).hsla())
-                .row()
-                .items_center()
-                .gap(px(SPACE_8_PX))
-                .child(
-                    menu_button(
-                        SharedString::from(format!("{prefix}-{i}-up")),
-                        "arrow-up",
-                        t("Up"),
-                        i > 0,
-                        p,
-                    )
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        update_config(cx, move |c| move_item(c, i, true));
-                    })),
-                )
-                .child(
-                    menu_button(
-                        SharedString::from(format!("{prefix}-{i}-down")),
-                        "arrow-down",
-                        t("Down"),
-                        i + 1 < n,
-                        p,
-                    )
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        update_config(cx, move |c| move_item(c, i, false));
-                    })),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .child(label.clone())
-                        .when_some(detail, |el, line| el.child(div().child(line))),
-                )
-                .child(
-                    super::super::keyboard::switch(
-                        SharedString::from(format!("{prefix}-{i}-on")),
-                        label,
-                        on,
-                        p,
-                    )
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        update_config(cx, move |c| set_enabled(c, i, !on));
-                    })),
-                )
-                .when(
-                    item.id == BarMenuItemId::Custom
-                        || (item.id == BarMenuItemId::Profiles && !item.profile.is_empty()),
-                    |el| {
-                    el.child(
-                        menu_button(
-                            SharedString::from(format!("{prefix}-{i}-del")),
-                            "trash",
-                            t("Remove"),
-                            false,
-                            p,
-                        )
-                        .on_click(cx.listener(
-                            move |_, _: &ClickEvent, _, cx| {
-                                update_config(cx, move |c| remove(c, i));
-                            },
-                        )),
-                    )
-                }),
-        );
-    }
-    list.into_any_element()
+) -> Vec<AnyElement> {
+    let last = items.len().saturating_sub(1);
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let on = item.enabled;
+            let label = item_label(item);
+            let own = item.id == BarMenuItemId::Custom || (item.id == BarMenuItemId::Profiles && !item.profile.is_empty());
+            let mut row = grouped::row(Some(mandara_ui::bar_menu::glyph(item)), label.clone());
+            if item.id == BarMenuItemId::Custom {
+                row = row.caption(mandara_ui::bidi::ltr_isolate(&item.command_line()));
+            }
+            if own {
+                row = row.trailing(
+                    small_button(format!("{prefix}-{i}-del"), "trash", t("Remove"), true, true, p)
+                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| update_config(cx, move |c| remove(c, i)))),
+                );
+            }
+            for (id, glyph, hint, up, can) in [("up", "arrow-up", t("Move up"), true, i > 0), ("down", "arrow-down", t("Move down"), false, i < last)] {
+                row = row.trailing(
+                    small_button(format!("{prefix}-{i}-{id}"), glyph, hint, false, can, p)
+                        .when(can, |el| el.on_click(cx.listener(move |_, _: &ClickEvent, _, cx| update_config(cx, move |c| move_item(c, i, up))))),
+                );
+            }
+            row.trailing(
+                super::super::keyboard::switch(SharedString::from(format!("{prefix}-{i}-on")), label, on, p)
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| update_config(cx, move |c| set_enabled(c, i, !on)))),
+            )
+            .render(stack, SharedString::default(), p)
+        })
+        .collect()
 }
 
+/// The last row of a menu's group: a name, a program and Add.
 fn custom_form(
     label_id: &str,
     command_id: &str,
     add_id: &str,
     room: bool,
+    stack: bool,
     p: &MandaraPalette,
     cx: &mut Context<StudioView>,
     add: impl Fn(&mut ShellConfig, BarMenuItem) + Copy + 'static,
 ) -> AnyElement {
     let name = super::super::form::input(label_id, t("Name, e.g. Files"), false, cx);
-    let command = super::super::form::input(
-        command_id,
-        t("Program and arguments, e.g. nautilus --new-window"),
-        false,
-        cx,
-    );
-    let add_id = SharedString::from(add_id.to_string());
-    let label_id = label_id.to_string();
-    let command_id = command_id.to_string();
+    let command = super::super::form::input(command_id, t("Program and arguments, e.g. nautilus --new-window"), false, cx);
+    let error = FORM_ERROR.with(|slot| slot.borrow().as_ref().filter(|(id, _)| id == label_id).map(|(_, text)| *text));
+    let (label_id, command_id) = (label_id.to_string(), command_id.to_string());
+    let button = menu_button(SharedString::from(add_id.to_string()), "plus", t("Add"), false, p)
+        .aria_label(t("Add a custom action"))
+        .when(!room, |el| el.opacity(OFF_ALPHA))
+        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+            if !room {
+                return;
+            }
+            let label = super::super::form::value(&label_id, cx);
+            let line = super::super::form::value(&command_id, cx);
+            match BarMenuItem::custom(&label, "package", &line) {
+                Ok(item) => {
+                    FORM_ERROR.with(|slot| *slot.borrow_mut() = None);
+                    update_config(cx, move |c| add(c, item));
+                    super::super::form::clear(&label_id, cx);
+                    super::super::form::clear(&command_id, cx);
+                }
+                Err(error) => {
+                    FORM_ERROR.with(|slot| *slot.borrow_mut() = Some((label_id.clone(), custom_error(error))));
+                    cx.notify();
+                }
+            }
+        }));
+    let field = |el: gpui::Entity<mandara_ui::text_field::TextField>, share: f32| div().min_w(px(0.0)).when(stack, |d| d.w_full()).when(!stack, |d| d.flex_1().flex_basis(gpui::relative(share))).child(el);
     div()
+        .px(px(GROUP_ROW_PAD_X_PX))
+        .py(px(SPACE_12_PX))
         .row()
         .flex_col()
         .gap(px(SPACE_8_PX))
-        .child(name)
-        .child(command)
         .child(
-            menu_button(add_id, "plus", t("Add a custom action"), room, p).on_click({
-                let label_id = label_id.clone();
-                let command_id = command_id.clone();
-                cx.listener(move |_, _: &ClickEvent, _, cx| {
-                    if !room {
-                        return;
-                    }
-                    let label = super::super::form::value(&label_id, cx);
-                    let line = super::super::form::value(&command_id, cx);
-                    match BarMenuItem::custom(&label, "package", &line) {
-                        Ok(item) => {
-                            FORM_ERROR.with(|slot| *slot.borrow_mut() = None);
-                            update_config(cx, move |c| add(c, item));
-                            super::super::form::clear(&label_id, cx);
-                            super::super::form::clear(&command_id, cx);
-                        }
-                        Err(error) => {
-                            let text = custom_error(error);
-                            FORM_ERROR.with(|slot| {
-                                *slot.borrow_mut() = Some((label_id.clone(), text));
-                            });
-                            cx.notify();
-                        }
-                    }
-                })
-            }),
+            div()
+                .row()
+                .when(stack, |el| el.flex_col().cross_start())
+                .when(!stack, |el| el.items_center())
+                .gap(px(SPACE_10_PX))
+                .child(field(name, 0.3))
+                .child(field(command, 0.6))
+                .child(button),
         )
-        .when_some(
-            FORM_ERROR.with(|slot| {
-                slot.borrow()
-                    .as_ref()
-                    .filter(|(id, _)| *id == label_id)
-                    .map(|(_, text)| *text)
-            }),
-            |el, text| {
-                el.child(
-                    div()
-                        .text_size(px(TEXT_12_PX))
-                        .text_color(p.urgent_coral.hsla())
-                        .child(text),
-                )
-            },
-        )
+        .when_some(error, |el, text| el.child(div().text_size(px(TEXT_12_PX)).text_color(p.urgent_coral.hsla()).child(mandara_ui::bidi::paragraph(text))))
         .into_any_element()
 }
 

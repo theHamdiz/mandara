@@ -750,20 +750,22 @@ pub(crate) fn customize_for_theme(apps: Vec<App>, cfg: &LauncherConfig, theme: O
 
 /// Desktop actions of every app as results (`Firefox — New Private Window`).
 pub fn action_hits(apps: &[App]) -> Vec<Hit> {
-    apps.iter()
-        .flat_map(|a| {
-            a.actions.iter().map(move |act| Hit {
-                provider: "app-action",
-                key: format!("{}/{}", a.id, act.id),
-                label: format!("{} — {}", a.name, act.name),
-                detail: a.comment.clone(),
-                lead: Lead::AppIcon(a.id.clone()),
-                badge: tk("App action"),
-                keywords: a.keywords.clone(),
-                action: HitAction::AppAction(a.clone(), act.clone()),
-            })
-        })
-        .collect()
+    apps.iter().flat_map(|a| a.actions.iter().map(move |act| action_hit(a, act))).collect()
+}
+
+/// `app`'s desktop action `act` as a result.
+pub fn action_hit(app: &App, act: &DesktopAction) -> Hit {
+    Hit {
+        provider: "app-action",
+        key: format!("{}/{}", app.id, act.id),
+        label: format!("{} — {}", app.name, act.name),
+        detail: app.comment.clone(),
+        lead: Lead::AppIcon(app.id.clone()),
+        badge: tk("App action"),
+        // Its id is in English: searchable next to a translated name.
+        keywords: format!("{} {}", app.keywords, act.id),
+        action: HitAction::AppAction(app.clone(), act.clone()),
+    }
 }
 
 /// Empty-query order: pinned apps (in their order), then the most

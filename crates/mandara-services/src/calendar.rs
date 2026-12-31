@@ -4,7 +4,8 @@
 //! yearly, `INTERVAL`, `COUNT`, `UNTIL`, `EXDATE`, `RECURRENCE-ID`
 //! overrides) and loading from `https://` / `webcal://` subscriptions or
 //! local `.ics` files (fetched subscriptions are cached for offline use).
-//! Contacts files (`.vcf`) give the birthdays in them ([`contacts`]).
+//! Contacts files (`.vcf`) give the birthdays in them ([`contacts`]), and
+//! the person's own events are kept in a file of Mandara's ([`own`]).
 //!
 //! Not supported (rare in practice): `BYSETPOS`, `BYWEEKNO`, `BYYEARDAY`,
 //! hourly / minutely frequencies, `RDATE`, `VTODO`.
@@ -16,6 +17,11 @@ use std::time::Duration;
 use chrono::{DateTime, Datelike, Days, Local, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc, Weekday};
 
 mod contacts;
+pub mod own;
+
+/// The source of the person's own events ([`own`]), which are no configured
+/// calendar and so have no index.
+pub const OWN: usize = usize::MAX;
 
 /// Hard cap on expanded instances per event (guards absurd rules).
 const MAX_INSTANCES: usize = 5000;
@@ -43,7 +49,7 @@ impl When {
     pub fn local(self) -> DateTime<Local> {
         match self {
             When::Instant(t) => t.with_timezone(&Local),
-            When::Date(d) => local_midnight(d),
+            When::Date(d) => day_start(d),
         }
     }
 
@@ -54,14 +60,27 @@ impl When {
             When::Instant(t) => {
                 let local = t.with_timezone(&Local).naive_local();
                 let next = NaiveDateTime::new(by.apply_date(local.date())?, local.time());
-                When::Instant(Local.from_local_datetime(&next).earliest()?.with_timezone(&Utc))
+                When::Instant(on_the_clock(next).with_timezone(&Utc))
             }
         })
     }
 }
 
-fn local_midnight(d: NaiveDate) -> DateTime<Local> {
-    Local.from_local_datetime(&d.and_time(NaiveTime::MIN)).earliest().unwrap_or_else(|| Utc.from_utc_datetime(&d.and_time(NaiveTime::MIN)).with_timezone(&Local))
+/// The moment a local clock shows `at`: the first of two when the clocks go
+/// back over it, and as much later as they jump when they skip it (RFC 5545,
+/// 3.3.5), so an event never vanishes on the day they change.
+fn on_the_clock(at: NaiveDateTime) -> DateTime<Local> {
+    Local.from_local_datetime(&at).earliest().unwrap_or_else(|| {
+        // The offset from before the jump.
+        let before = Local.offset_from_local_datetime(&(at - chrono::Duration::days(1))).earliest().unwrap_or_else(|| Local.offset_from_utc_datetime(&at));
+        Utc.from_utc_datetime(&(at - chrono::Duration::seconds(i64::from(before.local_minus_utc())))).with_timezone(&Local)
+    })
+}
+
+/// When `d` starts here: midnight, or just after it on a day whose first
+/// hour the clocks skip.
+pub fn day_start(d: NaiveDate) -> DateTime<Local> {
+    on_the_clock(d.and_time(NaiveTime::MIN))
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -130,7 +149,7 @@ pub struct Occurrence {
     pub end: DateTime<Local>,
     pub all_day: bool,
     pub alarms: Vec<Duration>,
-    /// Index of the calendar source it came from.
+    /// Index of the calendar source it came from, or [`OWN`].
     pub source: usize,
 }
 
@@ -219,7 +238,7 @@ fn parse_when(value: &str, value_type: Option<&str>, tzid: Option<&str>) -> Opti
         return tz.from_local_datetime(&naive).earliest().map(|t| When::Instant(t.with_timezone(&Utc)));
     }
     // Floating time (or an unknown TZID): the viewer's local time.
-    Local.from_local_datetime(&naive).earliest().map(|t| When::Instant(t.with_timezone(&Utc)))
+    Some(When::Instant(on_the_clock(naive).with_timezone(&Utc)))
 }
 
 /// Parses an RFC 5545 DURATION (`-PT15M`, `P1D`, `PT1H30M`, `P2W`) in seconds.
@@ -409,7 +428,7 @@ fn duration_between(a: When, b: When) -> chrono::Duration {
 /// last whole calendar days, whatever the clocks do on them.
 fn end_of(event: &Event, start: When) -> DateTime<Local> {
     match (event.start, event.end, start) {
-        (When::Date(first), When::Date(last), When::Date(day)) => local_midnight(day + (last - first)),
+        (When::Date(first), When::Date(last), When::Date(day)) => day_start(day + (last - first)),
         _ => start.local() + duration_between(event.start, event.end),
     }
 }
@@ -555,7 +574,8 @@ impl Occurrence {
             "start": self.start.to_rfc3339(),
             "end": self.end.to_rfc3339(),
             "all_day": self.all_day,
-            "source": self.source,
+            "source": (self.source != OWN).then_some(self.source),
+            "own": self.source == OWN,
         })
     }
 }
@@ -655,7 +675,7 @@ pub fn load(location: &str) -> Result<Loaded, String> {
         if crate::offline::is_offline() {
             return std::fs::read_to_string(&cache).map(Loaded::from).map_err(|_| crate::offline::blocked());
         }
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(FETCH_TIMEOUT)).build().into();
+        let agent: ureq::Agent = mandara_install::http::config_builder().timeout_global(Some(FETCH_TIMEOUT)).build().into();
         let fetched = agent.get(&url).call().map_err(|e| e.to_string()).and_then(|mut r| r.body_mut().with_config().limit(MAX_ICS_BYTES).read_to_string().map_err(|e| e.to_string()));
         return match fetched {
             Ok(text) => {

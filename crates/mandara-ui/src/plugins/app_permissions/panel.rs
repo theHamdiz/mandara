@@ -1,5 +1,7 @@
 //! A focused permission inspector: explicit grants, clear scope and persistent Undo.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -43,10 +45,8 @@ fn label(capability: &Capability) -> (&'static str, &'static str, &'static str) 
 }
 
 fn button(id: &'static str, glyph: &'static str, label: &'static str, p: &MandaraPalette, action: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
-    let action: super::super::panel_fx::controls::Action = std::rc::Rc::new(action);
-    let click = action.clone();
     // In a row of its own, so a column does not stretch it.
-    div().flex_none().row().child(super::super::panel_fx::controls::keyboard(pill_button(id, Some(glyph), label, readable(p.primary, p), p, move |window, cx| click(window, cx)), p, action)).into_any_element()
+    div().flex_none().row().child(super::super::panel_fx::controls::focusable(pill_button(id, Some(glyph), label, readable(p.primary, p), p, action), p)).into_any_element()
 }
 
 fn grant(row: &Capability, busy: bool, model: &Shared, p: &MandaraPalette) -> AnyElement {

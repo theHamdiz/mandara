@@ -401,7 +401,7 @@ impl Host for SystemHost {
         if let Some(path) = url.strip_prefix("file://") {
             return std::fs::read(path).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { Fetch::NotFound } else { Fetch::Failed(format!("{path}: {e}")) });
         }
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(FETCH_TIMEOUT)).http_status_as_error(false).build().into();
+        let agent: ureq::Agent = crate::http::config_builder().timeout_global(Some(FETCH_TIMEOUT)).http_status_as_error(false).build().into();
         let mut r = agent.get(url).header("User-Agent", concat!("mandara-install/", env!("CARGO_PKG_VERSION"))).call().map_err(|e| Fetch::Failed(format!("{url}: {e}")))?;
         let status = r.status();
         if status == ureq::http::StatusCode::NOT_FOUND {

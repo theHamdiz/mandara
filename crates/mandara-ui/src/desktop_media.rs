@@ -13,7 +13,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, Global};
 
+use mandara_config::desktop_widgets::PetAnimal;
+
 use crate::backdrop::widgets::layout::Picture;
+use crate::backdrop::widgets::pets::{self, sprites::Pose};
 
 /// Pictures larger than this many px on their longest side are never
 /// decoded (a widget is never that big).
@@ -27,13 +30,24 @@ const PICTURE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "svg"];
 struct Pictures {
     ready: HashMap<(PathBuf, u32), Option<Picture>>,
     loading: HashSet<(PathBuf, u32)>,
-    folders: HashMap<PathBuf, (Instant, Vec<PathBuf>)>,
+    folders: HashMap<PathBuf, (Instant, Arc<[PathBuf]>)>,
+    /// Folders being listed now.
+    listing: HashSet<PathBuf>,
     /// Installed apps: desktop id → (name, icon file).
     apps: Option<Arc<HashMap<String, (String, Option<PathBuf>)>>>,
     apps_loading: bool,
     /// Keys asked for since the last [`retain_asked`]: the rest is dropped.
     asked: HashSet<(PathBuf, u32)>,
+    /// Pets drawn at the size they are shown, kept like the pictures.
+    pets: HashMap<PetKey, Option<pets::Drawn>>,
+    drawing: HashSet<PetKey>,
+    pets_asked: HashSet<PetKey>,
+    /// The drawing each widget last showed: it stays until the next is ready.
+    pets_shown: HashMap<String, PetKey>,
 }
+
+/// The animal, its coat, its size in px and what it is doing.
+type PetKey = (PetAnimal, u32, u32, Pose);
 
 impl Global for Pictures {}
 
@@ -72,7 +86,39 @@ pub fn picture(path: &Path, edge: u32, cx: &mut App) -> Option<Picture> {
     None
 }
 
-/// Forgets every picture not asked for since the last call (a widget was
+/// The pet of `widget` drawn `px` large. The first call draws it in the
+/// background; until it is ready the widget keeps the drawing it had.
+pub fn pet(widget: &str, animal: PetAnimal, coat: u32, px: u32, pose: Pose, cx: &mut App) -> Option<pets::Drawn> {
+    let key = (animal, coat, px.min(pets::sprites::MAX_PX), pose);
+    let s = state(cx);
+    s.pets_asked.insert(key);
+    if let Some(p) = s.pets.get(&key) {
+        if s.pets_shown.get(widget) != Some(&key) {
+            s.pets_shown.insert(widget.to_string(), key);
+        }
+        return p.clone();
+    }
+    let before = s.pets_shown.get(widget).copied();
+    let before = before.and_then(|key| {
+        s.pets_asked.insert(key);
+        s.pets.get(&key).cloned().flatten()
+    });
+    if s.drawing.insert(key) {
+        cx.spawn(async move |cx| {
+            let drawn = cx.background_executor().spawn(async move { pets::Drawn::new(key.0, key.1, key.2, key.3) }).await;
+            cx.update(|cx| {
+                let s = state(cx);
+                s.drawing.remove(&key);
+                s.pets.insert(key, drawn);
+                crate::backdrop::refresh(cx);
+            });
+        })
+        .detach();
+    }
+    before
+}
+
+/// Forgets every picture and pet not asked for since the last call (a widget was
 /// removed or shows another one).
 pub fn retain_asked(cx: &mut App) {
     if !cx.has_global::<Pictures>() {
@@ -81,23 +127,46 @@ pub fn retain_asked(cx: &mut App) {
     let s = cx.global_mut::<Pictures>();
     let asked = std::mem::take(&mut s.asked);
     s.ready.retain(|k, _| asked.contains(k));
+    let asked = std::mem::take(&mut s.pets_asked);
+    s.pets.retain(|k, _| asked.contains(k));
+    let pets = &s.pets;
+    s.pets_shown.retain(|_, k| pets.contains_key(k));
 }
 
-/// Picture files in `folder`, sorted by name (listed again every few
-/// minutes).
-pub fn folder_pictures(folder: &Path, cx: &mut App) -> Vec<PathBuf> {
+/// Picture files in `folder`, sorted by name. They are listed in the
+/// background, and again every few minutes: none until the first list is
+/// there, then the last one until the next is.
+pub fn folder_pictures(folder: &Path, cx: &mut App) -> Arc<[PathBuf]> {
     let s = state(cx);
-    if let Some((at, list)) = s.folders.get(folder)
-        && at.elapsed() < FOLDER_TTL
-    {
-        return list.clone();
+    let known = s.folders.get(folder);
+    let list = known.map(|(_, list)| list.clone()).unwrap_or_default();
+    if known.is_some_and(|(at, _)| at.elapsed() < FOLDER_TTL) || !s.listing.insert(folder.to_path_buf()) {
+        return list;
     }
+    let folder = folder.to_path_buf();
+    cx.spawn(async move |cx| {
+        let read = folder.clone();
+        let found = cx.background_executor().spawn(async move { pictures_in(&read) }).await;
+        cx.update(|cx| {
+            let s = state(cx);
+            s.listing.remove(&folder);
+            let changed = s.folders.get(&folder).is_none_or(|(_, known)| known[..] != found[..]);
+            s.folders.insert(folder, (Instant::now(), found));
+            if changed {
+                crate::backdrop::refresh(cx);
+            }
+        });
+    })
+    .detach();
+    list
+}
+
+fn pictures_in(folder: &Path) -> Arc<[PathBuf]> {
     let mut list: Vec<PathBuf> = std::fs::read_dir(folder)
-        .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| PICTURE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))).collect())
+        .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| PICTURE_EXTENSIONS.iter().any(|known| known.eq_ignore_ascii_case(e)))).collect())
         .unwrap_or_default();
     list.sort();
-    s.folders.insert(folder.to_path_buf(), (Instant::now(), list.clone()));
-    list
+    list.into()
 }
 
 /// The installed apps (desktop id → name, icon file), once listed; the
@@ -202,6 +271,30 @@ fn decode(path: &Path, edge: u32) -> Result<tiny_skia::Pixmap, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn a_pet_stays_until_its_next_drawing_is_ready_and_goes_with_its_widget(cx: &mut gpui::TestAppContext) {
+        let ask = |pose, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                let drawn = pet("a", PetAnimal::Cat, 0, 16, pose, cx);
+                retain_asked(cx);
+                drawn
+            })
+        };
+        assert!(ask(Pose::Awake, cx).is_none(), "nothing to show yet");
+        cx.run_until_parked();
+        let awake = ask(Pose::Awake, cx).expect("drawn");
+        assert_eq!(ask(Pose::Asleep, cx).as_ref(), Some(&awake), "it stays while the next one is drawn");
+        assert_eq!(ask(Pose::Asleep, cx).as_ref(), Some(&awake));
+        cx.run_until_parked();
+        let asleep = ask(Pose::Asleep, cx).expect("drawn");
+        assert_ne!(asleep, awake);
+        cx.update(|cx| {
+            assert_eq!(state(cx).pets.len(), 1, "the one it replaced is gone");
+            retain_asked(cx);
+            assert!(state(cx).pets.is_empty() && state(cx).pets_shown.is_empty(), "no widget, no drawing");
+        });
+    }
 
     #[test]
     fn decodes_to_cover_the_edge() {

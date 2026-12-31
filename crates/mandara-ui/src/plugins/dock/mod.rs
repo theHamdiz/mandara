@@ -27,12 +27,33 @@
 //!   its popovers is open (a stack, the Applications grid, a menu, the app
 //!   picker) the dock stays out under it ([`model::Reveal`]).
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 pub mod applications;
 pub mod atlas;
 pub mod install;
 pub mod menu;
 pub mod model;
 pub mod picker;
+pub mod previews;
 pub mod sheet;
 pub mod stacks;
 mod smart_watch;
@@ -61,7 +82,7 @@ use crate::apps::App as DesktopApp;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::text;
-use crate::plugins::panel_fx::{glow, readable, rim};
+use crate::plugins::panel_fx::{EXPIRY_MARGIN, glow, readable, redraw_in, rim};
 use crate::state::{config, shell, update_config};
 use crate::windows::Windows;
 
@@ -425,7 +446,14 @@ fn track_windows(cx: &mut App) {
     });
     update(cx);
     let on_windows = update.clone();
-    cx.observe(&windows, move |_, cx| on_windows(cx)).detach();
+    let mut seen = windows.read(cx).arrangement();
+    cx.observe(&windows, move |windows, cx| {
+        let now = windows.read(cx).arrangement();
+        if now != std::mem::replace(&mut seen, now) {
+            on_windows(cx);
+        }
+    })
+    .detach();
     let on_catalog = update.clone();
     cx.observe(&catalog, move |catalog, cx| {
         *apps.borrow_mut() = catalog.read(cx).apps.clone();
@@ -527,7 +555,7 @@ fn axis_centre(pos: DockPosition, r: (f32, f32, f32, f32)) -> f32 {
 // ── View ─────────────────────────────────────────────────────────────────
 
 struct Drag {
-    key: String,
+    key: SharedString,
     start: (f32, f32),
     at: (f32, f32),
     active: bool,
@@ -650,8 +678,10 @@ pub struct DockView {
     /// Per-slot springs and feedback clocks (keyed, capped at [`MAX_DOCK_ITEMS`]).
     /// Remapped only when slots appear or leave — never reallocates on a tick.
     slots: Vec<(SharedString, SlotMotion)>,
-    /// Element ids (`dock-<key>`) aligned with [`Self::list`], rebuilt with it.
+    /// Element ids (`dock-<key>`) and the keys themselves, aligned with
+    /// [`Self::list`] and rebuilt with it.
     element_ids: Vec<SharedString>,
+    slot_keys: Vec<SharedString>,
     /// Slots that left and shrink out (bounded by [`MAX_LEAVING`]), with
     /// when they left; they stay in `list` until they are gone.
     leaving: Vec<(SharedString, Instant)>,
@@ -669,7 +699,7 @@ pub struct DockView {
     clock: FrameClock,
     /// Pointer position along the dock axis (surface coords), when inside.
     pointer: Option<f32>,
-    hovered: Option<String>,
+    hovered: Option<SharedString>,
     /// When the pointer came onto the icons (`dock.tooltip_delay_ms`
     /// counts from here; moving between icons keeps the label up), and the
     /// one wake-up that shows a delayed label.
@@ -691,8 +721,10 @@ pub struct DockView {
     poof: Option<Poof>,
     /// A dragged file is an installable app (the "Drop to install" glow).
     install_hover: bool,
-    /// Item rectangles last frame (surface coords) by key.
-    rects: Vec<(String, (f32, f32, f32, f32))>,
+    /// Item rectangles last frame (surface coords) by key, and the buffer the
+    /// next frame fills.
+    rects: Vec<(SharedString, (f32, f32, f32, f32))>,
+    spare_rects: Vec<(SharedString, (f32, f32, f32, f32))>,
     region: Vec<(i32, i32, i32, i32)>,
     /// Launcher customizations seen (a change rescans the apps).
     cfg_launcher_overrides: usize,
@@ -701,13 +733,15 @@ pub struct DockView {
     surface: (f32, f32),
     /// The media chip's album art, decoded at the dock's icon size.
     media_cover: Rc<std::cell::RefCell<crate::plugins::media::CoverSlot>>,
-    /// Last seen [`atlas::generation`] — redraw when a background bake finishes.
-    atlas_gen: u64,
     /// Whether this dock fell back above the bar because the inline gap was too narrow.
     inline_fallback: bool,
     /// Last natural width published to `bar::gaps::DockNaturalWidths` (avoids
     /// deferring a closure on every frame when unchanged).
     last_natural_width: Option<f32>,
+    /// App key whose preview was dismissed by clicking its dock icon. Stays set
+    /// until the pointer moves to a different item or leaves the dock so the
+    /// preview does not immediately reopen under the cursor.
+    preview_dismissed: Option<String>,
 }
 
 impl DockView {
@@ -723,7 +757,7 @@ impl DockView {
             this.dirty = true;
             cx.notify();
         };
-        cx.observe(&windows, move |this, _, cx| mark(this, cx)).detach();
+        crate::windows::observe_arrangement(&windows, cx, mark).detach();
         cx.observe(&config(cx), |this: &mut Self, store, cx| {
             let (overrides, unknown) = {
                 let next = store.read(cx).get();
@@ -756,18 +790,21 @@ impl DockView {
         }).detach();
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()).detach();
         // The launcher floats above the dock: keep the dock out meanwhile.
-        cx.observe(&shell(cx), |_, _, cx| cx.notify()).detach();
+        let state = shell(cx);
+        let mut launcher = state.read(cx).launcher_open;
+        cx.observe(&state, move |_, state, cx| {
+            let open = state.read(cx).launcher_open;
+            if open != std::mem::replace(&mut launcher, open) {
+                cx.notify();
+            }
+        })
+        .detach();
         // Background atlas bakes finish while the dock may be idle (`clock.idle`);
         // a subscriber wakes us so freestanding squircles appear without another event.
         let atlas_rx = atlas::subscribe();
         cx.spawn(async move |this, cx| {
             while atlas_rx.recv().await.is_ok() {
-                let alive = this.update(cx, |this, cx| {
-                    this.atlas_gen = atlas::generation();
-                    cx.notify();
-                    true
-                });
-                if !alive.unwrap_or(false) {
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
                     break;
                 }
             }
@@ -790,6 +827,7 @@ impl DockView {
             generation: 0,
             slots: Vec::with_capacity(MAX_DOCK_ITEMS),
             element_ids: Vec::with_capacity(MAX_DOCK_ITEMS),
+            slot_keys: Vec::with_capacity(MAX_DOCK_ITEMS),
             leaving: Vec::with_capacity(MAX_LEAVING),
             reflow: false,
             born: Instant::now(),
@@ -813,14 +851,15 @@ impl DockView {
             poof: None,
             install_hover: false,
             rects: Vec::with_capacity(MAX_DOCK_ITEMS),
+            spare_rects: Vec::with_capacity(MAX_DOCK_ITEMS),
             region: Vec::with_capacity(1),
             cfg_launcher_overrides: overrides,
             glass: (0.0, 0.0, 0.0, 0.0),
             surface: (0.0, 0.0),
             media_cover: Rc::default(),
-            atlas_gen: atlas::generation(),
             inline_fallback: initial_fallback,
             last_natural_width: None,
+            preview_dismissed: None,
         }
     }
 
@@ -937,6 +976,8 @@ impl DockView {
             self.hovered = None;
             self.hover_since = None;
             self.tip_task = None;
+            self.preview_dismissed = None;
+            previews::schedule_close_on(&self.monitor, cx);
         }
         self.sync_timers(cx);
         cx.notify();
@@ -985,8 +1026,15 @@ impl DockView {
                 self.reveal.unpin();
                 // A full hide delay from now, not from an older leave.
                 self.hide_task = None;
-                self.pointer = None;
-                self.hovered = None;
+                // Keep hover / zoom intact when the pointer is still on the dock
+                // (e.g. moved from a previewed icon to an adjacent closed app).
+                if !window.is_window_hovered() {
+                    self.pointer = None;
+                    self.hovered = None;
+                } else {
+                    self.reveal.pointer(true);
+                    self.hide_task = None;
+                }
             }
             self.sync_timers(cx);
         }
@@ -1063,7 +1111,10 @@ impl DockView {
                 shared(cx).generation += 1;
                 cx.notify();
             }
-            Kind::App => match item.windows.as_slice() {
+            Kind::App => {
+                previews::close(cx);
+                self.preview_dismissed = Some(key.to_string());
+                match item.windows.as_slice() {
                 [] => launch_item(&item, None, cx),
                 list => match self.cfg.click_behavior {
                     mandara_config::dock::DockClickBehavior::MinimizeRestore => {
@@ -1103,7 +1154,8 @@ impl DockView {
                         }
                     },
                 },
-            },
+            }
+            }
         }
     }
 
@@ -1135,11 +1187,14 @@ impl DockView {
                 // until a drag frame measures it, even when the button is
                 // released before the next render.
                 let home = self.rect(key).map(|r| axis_centre(self.cfg.position, r));
-                self.drag = Some(Drag { key: key.to_string(), start: at, at, active: false, remove: false, movable, home });
+                self.drag = Some(Drag { key: SharedString::from(key), start: at, at, active: false, remove: false, movable, home });
             }
             MouseButton::Middle => {
                 if let Some(item) = self.item(key).filter(|i| i.is_app()) {
-                    launch_item(&item, None, cx);
+                    match model::middle_click_closes(self.cfg.middle_click, &item.windows) {
+                        Some(id) => crate::windows::close(id, cx),
+                        None => launch_item(&item, None, cx),
+                    }
                 }
             }
             MouseButton::Right => self.open_menu_for(Some(key), e.modifiers.alt, at, cx),
@@ -1149,7 +1204,20 @@ impl DockView {
 
     fn on_move(&mut self, at: (f32, f32), surface: (f32, f32), cx: &mut Context<Self>) {
         let pos = self.cfg.position;
-        self.pointer = Some(model::along(pos, at));
+        let along = model::along(pos, at);
+        let moved = self.pointer.replace(along) != Some(along);
+        let mut shows = self.drag.is_some() || self.install_hover || (moved && self.cfg.magnification);
+        // Back on the icon it left the dock from: GPUI still counts that one
+        // as hovered and tells nobody (see its `on_hover`).
+        if self.drag.is_none()
+            && self.hovered.is_none()
+            && let Some(key) = model::icon_at(&self.rects, at)
+            && self.item(key).is_some_and(|i| i.kind != Kind::Separator)
+        {
+            self.hovered = Some(SharedString::from(key));
+            self.hover_since.get_or_insert_with(Instant::now);
+            shows = true;
+        }
         let band = self.cfg.margin + self.cfg.icon_size + self.cfg.padding * 2.0;
         if let Some(d) = self.drag.as_mut() {
             d.at = at;
@@ -1159,7 +1227,11 @@ impl DockView {
             let removable = self.list.iter().any(|i| i.key == d.key && (i.pinned || matches!(i.kind, Kind::Stack(_))));
             d.remove = d.active && removable && model::edge_distance(pos, surface, at) > band + REMOVE_LIFT_PX;
         }
-        cx.notify();
+        // Without magnification nothing follows the pointer over an icon. A
+        // preview about to close stays when the pointer is back on its icon.
+        if shows || previews::has_close_task(cx) {
+            cx.notify();
+        }
     }
 
     fn on_up(&mut self, key: Option<&str>, cx: &mut Context<Self>) {
@@ -1281,12 +1353,6 @@ impl DockView {
 impl Render for DockView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _frame = crate::plugins::diagnostics::frame(cx.entity_id().as_u64());
-        // Background atlas bakes bump a generation; redraw when one finishes.
-        let atlas_gen = atlas::generation();
-        if atlas_gen != self.atlas_gen {
-            self.atlas_gen = atlas_gen;
-            cx.notify();
-        }
         self.refresh(cx);
         self.prune_leaving(Instant::now());
         self.sync_smart_watch(cx);
@@ -1636,8 +1702,9 @@ impl Render for DockView {
         self.hide.set_instant(reduce || feel.instant());
         self.hide.set_target(if visible { 0.0 } else { 1.0 });
         moving |= self.hide.step(dt);
-        if held_out {
-            window.request_animation_frame();
+        if let Some(until) = self.shown_until.filter(|_| held_out) {
+            // Drawn again when that time is over, not on every frame until then.
+            redraw_in(until.saturating_duration_since(now) + EXPIRY_MARGIN, window, cx);
         }
         // Showing / hiding: a slide, a fade or a scale out of the screen
         // edge (`[dock.motion] reveal`), all exactly in place at rest.
@@ -1656,13 +1723,13 @@ impl Render for DockView {
 
         let accent = readable(palette.primary, &palette);
         let mut children: Vec<gpui::AnyElement> = Vec::with_capacity(list.len() * 2 + 4);
-        let mut rects = Vec::with_capacity(list.len());
+        let mut rects = std::mem::take(&mut self.spare_rects);
+        rects.clear();
         let mut along = start + cfg.padding;
         let mut max_cross = thickness;
-        let launcher_icon = config(cx).read(cx).get().appearance.launcher_icon.clone();
         // Freestanding icons: no per-icon plate (shape kept for minimized tiles).
         let shape = crate::icon_shape::current(cx);
-        let trash_full = cfg.trash && stacks::trash_count(cx) > 0;
+        let trash_full = cfg.trash && stacks::trash_full(cx);
         let media_cover = self.media_cover.clone();
         // A new order slides every icon over from where it was drawn.
         let reflow = std::mem::take(&mut self.reflow) && !instant_items;
@@ -1728,8 +1795,9 @@ impl Render for DockView {
                 }
             }
             let rect = snap(z(rect), scale);
+            let key = self.slot_keys.get(idx).cloned().unwrap_or_else(|| SharedString::from(it.key.as_str()));
             if !f.leaving {
-                rects.push((it.key.clone(), rect));
+                rects.push((key.clone(), rect));
             }
             max_cross = max_cross.max(cfg.padding + drawn.max(sized) + lift);
             let running = it.running();
@@ -1756,7 +1824,7 @@ impl Render for DockView {
             let tile_px = rect.2.min(rect.3);
             let tile: gpui::AnyElement = match &it.kind {
                 // The launcher button wears the bar's launcher icon (Studio → Launcher).
-                Kind::Launcher => launcher_tile(&launcher_icon, tile_px, &palette, accent),
+                Kind::Launcher => launcher_tile(&config(cx).read(cx).get().appearance.launcher_icon, tile_px, &palette, accent),
                 Kind::Applications => applications::folder_tile(tile_px, &palette),
                 Kind::Trash => trash_tile(trash_full, tile_px, &palette),
                 Kind::Stack(i) => match cfg.stacks.get(*i) {
@@ -1784,10 +1852,8 @@ impl Render for DockView {
                 // Shrinking out: drawn, never clicked.
                 children.push(el.into_any_element());
             } else {
-                let key_down = it.key.clone();
-                let key_up = it.key.clone();
-                let key_hover = it.key.clone();
-                let key_drop = it.key.clone();
+                let (key_down, key_up, key_hover, key_drop) = (key.clone(), key.clone(), key.clone(), key.clone());
+                let (key_middle, key_right) = (key.clone(), key);
                 let drop_target = matches!(it.kind, Kind::App | Kind::Trash | Kind::Applications);
                 let drop_tint = accent.with_alpha(DROP_ALPHA).hsla();
                 // The Applications folder glows for installable apps ("Drop to install").
@@ -1808,17 +1874,11 @@ impl Render for DockView {
                             cx.notify();
                         }))
                         .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _, cx| this.on_down(e, &key_down, cx)))
-                        .on_mouse_down(MouseButton::Middle, {
-                            let key = it.key.clone();
-                            cx.listener(move |this, e: &MouseDownEvent, _, cx| this.on_down(e, &key, cx))
-                        })
-                        .on_mouse_down(MouseButton::Right, {
-                            let key = it.key.clone();
-                            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.on_down(e, &key, cx);
-                            })
-                        })
+                        .on_mouse_down(MouseButton::Middle, cx.listener(move |this, e: &MouseDownEvent, _, cx| this.on_down(e, &key_middle, cx)))
+                        .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.on_down(e, &key_right, cx);
+                        }))
                         .on_mouse_up(MouseButton::Left, cx.listener(move |this, _: &MouseUpEvent, _, cx| this.on_up(Some(&key_up), cx)))
                         .when(drop_target, |el| {
                             el.drag_over::<ExternalPaths>(move |style, paths, _, cx| match &install_glow {
@@ -2004,7 +2064,97 @@ impl Render for DockView {
             }));
         }
         let cfg = &self.cfg;
-        let tip_key = removing.clone().or_else(|| self.hovered.clone().filter(|_| dragging.is_none() && !self.reveal.pinned && shown > 0.5 && cfg.tooltips && tip_ready));
+        if self.hovered.as_deref() != self.preview_dismissed.as_deref() {
+            self.preview_dismissed = None;
+        }
+        // Anchor for hover window previews: extends to the icon's maximum
+        // magnified crest so zooming never covers or bounces the thumbnails.
+        let preview_anchor = |r: (f32, f32, f32, f32), cx: &App| -> (f32, f32, f32, f32) {
+            let (ow, oh) = output_size(&self.monitor, cx);
+            let max_grow = if cfg.magnification {
+                cfg.icon_size * (cfg.magnify.max(1.0) - 1.0)
+            } else {
+                0.0
+            };
+            let rest_band = cfg.margin + cfg.padding * 2.0 + cfg.icon_size + max_grow;
+            match cfg.position {
+                DockPosition::Bottom => (r.0, oh - self.off_edge(cx) - rest_band, r.2, rest_band),
+                DockPosition::Left => (0.0, r.1, rest_band, r.3),
+                DockPosition::Right => (ow - rest_band, r.1, rest_band, r.3),
+            }
+        };
+        let preview_open = previews::is_open_on(&self.monitor, cx);
+        let preview_item = self
+            .hovered
+            .as_deref()
+            .filter(|h| {
+                cfg.window_previews
+                    && removing.is_none()
+                    && dragging.is_none()
+                    && (!self.reveal.pinned || preview_open)
+                    && shown > 0.5
+                    && tip_ready
+                    && self.preview_dismissed.as_deref() != Some(*h)
+            })
+            .and_then(|h| {
+                let item = list.iter().find(|i| i.key == h)?;
+                if !item.is_app() || item.windows.is_empty() {
+                    return None;
+                }
+                let (_, r) = rects.iter().find(|(k, _)| k == h)?;
+                Some((item, *r))
+            });
+        if let Some((item, r)) = preview_item {
+            if previews::matches_target(
+                &self.monitor,
+                &item.key,
+                item.windows.iter().map(|w| w.id),
+                cx,
+            ) {
+                if previews::has_close_task(cx) {
+                    cx.defer(previews::cancel_close);
+                }
+            } else {
+                let key = item.key.clone();
+                let window_ids: Vec<u64> = item.windows.iter().map(|w| w.id).collect();
+                let anchor = preview_anchor(r, cx);
+                let monitor = self.monitor.clone();
+                cx.defer(move |cx| {
+                    previews::show(
+                        previews::Target {
+                            key,
+                            window_ids,
+                            anchor,
+                            monitor,
+                        },
+                        cx,
+                    );
+                });
+            }
+        } else if preview_open && removing.is_none() && !previews::has_close_task(cx) {
+            let monitor = self.monitor.clone();
+            cx.defer(move |cx| previews::schedule_close_on(&monitor, cx));
+        }
+
+        let showing_preview_for = |h: &str| {
+            cfg.window_previews
+                && list
+                    .iter()
+                    .find(|i| i.key == h)
+                    .is_some_and(|i| i.is_app() && !i.windows.is_empty())
+        };
+        let tip_key = removing.clone().or_else(|| {
+            self.hovered
+                .clone()
+                .filter(|h| {
+                    dragging.is_none()
+                        && !self.reveal.pinned
+                        && shown > 0.5
+                        && cfg.tooltips
+                        && tip_ready
+                        && !showing_preview_for(h)
+                })
+        });
         if let Some(h) = tip_key
             && let Some((_, r)) = rects.iter().find(|(k, _)| *k == h)
             && let Some(item) = list.iter().find(|i| i.key == h)
@@ -2073,7 +2223,7 @@ impl Render for DockView {
                     .into_any_element(),
             );
         }
-        self.rects = rects;
+        self.spare_rects = std::mem::replace(&mut self.rects, rects);
 
         // Input region: the dock (with magnified icons and the tooltip) when
         // shown, the whole surface while dragging, a thin strip flush with
@@ -2084,7 +2234,7 @@ impl Render for DockView {
             // Tooltip / label headroom only while something is hovered or a tip is up,
             // so transparent magnification room never blocks clicks when idle.
             let tip_room = if self.hovered.is_some() { TOOLTIP_SPACE } else { 0.0 };
-            model::place(cfg.position, surface, cfg.margin, start, 0.0, len, max_cross.max(thickness) + tip_room)
+            model::shown_region(cfg.position, surface, cfg.margin, (start, len), max_cross.max(thickness) + tip_room, cfg.auto_hide != DockAutoHide::Never)
         } else {
             model::reveal_strip(cfg.position, surface, rest_start, rest_len, REVEAL_STRIP_PX)
         };
@@ -2210,6 +2360,8 @@ impl DockView {
         }
         self.element_ids.clear();
         self.element_ids.reserve(self.list.len());
+        self.slot_keys.clear();
+        self.slot_keys.extend(self.list.iter().map(|it| SharedString::from(it.key.as_str())));
         for it in self.list.iter() {
             self.element_ids.push(SharedString::from(format!("dock-{}", it.key)));
         }
@@ -2338,11 +2490,15 @@ fn install_tile(job: Option<&model::InstallSlot>, size_px: f32, palette: &Mandar
 /// chip toggles playback.
 fn media_chip(cover: &Rc<std::cell::RefCell<crate::plugins::media::CoverSlot>>, w: f32, h: f32, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> gpui::AnyElement {
     use crate::plugins::media::{ArtTheme, CoverSlot, art};
-    let state = crate::hub::hub(cx).read(cx).media.clone().unwrap_or_default();
-    let image = CoverSlot::get(cover, state.art_path.as_deref(), h, window, cx);
-    let m = ArtTheme::of(&state, palette);
+    let (m, playing, title, artist, art_path) = {
+        let hub = crate::hub::hub(cx);
+        let nothing = mandara_services::MediaState::default();
+        let state = hub.read(cx).media.as_ref().unwrap_or(&nothing);
+        let playing = state.status == mandara_services::PlaybackStatus::Playing;
+        (ArtTheme::of(state, palette), playing, SharedString::from(&state.title), SharedString::from(&state.artist), state.art_path.clone())
+    };
+    let image = CoverSlot::get(cover, art_path.as_deref(), h, window, cx);
     let radius = crate::style::radius(h * TILE_RADIUS_FRAC);
-    let playing = state.status == mandara_services::PlaybackStatus::Playing;
     let glyph = if playing { "pause" } else { "play" };
     if w <= h + 1.0 {
         return div()
@@ -2366,8 +2522,8 @@ fn media_chip(cover: &Rc<std::cell::RefCell<crate::plugins::media::CoverSlot>>, 
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(MEDIA_TITLE_PX)).font_weight(gpui::FontWeight::SEMIBOLD).truncate().child(SharedString::from(state.title.clone())))
-                .child(div().text_size(px(MEDIA_ARTIST_PX)).text_color(m.a.hsla()).truncate().child(SharedString::from(state.artist.clone()))),
+                .child(div().text_size(px(MEDIA_TITLE_PX)).font_weight(gpui::FontWeight::SEMIBOLD).truncate().child(title))
+                .child(div().text_size(px(MEDIA_ARTIST_PX)).text_color(m.a.hsla()).truncate().child(artist)),
         )
         .child(
             div()
@@ -2426,8 +2582,8 @@ fn outputs(cx: &App) -> Vec<mandara_core::OutputGeometry> {
 }
 
 pub(crate) fn output_size(monitor: &str, cx: &App) -> (f32, f32) {
-    let all = outputs(cx);
-    all.iter().find(|o| o.name == monitor).or(all.first()).map(|o| (o.width as f32, o.height as f32)).unwrap_or_else(|| crate::overlays::primary_output_size(cx))
+    crate::outputs::with_geometries(cx, |all| all.iter().find(|o| o.name == monitor).or(all.first()).map(|o| (o.width as f32, o.height as f32)))
+        .unwrap_or_else(|| crate::overlays::primary_output_size(cx))
 }
 
 pub(crate) fn display_for(monitor: &str, cx: &App) -> Option<gpui::DisplayId> {
@@ -2682,6 +2838,7 @@ fn reconcile(cx: &mut App) {
                 true
             }
             Some(ExistingSurfaceAction::Close) => {
+                previews::close_on(name, cx);
                 let _ = h.update(cx, |_, window, _| window.remove_window());
                 false
             }
@@ -2693,6 +2850,7 @@ fn reconcile(cx: &mut App) {
     docks.retain(|(name, _, h)| {
         let close = to_close.contains(name);
         if close {
+            previews::close_on(name, cx);
             let _ = h.update(cx, |_, window, _| window.remove_window());
         }
         !close
@@ -2718,6 +2876,9 @@ fn reconcile(cx: &mut App) {
             }
             Err(err) => tracing::error!("dock surface: {err:#}"),
         }
+    }
+    if docks.is_empty() {
+        stacks::release(cx);
     }
     // The bars make no more room for a dock that is gone.
     let gone = crate::bar::gaps::drop_dock_widths(|monitor| docks.iter().any(|(name, ..)| name == monitor), cx);
@@ -2841,6 +3002,7 @@ fn status_json(cx: &mut App) -> serde_json::Value {
         "magnify": cfg.magnify,
         "spring_feel": cfg.spring_feel,
         "click_behavior": cfg.click_behavior,
+        "middle_click": cfg.middle_click,
         "auto_squircle": cfg.auto_squircle,
         "pinned": cfg.pinned,
         "items": list.iter().filter(|i| i.is_app()).map(|i| json!({ "app": i.key, "name": i.name, "pinned": i.pinned, "recent": i.recent, "windows": i.windows.iter().map(|w| w.id).collect::<Vec<_>>() })).collect::<Vec<_>>(),
@@ -2993,17 +3155,23 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new("dock trash", tk("The Trash: count its items, or empty it (asks for --yes)"), |a, cx| {
+        CommandSpec::new_output("dock trash", tk("The Trash: count its items, or empty it (asks for --yes)"), |a, cx| {
             let action = a.get(0).unwrap_or("status");
             if action == "empty" {
                 if a.get(1) != Some("--yes") {
                     return Err(tf("Emptying the Trash deletes {n} items for good; run `mandara msg dock trash empty --yes` to confirm", &[("n", &stacks::trash_count(cx))]));
                 }
-                let n = stacks::empty_trash_confirmed(true, cx)?.unwrap_or(0);
-                refresh_all(cx);
-                return Ok(json!({ "emptied": n }));
+                let emptied = stacks::empty_trash(cx);
+                let (tx, rx) = async_channel::bounded(1);
+                cx.spawn(async move |_| {
+                    if let Ok(result) = emptied.recv().await {
+                        let _ = tx.try_send(result.map(|n| json!({ "emptied": n }).to_string()));
+                    }
+                })
+                .detach();
+                return Ok(rx.into());
             }
-            Ok(json!({ "items": stacks::trash_count(cx), "path": stacks::trash_dir() }))
+            Ok(json!({ "items": stacks::trash_count(cx), "path": stacks::trash_dir() }).into())
         })
         .arg(ArgSpec::optional("action", ArgKind::Enum, tk("status or empty")).choices(&["status", "empty"]))
         .arg(ArgSpec::optional("confirm", ArgKind::String, tk("--yes to really empty it")))

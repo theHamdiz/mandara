@@ -1,5 +1,7 @@
 //! Backup commands and the same two-step filesystem review used by the panel.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::path::PathBuf;
 use mandara_i18n::{t, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginRegistry};

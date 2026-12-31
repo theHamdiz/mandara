@@ -12,6 +12,8 @@
 //! folder until the cache limit evicts it (oldest first); an open shelf's
 //! files are never evicted without asking.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::path::{Path, PathBuf};
 
 use mandara_config::stash::ShelfView;

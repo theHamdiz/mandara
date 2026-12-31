@@ -40,7 +40,7 @@ use mandara_i18n::{Lang, t, tf, tk, tr};
 use mandara_plugins::{DesktopWidgetType, PluginRegistry};
 use mandara_theme::MandaraPalette;
 use mandara_ui::backdrop::paint::FontNames;
-use mandara_ui::backdrop::widgets::{PreviewLayer, render_image};
+use mandara_ui::backdrop::widgets::{PreviewLayer, pets::Drawn, render_image};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::desktop_plugins::{self as dp, face_label, vis_label};
 use mandara_ui::lock::paint::TextPainter;
@@ -113,6 +113,9 @@ struct PageState {
     painter: Option<TextPainter>,
     /// Each gallery kind's tile (by kind key) and the key it was painted for.
     tiles: HashMap<String, (u64, Arc<RenderImage>)>,
+    /// Pets being drawn for a tile of this size (`None`), and drawn ones
+    /// until the tile is painted.
+    pets: HashMap<(String, (u32, u32)), Option<Option<Drawn>>>,
     density: f32,
     /// Each painted widget's picture, by widget id.
     layers: HashMap<String, Layer>,
@@ -249,6 +252,8 @@ const FONTS: [(FontRole, &str); 6] =
 const EFFECTS: [(Effect, &str); 3] = [(Effect::None, tk("None")), (Effect::Shadow, tk("Shadow")), (Effect::Glow, tk("Glow"))];
 const ALIGNS: [(Align, &str); 4] = [(Align::Auto, tk("With the anchor")), (Align::Start, tk("Start")), (Align::Center, tk("Centre")), (Align::End, tk("End"))];
 const PLATES: [(Plate, &str); 3] = [(Plate::None, tk("None")), (Plate::Glass, tk("Glass")), (Plate::Solid, tk("Solid"))];
+const PETS: [(dw::PetAnimal, &str); 4] = [(dw::PetAnimal::Cat, tk("Cat")), (dw::PetAnimal::Dog, tk("Dog")), (dw::PetAnimal::Rabbit, tk("Rabbit")), (dw::PetAnimal::Fox, tk("Fox"))];
+
 const SHAPES: [(PlateShape, &str); 9] = [
     (PlateShape::Rect, tk("Rectangle")),
     (PlateShape::Circle, tk("Circle")),
@@ -550,11 +555,41 @@ impl StudioView {
         if let Some((_, img)) = cx.global::<PageState>().tiles.get(tile).filter(|(old, _)| *old == k) {
             return Some(img.clone());
         }
+        let mut pet = None;
+        if let [widget] = widgets
+            && let Some(draw) = mandara_ui::backdrop::widgets::gallery::pet_for(widget, size)
+        {
+            // Drawn in the background: until then the tile it had, or its icon.
+            let slot = (tile.to_string(), size);
+            let s = cx.global_mut::<PageState>();
+            match s.pets.get(&slot) {
+                Some(Some(Some(_))) => pet = s.pets.remove(&slot).flatten().flatten(),
+                known => {
+                    if known.is_none() {
+                        // One at the size the tile had before is of no use now.
+                        s.pets.retain(|(t, _), _| t != tile);
+                        s.pets.insert(slot.clone(), None);
+                        let drawn = cx.background_executor().spawn(async move { draw() });
+                        cx.spawn(async move |this, cx| {
+                            let drawn = drawn.await;
+                            let _ = this.update(cx, |_, cx| {
+                                if let Some(waiting) = cx.global_mut::<PageState>().pets.get_mut(&slot) {
+                                    *waiting = Some(drawn);
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                    }
+                    return cx.global::<PageState>().tiles.get(tile).map(|(_, img)| img.clone());
+                }
+            }
+        }
         let s = cx.global_mut::<PageState>();
         let text = s.painter.get_or_insert_with(TextPainter::new);
         text.set_fallbacks(&fonts.arabic, &fonts.fallbacks);
         let rgba = if let [widget] = widgets {
-            mandara_ui::backdrop::widgets::gallery::thumbnail(widget, size, &fonts, p, text)?
+            mandara_ui::backdrop::widgets::gallery::thumbnail_of(widget, pet, size, &fonts, p, text)?
         } else {
             let shown: Vec<_> = widgets.iter().enumerate().map(|(i, widget)| {
                 let mut widget = widget.clone();
@@ -861,8 +896,7 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_12_PX))
             .px(px(SPACE_4_PX))
-            .child(div().flex_none().size(px(DIM_40_PX)).rounded(px(RADIUS_14_PX)).bg(p.primary.with_alpha(ALPHA_14).hsla()).row().items_center().justify_center().child(mandara_ui::icons::icon("sliders", ICON_16_PX, p.primary)))
-            .child(div().flex_1().min_w(px(0.0)).truncate().font_family(display.clone()).text_size(px(TEXT_18_PX)).font_weight(FontWeight::MEDIUM).child(widget_label(w, cx)));
+                        .child(div().flex_1().min_w(px(0.0)).truncate().font_family(display.clone()).text_size(px(TEXT_18_PX)).font_weight(FontWeight::MEDIUM).child(widget_label(w, cx)));
         let style = styles.map(|s| section(t("Style"), vec![s], p));
         let cards: Vec<(usize, AnyElement)> = [(t("Place"), place), (t("Look"), look), (t("Shape and frame"), shape), (t("Content"), content), (t("Numbers, dates and language"), text)]
             .into_iter()
@@ -1441,11 +1475,20 @@ impl StudioView {
                 rows.push(toggle_row(p, t("Names and codes"), &id, "plabels", x.labels, palette_set(|x, v| x.labels = v), cx));
             }
             WidgetKind::Pet(x) => {
+                rows.push(choice_row(t("Animal"), &id, "petkind", x.animal, &PETS, pet_set(|x, v| {
+                    if x.animal != v {
+                        x.coat = 1;
+                    }
+                    x.animal = v;
+                }), p, cx));
+                let coats: Vec<(u32, &'static str)> = (1..).zip(x.animal.coats().iter().copied()).collect();
+                let coat = x.coat.clamp(1, coats.len() as u32);
+                rows.push(choice_row(t("Coat"), &id, "petcoat", coat, &coats, pet_set(|x, v| x.coat = v), p, cx));
+                rows.push(row(p, t("Size"), slider(&id, "petsize", x.size, kr::PET_SIZE_PX, 2.0, " px", pet_set(|x, v| x.size = v), p)));
                 let f = self.list_field(format!("dw-petname-{id}"), &x.name, tk("Its name (optional)"), Rc::new(edit_field(&id, |w, v| {
                         if let WidgetKind::Pet(x) = &mut w.kind { x.name = v }
                     })), cx);
                 rows.push(row(p, t("Name"), div().w(px(TRACK_W_PX)).child(f).into_any_element()));
-                rows.push(row(p, t("Size"), slider(&id, "petsize", x.size, kr::PET_SIZE_PX, 2.0, " px", pet_set(|x, v| x.size = v), p)));
                 rows.push(hint(t("It moves only while the desktop shows, a few frames a second."), p));
             }
             WidgetKind::Bubbles(x) => {

@@ -27,7 +27,7 @@ pub fn fetch_https(url: &str, limit: u64, want_image: bool) -> Result<Fetched, S
         return Err(mandara_i18n::t("Only https:// links are fetched").to_string());
     }
     crate::offline::check()?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().https_only(true).max_redirects(MAX_REDIRECTS).timeout_connect(Some(CONNECT_TIMEOUT)).timeout_global(Some(GLOBAL_TIMEOUT)).build().into();
+    let agent: ureq::Agent = mandara_install::http::config_builder().https_only(true).max_redirects(MAX_REDIRECTS).timeout_connect(Some(CONNECT_TIMEOUT)).timeout_global(Some(GLOBAL_TIMEOUT)).build().into();
     let mut response = agent.get(url.trim()).header("User-Agent", UA).call().map_err(|e| tf("Download failed: {error}", &[("error", &e)]))?;
     let mime = response.headers().get("content-type").and_then(|v| v.to_str().ok()).map(|v| v.split(';').next().unwrap_or(v).trim().to_ascii_lowercase());
     if want_image && !mime.as_deref().is_some_and(|m| m.starts_with("image/")) {

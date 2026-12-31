@@ -7,6 +7,8 @@
 //! "horizontal"`, the same pictures in a row that scrolls sideways). The
 //! pictures live only while they are drawn ([`crate::window_pictures`]).
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -31,8 +33,8 @@ use crate::kit::{icon_button, text, tokens};
 use crate::scrollbar::ScrollbarState;
 
 /// The panel's padding and the gap between pictures.
-const PAD_PX: f32 = 12.0;
-const GAP_PX: f32 = 8.0;
+pub(crate) const PAD_PX: f32 = 12.0;
+pub(crate) const GAP_PX: f32 = 8.0;
 /// A card round its picture: padding, title row, and the picture's shape.
 const CARD_PAD_PX: f32 = 8.0;
 const TITLE_H_PX: f32 = 24.0;
@@ -184,12 +186,16 @@ fn layout(n: usize, s: &TaskbarSettings) -> Layout {
     }
 }
 
-fn picture_h(width: f32) -> f32 {
+pub(crate) fn picture_h(width: f32) -> f32 {
     (width * ASPECT).round()
 }
 
+pub(crate) fn preview_card_h(preview_width: f32) -> f32 {
+    CARD_PAD_PX * 2.0 + TITLE_H_PX + TITLE_GAP_PX + picture_h(preview_width - CARD_PAD_PX * 2.0)
+}
+
 fn card_h(s: &TaskbarSettings) -> f32 {
-    CARD_PAD_PX * 2.0 + TITLE_H_PX + TITLE_GAP_PX + picture_h(s.preview_width - CARD_PAD_PX * 2.0)
+    preview_card_h(s.preview_width)
 }
 
 /// The panel's size for `n` windows.
@@ -233,6 +239,7 @@ pub(super) fn panel(window: &mut Window, cx: &mut App) -> PanelSpec {
     let start = panel_size(1, &TaskbarSettings::default());
     let cell = Rc::new(Cell::new(size(px(start.0), px(start.1))));
     let (size_cell, follow) = (cell.clone(), windows.clone());
+    let settings = super::Settings::default();
     let (strip, scroll, bar) = (HStrip::new(), ScrollHandle::new(), ScrollbarState::new());
     let view = domain_view_observing(
         Domains::NONE,
@@ -246,7 +253,7 @@ pub(super) fn panel(window: &mut Window, cx: &mut App) -> PanelSpec {
         },
         move |palette, window, cx| {
             let cfg = crate::state::config(cx).read(cx).snapshot();
-            let s = TaskbarSettings::from_plugins(&cfg.plugins);
+            let s = settings.of(&cfg);
             let about = m.read(cx).about.clone();
             let shown = {
                 let list = windows.read(cx).list();
@@ -291,12 +298,12 @@ pub(super) fn panel(window: &mut Window, cx: &mut App) -> PanelSpec {
     PanelSpec { view, size: cell }
 }
 
-/// The picture of `w` in a well `width` px wide, or its app's icon where
+/// The picture of `id` in a well `width` px wide, or its app's icon where
 /// there is none (yet). Captured only while it can be seen: an app with many
 /// windows scrolls past most of them.
-fn picture(w: &Toplevel, width: f32, icon: f32, radius: f32, mono: bool, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
-    let (seen, watch) = crate::window_pictures::in_view(("taskbar-preview-well", w.id).into(), window, cx);
-    let shot = seen.then(|| crate::window_pictures::picture("taskbar-preview", w.id, width, window, cx)).flatten();
+fn picture_for(prefix: &'static str, well_id: &'static str, id: u64, app_id: &str, width: f32, icon: f32, radius: f32, mono: bool, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+    let (seen, watch) = crate::window_pictures::in_view((well_id, id).into(), window, cx);
+    let shot = seen.then(|| crate::window_pictures::picture(prefix, id, width, window, cx)).flatten();
     let well = div()
         .relative()
         .child(watch)
@@ -311,18 +318,26 @@ fn picture(w: &Toplevel, width: f32, icon: f32, radius: f32, mono: bool, palette
         .justify_center();
     match shot {
         Some(image) => well.child(img(ImageSource::Render(image)).size_full().rounded(px(crate::style::radius(radius))).object_fit(ObjectFit::Contain)),
-        None => well.child(super::super::workspaces::app_icon(&w.app_id, icon, palette.on_surface_variant, mono, palette)),
+        None => well.child(super::super::workspaces::app_icon(app_id, icon, palette.on_surface_variant, mono, palette)),
     }
 }
 
+fn picture(w: &Toplevel, width: f32, icon: f32, radius: f32, mono: bool, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
+    picture_for("taskbar-preview", "taskbar-preview-well", w.id, &w.app_id, width, icon, radius, mono, palette, window, cx)
+}
+
 /// The window's name: its title, else its app's.
-fn caption(w: &Toplevel) -> String {
+pub(crate) fn window_caption(w: &Toplevel) -> String {
     if w.title.trim().is_empty() { super::super::window::app_name(&w.app_id) } else { w.title.clone() }
 }
 
-fn close_button(w: &Toplevel, strip: Option<&HStrip>, palette: &MandaraPalette) -> impl IntoElement + use<> {
-    let (id, strip) = (w.id, strip.cloned());
-    icon_button(("taskbar-preview-close", id), "close", CLOSE_PX, palette.on_surface_variant, None, move |_, cx| {
+fn caption(w: &Toplevel) -> String {
+    window_caption(w)
+}
+
+fn close_button_for(close_id: &'static str, id: u64, strip: Option<&HStrip>, palette: &MandaraPalette) -> impl IntoElement + use<> {
+    let strip = strip.cloned();
+    icon_button((close_id, id), "close", CLOSE_PX, palette.on_surface_variant, None, move |_, cx| {
         // The end of a drag along the row is no click; the row ends it.
         if strip.as_ref().is_some_and(HStrip::dragged) {
             return;
@@ -330,6 +345,87 @@ fn close_button(w: &Toplevel, strip: Option<&HStrip>, palette: &MandaraPalette) 
         cx.stop_propagation();
         crate::windows::close(id, cx);
     })
+}
+
+fn close_button(w: &Toplevel, strip: Option<&HStrip>, palette: &MandaraPalette) -> impl IntoElement + use<> {
+    close_button_for("taskbar-preview-close", w.id, strip, palette)
+}
+
+/// Static element ID prefixes for a shared preview card.
+#[derive(Copy, Clone)]
+pub(crate) struct PreviewIds {
+    pub card: &'static str,
+    pub well: &'static str,
+    pub close: &'static str,
+}
+
+/// Borrowed data for a shared preview card (used by both taskbar and dock).
+pub(crate) struct PreviewCard<'a> {
+    pub id: u64,
+    pub app_id: &'a str,
+    pub caption: &'a str,
+    pub activated: bool,
+    pub width: f32,
+    pub mono: bool,
+    pub focusable: bool,
+}
+
+/// A shared window-preview card with icon, truncated title, close button, and
+/// live picture (or app-icon fallback).
+pub(crate) fn preview_card(
+    ids: PreviewIds,
+    c: PreviewCard<'_>,
+    strip: &HStrip,
+    palette: &MandaraPalette,
+    on_activate: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let accent = readable(palette.primary, palette);
+    let (hover, press) = (palette.on_surface.with_alpha(HOVER_ALPHA), palette.on_surface.with_alpha(PRESS_ALPHA));
+    let (id, strip_drag, focus_bg) = (c.id, strip.clone(), accent.with_alpha(KEYS_ALPHA));
+    let head = div()
+        .h(px(TITLE_H_PX))
+        .row()
+        .items_center()
+        .gap(px(TITLE_GAP_PX))
+        .child(super::super::workspaces::app_icon(c.app_id, ICON_PX, palette.on_surface, c.mono, palette))
+        .child(title_text(c.caption.to_string(), c.activated, palette))
+        .child(close_button_for(ids.close, id, Some(strip), palette));
+    div()
+        .id((ids.card, id))
+        .when(c.focusable, |el| {
+            el.focusable()
+                .tab_index(0)
+                .focus_visible(move |s| s.bg(focus_bg.hsla()))
+                .on_key_down(move |e, _, cx| {
+                    if e.keystroke.key == "delete" {
+                        cx.stop_propagation();
+                        crate::windows::close(id, cx);
+                    }
+                })
+        })
+        .flex_none()
+        .w(px(c.width))
+        .h(px(preview_card_h(c.width)))
+        .p(px(CARD_PAD_PX))
+        .rounded(px(crate::style::radius(CARD_RADIUS_PX)))
+        .cursor_pointer()
+        .flex()
+        .flex_col()
+        .gap(px(TITLE_GAP_PX))
+        .when(c.activated, |el| el.bg(accent.with_alpha(FOCUSED_ALPHA).hsla()))
+        .when(!c.activated, |el| el.hover(move |s| s.bg(hover.hsla())).active(move |s| s.bg(press.hsla())))
+        .on_click(move |_, window, cx| {
+            // The end of a drag along the row is no click.
+            if !strip_drag.dragged() {
+                on_activate(window, cx);
+            }
+        })
+        .on_mouse_down(MouseButton::Middle, move |_, _, cx| crate::windows::close(id, cx))
+        .child(head)
+        .child(picture_for(ids.card, ids.well, id, c.app_id, c.width - CARD_PAD_PX * 2.0, FALLBACK_ICON_PX, CARD_RADIUS_PX - CARD_PAD_PX, c.mono, palette, window, cx))
+        .into_any_element()
 }
 
 /// The clickable ground of a card or row: a click (Enter, Space) switches to
@@ -363,37 +459,46 @@ fn ground(w: &Toplevel, radius: f32, strip: Option<&HStrip>, palette: &MandaraPa
         })
 }
 
-fn title(w: &Toplevel, palette: &MandaraPalette) -> impl IntoElement + use<> {
+fn title_text(label: String, activated: bool, palette: &MandaraPalette) -> impl IntoElement + use<> {
     div()
         .flex_1()
         .min_w(px(0.0))
         .truncate()
         .text_start()
         .text_size(px(text::BODY_S))
-        .when(w.activated, |el| el.font_weight(FontWeight::MEDIUM))
+        .when(activated, |el| el.font_weight(FontWeight::MEDIUM))
         .text_color(palette.on_surface.hsla())
-        .child(crate::bidi::paragraph(caption(w)))
+        .child(crate::bidi::paragraph(label))
+}
+
+fn title(w: &Toplevel, palette: &MandaraPalette) -> impl IntoElement + use<> {
+    title_text(caption(w), w.activated, palette)
 }
 
 fn card(w: &Toplevel, s: &TaskbarSettings, strip: &HStrip, mono: bool, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
-    let head = div()
-        .h(px(TITLE_H_PX))
-        .row()
-        .items_center()
-        .gap(px(TITLE_GAP_PX))
-        .child(super::super::workspaces::app_icon(&w.app_id, ICON_PX, palette.on_surface, mono, palette))
-        .child(title(w, palette))
-        .child(close_button(w, Some(strip), palette));
-    ground(w, CARD_RADIUS_PX, Some(strip), palette)
-        .w(px(s.preview_width))
-        .h(px(card_h(s)))
-        .p(px(CARD_PAD_PX))
-        .flex()
-        .flex_col()
-        .gap(px(TITLE_GAP_PX))
-        .child(head)
-        .child(picture(w, s.preview_width - CARD_PAD_PX * 2.0, FALLBACK_ICON_PX, CARD_RADIUS_PX - CARD_PAD_PX, mono, palette, window, cx))
-        .into_any_element()
+    let target = w.clone();
+    let label = caption(w);
+    preview_card(
+        PreviewIds {
+            card: "taskbar-preview",
+            well: "taskbar-preview-well",
+            close: "taskbar-preview-close",
+        },
+        PreviewCard {
+            id: w.id,
+            app_id: &w.app_id,
+            caption: &label,
+            activated: w.activated,
+            width: s.preview_width,
+            mono,
+            focusable: true,
+        },
+        strip,
+        palette,
+        move |_, cx| activate(&target, cx),
+        window,
+        cx,
+    )
 }
 
 fn list_row(w: &Toplevel, mono: bool, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {

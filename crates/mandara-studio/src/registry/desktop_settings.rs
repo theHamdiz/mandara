@@ -109,7 +109,7 @@ const LOCATION_MODE: &[(&str, &str)] = &[("manual", tk("Manual")), ("geoclue", t
 const WIND: &[(&str, &str)] = &[("auto", tk("Follow units")), ("meters-per-second", tk("m/s")), ("knots", tk("Knots"))];
 /// The digits and dates of the clocks on the desktop, next to the clock
 /// panel's own.
-const DESKTOP_CLOCKS: &str = tk("Desktop clocks");
+pub(crate) const DESKTOP_CLOCKS: &str = tk("Desktop clocks");
 const DESKTOP_NUMERALS: &[(&str, &str)] = &[("auto", tk("From the language")), ("western", tk("Western (123)")), ("eastern-arabic", tk("Eastern Arabic (١٢٣)"))];
 const DESKTOP_CALENDAR: &[(&str, &str)] = &[("auto", tk("From the language")), ("gregorian", tk("Gregorian")), ("hijri", tk("Hijri")), ("both", tk("Both"))];
 const LOCK_CLOCK: &[(&str, &str)] = &[("classic", tk("Classic")), ("stacked", tk("Stacked")), ("compact", tk("Compact"))];
@@ -156,7 +156,6 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Bars, tk("Auto-hide"), "/bar/auto_hide/mode", tk("Auto-hide"), tk("Slide the bar away; touch its edge to bring it back"), Choice(AUTO_HIDE)),
         s(Bars, tk("Auto-hide"), "/bar/auto_hide/delay_ms", tk("Hide delay"), tk("How long the bar stays after the pointer leaves"), slider(0.0, 3000.0, 50.0, " ms")),
         s(Bars, tk("Auto-hide"), "/bar/auto_hide/reveal_on_workspace_switch", tk("Peek on workspace switch"), tk("Show the hidden bar briefly when you change workspace or tag"), Toggle),
-        s(Bars, tk("Mouse"), "/bar/click_through", tk("Click through empty space"), tk("Clicks between bar items reach the window below (no main menu on right-click there)"), Toggle),
         s(Bars, tk("Mouse"), "/bar/right_click", tk("Right-click on empty bar space"), tk("What opens when you right-click the bar between and around its items"), Choice(BAR_RIGHT_CLICK)),
         s(
             Bars,
@@ -169,9 +168,10 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Bars, tk("Mouse"), "/bar/middle_click/action", tk("Middle-click on empty bar space"), tk("What a middle click between and around the bar's items does"), Choice(CORNER)),
         s(Bars, tk("Mouse"), "/bar/middle_click/command", tk("Middle-click command"), tk("Run with sh -c when the action is Command"), Text { placeholder: "ghostty" }),
         s(Bars, tk("Mouse"), "/bar/scroll", tk("Scroll on empty bar space"), tk("Scrolling between and around the bar's items switches workspace or changes the volume"), Choice(BAR_SCROLL)),
+        s(Bars, tk("Mouse"), "/bar/click_through", tk("Click through empty space"), tk("Clicks between bar items reach the window below (no main menu on right-click there)"), Toggle),
         s(Bars, tk("Main menu"), "/panels/menu_translucent", tk("Glass menu"), tk("The main menu is see-through glass with solid cards on it"), Toggle),
         s(Bars, tk("Main menu"), "/panels/menu_opacity", tk("Glass opacity"), tk("How see-through the main menu's glass is"), Control::Slider { min: 0.2, max: 1.0, step: 0.01, unit: "" }),
-        s(Bars, tk("Main menu"), "/panels/surface_blur", tk("Glass blur"), tk("How blurred your wallpaper is behind the glass menu and glass side bars"), Choice(SURFACE_BLUR)),
+        s(Bars, tk("Main menu"), "/panels/surface_blur", tk("Glass blur"), tk("How blurred your wallpaper is behind the glass menu and regular glass sidebars"), Choice(SURFACE_BLUR)),
         s(Bars, tk("Main menu"), "/panels/blur_intensity", tk("Blur strength"), tk("Used with a custom blur; at 0 your wallpaper stays sharp"), Control::Slider { min: GLASS_BLUR.min as f64, max: GLASS_BLUR.max as f64, step: GLASS_BLUR.step as f64, unit: " px" }),
         s(Bars, tk("Main menu"), "/panels/menu_rail", tk("Rail"), tk("Every entry's name beside its icon, or a narrow icon-only column"), Choice(MENU_RAIL)),
         s(Bars, tk("Main menu"), "/panels/menu_rail_height", tk("Rail height"), tk("As tall as its buttons, or as tall as the panel beside it with the buttons spread evenly over it"), Choice(MENU_RAIL_HEIGHT)),
@@ -273,6 +273,7 @@ pub(super) fn entries() -> Vec<Setting> {
         s(DateTime, tk("Calendar"), "/calendar/enabled", tk("Show events"), tk("Events from your calendars in the clock panel. Add one with mandara msg calendar add <url or .ics> [name]; a contacts file (.vcf) shows its birthdays"), Toggle),
         s(DateTime, tk("Calendar"), "/calendar/agenda_days", tk("Agenda length"), tk("Upcoming days listed under the month"), slider(1.0, 31.0, 1.0, " d")),
         s(DateTime, tk("Calendar"), "/calendar/hide_past", tk("Hide finished events"), tk("Today's events disappear once they end"), Toggle),
+        s(DateTime, tk("Calendar"), "/calendar/my_events_color", tk("My events"), tk("The color of the events you add yourself, like #1e1e2e; empty is the theme's accent"), Text { placeholder: "#e0a458" }),
         s(DateTime, tk("Calendar"), "/calendar/refresh_minutes", tk("Refresh every"), tk("How often subscriptions are downloaded again"), slider(5.0, 720.0, 5.0, " min")),
         s(DateTime, tk("Calendar"), "/calendar/enabled", tk("Refresh calendars"), tk("Download every subscription again now"), Command { button: tk("Refresh"), args: &["calendar", "refresh"] }),
         s(DateTime, tk("Reminders"), "/calendar/reminders", tk("Event reminders"), tk("A notification before each event"), Toggle),

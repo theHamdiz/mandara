@@ -681,6 +681,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .first li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 12px; border-top: 1px solid var(--rim); color: var(--muted); font-size: 15px; }
 .files-app { grid-column: span 12; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: clamp(20px, 3vw, 36px); border-radius: var(--r-xl); background: color-mix(in oklab, var(--accent) 12%, var(--tile)); border: 1px solid var(--rim); }
 .files-app-copy { display: flex; flex-direction: column; gap: 12px; max-width: 72ch; }
+.files-app-copy code { white-space: nowrap; }
 .files-app .display-3 { margin-top: -6px; }
 .files-app-copy > p:last-child { color: var(--muted); }
 .files-app a:not(.button) { color: color-mix(in oklab, var(--accent) 40%, var(--ink)); }

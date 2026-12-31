@@ -138,7 +138,7 @@ fn ok(headers: &str, body: &[u8]) -> Vec<u8> {
     response
 }
 
-fn local() -> HttpSource { HttpSource { agent: ureq::Agent::config_builder().timeout_global(Some(http::REQUEST_TIMEOUT)).max_redirects(0).http_status_as_error(false).proxy(None).build().into() } }
+fn local() -> HttpSource { HttpSource { agent: mandara_install::http::config_builder().timeout_global(Some(http::REQUEST_TIMEOUT)).max_redirects(0).http_status_as_error(false).proxy(None).build().into() } }
 
 /// An unchanged feed sends its ETag and preserves the previously parsed content.
 #[test]

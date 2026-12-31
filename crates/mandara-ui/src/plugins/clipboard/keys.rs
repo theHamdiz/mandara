@@ -1,5 +1,7 @@
 //! Keep search editing, result navigation and unrelated fields distinct.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 #[derive(Debug, PartialEq)]
 pub(super) enum Action { Ignore, Results, Move(isize), Activate }
 

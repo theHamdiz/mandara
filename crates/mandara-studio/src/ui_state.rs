@@ -59,6 +59,10 @@ impl UiState {
             }
             let (tab, group) = key.strip_prefix("Bars/")?.split_once('/')?;
             let (former_tab, former_page) = crate::registry::bars::BarsTab::parse(tab)?.former_keys(group);
+            // The groups of Regular sidebar said "Side bar" at first.
+            if let Some(kept) = crate::registry::bars::former_group(group).and_then(|former| self.sections.get(&format!("Bars/{tab}/{former}"))) {
+                return Some(*kept);
+            }
             former_tab.and_then(|k| self.sections.get(&k).copied()).or_else(|| self.sections.get(&former_page).copied())
         })
     }
@@ -279,17 +283,23 @@ mod tests {
     #[test]
     fn folds_saved_on_the_two_former_tabs_carry_over_to_sidebars() {
         use crate::registry::side_bar_settings::{SIDE_BAR_ITEMS, SIDE_BAR_SHAPE};
+        // The names the groups were saved under.
+        const SHAPE_WAS: &str = "Side bar shape";
+        const ITEMS_WAS: &str = "Side bar items";
         let mut state = UiState::default();
         // Saved on the former tabs, and on the pages before them.
-        state.sections.insert(format!("Bars/side-bars/{SIDE_BAR_SHAPE}"), true);
-        state.sections.insert(format!("Bar/{SIDE_BAR_SHAPE}"), false);
-        state.sections.insert(format!("Bar/{SIDE_BAR_ITEMS}"), true);
+        state.sections.insert(format!("Bars/side-bars/{SHAPE_WAS}"), true);
+        state.sections.insert(format!("Bar/{SHAPE_WAS}"), false);
+        state.sections.insert(format!("Bar/{ITEMS_WAS}"), true);
         state.sections.insert("Bars/sidebar/Tabs".into(), true);
         state.sections.insert("Sidebar/Tabs".into(), false);
         state.sections.insert("Sidebar/Motion".into(), true);
         state.sections.insert("Bar/Motion".into(), false);
         assert_eq!(state.fold_state(&format!("Bars/sidebars/{SIDE_BAR_SHAPE}")), Some(true), "the former tab beats the former page");
         assert_eq!(state.fold_state(&format!("Bars/sidebars/{SIDE_BAR_ITEMS}")), Some(true), "side bar groups were on the Bar page");
+        // Saved on the Sidebars tab, before its groups got their new names.
+        state.sections.insert(format!("Bars/sidebars/{SHAPE_WAS}"), false);
+        assert_eq!(state.fold_state(&format!("Bars/sidebars/{SIDE_BAR_SHAPE}")), Some(false), "the newest of the former keys wins");
         assert_eq!(state.fold_state("Bars/sidebars/Tabs"), Some(true));
         assert_eq!(state.fold_state("Bars/sidebars/Motion"), Some(true), "panel groups were on the Sidebar page");
         assert_eq!(state.fold_state("Bars/sidebars/Behaviour"), None);

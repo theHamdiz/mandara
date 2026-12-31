@@ -90,7 +90,8 @@ GIF, BMP and SVG (wallpapers, avatars, album art, icons, thumbnails), so the
 DDS, EXR, farbfeld, HDR, QOI and TGA decoders are dropped. `img()` still
 decodes every format `ImageFormat` names, so a clipboard or notification image
 in one of them keeps its preview; a file in a dropped format fails to load like
-any other unsupported file. Together with `vendor/pure-onnx-ocr`'s patch 1
+any other unsupported file. The `rayon` feature is off too: nothing here uses
+`image`'s parallel iterators. Together with `vendor/pure-onnx-ocr`'s patch 1
 (which stops the OCR engine turning on all of the `image` crate's default
 formats) this takes `exr`, `qoi`, `pulp`, `zune-inflate`, `lebe`, `bit_field`
 and their helpers out of the build.
@@ -602,22 +603,28 @@ is different. Test: `bidi::paragraph::tests::kept_rows_are_reused_only_for_the_v
 in `mandara-ui`, and `text_system::tests::added_fonts_change_the_generation`
 here.
 
-## 25. Quads that move between two draws (`window/live.rs`, `window.rs`)
+## 25. Shapes that move between two draws (`window/live.rs`, `window.rs`, `scene.rs`)
 
 A meter that follows the sound needs a frame for every refresh of the screen.
 Upstream the only way there is to notify its view, which lays out and paints
 every view above it again: 2 to 4 ms for a dozen rounded bars.
-`Window::paint_live(bounds, every, paint)` paints quads in a layer of their own
-and keeps the closure. On the next frames, while the window isn't dirty, only
-that closure runs, and its quads replace the last ones in the finished scene:
+`Window::paint_live(bounds, every, paint)` paints quads, drop shadows, tinted
+icons and pictures in a layer of their own and keeps the closure. On the next frames,
+while the window isn't dirty, only that closure runs, and its shapes replace the
+last ones in the finished scene:
 in the sorted list the renderer draws, and in the paint operations a cached
 view is replayed from. The scene is then presented like any other.
 
 * They share one draw order (`push_layer`), so the sort in `Scene::finish`
-  keeps them together; `Frame::place_live` finds where before it runs.
+  keeps them together; `Frame::place_live` finds where before it runs. A
+  closure that opens layers of its own (`paint_layer`) gets one run of shapes
+  for each kind and layer, and paints the same runs again every time.
+* A picture must stay in the atlas between two draws: its image is held by the
+  view, and the scene keeps the textures it used.
 * `reuse_paint` copies them with the view they belong to (`replay_live`).
-* Content mask and opacity are the ones of the last draw. The closure may
-  paint quads only, and no more than then; fewer leave empty ones behind.
+* Content mask, opacity and text guard are the ones of the last draw. The closure may
+  paint these four kinds only, and no more of each than then; fewer leave empty
+  ones behind.
 * They are painted on every refresh, or every second, third and so on,
   whichever comes closest to `every` at the screen's measured rate. So the
   motion is even on any screen: at 60 a second, 144 Hz gives 72 and 100 Hz
@@ -926,6 +933,16 @@ before what was taken is left out.
   `elements::div::tests::a_slanted_gesture_goes_on_past_the_inner_areas_end`,
   `elements::list::test::a_list_at_its_end_leaves_the_scroll_to_the_page` and
   `elements::list::test::a_provisional_list_that_moves_keeps_the_scroll`.
+
+## 40. Sources a window follows itself (`window.rs`)
+
+A window is redrawn whenever an entity it read while drawing notifies. The
+shell's hub carries a dozen services, and a bar shows only a few of them, so a
+window title or a clipboard entry redrew every bar and open panel.
+`Window::observes_itself` leaves one entity out of that list for one window:
+its views observe the entity and notify themselves when what they show changed.
+
+* Test: `app::test::a_source_a_window_observes_itself_leaves_its_frame_alone`.
 
 ## Packaging changes
 

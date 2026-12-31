@@ -137,7 +137,7 @@ fn show_diagnostic(target: Target, diagnostic: &Diagnostic) -> bool {
 }
 
 /// A compositor without a checker of its own (KWin, Aqueous, labwc, COSMIC,
-/// DriftWM, Pinnacle, dwl): the availability note shown instead of "All good".
+/// DriftWM, Pinnacle, dwl, Zoolander): the availability note shown instead of "All good".
 /// Jay's check puts what matters first: that the config keeps Mandara out,
 /// say, or why it wasn't checked.
 /// That stays beside other problems; the general notes don't.
@@ -167,6 +167,7 @@ fn availability_note(report: &Report) -> Option<SharedString> {
         Target::Jay => return Some(first.map_or(t(mandara_config::doctor::JAY_NOTE).into(), |d| d.message.clone().into())),
         Target::Pinnacle => t(mandara_config::doctor::PINNACLE_NOTE),
         Target::Dwl => t(mandara_config::doctor::DWL_NOTE),
+        Target::Zoolander => t(mandara_config::doctor::ZOOLANDER_NOTE),
         _ => return None,
     };
     Some(note.into())
@@ -445,15 +446,7 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_14_PX))
             .child(
-                div()
-                    .size(px(DIM_44_PX))
-                    .rounded(px(RADIUS_14_PX))
-                    .row()
-                    .items_center()
-                    .justify_center()
-                    .flex_none()
-                    .bg(tone.with_alpha(ALPHA_15).hsla())
-                    .child(icon(glyph, ICON_22_PX, tone)),
+                crate::app::grouped::mark_large(glyph, tone),
             )
             .child(
                 div()

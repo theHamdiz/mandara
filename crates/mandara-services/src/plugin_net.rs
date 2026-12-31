@@ -189,7 +189,7 @@ pub fn fetch_bytes(owner: &str, host: &str, url: &str, method: &str, body: Optio
     let left = TIMEOUT.checked_sub(started.elapsed()).filter(|d| !d.is_zero()).ok_or_else(|| format!("{host}: the lookup took too long"))?;
     // No proxy: the connection must go to the addresses checked above (a
     // proxy would resolve the host again itself).
-    let config = ureq::Agent::config_builder().timeout_global(Some(left)).max_redirects(0).http_status_as_error(false).proxy(None).build();
+    let config = mandara_install::http::config_builder().timeout_global(Some(left)).max_redirects(0).http_status_as_error(false).proxy(None).build();
     let agent = ureq::Agent::with_parts(config, ureq::unversioned::transport::DefaultConnector::default(), Pinned(addresses));
     let request = Request::builder()
         .method(method)

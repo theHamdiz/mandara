@@ -87,8 +87,8 @@ impl RecorderRow {
 /// One option of a segmented choice: value, label, why it is disabled.
 pub(super) struct ChipOption {
     pub value: Value,
-    pub raw: String,
-    pub label: String,
+    pub raw: SharedString,
+    pub label: SharedString,
     pub locked: Option<&'static str>,
 }
 
@@ -197,12 +197,12 @@ impl StudioView {
         let current = crate::registry::get(cfg, setting).as_str().unwrap_or_default().to_string();
         let (outputs, inputs) = self.recorder_devices(cx)?;
         let list = if input { inputs } else { outputs };
-        let mut options = vec![ChipOption { value: Value::from(""), raw: String::new(), label: t("Default").into(), locked: None }];
+        let mut options = vec![ChipOption { value: Value::from(""), raw: SharedString::default(), label: t("Default").into(), locked: None }];
         // A device that is gone stays listed while it is chosen.
         if !current.is_empty() && !list.iter().any(|(n, _)| *n == current) {
-            options.push(ChipOption { value: Value::from(current.clone()), raw: current.clone(), label: current.clone(), locked: None });
+            options.push(ChipOption { value: Value::from(current.clone()), raw: current.clone().into(), label: current.clone().into(), locked: None });
         }
-        options.extend(list.into_iter().map(|(name, description)| ChipOption { value: Value::from(name.clone()), raw: name, label: description, locked: None }));
+        options.extend(list.into_iter().map(|(name, description)| ChipOption { value: Value::from(name.clone()), raw: name.into(), label: description.into(), locked: None }));
         Some(options)
     }
 
@@ -232,11 +232,11 @@ impl StudioView {
     pub(super) fn recorder_display_options(&mut self, setting: &Setting, cfg: &ShellConfig, cx: &mut Context<Self>) -> Vec<ChipOption> {
         let current = crate::registry::get(cfg, setting).as_str().unwrap_or_default().to_string();
         let displays = self.recorder_displays(cx).unwrap_or_default();
-        let mut options = vec![ChipOption { value: Value::from(""), raw: String::new(), label: t("Focused display").into(), locked: None }];
+        let mut options = vec![ChipOption { value: Value::from(""), raw: SharedString::default(), label: t("Focused display").into(), locked: None }];
         if !current.is_empty() && !displays.contains(&current) {
-            options.push(ChipOption { value: Value::from(current.clone()), raw: current.clone(), label: current.clone(), locked: None });
+            options.push(ChipOption { value: Value::from(current.clone()), raw: current.clone().into(), label: current.clone().into(), locked: None });
         }
-        options.extend(displays.into_iter().map(|d| ChipOption { value: Value::from(d.clone()), raw: d.clone(), label: d, locked: None }));
+        options.extend(displays.into_iter().map(|d| ChipOption { value: Value::from(d.clone()), raw: d.clone().into(), label: d.into(), locked: None }));
         options
     }
 

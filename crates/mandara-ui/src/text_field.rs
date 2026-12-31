@@ -205,6 +205,16 @@ impl TextField {
         self
     }
 
+    /// Tab reaches the field, in a form that walks its own controls.
+    pub fn tab_stop(mut self) -> Self {
+        self.focus = self.focus.tab_index(0).tab_stop(true);
+        self
+    }
+
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
+    }
+
     /// Shows `•` per character instead of the text (passwords).
     pub fn masked(mut self) -> Self {
         self.masked = true;

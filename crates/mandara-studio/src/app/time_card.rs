@@ -400,7 +400,7 @@ impl TimeCard {
             .row()
             .items_center()
             .gap(px(GROUP_ROW_GAP_PX))
-            .child(super::grouped::tile(ic, ok, p))
+            .child(super::grouped::mark(ic, if ok { p.primary } else { p.on_surface_variant }))
             .child(
                 div()
                     .flex_1()

@@ -5,6 +5,8 @@
 //! and sidebar card. Views come back as a node tree rendered with Mandara's
 //! own styling, so third-party plugins look native.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 
 use gpui::BorrowAppContext as _;
@@ -12,7 +14,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, div, px, size};
+use gpui::{AnyElement, App, IntoElement, ParentElement, SharedString, Styled, div, px, size};
 use mandara_config::desktop_cards as dc;
 use mandara_core::ToGpui;
 use mandara_plugins::wasm::{self, Discovered, Palette, Source, Tone, WasmPlugin};
@@ -20,7 +22,7 @@ use mandara_plugins::{PanelSpec, PluginInstance, PluginManifest, PluginOrigin, P
 use mandara_theme::{Color, MandaraPalette};
 
 use super::plugin_view::{self as plugin_view, Frame};
-use super::fn_view;
+use super::model_view;
 use super::panel_fx::{ViewSet, redraw_in};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
@@ -668,14 +670,14 @@ fn refresh_on(surface: SurfaceKind, every: Duration) -> Duration {
 }
 
 /// The frame an extension view of `d` draws in.
-fn frame_for(d: &Discovered, context: RenderContext, key: String, cx: &App) -> Frame {
+fn frame_for(d: &Discovered, context: RenderContext, key: SharedString, cx: &App) -> Frame {
     let id: Rc<str> = Rc::from(d.id.as_str());
     let previews = loaded(&d.id).is_some_and(|p| p.borrow().as_ref().is_some_and(|p| p.access().allows(&mandara_plugins::extension::Capability::WindowsPreview)));
-    Frame { key: key.into(), context, sink: sink_for(id.clone()), passive: sink(id.clone(), Activation::Automatic), previews, plugin: id.clone(), images: images_for(id), emoji: cx.try_global::<crate::fonts::Fonts>().and_then(|f| f.emoji.clone()) }
+    Frame { key, context, sink: sink_for(id.clone()), passive: sink(id.clone(), Activation::Automatic), previews, plugin: id.clone(), images: images_for(id), emoji: cx.try_global::<crate::fonts::Fonts>().and_then(|f| f.emoji.clone()) }
 }
 
 /// Plugin `d`'s view for `context`, drawn; `None` when it has none there.
-pub(crate) fn draw_extension(d: &Discovered, plugin: &Shared, context: RenderContext, key: String, palette: &MandaraPalette, window: &mut gpui::Window, cx: &mut App) -> Option<AnyElement> {
+pub(crate) fn draw_extension(d: &Discovered, plugin: &Shared, context: RenderContext, key: SharedString, palette: &MandaraPalette, window: &mut gpui::Window, cx: &mut App) -> Option<AnyElement> {
     let theme = palette_for(palette);
     let result = {
         let mut guard = plugin.borrow_mut();
@@ -693,7 +695,11 @@ fn surface_view(d: &Discovered, which: Surface, views: ViewSet, window: &mut gpu
     let id = d.id.clone();
     let declared = d.clone();
     let plugin_views = views_of(&d.id);
-    fn_view(
+    let key: SharedString = format!("plg-{id}-{}", which.kind() as u8).into();
+    // A plugin's view is asked for again after its own events, replies and
+    // setting changes (`views_of`) and at its `refresh-ms`: news of other
+    // services never runs the plugin.
+    model_view(
         None,
         move |palette, window, cx| {
             views.track(window);
@@ -706,7 +712,7 @@ fn surface_view(d: &Discovered, which: Surface, views: ViewSet, window: &mut gpu
             follow_config(&declared, &plugin, cx);
             let bounds = window.viewport_size();
             let context = RenderContext { surface: which.kind(), outlet: String::new(), instance: String::new(), width: f32::from(bounds.width), height: f32::from(bounds.height), numerals: String::new(), calendar: String::new(), language: String::new() };
-            if let Some(el) = draw_extension(&declared, &plugin, context, format!("plg-{id}-{}", which.kind() as u8), palette, window, cx) {
+            if let Some(el) = draw_extension(&declared, &plugin, context, key.clone(), palette, window, cx) {
                 return match which {
                     // A quiet line says whose panel it is, so a plugin's view
                     // can't pass for one of Mandara's own (a sign-in prompt).
@@ -841,7 +847,9 @@ pub fn desktop_card_view(card: &str, placed: String, size: (f32, f32), window: &
     let widget = widget.to_string();
     let views = ViewSet::default();
     let plugin_views = views_of(&d.id);
-    Some(fn_view(
+    let key: SharedString = format!("plg-{}-desk-{placed}", d.id).into();
+    let chosen: RefCell<Option<CardText>> = RefCell::new(None);
+    Some(model_view(
         None,
         move |palette, window, cx| {
             views.track(window);
@@ -851,11 +859,10 @@ pub fn desktop_card_view(card: &str, placed: String, size: (f32, f32), window: &
             follow_config(&d, &plugin, cx);
             // The person's choices for the widget's digits, dates and language.
             let cfg = config(cx).read(cx).snapshot();
-            let opts: dc::PluginCardOptions = cfg.desktop.widgets.get(&placed).and_then(dc::as_card).map(dc::options).unwrap_or_default();
-            let text = opts.text().following(&cfg.datetime);
-            let calendar = text.calendar.or_of(text.lang(mandara_i18n::language()), false);
-            let context = RenderContext { surface: SurfaceKind::Desktop, outlet: widget.clone(), instance: placed.clone(), width: size.0, height: size.1, numerals: serde_plain(&text.numerals), calendar: serde_plain(&calendar), language: text.language };
-            let body = draw_extension(&d, &plugin, context, format!("plg-{}-desk-{placed}", d.id), palette, window, cx).unwrap_or_else(|| stopped(&plugin, palette));
+            let mut chosen = chosen.borrow_mut();
+            let text = CardText::current(&mut chosen, &cfg, mandara_i18n::language(), &placed);
+            let context = RenderContext { surface: SurfaceKind::Desktop, outlet: widget.clone(), instance: placed.clone(), width: size.0, height: size.1, numerals: text.numerals.clone(), calendar: text.calendar.clone(), language: text.language.clone() };
+            let body = draw_extension(&d, &plugin, context, key.clone(), palette, window, cx).unwrap_or_else(|| stopped(&plugin, palette));
             div()
                 .size_full()
                 .p(px(crate::cards::SHADOW_PAD_PX))
@@ -866,6 +873,34 @@ pub fn desktop_card_view(card: &str, placed: String, size: (f32, f32), window: &
         window,
         cx,
     ))
+}
+
+/// A desktop widget's digits, calendar and language as its plugin is told
+/// them, read again only when the config snapshot or the interface language
+/// changes: a widget may redraw many times a second.
+struct CardText {
+    /// Weak: it keeps the snapshot's address from being used again, not
+    /// the settings.
+    config: std::sync::Weak<mandara_config::ShellConfig>,
+    interface: mandara_i18n::Lang,
+    numerals: String,
+    calendar: String,
+    language: String,
+}
+
+impl CardText {
+    /// The choices for the widget `placed`, from `kept` when they still hold.
+    fn current<'a>(kept: &'a mut Option<Self>, cfg: &std::sync::Arc<mandara_config::ShellConfig>, interface: mandara_i18n::Lang, placed: &str) -> &'a Self {
+        if !kept.as_ref().is_some_and(|k| k.interface == interface && std::ptr::eq(k.config.as_ptr(), std::sync::Arc::as_ptr(cfg))) {
+            *kept = None;
+        }
+        kept.get_or_insert_with(|| {
+            let opts: dc::PluginCardOptions = cfg.desktop.widgets.get(placed).and_then(dc::as_card).map(dc::options).unwrap_or_default();
+            let text = opts.text().following(&cfg.datetime);
+            let calendar = text.calendar.or_of(text.lang(interface), false);
+            Self { config: std::sync::Arc::downgrade(cfg), interface, numerals: serde_plain(&text.numerals), calendar: serde_plain(&calendar), language: text.language }
+        })
+    }
 }
 
 /// A choice's name as in the config (`eastern-arabic`).
@@ -1031,7 +1066,7 @@ pub fn studio_tab_view(plugin: &str, tab: &str, width: f32, palette: &MandaraPal
     follow_refresh(&shared, SurfaceKind::Studio, window, cx);
     follow_config(&d, &shared, cx);
     let context = RenderContext { surface: SurfaceKind::Studio, outlet: tab.to_string(), instance: String::new(), width, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() };
-    if let Some(el) = draw_extension(&d, &shared, context, format!("plg-{plugin}-studio-{tab}"), palette, window, cx) {
+    if let Some(el) = draw_extension(&d, &shared, context, format!("plg-{plugin}-studio-{tab}").into(), palette, window, cx) {
         return el;
     }
     match &*shared.borrow() {
@@ -1196,6 +1231,10 @@ pub fn settle_launcher(cx: &mut App) -> Vec<String> {
             tracing::warn!(target: "mandara::plugin", "plugin `{plugin}` queued commands from a launcher query; they were dropped");
         }
         after_call(plugin, &shared, cx);
+        // A query that stopped the plugin: its views say so now.
+        if shared.borrow().as_ref().is_some_and(|p| p.disabled.is_some()) {
+            views_of(plugin).notify(cx);
+        }
     }
     plugins
 }
@@ -1418,6 +1457,36 @@ mod tests {
             renderers.push(name);
         }
         assert!(renderers.iter().any(|n| n.ends_with("studio_tab_view")) && renderers.len() >= 3, "{renderers:?}");
+    }
+
+    /// A widget's digits, calendar and language are read once per config
+    /// snapshot and interface language, and follow both.
+    #[test]
+    fn a_desktop_widgets_choices_follow_the_config_and_the_language() {
+        use super::CardText;
+        use mandara_config::desktop_cards as dc;
+        use mandara_i18n::Lang;
+        use std::sync::Arc;
+        let mut cfg = mandara_config::ShellConfig::default();
+        let mut widget = dc::new_card(&dc::plugin_card("moon", "phase"), mandara_config::desktop_widgets::Anchor::Center);
+        widget.id = "moon-1".into();
+        let set = |widget: &mut mandara_config::desktop_widgets::DesktopWidget, language: &str| {
+            if let mandara_config::desktop_widgets::WidgetKind::Card(card) = &mut widget.kind {
+                dc::set_options(card, &dc::PluginCardOptions { language: language.into(), ..Default::default() });
+            }
+        };
+        set(&mut widget, "ar");
+        cfg.desktop.widgets.items.push(widget);
+        let first = Arc::new(cfg);
+        let mut kept = None;
+        assert_eq!(CardText::current(&mut kept, &first, Lang::En, "moon-1").language, "ar");
+        // A mark that a second read would lose.
+        kept.as_mut().unwrap().numerals = "kept".into();
+        assert_eq!(CardText::current(&mut kept, &first, Lang::En, "moon-1").numerals, "kept");
+        assert_ne!(CardText::current(&mut kept, &first, Lang::Es, "moon-1").numerals, "kept", "another interface language");
+        let mut next = (*first).clone();
+        set(next.desktop.widgets.get_mut("moon-1").unwrap(), "es");
+        assert_eq!(CardText::current(&mut kept, &Arc::new(next), Lang::Es, "moon-1").language, "es", "another config");
     }
 
     /// A plugin page never shows under a name of Studio's, in English or

@@ -3,7 +3,8 @@
 //! revert countdown", saved profiles (auto-applied on hotplug by the shell),
 //! persistence to the compositor drop-ins, which displays show the bar /
 //! OSD / notifications / wallpaper, external-monitor brightness over DDC/CI,
-//! and the night light.
+//! and the night light. In four tabs (Arrangement, Mandara on displays,
+//! Brightness, Night light), each reading only what it shows.
 //!
 //! Display changes go through `wlr-output-management` from this process
 //! (the countdown thread lives here too); night-light state is the
@@ -447,14 +448,6 @@ fn mode_label(c: &OutputConfig) -> String {
     parts.join(" · ")
 }
 
-/// Which group comes first (`MANDARA_STUDIO_DISPLAYS_GROUP=arrangement|
-/// screens|profiles|brightness|night`): screenshots and layout checks of the lower
-/// groups without scrolling.
-fn first_group() -> &'static str {
-    static GROUP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    GROUP.get_or_init(|| std::env::var("MANDARA_STUDIO_DISPLAYS_GROUP").unwrap_or_default())
-}
-
 fn transform_label(t: Transform) -> &'static str {
     match t {
         Transform::Normal => tk("Normal"),
@@ -563,6 +556,17 @@ fn assignment_summary(cfg: &ShellConfig, kind: SurfaceKind, bar: Option<&str>) -
     }
 }
 
+/// The page's tabs ([`crate::registry::section_tabs`]).
+const ARRANGEMENT: &str = "arrangement";
+const SHELL: &str = "shell";
+const BRIGHTNESS: &str = "brightness";
+const NIGHT_LIGHT: &str = "night-light";
+
+/// Whether `tab` shows the connected displays.
+fn shows_displays(tab: &str) -> bool {
+    matches!(tab, ARRANGEMENT | SHELL)
+}
+
 impl StudioView {
     /// A compact card on a surface's own page (Bar, Dock) pointing at the
     /// Displays page, where every surface's displays are chosen in one place.
@@ -589,7 +593,9 @@ impl StudioView {
                         p,
                     )))
                     .child(button(SharedString::from(format!("displays-link-{}", kind.id())), "monitor", t("Choose displays"), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.show(Section::Displays, cx);
+                        if let Some(tab) = crate::registry::section_tabs::of(Section::Displays).iter().find(|tab| tab.slug == SHELL) {
+                            this.show_section_tab(tab, cx);
+                        }
                         // The Displays page's Bar row edits this bar.
                         this.displays_bar = bar.clone();
                         cx.notify();
@@ -630,6 +636,7 @@ fn running_target() -> Option<Target> {
         d if d.contains("cosmic") => Some(Target::Cosmic),
         d if d.contains("driftwm") => Some(Target::Drift),
         d if d.contains("pinnacle") => Some(Target::Pinnacle),
+        d if d.contains("zoolander") => Some(Target::Zoolander),
         d if d.split(':').any(|name| name == "jay") => Some(Target::Jay),
         d if d.contains("river") => Some(Target::River),
         d if d.contains("kde") || d.contains("plasma") || d.contains("kwin") => Some(Target::KWin),
@@ -795,9 +802,15 @@ impl StudioView {
 
     /// Reads what the page needs once per visit. Monitors are asked about
     /// their brightness only while the plugin is `on`.
-    fn load_once(on: bool, cx: &mut Context<Self>) {
+    /// Reads what `tab` shows and hasn't got yet, and nothing for the others.
+    fn load_tab(tab: &str, on: bool, cx: &mut Context<Self>) {
         let s = st(cx);
-        let (need_support, need_ddc, epoch) = (s.support.is_none(), on && s.ddc.is_none(), s.ddc_epoch);
+        if shows_displays(tab) && s.heads.is_none() && s.heads_at.is_none() {
+            Self::load_heads(cx);
+        }
+        let s = st(cx);
+        let night = tab == NIGHT_LIGHT;
+        let (need_support, need_ddc, epoch) = (night && s.support.is_none(), on && tab == BRIGHTNESS && s.ddc.is_none(), s.ddc_epoch);
         if need_support {
             s.support = Some(GammaSupport::Unknown);
         }
@@ -848,10 +861,10 @@ impl StudioView {
             .detach();
         }
         let s = st(cx);
-        if on && s.user_rules.is_none() {
+        if on && tab == ARRANGEMENT && s.user_rules.is_none() {
             s.user_rules = Some(running_target().map(user_output_rules).unwrap_or_default());
         }
-        if s.clients.is_none() {
+        if night && s.clients.is_none() {
             s.clients = Some(Vec::new());
             if let Some(task) = crate::perf::query(&["compositor", "clients"], cx) {
                 cx.spawn(async move |this, cx| {
@@ -903,9 +916,7 @@ impl StudioView {
             loop {
                 cx.background_executor().timer(TICK).await;
                 let on_page = this
-                    .update(cx, |v, _| {
-                        v.section == Section::Displays && v.query.is_empty()
-                    })
+                    .update(cx, |v, _| v.watching(Section::Displays, &[ARRANGEMENT, SHELL, BRIGHTNESS, NIGHT_LIGHT]))
                     .unwrap_or(false);
                 if !on_page {
                     let _ = this.update(cx, |_, cx| {
@@ -913,12 +924,15 @@ impl StudioView {
                     });
                     return;
                 }
-                let _ = this.update(cx, |_, cx| {
+                let _ = this.update(cx, |view, cx| {
+                    // Each tab keeps only what it shows up to date; a change
+                    // being tested is followed from all of them.
+                    let tab = view.section_tab_of(Section::Displays).slug;
                     let s = st(cx);
                     s.tick(Instant::now());
                     let (heads_due, night_due) = (
-                        s.heads_due(Instant::now()),
-                        s.night_at.is_none_or(|t| t.elapsed() >= NIGHT_REFRESH),
+                        (shows_displays(tab) || s.testing.is_some()) && s.heads_due(Instant::now()),
+                        tab == NIGHT_LIGHT && s.night_at.is_none_or(|t| t.elapsed() >= NIGHT_REFRESH),
                     );
                     if heads_due {
                         Self::load_heads(cx);
@@ -943,58 +957,38 @@ impl StudioView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on = is_on(displays::ID, cx);
+        let tab = self.section_tab_of(Section::Displays);
         Self::ensure_loop(cx);
-        Self::load_once(on, cx);
+        Self::load_tab(tab.slug, on, cx);
         if std::mem::take(&mut st(cx).type_name) {
             super::form::type_over(PROFILE_NAME_FIELD, window, cx);
         }
-        if st(cx).heads.is_none() && st(cx).heads_at.is_none() {
-            Self::load_heads(cx);
-        }
         let display = mandara_ui::fonts::fonts(cx).display.clone();
-        // Arrangement and the selected display, which displays show which
-        // parts of the shell, profiles, brightness and the night light.
-        let screens = page_section(
-            section_head(
-                t("Shell on each display"),
-                if on {
-                    t("Pick the displays each part of the shell appears on. Main display follows the one marked as main above.")
+        // A change still being tested can be kept or undone from every tab,
+        // plugin on or off (Arrangement shows it above the displays).
+        let pending = (tab.slug != ARRANGEMENT || !on).then(|| self.pending_change(p, cx)).flatten();
+        let mut body: Vec<AnyElement> = pending.into_iter().collect();
+        match tab.slug {
+            SHELL => {
+                let screens = self.surface_screens(cfg, p, cx);
+                let detail = if on {
+                    t("Pick the displays each part of the shell appears on. Main display follows the one marked as main under Arrangement.")
                 } else {
                     t("Pick the displays each part of the shell appears on.")
-                },
-                vec![],
-                display.clone(),
-                p,
-            ),
-            [self.surface_screens(cfg, p, cx)],
-        );
-        let night = self.night_light_section(cfg, p, &display, cx);
-        let mut groups = if on {
-            vec![
-                ("arrangement", self.arrangement(cfg, p, &display, cx)),
-                ("screens", screens),
-                ("profiles", self.profiles_section(cfg, p, &display, cx)),
-                ("brightness", self.external_brightness(cfg, p, &display, cx)),
-                ("night", night),
-            ]
-        } else {
-            // Off, the plugin's offer takes the place of what it owns. A
-            // change still being tested can always be kept or undone first.
-            let pending = self.pending_change(p, cx);
-            let gate = self.plugin_gate(displays::ID, &DISPLAYS_GATE, p, window, cx);
-            let offer = div().row().flex_col().gap(px(SPACE_14_PX)).children(pending).child(gate).into_any_element();
-            vec![("arrangement", offer), ("screens", screens), ("brightness", self.brightness_keys(cfg, p, &display, cx)), ("night", night)]
-        };
-        if let Some(i) = groups.iter().position(|(name, _)| *name == first_group()) {
-            let g = groups.remove(i);
-            groups.insert(0, g);
+                };
+                body.push(page_section(section_head(t("Shell on each display"), detail, vec![], display, p), [screens]));
+            }
+            BRIGHTNESS if on => body.push(self.external_brightness(cfg, p, &display, cx)),
+            BRIGHTNESS => body.push(self.brightness_keys(cfg, p, &display, cx)),
+            NIGHT_LIGHT => body.push(self.night_light_section(cfg, p, &display, cx)),
+            _ if on => {
+                body.push(self.arrangement(cfg, p, &display, cx));
+                body.push(self.profiles_section(cfg, p, &display, cx));
+            }
+            // Off, the plugin's offer takes the place of what it owns.
+            _ => body.push(self.plugin_gate(displays::ID, &DISPLAYS_GATE, p, window, cx)),
         }
-        div()
-            .row()
-            .flex_col()
-            .gap(px(PAGE_SECTION_GAP_PX))
-            .children(groups.into_iter().map(|(_, g)| g))
-            .into_any_element()
+        self.section_page("displays-tabs", tab, body, p, window, cx)
     }
 
     /// The Displays registry rows of `groups` (folds).
@@ -1064,7 +1058,7 @@ impl StudioView {
             }
             Some(Err(e)) => {
                 let detail = if running_target() == Some(Target::KWin) {
-                    t("Change resolution, scale and display arrangement in Plasma System Settings. Shell placement below still applies.").to_string()
+                    tf("Change resolution, scale and display arrangement in Plasma System Settings. The {tab} tab still places the shell.", &[("tab", &t("Shell"))])
                 } else {
                     e
                 };
@@ -1399,27 +1393,11 @@ impl StudioView {
                             el.hover(|s| s.bg(p.primary.with_alpha(ALPHA_8).hsla()))
                         })
                         .child(
-                            div()
-                                .flex_none()
-                                .size(px(DIM_32_PX))
-                                .rounded(px(RADIUS_10_PX))
-                                .bg(if on {
-                                    p.primary.with_alpha(ALPHA_16).hsla()
-                                } else {
-                                    p.surface_container.hsla()
-                                })
-                                .row()
-                                .items_center()
-                                .justify_center()
-                                .child(icon(
-                                    "monitor",
-                                    ICON_15_PX,
-                                    if c.enabled {
+                            crate::app::grouped::mark("monitor", if c.enabled {
                                         p.primary
                                     } else {
                                         p.on_surface_variant
-                                    },
-                                )),
+                                    }),
                         )
                         .child(
                             div()
@@ -1687,15 +1665,7 @@ impl StudioView {
                     .gap(px(SPACE_12_PX))
                     .pb(px(SPACE_14_PX))
                     .child(
-                        div()
-                            .flex_none()
-                            .size(px(DIM_44_PX))
-                            .rounded(px(RADIUS_14_PX))
-                            .bg(p.primary.with_alpha(ALPHA_14).hsla())
-                            .row()
-                            .items_center()
-                            .justify_center()
-                            .child(icon("monitor", ICON_17_PX, p.primary)),
+                        crate::app::grouped::mark("monitor", p.on_surface_variant),
                     )
                     .child(
                         div().flex_1().min_w(px(DIM_180_PX)).child(heading(
@@ -1920,27 +1890,11 @@ impl StudioView {
                             .items_center()
                             .gap(px(SPACE_10_PX))
                             .child(
-                                div()
-                                    .flex_none()
-                                    .size(px(DIM_36_PX))
-                                    .rounded(px(RADIUS_12_PX))
-                                    .bg(if matches {
-                                        p.primary.with_alpha(ALPHA_16).hsla()
-                                    } else {
-                                        p.surface_container_high.hsla()
-                                    })
-                                    .row()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon(
-                                        "monitor",
-                                        ICON_16_PX,
-                                        if matches {
+                                crate::app::grouped::mark("monitor", if matches {
                                             p.primary
                                         } else {
                                             p.on_surface_variant
-                                        },
-                                    )),
+                                        }),
                             )
                             .child(title)
                             .when(matches && !naming, |el| {
@@ -2056,7 +2010,7 @@ impl StudioView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(SPACE_14_PX))
-                    .child(div().flex_none().size(px(DIM_36_PX)).rounded(px(RADIUS_12_PX)).bg(if persisted { p.success_emerald.with_alpha(ALPHA_16).hsla() } else { p.surface_container_high.hsla() }).row().items_center().justify_center().child(icon("download", ICON_16_PX, if persisted { p.success_emerald } else { p.on_surface_variant })))
+                    .child(crate::app::grouped::mark("download", if persisted { p.success_emerald } else { p.on_surface_variant }))
                     .child(div().flex_1().min_w(px(DIM_240_PX)).child(heading(
                         t("Keep after restart"),
                         mandara_i18n::tr(persistence_help(cfg)),
@@ -2105,6 +2059,9 @@ impl StudioView {
         let mut body = card(p).gap_0().py(px(SPACE_6_PX));
         for (k, kind) in SurfaceKind::ALL.into_iter().enumerate() {
             let set = surface_set(cfg, kind, target.as_deref()).clone();
+            // Opened for one bar, its row says which.
+            let own = target.as_deref().filter(|_| kind == SurfaceKind::Bar).and_then(|id| cfg.bars.get(id).map(|bar| super::bars_page::bar_name(id, bar)));
+            let label = own.unwrap_or_else(|| tr(surface_label(kind)));
             let mut chips = div().row().flex_wrap().gap(px(SPACE_6_PX));
             chips = chips
                 .child(
@@ -2196,15 +2153,7 @@ impl StudioView {
                             .items_center()
                             .gap(px(SPACE_10_PX))
                             .child(
-                                div()
-                                    .flex_none()
-                                    .size(px(DIM_32_PX))
-                                    .rounded(px(RADIUS_10_PX))
-                                    .bg(p.primary.with_alpha(ALPHA_12).hsla())
-                                    .row()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon(surface_icon(kind), ICON_14_PX, p.primary)),
+                                crate::app::grouped::mark(surface_icon(kind), p.on_surface_variant),
                             )
                             .child(
                                 div()
@@ -2218,7 +2167,7 @@ impl StudioView {
                                             .truncate()
                                             .text_size(px(TEXT_13_PX))
                                             .font_weight(FontWeight::MEDIUM)
-                                            .child(tr(surface_label(kind))),
+                                            .child(label),
                                     )
                                     .child(
                                         div()
@@ -2295,11 +2244,6 @@ impl StudioView {
             }
         };
         let rows = self.display_rows(BRIGHTNESS_GROUPS, cfg, p, cx);
-        let soft_note = card(p).child(
-            div()
-                .text_color(p.on_surface_variant.hsla())
-                .child(mandara_ui::bidi::paragraph(t("Below the hardware floor, dimming is software-based"))),
-        );
         page_section(
             section_head(
                 t("Monitor brightness"),
@@ -2308,7 +2252,7 @@ impl StudioView {
                 display.clone(),
                 p,
             ),
-            [body.into_any_element(), soft_note.into_any_element(), rows],
+            [body.into_any_element(), rows],
         )
     }
 
@@ -2389,7 +2333,7 @@ impl StudioView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(SPACE_12_PX))
-                    .child(div().size(px(DIM_40_PX)).rounded_full().row().items_center().justify_center().bg(if active { p.warning_amber.with_alpha(ALPHA_20).hsla() } else { p.surface_container_high.hsla() }).child(icon("sunset", ICON_17_PX, if active { p.warning_amber } else { p.on_surface_variant })))
+                    .child(crate::app::grouped::mark_large("sunset", if active { p.warning_amber } else { p.on_surface_variant }))
                     .child(div().flex_1().min_w(px(DIM_200_PX)).child(heading(status_text, detail, p)))
                     .child(button("night-toggle", "sunset", if active { t("Turn off for now") } else { t("Warm now") }, false, p).tooltip(tip(t("Until the schedule next changes"), p)).on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                         if let Some(task) = crate::perf::query(&["nightlight", "toggle"], cx) {

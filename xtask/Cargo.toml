@@ -1,7 +1,7 @@
 [package]
 name = "xtask"
 description = "Mandara dev and release tooling: versioning, fingerprinted builds, packaging, checksums, resource budget, headless demo sandbox"
-version = "0.72.0"
+version = "0.73.1"
 edition.workspace = true
 license.workspace = true
 publish = false
@@ -45,6 +45,7 @@ mandara-delta = { workspace = true, features = ["create", "sign"] }
 # so `verify` decodes with ruzstd too (the same version: one copy in the
 # lock tree).
 ureq.workspace = true
+rustls.workspace = true
 zstd = { version = "0.14", default-features = false }
 ruzstd = "0.9"
 # The shell's own template-manifest reader (`mandara-services`'

@@ -10,6 +10,8 @@
 //!
 //! Recording costs two `Instant::now()` calls and a mutex push per frame.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;

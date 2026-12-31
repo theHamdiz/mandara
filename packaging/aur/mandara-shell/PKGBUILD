@@ -1,14 +1,14 @@
 # Maintainer: Ahmad Hamdi <ahmad dot hamdi dot emara at gmail dot com>
 
 pkgname=mandara-shell
-pkgver=0.76.0
+pkgver=0.78.1
 pkgrel=1
-pkgdesc="GPU-accelerated, design-first desktop shell for fifteen Wayland compositors, written in Rust"
+pkgdesc="GPU-accelerated, design-first desktop shell for sixteen Wayland compositors, written in Rust"
 arch=('x86_64' 'aarch64')
 url="https://github.com/theHamdiz/mandara"
 license=('GPL-3.0-or-later')
 depends=('fontconfig' 'freetype2' 'gcc-libs' 'glibc' 'libxkbcommon' 'pam' 'vulkan-icd-loader' 'wayland')
-makedepends=('cargo' 'git' 'pkgconf')
+makedepends=('cargo' 'git' 'nasm' 'pkgconf')
 optdepends=('xdg-desktop-portal: open links and follow the system appearance'
             'pipewire-pulse: sound controls, per-app volume and the visualizer'
             'pipewire-audio: the equalizer plugin (filter-chain)'
@@ -30,7 +30,7 @@ backup=('etc/pam.d/mandara-lock')
 # Cargo does its own (fat) LTO; makepkg's -flto would also reach the C parts.
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('9ef9e51f9dbd0afb5b00c424dbd7c634ec1b03053591cca5e18e82f3bbb9c378')
+sha256sums=('00baf85288fd5b358db88d7ff34a943204267b1adf2789d908a6d29c514a5f21')
 
 prepare() {
   cd "mandara-$pkgver"

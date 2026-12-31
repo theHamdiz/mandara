@@ -15,19 +15,18 @@ pub(super) fn remove(
         if let Some(previous) = previous {
             names.extend(selectors(target, previous));
         }
-        let mut document = kdl::KdlDocument::parse_v1(body)?;
+        let mut document = crate::compositor::niri_document(body)?;
         let before = document.nodes().len();
         document.nodes_mut().retain(|node| {
             node.name().value() != "output"
                 || !node
                     .get(0)
-                    .and_then(|v| v.as_string())
+                    .and_then(|v| v.value().as_string())
                     .is_some_and(|name| names.iter().any(|owned| owned == name))
         });
         if document.nodes().len() == before {
             return Ok(body.into());
         }
-        document.ensure_v1();
         return Ok(document.to_string());
     }
     let heading = "Displays (Studio → Displays)";

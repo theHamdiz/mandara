@@ -14,7 +14,7 @@ session socket. This also works on NixOS without root access or membership
 in the `input` group. Start Mandara inside the compositor session so it
 inherits `NIRI_SOCKET`, or `HYPRLAND_INSTANCE_SIGNATURE` and `XDG_RUNTIME_DIR`.
 
-Studio → Input lists every layout and variant xkeyboard-config ships,
+Studio → Input → Keyboard lists every layout and variant xkeyboard-config ships,
 including the extras its main list leaves out (Arabic's ErgoArabic, Sun
 Type 6/7 and the 4th-level extensions, among many others in other
 languages).
@@ -58,7 +58,7 @@ Arabic, Persian and Urdu are laid out right to left. Studio mirrors every
 page (sidebar, rows, sliders, switches, chevrons), and top and bottom bars
 start on the right: the bar's `left` zone, with the launcher and workspace 1,
 is on the right, its `right` zone on the left, and every item reads from the
-right. The side bars keep the side you gave them. Code, clock times, figures
+right. The regular sidebars keep the side you gave them. Code, clock times, figures
 and screen arrangements stay left to right. Right-to-left paragraphs wrap
 correctly everywhere (dialogs, notifications, notes, Studio help and plugin
 descriptions), each line ordered on its own. In Arabic the brand reads

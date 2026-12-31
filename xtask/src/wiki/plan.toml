@@ -60,7 +60,7 @@ open = true
 
 [[groups.pages]]
 title = "Bar Styles"
-about = "Bar presets, side bars, the main menu and panels"
+about = "Bar presets, regular sidebars, the main menu and panels"
 parts = [{ file = "docs/desktop.md", rest = true }]
 
 [[groups.pages]]
@@ -224,8 +224,8 @@ parts = [{ file = "docs/configuration.md", rest = true }]
 
 [[groups.pages]]
 title = "Bar and Menu Settings"
-about = "Bars, side bars, the main menu and the desktop menu"
-parts = [{ file = "docs/configuration.md", sections = ["Side bar", "Side bars ([side_bars])", "Main menu", "Desktop menu"] }]
+about = "Bars, regular sidebars, the main menu and the desktop menu"
+parts = [{ file = "docs/configuration.md", sections = ["A bar on a side edge", "Regular sidebars ([side_bars])", "Main menu", "Desktop menu"] }]
 
 [[groups.pages]]
 title = "Look and Font Settings"
@@ -254,8 +254,8 @@ parts = [{ file = "docs/configuration.md", sections = ["Extend — plugin settin
 
 [[groups.pages]]
 title = "Compositor Settings"
-about = "KWin, Aqueous, labwc, COSMIC, Jay, Pinnacle, scroll and dwl"
-parts = [{ file = "docs/configuration.md", sections = ["KWin integration", "Aqueous integration", "labwc and COSMIC integration", "Jay and Pinnacle integration", "scroll and dwl integration"] }]
+about = "KWin, Aqueous, labwc, COSMIC, Jay, Pinnacle, scroll, dwl and Zoolander"
+parts = [{ file = "docs/configuration.md", sections = ["KWin integration", "Aqueous integration", "labwc and COSMIC integration", "Jay and Pinnacle integration", "scroll and dwl integration", "Zoolander integration"] }]
 
 [[groups]]
 title = "Commands and automation"

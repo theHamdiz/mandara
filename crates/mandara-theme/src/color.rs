@@ -435,7 +435,11 @@ pub(crate) fn lerp(a: f32, b: f32, t: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use approx::assert_abs_diff_eq;
+
+    #[track_caller]
+    fn assert_close(a: f32, b: f32, within: f32) {
+        assert!((a - b).abs() <= within, "{a} is not within {within} of {b}");
+    }
 
     #[test]
     fn hex_round_trip() {
@@ -452,32 +456,32 @@ mod tests {
     fn known_oklch_values() {
         // Pure white is L=1, C=0 in OKLCH.
         let white = Color::hex("#ffffff");
-        assert_abs_diff_eq!(white.lightness(), 1.0, epsilon = 1e-3);
+        assert_close(white.lightness(), 1.0, 1e-3);
         assert!(white.is_achromatic());
         // sRGB red ≈ oklch(0.628 0.258 29.2).
         let red = Color::hex("#ff0000");
-        assert_abs_diff_eq!(red.lightness(), 0.628, epsilon = 2e-3);
-        assert_abs_diff_eq!(red.chroma(), 0.2577, epsilon = 2e-3);
-        assert_abs_diff_eq!(red.hue(), 29.23, epsilon = 0.5);
+        assert_close(red.lightness(), 0.628, 2e-3);
+        assert_close(red.chroma(), 0.2577, 2e-3);
+        assert_close(red.hue(), 29.23, 0.5);
     }
 
     #[test]
     fn shortest_hue_path() {
-        assert_abs_diff_eq!(shortest_hue_delta(350.0, 10.0), 20.0);
-        assert_abs_diff_eq!(shortest_hue_delta(10.0, 350.0), -20.0);
+        assert_close(shortest_hue_delta(350.0, 10.0), 20.0, 1e-6);
+        assert_close(shortest_hue_delta(10.0, 350.0), -20.0, 1e-6);
         let a = Color::oklch(0.7, 0.12, 350.0);
         let b = Color::oklch(0.7, 0.12, 10.0);
         let mid = a.mix(b, 0.5);
         assert!(mid.hue() < 1.0 || mid.hue() > 359.0, "hue went the long way: {}", mid.hue());
         // Chroma must be preserved mid-flight (no muddy gray).
-        assert_abs_diff_eq!(mid.chroma(), 0.12, epsilon = 1e-4);
+        assert_close(mid.chroma(), 0.12, 1e-4);
     }
 
     #[test]
     fn achromatic_mix_borrows_hue() {
         let gray = Color::oklch(0.5, 0.0, 0.0);
         let teal = Color::oklch(0.7, 0.1, 190.0);
-        assert_abs_diff_eq!(gray.mix(teal, 0.3).hue(), 190.0, epsilon = 1e-3);
+        assert_close(gray.mix(teal, 0.3).hue(), 190.0, 1e-3);
     }
 
     #[test]
@@ -486,16 +490,16 @@ mod tests {
         assert!(!wild.in_srgb_gamut());
         let mapped = wild.gamut_mapped();
         assert!(mapped.chroma() < 0.4);
-        assert_abs_diff_eq!(mapped.lightness(), 0.7, epsilon = 0.02);
-        assert_abs_diff_eq!(mapped.hue(), 150.0, epsilon = 2.0);
+        assert_close(mapped.lightness(), 0.7, 0.02);
+        assert_close(mapped.hue(), 150.0, 2.0);
     }
 
     #[test]
     fn wcag_contrast() {
         let ratio = Color::hex("#000000").contrast_ratio(Color::hex("#ffffff"));
-        assert_abs_diff_eq!(ratio, 21.0, epsilon = 0.05);
+        assert_close(ratio, 21.0, 0.05);
         let same = Color::hex("#777777").contrast_ratio(Color::hex("#777777"));
-        assert_abs_diff_eq!(same, 1.0, epsilon = 1e-4);
+        assert_close(same, 1.0, 1e-4);
     }
 
     #[test]

@@ -280,6 +280,35 @@ as entered, so update old `hyprctl dispatch
 movefocus l` commands to Hyprland's current syntax. See the official
 [Hyprland dispatcher reference](https://wiki.hypr.land/configuring/core/dispatchers/).
 
+### Window rules
+
+A rule picks windows by app id, title or both (regular expressions) and says
+how they open and look. Studio → Compositor → Window rules writes them; in
+`config.toml` each rule is one `[[compositor.window_rules]]`:
+
+```toml
+[[compositor.window_rules]]
+app_id = "^mpv$"
+fullscreen = true
+no_focus = true
+```
+
+Every option may be left out: Mandara then writes nothing for it, and the
+compositor decides. The options that say how a window opens:
+
+| Key | `true` | `false` |
+|---|---|---|
+| `floating` | opens floating | opens tiled, where the compositor can be told so |
+| `fullscreen` | opens in fullscreen | keeps the app from opening in fullscreen (Niri, MangoWM; nothing on Hyprland) |
+| `maximized` | opens maximized, on Niri in a maximized column | keeps it from opening maximized (Niri, MangoWM; nothing on Hyprland) |
+| `no_focus` | opens without taking the focus | always takes the focus (Niri, MangoWM; nothing on Hyprland) |
+
+`fullscreen`, `maximized` and `no_focus` work on Niri, MangoWM and Hyprland. The
+other options are `global`, `overlay`, `focused_opacity` and
+`unfocused_opacity` (`0.3` to `1.0`), `no_blur`, `no_shadow`, `confine_pointer`
+and `force_tiled_state`. An option your compositor can't do is left out of what
+Mandara writes; Studio greys it out there and shows which compositors can.
+
 ### Studio appearance
 
 **Themes → Studio** stores its own appearance in `[studio]`: the selected
@@ -329,7 +358,7 @@ transparent space outside it. Dialog overlays are clipped to that frame too.
 ### Blur
 
 `bar.blur` blurs what shows through the bar and everything that opens from
-it: its panels, the sidebar, the side bars and popped-out panels. Extra bars
+it: its panels, the sidebar, the regular sidebars and popped-out panels. Extra bars
 have their own switch. `studio.frame.blur` and `studio.frame.sidebar_blur` do
 the same behind Studio's pages and behind its sidebar, each on its own. All
 are off by default, and a surface shows its blur only while its opacity is
@@ -354,7 +383,7 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 |---|---|
 | Themes | **looks** — 20 one-click looks, new ones made for you, and *Restore my look* (`looks.*`, see [Looks](#looks)); light / dark / automatic and its schedule (`theme.*`), **Match the desktop** (`theme.sync_system`, on by default: the shell's light / dark becomes the desktop's color-scheme preference, the light or dark variant of your GTK 3 theme when installed, and `gtk-application-prefer-dark-theme` where your GTK settings files already set it; a change of that preference made elsewhere switches the shell), **Desktop colors** (`theme.desktop_colors`, on by default, under Templates → Mandara apps: the palette written to `$XDG_RUNTIME_DIR/desktop-colors.toml` for apps that draw their own controls, see [Desktop colors](#desktop-colors-theme-desktop_colors)), palette tuning (`theme.adjustments`; its `flat_colors`, off by default, is *Flat colors (no gradients)* under Components: widgets, cards and accents in one solid color, soft fades at the end of lists and over pictures stay), theme crossfade (`theme.transition_ms`), icons (`appearance.*`), corner roundness, shadows, borders, backdrop dim; under **Components**, the **slider design** of the thick volume, brightness and mixer sliders (`style.slider_design` = `classic`, the default: the fill, a small gap, an upright handle, another gap and the rest of the track ending in a stop dot; `continuous`: one track with a short grip inside the fill's end; `pill`: a round knob on the fill's end that stretches into a pill while held; `wavy`: the classic layout with a gentle wave along the fill that flows only while you drag; `segmented`: ten rounded steps that fill in turn; thin sliders always keep the classic look); the other **component designs**, each `classic` by default: `style.button_design` (`classic`, `square`, `expressive`, `cut`, `elevated`, `glass`, `leaf`), `style.toggle_design` (`classic`, `material`, `expressive`, `round`, `slim`, `tile` — *Squared* in Studio), `style.input_design` (`classic`, `filled`, `outlined`, `pill`, `underline`, `inset`), `style.chip_design` (`classic`, `material`, `connected`, `tabs`), `style.progress_design` (`classic`, `material`, `wavy`, `segmented`, `dots`, `rail` — *Thin rail* in Studio; bars, meters and progress rings, always at their classic size), `style.surface_corners` (`rounded`, `asymmetric`, `square`, `squircle`, `cut`; `style.radius_scale` still sets the size; squircle and cut cards clip their contents to the rounded rectangle inside their shape) and `style.card_style` (`tonal`, `raised` — no shadow while `style.shadows` is off —, `outlined`, `inset`); the ten Components **presets** (Classic, Material You, Expressive, Minimal, Brutalist soft, Glass, Hairline, Soft touch, Playful, Blocks) write these and `style.slider_design` together (`looks.keep_components`: picking a look keeps your designs instead of applying the look's); and the **slider handle** (`style.slider_handle` = `line`: the upright handle between a slider's fill and its track, with a small gap on each side and a stop dot at the track's end, or the grip of the continuous design; `none`: the fill's rounded end alone; the pill and segmented designs ignore it); and **sliders as visualizers** (`style.slider_visualizer` = `off`, the default; `progress`: the media player's track slider; `volume`: the output's volume in the sound panel, its sidebar card and the Mandara menu, and the radio's own volume; `both`): the slider's track itself moves with the music, the part up to the value in the fill's colours, and a panel or card showing such a slider draws no other visualizer (microphone, brightness and per-app sliders stay plain); `style.slider_visualizer_style` = `bars` or `wave`; `style.slider_visualizer_rate` = `60fps`, the default, `30fps` or `display` (every refresh of the screen), how often they are drawn: on every refresh of the screen, every second and so on, whichever comes closest, so the motion stays even; `style.slider_visualizer_sensitivity` = 0.5–2 (default 1; higher lets quiet music move them more); `style.slider_visualizer_smoothing` = 0–0.9 (default 0; higher falls back more gently). Presets, looks and restoring your setup never change these five (`style.*`); the theme; **other apps** — the app theming switches, all off by default (`integrations.*`, see [App theming](#app-theming-integrations)); **cursor** (the opt-in `cursors` plugin) — theme, size, hide while typing / when idle, Hyprland's software cursor and hide on touch (`compositor.input.cursor.theme`, `.size`, `.hide_when_typing`, `.hide_after_secs`, `.no_hardware_cursors`, `.hide_on_touch`; themes Mandara downloaded are listed in `~/.local/share/mandara/cursor-themes.json`) |
 | Wallpaper | folder, picker style / size / focus / names, fill and colour, transitions, random transition each change (`wallpaper.random_transition`), crossfade (`wallpaper.crossfade_ms`), **Keep the wallpaper still** (`wallpaper.still_on_niri`, off by default, Niri only: one wallpaper stays in place behind see-through workspaces, in the Overview and while switching, while windows and widgets move with their workspace; the depth effect rests meanwhile; needs Mandara's Niri drop-in and the default wallpaper renderer, not the older GPU one), light / dark and per-display variants, depth effect (`wallpaper.depth_effect`) and how its subject is found: `wallpaper.depth.mode` (`hand-tuned` or `model`), `auto_split`, `split` (0.05–0.95, model mode) (`wallpaper.*`); video wallpapers: pause behind windows / on battery, frame-rate limit, first frame only (`wallpaper.video.*`, see [Video wallpapers](#video-wallpapers)); the slideshow (`wallpaper.slideshow.*`, see [Wallpaper slideshow](#wallpaper-slideshow)) |
-| Desktop | clocks (24 faces, including depth, analog, word, split-flap, glass-tube and binary), system monitor, gauges, meters and thermals, weather, world clock, countdown, progress, to-do, sticky note, focus timer, quote, notebook tabs, calendars, sun / moon / globe, profile, shortcuts, toggles, sliders, palette, desk cat, bubbles, photo frame, sticker, six media layouts, machine card, screen time, prayer times, search, at a glance, GitHub, exchange rates, AI usage, games, decorations, plane visualizer, per-widget plate shape, outline, shadow, header, frame, rotation and mirror, alignment, font, numerals, calendar and language, show / hide them all (`desktop.widgets.*`, see [Desktop widgets](#desktop-widgets)); desktop cards and visualizers (`cards.*`, `visualizers.*`); the right-click menu: ring or list, items and their order, custom programs, size, labels, gesture, glass and animation (`desktop.menu.*`, see [Desktop menu](#desktop-menu)) |
+| Desktop | clocks (24 faces, including depth, analog, word, split-flap, glass-tube and binary), system monitor, gauges, meters and thermals, weather, world clock, countdown, progress, to-do, sticky note, focus timer, quote, notebook tabs, calendars, sun / moon / globe, profile, shortcuts, toggles, sliders, palette, desk pets (cat, dog, rabbit, fox), bubbles, photo frame, sticker, six media layouts, machine card, screen time, prayer times, search, at a glance, GitHub, exchange rates, AI usage, games, decorations, plane visualizer, per-widget plate shape, outline, shadow, header, frame, rotation and mirror, alignment, font, numerals, calendar and language, show / hide them all (`desktop.widgets.*`, see [Desktop widgets](#desktop-widgets)); desktop cards and visualizers (`cards.*`, `visualizers.*`); the right-click menu: ring or list, items and their order, custom programs, size, labels, gesture, glass and animation (`desktop.menu.*`, see [Desktop menu](#desktop-menu)) |
 | Typography | interface / display / Arabic / monospace fonts, ordered fallback fonts (`typography.fallback_fonts`, tried after `arabic_font` and before automatic per-language fallbacks), text scale, weight (`typography.*`); opt-in **system font sync** (`typography.sync.enabled` plus `fontconfig` / `gtk` / `qt` / `kde` / `browsers`) pushes those families to the desktop and restores Mandara's writes when turned off; the [font library](#font-library) (`font_library.*`) |
 | Motion | stiffness, damping, mass, animation speed, reduce motion (`motion.*`) |
 
@@ -363,7 +392,7 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 | Page | Settings |
 |---|---|
 | Bars | **Bar**: layout and appearance (`bar.*`); **Sidebars**: what each side edge holds, then the left/right plugin bars (`side_bars.*`) and the sidebar panel's widget tabs, cards and appearance (`sidebar.*`, `sidebar.look.*`); **Drop-down panels**: geometry, material, main menu and animation (`panels.*`, `bar.panel_radius`); **Edges & corners**: hover triggers (`edges.*`, `sidebar.hover_reveal`), hot corners (`hot_corners.*`) and rounded screen corners (`screen_corners.*`) |
-| Dock | layout (position, size — default 56 px, magnification, `dock.share_bar_edge` = `true` to sit between the glass pills of a bottom bar: with the dock at the bottom, the bar's layout *Floating pills*, its middle empty, always shown, not joined to side bars, and no other bar at the bottom, `dock.spring_feel` = `crisp` / `fluid` / `taut` / `off`), behaviour (auto-hide, delays, slide speed, bounces, `dock.click_behavior` = `focus-cycle` / `minimize-restore`, minimize into icon; window geometry is checked periodically only for Smart hiding), apps (`pinned` order — `"@launcher"` is the launcher button, at any position; it replaces 0.22's `launcher_button` / `launcher_at_end`, which are moved into `pinned` once — running, recent apps, indicators, badges), stacks (`[[dock.stacks]]` path / view / sort / display, `stack_items`, `fan_items`, `stack_names`), the Applications folder (`[dock.applications]` enabled / view / order / icon_size; replaces 0.1's `applications_slot`), Trash, the now-playing chip (`dock.media_chip`), appearance (freestanding icons, `dock.auto_squircle`, opacity, tint, radius, padding, spacing, shadow, rim; a border: `dock.border_width`, 0–6 px and 0 by default, `dock.border_color` = `accent`, `neutral` or `custom` with `dock.border_custom` = `"#rrggbb"`, and `dock.border_opacity`; `dock.material` = `classic`, the default, or `liquid`, with `dock.gloss` and `dock.refraction`, 0–1; grain under `[dock.grain]`, see [Surface grain](#surface-grain); `dock.separator_style` = `line` or `space`), indicators (`dock.indicator` = `dots`, `dot`, `bar`, `glow` or `none`), name labels (`dock.tooltip_style` = `pill` or `material`, `dock.tooltip_delay_ms`, 0–1000, 0 by default), the hover lift (`dock.hover_lift`, 0–16 px, with `[dock.motion] hover`) — every number clamped to `mandara_config::dock::ranges` (`dock.*`) |
+| Dock | layout (position, size — default 56 px, magnification, `dock.share_bar_edge` = `true` to sit between the glass pills of a bottom bar: with the dock at the bottom, the bar's layout *Floating pills*, its middle empty, always shown, not joined to regular sidebars, and no other bar at the bottom, `dock.spring_feel` = `crisp` / `fluid` / `taut` / `off`), behaviour (auto-hide, delays, slide speed, bounces, `dock.click_behavior` = `focus-cycle` / `minimize-restore`, `dock.middle_click` = `new-window` / `close-window`, minimize into icon; window geometry is checked periodically only for Smart hiding), apps (`pinned` order — `"@launcher"` is the launcher button, at any position; it replaces 0.22's `launcher_button` / `launcher_at_end`, which are moved into `pinned` once — running, recent apps, indicators, badges), stacks (`[[dock.stacks]]` path / view / sort / display, `stack_items`, `fan_items`, `stack_names`), the Applications folder (`[dock.applications]` enabled / view / order / icon_size; replaces 0.1's `applications_slot`), Trash, the now-playing chip (`dock.media_chip`), appearance (freestanding icons, `dock.auto_squircle`, opacity, tint, radius, padding, spacing, shadow, rim; a border: `dock.border_width`, 0–6 px and 0 by default, `dock.border_color` = `accent`, `neutral` or `custom` with `dock.border_custom` = `"#rrggbb"`, and `dock.border_opacity`; `dock.material` = `classic`, the default, or `liquid`, with `dock.gloss` and `dock.refraction`, 0–1; grain under `[dock.grain]`, see [Surface grain](#surface-grain); `dock.separator_style` = `line` or `space`), indicators (`dock.indicator` = `dots`, `dot`, `bar`, `glow` or `none`), name labels (`dock.tooltip_style` = `pill` or `material`, `dock.tooltip_delay_ms`, 0–1000, 0 by default), hover window previews (`dock.window_previews`, off by default; `dock.preview_width`, 160–320 px, default 216 px; `dock.preview_count`, 1–8 cards side by side, default 4 — both bounded by `mandara_config::taskbar::ranges`), the hover lift (`dock.hover_lift`, 0–16 px, with `[dock.motion] hover`) — every other number clamped to `mandara_config::dock::ranges` (`dock.*`) |
 | Launcher | ready-made looks ([Launcher looks](#launcher-looks)), style (classic / beacon), placement (`launcher.look.position`, see [Launcher placement](#launcher-placement)), align to the launcher button, width / height when attached and in the center, layout, grid columns and icon size, category chips, grouped results, keyboard hints, Beacon bar width and height, dim, results (`launcher.max_results`), providers and prefixes, ranking half-life and recent count, launching (`launcher.launch.*`, including `running_apps = "focus"` or `"launch"`) |
 | Window switcher | style, previews, scope, grouping by workspace (`switcher.group_by_workspace`, off by default), thumbnail width, columns (`switcher.*`); screen time retention, idle and limits (`screen_time.*`) |
 | Notifications | position, width, scale, opacity, joined to the bar (`notifications.joined`, off by default), timeouts per urgency, maximum visible, history size and age, do not disturb, quiet hours, rules (`notifications.*`) |
@@ -377,7 +406,7 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 | Audio & media | volume step, over-amplification, devices, routes (`audio.*`), players (`media.*`), sounds (`sounds.*`); visualizer and lyrics (Media plugin). Sound and sidebar device pickers share the labels and hidden-device choices configured here: click the current output or microphone name to choose a device |
 | Network & Bluetooth | `network.*` (`network.secret_agent`, on by default: Mandara asks for the Wi-Fi, 802.1X, VPN and mobile passwords NetworkManager needs; restart the shell to apply), `bluetooth.*` |
 | Power & idle | idle stages per power source, lock grace, battery alert levels (`power.low_percent`, `power.critical_percent`, `power.peripheral_low_percent` — also the coral mark of the battery OSD and the Bluetooth device rings), power profiles, session menu (its entries, the edge dock, grid or cards style — `session_menu.style` = `dock`, `grid` or `cards`, the cards lined up by `session_menu.cards_layout` = `row`, the default, or `column`, both centred and wrapping when they don't fit —, and where the dock opens: `session_menu.position` = `side`, the default, opposite the sidebar; `left`; `right`; `top`; `bottom`. At the bar, the menu joins an edge-frame bar or opens as a card beside a floating bar; away from the bar, it opens from the screen edge. Around the Notch bar, the background dim follows its rounded ends and shoulders, keeping the bar bright without leaving bright wallpaper at the screen corners. A bottom dock keeps it in a card above the dock), hooks (`idle.*`, `power.*`, `session_menu.*`, `hooks.*`) |
-| Date, time & location | formats, the clock panel's calendar (week numbers, `weekend` days, `hijri_dates`, `eastern_numerals`), the digits and calendar of the desktop clocks and widgets (`desktop_numerals`, `desktop_calendar`), calendars (refresh, reminders, agenda days), location, weather refresh (`datetime.*`, `calendar.*`, `location.*`, `weather.*`) |
+| Date, time & location | formats, the clock panel's calendar (week numbers, `weekend` days, `hijri_dates`, `eastern_numerals`), the digits and calendar of the desktop clocks and widgets (`desktop_numerals`, `desktop_calendar`), calendars (refresh, reminders, agenda days, and `calendar.my_events_color`, `"#e0a458"` by default and empty for the theme's accent, for your own events), location, weather refresh (`datetime.*`, `calendar.*`, `location.*`, `weather.*`) |
 | Applications | default and preferred apps, autostart (`apps.*`); `apps.skwir` (on by default; shown in About → Updates) installs and updates skwir, Mandara's Files app, on a home-folder install ([details](install.md#files-app-skwir)), and `apps.playhead` does the same for Playhead, its Music app ([details](install.md#music-app-playhead)). `apps.con` (on by default) keeps con up to date once you added it ([details](install.md#terminal-app-con)). Switching one on later doesn't install it by itself: use **Install** in Studio → About, or `mandara update playhead apply` (`skwir apply`); con is added from Studio → Applications → Mandara apps, or with `mandara update con apply` |
 | Compositor | the generated drop-in (`compositor.manage`), window look, effects, rules, tags and layouts (`compositor.*`), border colours (`integrations.compositor_borders`); on MangoWM, which overview the shell opens (`compositor.mango_overview.style` = `classic`, the default packed-card overview, or a MangoWM 0.19+ workspace overview: `workspace-all`, `workspace-occupied`, `workspace-scroll-all`, `workspace-scroll-occupied`) and optional overview visuals, written only when set: the classic overview's `gap_inner` and `gap_outer` (MangoWM's `overview_gap_inner` / `overview_gap_outer`, also used by its hot area and overcircle) and the workspace overview's `gap`, `scroll_direction`, `focused_dim_opacity` and `unfocused_dim_opacity`; the Config doctor's start-up notification about new problems in your compositor config (`compositor.doctor_notify`, on by default) |
 
@@ -556,6 +585,14 @@ program it starts, or controls them when your dwl has the `ipc` patch. See
 [scroll](install.md#scroll) and [dwl](install.md#dwl) for setup and what the
 bar can control.
 
+## Zoolander integration
+
+Zoolander is followed over its control socket
+(`$XDG_RUNTIME_DIR/zoolander-<display>.sock`). Its settings are a Lua program of
+your own in `~/.config/zoolander`, so Mandara writes nothing there and Studio
+explains why the settings it can't apply are locked. See
+[Zoolander](install.md#zoolander) for setup and what the bar can control.
+
 ## Desktop widgets
 
 `[desktop.widgets]` lists everything painted on the wallpaper layer
@@ -708,8 +745,10 @@ Kinds:
   `length`, `thickness`; click or scroll to set. Palette: `swatch`,
   `labels`, `columns`; a click copies the colour.
 - **`pet`**, **`bubbles`**, **`photo`**, **`sticker`** (`desktop-fun`) —
-  the desk cat (`size`, `name`; 12 fps while seen, 2 fps asleep at night,
-  a click pokes it), bubbles (`count`, `min_size`, `max_size`, `speed`,
+  a desk pet (`animal`: `cat`, `dog`, `rabbit`, `fox`; `coat`, counted from
+  1: four coats, three for the fox; `size`, 40 to 400, 84 to start with;
+  `name`; 12 fps while seen, 4 fps
+  asleep between midnight and six, a click pats it), bubbles (`count`, `min_size`, `max_size`, `speed`,
   `width`, `height`; 24 fps while seen), a photo frame (`folder`,
   `minutes`, `crop`, `width`, `height`; a click shows the next) and a
   sticker (`image`, `size`, `border`: a die-cut outline).
@@ -890,7 +929,7 @@ longer a silent grey desktop: a notification says why, once per session.
 
 - **One decoder per clip.** Every display showing the same clip shares one
   decode thread (VA-API through ffmpeg when the GPU can, otherwise
-  pure-Rust rav1d for AV1); each display converts the decoded
+  the built-in rav1d for AV1); each display converts the decoded
   picture straight into its own wallpaper buffer at the clip's resolution,
   and the compositor scales it with the fill mode (Tile shows a clip once,
   centred).
@@ -1073,7 +1112,7 @@ icon = "folder"
 command = ["nautilus", "--new-window"]
 ```
 
-## Side bar
+## A bar on a side edge
 
 `bar.position = "left"` or `"right"` puts a slim vertical bar
 (`bar.vertical_width`, 32–64, default 40) on that edge. It is always drawn
@@ -1083,7 +1122,7 @@ only on itself. Zones run top → middle → bottom: start group at the top,
 center group centred, end group at the bottom. Plugins draw a compact
 column form — stacked clock digits, number-only tags in a column, tray
 icons stacked, icon over value for sound and mini stats; an item whose
-content is still wider than the bar is left out of the side bar. Panels
+content is still wider than the bar is left out there. Panels
 and the main menu grow sideways out of the bar (the same morph, turned
 90°); the launcher keeps its own edge and opens beside the bar.
 
@@ -1092,10 +1131,10 @@ default 6) round the rest of the display, joined to the bar with concave
 corners. It reserves no space of its own (keep the compositor's outer
 gaps at least that wide) and never takes clicks. A flush top or bottom
 edge frame or hairline can have it too: strips on the three edges the bar
-doesn't cover, with the bar's corner curves moved in to them, and a side
-bar joined to the bar replaces the strip on its edge.
+doesn't cover, with the bar's corner curves moved in to them, and a regular
+sidebar joined to the bar replaces the strip on its edge.
 
-Interplay: auto-hide doesn't apply to a side bar; the dock can't share its
+Interplay: auto-hide doesn't apply to a bar on a side edge; the dock can't share its
 edge (it moves to the bottom there); the sidebar slides out beside the
 bar when they share an edge (its hover trigger is then off — open it from
 the bar or `mandara msg sidebar toggle`); the power dock's hover trigger
@@ -1116,7 +1155,7 @@ radius wherever its inner edge meets the bar or a screen edge.
   notch the two merge, the notch ending square at the sidebar with a
   fillet under it. A sidebar narrower than the gap beside the notch hangs
   from the edge on its own shoulder.
-- **Side bar:** beside a bar on its edge it continues the strip, carrying
+- **A bar on a side edge:** beside a bar on its edge it continues the strip, carrying
   the bar's top and bottom fillets (or the screen frame's corners) to its
   own edge; on the other edge it flares into the top and bottom edges.
 
@@ -1150,7 +1189,7 @@ The first bar in `order` is the **primary** bar: global features (the
 launcher, notifications joined to the bar, the session menu) and the
 `/bar/...` config paths and `bar …` commands use it. Reordering the list
 changes the primary; removing it promotes the next bar; the last bar can't
-be removed. Studio → Bars → Items has the manager that adds, selects,
+be removed. Studio → Bars → Items has the builder that adds, selects,
 duplicates, reorders, renames and switches bars off without deleting them,
 and the Items, Presets, Layout, Appearance and Behaviour tabs apply to the
 selected bar (Studio moves it to the front internally, so saved values keep
@@ -1159,7 +1198,7 @@ their place).
 - **Same edge:** two bars on one edge stack in list order, the first nearest
   the screen edge; each reserves its own strip, so windows tile below all of
   them. Separate edges never overlap: a vertical bar spans between the top
-  and bottom stacks, and the side bars span between them too. Each bar
+  and bottom stacks, and the regular sidebars span between them too. Each bar
   auto-hides on its own `auto_hide` (its reveal strip slides only that bar;
   `bar hide` hides them all).
 - **Displays:** each bar has its own `displays` (`all`, `primary` or a list of
@@ -1171,7 +1210,7 @@ their place).
   touches another.
 - **Looks and presets** continue to change only the primary bar; your other
   bars and their items stay as you set them. `bars style <bar> …` applies a
-  preset to one bar explicitly (styles whose rail is a side bar stay on the
+  preset to one bar explicitly (styles whose rail is a regular sidebar stay on the
   primary).
 - **Panels** open from the item's own bar and clear every bar stacked on that
   edge.
@@ -1201,7 +1240,7 @@ An icon-sized item (about as long as it is thick) takes `icon_shape`; any
 shape but `match` also makes it square, so it reads as a round button. The
 round Material 3 Expressive shapes are painted from overlapping circles,
 so over a see-through bar (`bar.opacity` below 1) they draw as plain
-circles. `side_bars.icon_shape` does the same for a side bar's pill items
+circles. `side_bars.icon_shape` does the same for a regular sidebar's pill items
 (`match` follows the bar). `bar.height` goes up to 60 for the taller
 styles.
 
@@ -1274,26 +1313,26 @@ items*); `bar style` never does.
 **Hiding an item for now.** The eye beside an item in Studio's layout
 designer hides it without taking it off: the item keeps its place, and the
 bar's `hidden_items` lists it (`side_bars.left.hidden_items` and
-`side_bars.right.hidden_items` for the side bars). Moving a hidden item keeps
+`side_bars.right.hidden_items` for the regular sidebars). Moving a hidden item keeps
 it hidden, taking it off forgets it, and Looks never carry the list.
 
 **Your items stay.** Whatever a preset or a Look lays out on the bars is
 recorded (`bar.layout_items`, and `bar.style_items` for what a style adds
 while keeping your items), and the next one takes exactly that away. An
-item is yours when you placed or moved it in Studio's layout designer
+item is yours when you placed or moved it in Studio's bar builder
 (`bar.yours`) or when no preset put it there; a config from before this
-was recorded counts the shipped bar and side bars, the active Look's and
+was recorded counts the shipped bar and regular sidebars, the active Look's and
 the active style's own items as theirs and everything else as yours.
 Your items come back after every switch, never twice: in their zone (in
 the start and middle zones after the layout's own items, in the end zone
-before them, so the session button keeps the far end); an item on a side
-bar that stops showing moves to the bar's zone in the same place (top →
+before them, so the session button keeps the far end); an item on a regular
+sidebar that stops showing moves to the bar's zone in the same place (top →
 start, middle → middle, bottom → end). A plugin you removed never comes
 back, and the plugins your items and desktop widgets need stay on.
 Switching back and forth gives the same bar every time.
 
 While a bar draws its items on tiles of their own (every style, and a
-side bar with pill items), the workspace / tag buttons take its shapes
+regular sidebar with pill items), the workspace / tag buttons take its shapes
 too: each tag is a flower, cookie, burst, squircle, tile or a piece of a
 connected group, showing the icon of the app on it (or its number when
 it's empty, or when `[plugins.settings.workspaces] app_icons = false`).
@@ -1303,16 +1342,16 @@ it's empty, or when `[plugins.settings.workspaces] app_icons = false`).
 `mandara msg bar hide` puts the bar away and frees its space until
 `mandara msg bar show` (or `bar toggle`); touching its edge still peeks it
 out, as with auto-hide. It isn't saved: a restart brings the bar back. A
-side bar always stays.
+bar on a side edge always stays.
 
-## Side bars (`[side_bars]`)
+## Regular sidebars (`[side_bars]`)
 
-Besides the main bar, a slim **left and right side bar** can hold plugin
+Besides the main bar, a slim **left and right regular sidebar** can hold plugin
 chips: icons, pills and islands, never widget cards. Each side has three
 groups (top, middle, bottom), and a chip opens its plugin's panel sideways
 out of its bar, on that monitor only, like a chip in the main bar. Plugins
 draw their column form there (stacked clock digits, a vertical workspace
-strip, icon over value), whatever edge the main bar is on. Side bars
+strip, icon over value), whatever edge the main bar is on. Regular sidebars
 appear on an output unless a bar shown there takes that same edge (each
 bar's own `displays` decides where it shows), span between the top and
 bottom bar stacks, and never join the main bar's own edge. They are off by
@@ -1322,7 +1361,7 @@ default:
 [side_bars]
 enabled = false          # the master switch
 joined = true            # one frame with the top / bottom bar (see below)
-shape = "pills"          # separate side bars: pills | island | slab
+shape = "pills"          # separate regular sidebars: pills | island | slab
 width = 40               # 28–72 px
 edge_gap = 6             # 0–32: gap to the screen edge (separate) and around the end groups
 chip_size = 34           # 16–72: an item's extent across the bar (at most the width)
@@ -1334,7 +1373,7 @@ chip_fill = 1.0          # 0–3: strength of the pill / island wash
 align = "screen"         # middle group: screen (middle of the edge) | between | start | end
 corner_radius = 16       # 0–36: pills, island, slab and items (times Style → roundness)
 flare_radius = 18        # 0–40: the curves where it meets the bar, the screen edge and its panels
-opacity = 1.0            # separate side bars: background opacity (0–1)
+opacity = 1.0            # separate regular sidebars: background opacity (0–1)
 tint = 0.0               # separate: share of the side's accent in the fill (0–0.6)
 glass = false            # separate: your wallpaper, frosted, under the fill
 rim = true               # separate: the specular rim light…
@@ -1360,7 +1399,7 @@ middle = ["power"]
 bottom = ["notifications"]
 ```
 
-Each side bar can also have a look of its own, over the shared one. Any
+Each regular sidebar can also have a look of its own, over the shared one. Any
 key left out follows the shared `[side_bars]` setting (`chips`,
 `icon_shape`) or the bar's (`item_shape`, `icon_fill`):
 
@@ -1374,45 +1413,45 @@ item_inset = 3           # 0–20: space between the items and the bar's long ed
 style = "tile-dock"      # the bar style that set these (see below)
 ```
 
-A **bar style for one side bar** sets those keys at once:
+A **bar style for one regular sidebar** sets those keys at once:
 Studio → Bars → Sidebars (the *Style* chips above each bar's groups) or
 `mandara msg side-bar style left|right expressive|tile-dock|rail|segmented|none`
 (the four original styles; the newer ones shape the whole bar).
-It shapes that bar alone: the main bar, the other side bar and the shared
+It shapes that bar alone: the main bar, the other regular sidebar and the shared
 settings stay as they are. Another style, or `none` (*Shared*), clears
-exactly what the last one set; a side bar you shaped by hand is never
+exactly what the last one set; a regular sidebar you shaped by hand is never
 cleared.
 
-- **Joined (the default).** The top (or bottom) bar and the side bars
-  become one frame, like a puzzle piece: each side bar is a column of the
+- **Joined (the default).** The top (or bottom) bar and the regular sidebars
+  become one frame, like a puzzle piece: each regular sidebar is a column of the
   bar's own fill hanging from it, with concave curves where it meets the
   bar and the far screen edge. The bar is drawn as the **edge frame**
   while they're joined (not floating); `bar.layout` and
   `bar.floating_frame` are kept and come back when they're separate. The
   frame shares the bar's material (`bar.opacity`, `bar.tint`), so the
   separate-only material settings above don't apply. Only a top or bottom
-  bar joins; beside a left or right main bar the other side bar floats.
-- **Separate.** Each side bar floats `edge_gap` clear of its edge, below
+  bar joins; beside a left or right main bar the other regular sidebar floats.
+- **Separate.** Each regular sidebar floats `edge_gap` clear of its edge, below
   the bar's reserved band: a glass pill per group, one island packing the
   groups, or a slab along the whole edge (panels pour out of the slab; they
   float beside pills and islands). They have their own opacity, accent
   tint, frosted glass, rim light and shadow.
-- **Pinned or not.** A pinned side bar reserves its depth (plus
+- **Pinned or not.** A pinned regular sidebar reserves its depth (plus
   `bar.window_gap`) as an exclusive zone. Unpinned, it slides off its
   edge and reserves nothing; resting the pointer on that edge for
   `reveal_delay_ms` brings it back, and it stays out while the pointer is
   on it or one of its panels is open.
-- **The widget sidebar gives way.** While a side bar holds the sidebar's
-  edge, the sidebar (and its hover trigger, pin and reserved space) is not
-  used; `[sidebar]` is kept unchanged and comes back when side bars are
+- **The widget sidebar gives way.** While a regular sidebar holds its
+  edge, the widget sidebar (and its hover trigger, pin and reserved space) is not
+  used; `[sidebar]` is kept unchanged and comes back when regular sidebars are
   off or that side is switched off. The power dock's hover edge is off on
-  an edge with a side bar.
+  an edge with a regular sidebar.
 
 Arrange each group's plugins in Studio → Bars → Sidebars. Its picker
-gives each edge a side bar, the sidebar or nothing (an edge holds one of
-them; a preset's rail changes only with its preset); the side bar section
-below shows each side bar's top, middle and bottom groups and their
-behavior, shape, items and material.
+gives each edge a regular sidebar, the widget sidebar or nothing (an edge
+holds one of them; a preset's rail changes only with its preset). Below it,
+*Regular sidebar* shows each one's top, middle and bottom groups, and its
+*Settings* their behavior, shape, items and material.
 Commands: `mandara msg side-bars on|off|toggle`, `side-bars join
 on|off|toggle`, `side-bar pin left|right [on|off|toggle]`, `side-bar show
 left|right [on|off|toggle]`, `side-bars status`.
@@ -1445,10 +1484,10 @@ desktop's menu is still a right-click anywhere else on the desktop, and
 the main menu's **Apps & tools** page gains a **Desktop menu** tile that
 opens it where you clicked. Studio shows the setting (Bars →
 Behaviour → *Main menu in the bar's gaps*) locked for a full-width bar or
-a side bar (no gaps), while clicks pass through empty bar space, and while
+a bar on a side edge (no gaps), while clicks pass through empty bar space, and while
 empty bar space opens the desktop's menu or the shortcuts menu.
 
-The glass menu and glass side bars show your wallpaper, blurred. How much
+The glass menu and regular glass sidebars show your wallpaper, blurred. How much
 is yours to set (Bars → Drop-down panels → Main menu → *Glass blur* and
 *Blur strength*):
 

@@ -3,7 +3,7 @@
 //! up in the theme (`$XDG_DATA_HOME/sounds`, `$XDG_DATA_DIRS/sounds`), its
 //! `Inherits=` chain and finally `freedesktop`, trying ever shorter names
 //! ("message-new-instant" → "message-new" → "message"); a `.disabled` file
-//! silences it. Files decode in pure Rust (`lewton` for Ogg Vorbis, `hound`
+//! silences it. Files decode in pure Rust (`symphonia` for Ogg Vorbis, `hound`
 //! for WAV).
 //!
 //! Playback goes through the PulseAudio native protocol's sample cache
@@ -22,7 +22,6 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::CString;
-use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -500,21 +499,67 @@ pub fn decode(path: &Path) -> Result<Clip, String> {
     Ok(clip.into_stereo_at_most())
 }
 
+/// A file can hold several streams one after the other; they play as one
+/// sound for as long as the rate and the channels stay the same.
 fn decode_vorbis(path: &Path) -> Result<Clip, String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut reader = lewton::inside_ogg::OggStreamReader::new(BufReader::new(file)).map_err(|e| format!("{}: {e}", path.display()))?;
-    let channels = reader.ident_hdr.audio_channels;
-    let rate = reader.ident_hdr.audio_sample_rate;
+    use symphonia::core::errors::Error;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::formats::probe::Hint;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+
+    let failed = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let file = std::fs::File::open(path).map_err(|e| failed(&e))?;
+    let source = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    hint.with_extension("ogg");
+    let mut format = symphonia::default::get_probe().probe(&hint, source, FormatOptions::default(), MetadataOptions::default()).map_err(|e| failed(&e))?;
+    let mut stream = VorbisStream::open(format.as_ref()).map_err(|e| failed(&e))?;
+    let (rate, channels) = (stream.rate, stream.channels);
     let cap = (MAX_CLIP.as_secs_f64() * f64::from(rate) * f64::from(channels)) as usize;
     let mut samples = Vec::new();
-    while let Some(packet) = reader.read_dec_packet_itl().map_err(|e| format!("{}: {e}", path.display()))? {
-        samples.extend_from_slice(&packet);
-        if samples.len() >= cap {
-            samples.truncate(cap);
-            break;
+    let mut packet_samples = Vec::new();
+    while samples.len() < cap {
+        let packet = match format.next_packet() {
+            Ok(Some(packet)) => packet,
+            Ok(None) => break,
+            Err(Error::ResetRequired) => {
+                stream = VorbisStream::open(format.as_ref()).map_err(|e| failed(&e))?;
+                if (stream.rate, stream.channels) != (rate, channels) {
+                    break;
+                }
+                continue;
+            }
+            Err(e) => return Err(failed(&e)),
+        };
+        if packet.track_id != stream.track {
+            continue;
         }
+        stream.decoder.decode(&packet).map_err(|e| failed(&e))?.copy_to_vec_interleaved(&mut packet_samples);
+        samples.extend_from_slice(&packet_samples);
     }
+    samples.truncate(cap);
     Ok(Clip { rate, channels, samples })
+}
+
+/// The audio of the Ogg stream being read, and its decoder.
+struct VorbisStream {
+    track: u32,
+    rate: u32,
+    channels: u8,
+    decoder: Box<dyn symphonia::core::codecs::audio::AudioDecoder>,
+}
+
+impl VorbisStream {
+    fn open(format: &dyn symphonia::core::formats::FormatReader) -> Result<Self, String> {
+        let none = || "no audio".to_string();
+        let track = format.default_track(symphonia::core::formats::TrackType::Audio).ok_or_else(none)?;
+        let params = track.codec_params.as_ref().and_then(|params| params.audio()).ok_or_else(none)?;
+        let rate = params.sample_rate.ok_or_else(none)?;
+        let channels = params.channels.as_ref().and_then(|channels| u8::try_from(channels.count()).ok()).ok_or_else(none)?;
+        let decoder = symphonia::default::get_codecs().make_audio_decoder(params, &Default::default()).map_err(|e| e.to_string())?;
+        Ok(Self { track: track.id, rate, channels, decoder })
+    }
 }
 
 fn decode_wav(path: &Path) -> Result<Clip, String> {
@@ -1155,6 +1200,23 @@ mod tests {
         upload(&mut p, name, &clip, 0.0).unwrap();
         play_sample(&mut p, name, "test").unwrap();
         p.ack(Command::RemoveSample(CString::new(name).unwrap())).unwrap();
+    }
+
+    /// Two streams in one file (0.2 s, then 0.3 s) play one after the other.
+    #[test]
+    fn a_chained_vorbis_file_plays_to_its_end() {
+        const FILE: &[u8] = include_bytes!("../tests/data/chained.ogg");
+        /// The length of the first stream.
+        const FIRST: usize = 3642;
+        let dir = tempfile::tempdir().unwrap();
+        let length = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            decode(&path).unwrap().duration().as_millis()
+        };
+        let (first, both) = (length("first.ogg", &FILE[..FIRST]), length("both.ogg", FILE));
+        assert!((180..=230).contains(&first), "{first} ms");
+        assert!((470..=560).contains(&both), "{both} ms");
     }
 
     #[test]

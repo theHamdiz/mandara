@@ -837,6 +837,7 @@ pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String]
         crate::plugins::quran::off_the_desktop(cx);
     }
     if items.is_empty() {
+        crate::desktop_media::retain_asked(cx);
         return widgets::WidgetScene::default();
     }
     let mut ws = widgets::WidgetScene { items, units: cfg.units(), wind_unit: cfg.weather.wind_unit, h24: cfg.general.clock_24h, rtl: cfg.general.locale.is_rtl(), week_start: crate::plugins::clock::week_start_days(cx), ..widgets::WidgetScene::default() };
@@ -1033,7 +1034,9 @@ fn media_data(d: &mut widgets::WidgetData, items: &[mandara_config::desktop_widg
         artist: state.artist.clone(),
         playing: state.status == mandara_services::PlaybackStatus::Playing,
         position_ms: ms(state.position),
-        at_ms: now_ms - ms(state.position_at.elapsed()),
+        // The two clocks are read a moment apart: rounded, so that the same
+        // position is the same scene.
+        at_ms: (now_ms - ms(state.position_at.elapsed()) + POSITION_STEP_MS / 2).div_euclid(POSITION_STEP_MS) * POSITION_STEP_MS,
         rate: state.rate,
         length_ms: state.length.map(ms).unwrap_or(0),
         live: state.is_live(),
@@ -1042,6 +1045,9 @@ fn media_data(d: &mut widgets::WidgetData, items: &[mandara_config::desktop_widg
         lyrics_loading: loading,
     });
 }
+
+/// How exactly a song's position is kept.
+const POSITION_STEP_MS: i64 = 50;
 
 /// Physical px a picture is decoded for: its reference size at the
 /// tallest display's density (a 4K screen is twice the reference).
@@ -1059,7 +1065,7 @@ fn identity_data(d: &mut widgets::WidgetData, items: &[mandara_config::desktop_w
                 let me = crate::plugins::main_menu::me();
                 let avatar = me.picture.as_deref().and_then(|p| crate::desktop_media::picture(p, edge(PROFILE_AVATAR_PX, w.place.scale()), cx));
                 let dnd = crate::hub::try_hub(cx).is_some_and(|h| h.read(cx).notifications.dnd);
-                d.me = Some(widgets::MeInfo { name: me.name, login: me.login, host: me.host, uptime_s: crate::plugins::main_menu::uptime_secs().unwrap_or(0), avatar, dnd });
+                d.me = Some(widgets::MeInfo { name: me.name, login: me.login, host: me.host, uptime_s: crate::desktop_info::whole_minutes(crate::plugins::main_menu::uptime_secs().unwrap_or(0)), avatar, dnd });
             }
             K::Shortcuts(sw) => {
                 let mut tiles = Vec::new();
@@ -1114,6 +1120,12 @@ fn identity_data(d: &mut widgets::WidgetData, items: &[mandara_config::desktop_w
                     if let Some(pic) = crate::desktop_media::picture(&path, edge(size, 1.0), cx) {
                         d.pictures.insert(w.id.clone(), pic);
                     }
+                }
+            }
+            K::Pet(x) => {
+                let pose = if widgets::pets::asleep(&chrono::Local::now()) { widgets::pets::sprites::Pose::Asleep } else { widgets::pets::sprites::Pose::Awake };
+                if let Some(drawn) = crate::desktop_media::pet(&w.id, x.animal, x.coat, edge(x.size, w.place.scale()), pose, cx) {
+                    d.pets.insert(w.id.clone(), drawn);
                 }
             }
             K::Sticker(st) if !st.image.trim().is_empty() => {
@@ -1200,11 +1212,12 @@ fn calendar_events(items: &[mandara_config::desktop_widgets::DesktopWidget], cfg
     let Some(store) = crate::calendar::store(cx) else { return Vec::new() };
     let now = chrono::Local::now();
     let first = first_shown_day(items, now.date_naive(), desktop::hijri_today(cfg, cx), desktop::hijri_offset(cfg));
-    let from = first.and_hms_opt(0, 0, 0).and_then(|d| d.and_local_timezone(chrono::Local).earliest()).unwrap_or(now);
-    let colors: Vec<Option<u32>> = cfg.calendar.sources.iter().filter(|s| s.enabled).map(|s| mandara_theme::Color::from_hex(s.color.trim()).ok().map(|c| {
+    let from = mandara_services::calendar::day_start(first);
+    let colors = crate::calendar::SourceColors::of(&cfg.calendar);
+    let rgb = |c: mandara_theme::Color| {
         let [r, g, b, _] = c.to_rgba8();
         (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
-    })).collect();
+    };
     let out: Vec<widgets::EventItem> = store
         .read(cx)
         .between(from, now + chrono::Duration::days(EVENT_DAYS))
@@ -1217,7 +1230,7 @@ fn calendar_events(items: &[mandara_config::desktop_widgets::DesktopWidget], cfg
             end_ms: o.end.timestamp_millis(),
             all_day: o.all_day,
             title: o.summary.clone(),
-            color: colors.get(o.source).copied().flatten(),
+            color: colors.get(o.source).map(rgb),
         })
         .collect();
     capped(out, now.timestamp_millis())
@@ -1486,7 +1499,8 @@ impl Out {
 
 struct Renderer {
     text_editing: bool,
-    scene: Option<Scene>,
+    /// Shared, so a step borrows nothing of the engine and copies nothing.
+    scene: Option<Arc<Scene>>,
     outs: Vec<Out>,
     text: Option<TextPainter>,
     alpha: bool,
@@ -1550,7 +1564,7 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
         loop {
             match rx.try_recv() {
                 Ok(Msg::Scene(s)) => {
-                    r.scene = Some(*s);
+                    r.scene = Some(Arc::from(s));
                     new_scene = true;
                 }
                 Ok(Msg::Edit(widget, action)) => {

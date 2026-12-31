@@ -1,6 +1,6 @@
 //! Compositor-neutral navigation model.
 //!
-//! MangoWM's, River's and Pinnacle's tags and Niri/Hyprland/Umbriel/Sway/KWin/Aqueous/labwc/COSMIC/Jay's workspaces are
+//! MangoWM's, River's and Pinnacle's tags and Niri/Hyprland/Umbriel/Sway/KWin/Aqueous/labwc/COSMIC/Jay/Zoolander's workspaces are
 //! modelled natively rather than squeezed into a lowest-common-denominator
 //! struct.
 
@@ -23,6 +23,7 @@ pub enum CompositorKind {
     Pinnacle,
     Scroll,
     Dwl,
+    Zoolander,
 }
 
 impl CompositorKind {
@@ -45,6 +46,7 @@ impl CompositorKind {
             CompositorKind::Pinnacle => Target::Pinnacle,
             CompositorKind::Scroll => Target::Scroll,
             CompositorKind::Dwl => Target::Dwl,
+            CompositorKind::Zoolander => Target::Zoolander,
         }
     }
 }
@@ -79,7 +81,23 @@ pub fn is_unnumbered(id: u32) -> bool {
     id >= UNNUMBERED_ID_BASE
 }
 
-/// One linear / scrollable workspace (Niri, Hyprland, Umbriel, Sway, scroll).
+/// The id of a workspace known by its name alone: a hash of it in the range
+/// from [`UNNUMBERED_ID_BASE`] (FNV-1a, so it's the same in every snapshot
+/// and every run).
+pub(crate) fn unnumbered_id(name: &str) -> u32 {
+    const FNV_OFFSET: u32 = 0x811c_9dc5;
+    const FNV_PRIME: u32 = 0x0100_0193;
+    let hash = name.bytes().fold(FNV_OFFSET, |h, b| (h ^ u32::from(b)).wrapping_mul(FNV_PRIME));
+    UNNUMBERED_ID_BASE | (hash & !UNNUMBERED_ID_BASE)
+}
+
+/// The id of a workspace whose name may be a number (Zoolander): the number
+/// when it is written the way a number is, otherwise [`unnumbered_id`].
+pub(crate) fn workspace_id(name: &str) -> u32 {
+    name.parse().ok().filter(|n: &u32| *n > 0 && !is_unnumbered(*n) && n.to_string() == name).unwrap_or_else(|| unnumbered_id(name))
+}
+
+/// One linear / scrollable workspace (Niri, Hyprland, Umbriel, Sway, scroll, Zoolander).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceStatus {
     /// Its number (what "go to workspace N" takes), or a made-up id from
@@ -160,6 +178,25 @@ pub struct ClientInfo {
     pub special_shown: bool,
 }
 
+impl ClientInfo {
+    /// Whether `other` is the same window in the same state, whatever its
+    /// title says now.
+    pub fn same_but_title(&self, other: &Self) -> bool {
+        let Self { id, title: _, app_id, monitor, tags, focused, floating, fullscreen, minimized, geometry, on_special, special_shown } = self;
+        *id == other.id
+            && *app_id == other.app_id
+            && *monitor == other.monitor
+            && *tags == other.tags
+            && *focused == other.focused
+            && *floating == other.floating
+            && *fullscreen == other.fullscreen
+            && *minimized == other.minimized
+            && *geometry == other.geometry
+            && *on_special == other.on_special
+            && *special_shown == other.special_shown
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MonitorInfo {
     pub name: String,
@@ -172,7 +209,7 @@ pub struct MonitorInfo {
 }
 
 /// A shortcut as the running compositor holds it, for a compositor whose
-/// config is a program and can't be read as a file (Pinnacle).
+/// config is a program and can't be read as a file (Pinnacle, Zoolander).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveBind {
     /// Normalized like every other chord Mandara compares.

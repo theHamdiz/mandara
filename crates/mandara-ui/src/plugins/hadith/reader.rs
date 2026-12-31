@@ -14,6 +14,8 @@
 //! label and grade above it and the reference and actions below it stay in
 //! sight.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::time::Duration;
 
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px, svg};

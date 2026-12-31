@@ -8,7 +8,7 @@
 //! * [`crate::bar_styles::StyleItems::added`] — what a bar style put in
 //!   while keeping your items.
 //! * [`crate::BarConfig::yours`] — items you placed or moved yourself
-//!   (Studio's layout designer marks them).
+//!   (Studio's bar builder marks them).
 //!
 //! An item is **yours** when you placed or moved it, or when no preset or
 //! Look put it where it is. A config written before any of this was

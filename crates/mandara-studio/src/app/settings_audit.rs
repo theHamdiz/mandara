@@ -596,7 +596,7 @@ fn every_compositor_setting_reaches_its_drop_ins() {
         let after = emitted(&next);
         for (t, text) in &after {
             if *t == mandara_config::compositor::Target::Niri {
-                kdl::KdlDocument::parse_v1(text).unwrap_or_else(|e| panic!("{} = {value}: niri drop-in isn't valid KDL: {e:?}\n{text}", s.path));
+                mandara_config::compositor::niri_document(text).unwrap_or_else(|e| panic!("{} = {value}: niri drop-in isn't valid KDL: {e:?}\n{text}", s.path));
             } else {
                 let (open, close) = (text.matches('{').count(), text.matches('}').count());
                 assert_eq!(open, close, "{} = {value}: unbalanced braces in the {t:?} drop-in\n{text}", s.path);
@@ -684,6 +684,9 @@ fn mango_accepts_every_studio_option() {
         no_shadow: Some(true),
         confine_pointer: Some(true),
         force_tiled_state: Some(true),
+        fullscreen: Some(true),
+        maximized: Some(true),
+        no_focus: Some(true),
     });
     let dir = tempfile::tempdir().unwrap();
     for chunk in super::compositor_page::MANGO_LAYOUTS.chunks(9) {

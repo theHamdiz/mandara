@@ -3,6 +3,26 @@
 //! completed folds, drag-or-menu moves between lists and documented
 //! commands. Data and rules live in [`crate::todo_lists`].
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -15,7 +35,7 @@ use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PanelCx, PanelSpec, PluginI
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
-use super::fn_view;
+use super::{follow, follow_with, model_view};
 use crate::bidi::Bidi as _;
 use crate::card_drafts::TextDraft;
 use crate::icons::{any_icon, icon};
@@ -874,7 +894,7 @@ fn surface(rows_key: &'static str, rows_default: i64, ids: &'static Ids, in_card
     let field = task_input(cx);
     let name_field = name_input(&ui, cx);
     let kept = drafts.map(|card| (card, ui.clone(), field.clone(), name_field.clone()));
-    let view = fn_view(
+    let view = model_view(
         None,
         move |palette, window, cx| {
             let prefs = prefs(cx, rows_key, rows_default);
@@ -885,6 +905,7 @@ fn surface(rows_key: &'static str, rows_default: i64, ids: &'static Ids, in_card
         window,
         cx,
     );
+    follow(&view, &productivity(cx), cx);
     if let Some((card, ui, field, name_field)) = kept {
         keep_drafts(&view, card, ui, field, name_field, cx);
     }
@@ -933,10 +954,14 @@ fn mutation_command(
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, mandara_i18n::tk("To-do"), mandara_i18n::tk("Tasks grouped into lists, for the sidebar and bar"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
-        let bar = fn_view(
+        // The count the bar item was last drawn with.
+        let shown = Rc::new(Cell::new(None));
+        let drawn = shown.clone();
+        let bar = model_view(
             None,
-            |palette, _, cx| {
+            move |palette, _, cx| {
                 let open = productivity(cx).read(cx).open_todos(bar_filter(cx));
+                drawn.set(Some(open));
                 div()
                     .flex()
                     .items_center()
@@ -948,6 +973,12 @@ pub fn register(r: &mut PluginRegistry) {
             window,
             cx,
         );
+        // A running focus timer and typed notes notify this model too: only
+        // another count changes the bar item.
+        let model = productivity(cx);
+        follow_with(&bar, &model, move |model, cx| {
+            shown.get() != Some(model.read(cx).open_todos(bar_filter(cx)))
+        }, cx);
         let panel = surface("panel_rows", DEFAULT_PANEL_ROWS, &PANEL_IDS, false, Some(panel_cx.clone()), None, window, cx);
         let sidebar = surface("card_rows", DEFAULT_CARD_ROWS, &CARD_IDS, true, None, panel_cx.is_card().then(|| panel_cx.clone()), window, cx);
         PluginInstance {

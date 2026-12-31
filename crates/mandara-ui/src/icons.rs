@@ -4,6 +4,8 @@
 //! at any scale and follow the theme. Also provides a few procedural icons
 //! (ring meters, battery) that encode live values.
 
+use std::rc::Rc;
+use std::time::Duration;
 use std::borrow::Cow;
 use std::f32::consts::TAU;
 
@@ -82,6 +84,9 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "minus" => r#"<path d="M5 12h14"/>"#.into(),
         "keyboard" => r#"<rect x="2.5" y="6" width="19" height="12" rx="3"/><path d="M6.5 10h1M10.5 10h1M14.5 10h1M18 10h-.5M7.5 14h9"/>"#.into(),
         "arrow" => r#"<path d="M5 19L19 5M10 5h9v9"/>"#.into(),
+        "highlighter" => r#"<path d="M9.5 14.5l-4-4 8.2-6.7a1.8 1.8 0 0 1 2.4.1l3 3a1.8 1.8 0 0 1 .1 2.4z"/><path d="M5.5 10.5l-.7 3.7 1 1 3.7-.7"/><path d="M4 20h16"/>"#.into(),
+        "step" => r#"<circle cx="12" cy="12" r="8.5"/><path d="M10.2 9.4L12.6 8v8"/>"#.into(),
+        "blur" => r#"<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M8.3 8.3h.01M12 8.3h.01M15.7 8.3h.01M8.3 12h.01M12 12h.01M15.7 12h.01M8.3 15.7h.01M12 15.7h.01M15.7 15.7h.01"/>"#.into(),
         "undo" => r#"<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>"#.into(),
         "pointer" => r#"<path d="M5 3.5l13 7.2-5.8 1.6-2.5 5.6z"/>"#.into(),
         "pointer-shown" => r#"<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M4 16v2a2 2 0 0 0 2 2h2"/><path d="M10 10l10 4-4.4 1.4-1.6 4.4z"/>"#.into(),
@@ -161,6 +166,10 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "folder" => r#"<path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>"#.into(),
         "stop" => r#"<rect x="6" y="6" width="12" height="12" rx="2.5"/>"#.into(),
         "patreon" => r#"<circle cx="14.7" cy="9.4" r="5.8"/><path d="M4.5 3.6v16.8"/>"#.into(),
+        "pet-cat" => r#"<path d="M5 10.5V4.2l4.2 2.6a10 10 0 0 1 5.6 0L19 4.2v6.3a7.6 7.6 0 0 1 .5 2.8c0 3.9-3.4 6.7-7.5 6.7s-7.5-2.8-7.5-6.7a7.6 7.6 0 0 1 .5-2.8z"/><path d="M9 12.2v.6M15 12.2v.6"/><path d="M10.4 16.1c.9.8 2.3.8 3.2 0"/>"#.into(),
+        "pet-dog" => r#"<path d="M7.4 6.4C8.7 5.5 10.3 5 12 5s3.3.5 4.6 1.4c.9 1.2 1.4 2.9 1.4 5.1v2.3c0 3.5-2.7 6.2-6 6.2s-6-2.7-6-6.2v-2.3c0-2.2.5-3.9 1.4-5.1z"/><path d="M7.4 6.4C4.6 5.7 2.8 7.9 2.8 11c0 1.9.7 3.1 1.8 3.1.8 0 1.4-.6 1.4-1.7M16.6 6.4c2.8-.7 4.6 1.5 4.6 4.6 0 1.9-.7 3.1-1.8 3.1-.8 0-1.4-.6-1.4-1.7"/><path d="M9.7 11v.5M14.3 11v.5"/><path d="M11.3 15h1.4" stroke-width="2.8"/>"#.into(),
+        "pet-rabbit" => r#"<path d="M9.6 11C7.3 9.2 6.3 6.5 6.6 3.8c.1-1.1 1.5-1.5 2.3-.6C10.4 4.8 11.3 7.3 11.5 10.2M14.4 11c2.3-1.8 3.3-4.5 3-7.2-.1-1.1-1.5-1.5-2.3-.6-1.5 1.6-2.4 4.1-2.6 7"/><path d="M12 10.2c3.7 0 6.2 2.3 6.2 5.3s-2.5 5.3-6.2 5.3-6.2-2.3-6.2-5.3 2.5-5.3 6.2-5.3z"/><path d="M9.7 14.8v.4M14.3 14.8v.4"/>"#.into(),
+        "pet-fox" => r#"<path d="M4 4.5l4.8 2.7a9 9 0 0 1 6.4 0L20 4.5c.7 3 .5 5.7-.5 8.1L12 20.5l-7.5-7.9C3.5 10.2 3.3 7.5 4 4.5z"/><path d="M9.3 11.4v.3M14.7 11.4v.3"/><path d="M11 15.6h2l-1 1.2z"/>"#.into(),
         "heart" => r#"<path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/>"#.into(),
         "alert" => r#"<path d="M10.3 4.5a2 2 0 0 1 3.4 0l7.6 13a2 2 0 0 1-1.7 3H4.4a2 2 0 0 1-1.7-3z"/><path d="M12 10v4"/><path d="M12 17.2h.01"/>"#.into(),
         "zap" => r#"<path d="M13.5 2.5L5 13.5h6.5l-1 8 8.5-11h-6.5z"/>"#.into(),
@@ -271,9 +280,9 @@ pub const ICON_NAMES: &[&str] = &[
     "calendar", "grid", "search", "bell", "coffee", "window", "sidebar", "headphones", "check", "chevron-right", "chevron-left",
     "chevron-down", "chevron-up", "refresh", "translate", "camera", "clipboard", "crop", "monitor", "trash", "timer", "pin", "pin-off", "close", "plus", "note", "quote",
     "list-check", "circle", "skip", "cloud", "cloud-sun", "cloud-moon", "rain", "snow", "fog", "bolt", "droplet", "wind",
-    "sunset", "thermometer", "image", "minus", "maximize", "expand", "arrow", "undo", "pointer", "pointer-shown", "pointer-hidden", "keyboard", "text-scan", "crosshair", "sliders", "equalizer", "globe",
+    "sunset", "thermometer", "image", "minus", "maximize", "expand", "arrow", "highlighter", "step", "blur", "undo", "pointer", "pointer-shown", "pointer-hidden", "keyboard", "text-scan", "crosshair", "sliders", "equalizer", "globe",
     "eject", "usb", "box", "package", "gauge", "leaf", "download", "server", "terminal", "battery", "plug", "external", "github", "discord", "patreon", "rss", "folder",
-    "stop", "heart", "alert", "zap",
+    "stop", "heart", "pet-cat", "pet-dog", "pet-rabbit", "pet-fox", "alert", "zap",
     "eyedropper", "waves", "arrow-down", "arrow-up", "shield", "copy", "clock", "flame",
     "user", "user-plus", "key", "tiles", "eye", "eye-off", "pencil", "sparkles", "brush", "dice", "release-notes", "home", "phone", "palette",
     "git-branch", "workflow", "bug",
@@ -403,9 +412,14 @@ fn stroke_wave(window: &mut Window, bounds: Bounds<Pixels>, band: f32, width: f3
 /// Points per turn of a wavy ring.
 const WAVE_POINTS_PER_TURN: f32 = 240.0;
 
-/// Horizontal battery with a fill proportional to `value`.
-pub fn battery(value: f32, charging: bool, color: Color, outline: Color) -> impl IntoElement {
+/// Horizontal battery filled with `ink` in proportion to `value`.
+pub fn battery(value: f32, ink: impl Fn() -> Color + 'static, outline: Color, breath: Option<Duration>) -> impl IntoElement {
     let value = value.clamp(0.0, 1.0);
+    let fill = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut gpui::App| {
+        let radius = px(crate::style::radius(1.8)).min(bounds.size.height / 2.0).min(bounds.size.width / 2.0);
+        window.paint_quad(gpui::fill(bounds, ink().hsla()).corner_radii(radius));
+        true
+    };
     div()
         .flex()
         .items_center()
@@ -417,15 +431,29 @@ pub fn battery(value: f32, charging: bool, color: Color, outline: Color) -> impl
                 .rounded(px(crate::style::radius(3.0)))
                 .bg(outline.with_alpha(outline.alpha() * 0.35).hsla())
                 .p(px(1.5))
-                .child(
-                    div()
-                        .h_full()
-                        .w(px(16.0 * value.max(0.1)))
-                        .rounded(px(crate::style::radius(1.8)))
-                        .bg(if charging { color.lighten(0.06).hsla() } else { color.hsla() }),
-                ),
+                .child(breathing(fill, breath).h_full().w(px(16.0 * value.max(0.1)))),
         )
         .child(div().ml(px(1.0)).w(px(1.5)).h(px(4.0)).rounded_r(px(crate::style::radius(1.0))).bg(outline.hsla()))
+}
+
+/// The bundled icon `name` in an `ink` that may change on its own.
+pub fn breathing_icon(name: &'static str, size: f32, ink: impl Fn() -> Color + 'static, breath: Option<Duration>) -> impl IntoElement {
+    let path = gpui::SharedString::from(format!("icons/{name}.svg"));
+    let paint = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App| {
+        let _ = window.paint_svg(bounds, path.clone(), None, gpui::TransformationMatrix::unit(), ink().hsla(), cx);
+        true
+    };
+    breathing(paint, breath).size(px(size)).flex_none()
+}
+
+/// Paints once, or again `every` so often without drawing anything around it.
+fn breathing(paint: impl Fn(Bounds<Pixels>, &mut Window, &mut gpui::App) -> bool + 'static, every: Option<Duration>) -> gpui::Canvas<()> {
+    canvas(|_, _, _| {}, move |bounds, _, window, cx| match every {
+        Some(every) => window.paint_live(bounds, every, Rc::new(paint), cx),
+        None => {
+            paint(bounds, window, cx);
+        }
+    })
 }
 
 /// A tiny filled dot.

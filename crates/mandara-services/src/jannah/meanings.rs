@@ -147,7 +147,7 @@ pub fn parse_edition(json: &str, wanted: &HashSet<(u16, u16)>) -> Result<Meaning
 /// Blocking; honours offline mode.
 pub fn fetch(edition: &str) -> Result<Meanings, String> {
     crate::offline::check()?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(HTTP_TIMEOUT)).build().into();
+    let agent: ureq::Agent = mandara_install::http::config_builder().timeout_global(Some(HTTP_TIMEOUT)).build().into();
     let mut response = agent
         .get(&format!("{API}{edition}"))
         .header("User-Agent", concat!("mandara-shell/", env!("CARGO_PKG_VERSION")))

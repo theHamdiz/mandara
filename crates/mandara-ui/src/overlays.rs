@@ -16,6 +16,7 @@
 //!   in RTL) over a scrim: big
 //!   rounded buttons whose corner radius morphs on focus / press.
 
+mod app_menu;
 mod beacon_keyboard;
 mod launcher_agent;
 mod launcher_data;
@@ -43,7 +44,7 @@ use mandara_i18n::{t, tf, tk, tr};
 use mandara_services::SessionAction;
 use mandara_theme::{Color, MandaraPalette, catalog};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
-use nucleo_matcher::{Config as MatcherConfig, Matcher};
+use nucleo_matcher::{Config as MatcherConfig, Matcher, Utf32Str};
 
 use crate::apps::{self, App as DesktopApp};
 use crate::first_frame::{self, FirstFrame};
@@ -911,6 +912,9 @@ const OFFER_WHEN_OFF: &[&str] = &[
     crate::plugins::minesweeper::ID,
     crate::plugins::equalizer::ID,
 ];
+
+/// The drawer has come to rest by then.
+const INDEX_AFTER: Duration = Duration::from_millis(400);
 
 fn build_index(cx: &App) -> Vec<Item> {
     let cfg = config(cx).read(cx).snapshot();
@@ -2075,19 +2079,17 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
             .collect()
     } else if let Some(rest) = actions_prefix {
         // `>`: actions, plugins, commands, Studio and skills (no apps).
-        let all: Vec<Item> = index
+        let all = index
             .iter()
-            .filter(|i| matches!(i, Item::Entry(e) if !matches!(e.run, Run::Slash { .. })))
-            .cloned()
-            .collect();
+            .filter(|i| matches!(i, Item::Entry(e) if !matches!(e.run, Run::Slash { .. })));
         let rest = rest.trim();
         if rest.is_empty() {
-            return all;
+            return all.cloned().collect();
         }
         // A command line with arguments (`>audio volume set 40`) leads.
         let lines = command_matches(rest, index, false);
         let names: Vec<String> = lines.iter().map(|i| item_names(i).0).collect();
-        let fuzzy = rank(fuzzy(all, rest, haystack), rest)
+        let fuzzy = rank(fuzzy(all.map(Candidate::Item), rest), rest)
             .into_iter()
             .filter(|i| !names.contains(&item_names(i).0));
         lines.into_iter().chain(fuzzy).collect()
@@ -2106,27 +2108,22 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
             .filter(|i| {
                 actions_global && !matches!(i, Item::Entry(e) if matches!(e.run, Run::Slash { .. }))
             })
-            .cloned();
-        let hits = launcher_ext::globals(&ctx.providers)
+            .map(Candidate::Item);
+        let hits: Vec<Item> = launcher_ext::globals(&ctx.providers)
             .filter(|id| *id != "actions")
             .flat_map(|id| ctx.provider_hits(id, q, launcher_ext::global_limit()))
             .chain(ctx.app_actions.iter().cloned())
             .chain(ctx.plugin_hits.iter().cloned())
-            .map(Item::Hit);
-        let pool: Vec<Item> = apps
-            .iter()
-            .cloned()
-            .map(Item::App)
-            .chain(entries)
-            .chain(hits)
+            .map(Item::Hit)
             .collect();
+        let pool = apps.iter().map(Candidate::App).chain(entries).chain(hits.iter().map(Candidate::Item));
         let lines = if actions_global {
             command_matches(q, index, false)
         } else {
             Vec::new()
         };
         let names: Vec<String> = lines.iter().map(|i| item_names(i).0).collect();
-        let fuzzy = rank_with(fuzzy(pool, q, haystack), q, &ctx.usage)
+        let fuzzy = rank_with(fuzzy(pool, q), q, &ctx.usage)
             .into_iter()
             .filter(|i| !names.contains(&item_names(i).0));
         let mut found: Vec<Item> = lines.into_iter().chain(fuzzy).collect();
@@ -2734,6 +2731,11 @@ pub struct LauncherView {
     /// The AI Shell Agent is switched on (`!` goes to it), as of the last
     /// config change.
     agent_enabled: bool,
+    /// The open menu of an app ([`app_menu`]).
+    app_menu: Option<Box<app_menu::AppMenu>>,
+    /// That menu just closed: the results uncovered under a still pointer
+    /// don't take the selection until it moves.
+    app_menu_hold: bool,
     /// The search field's prefix help, shared by every look
     /// ([`launcher_hint`]).
     hint: launcher_hint::PrefixHelp,
@@ -2762,7 +2764,9 @@ pub struct LauncherView {
     catalog_key: CatalogRequest,
     wallpapers_key: String,
     /// Actions, plugins, commands, settings, slash commands and skills.
-    index: Vec<Item>,
+    /// Actions, plugins, commands and the rest: made once the drawer is out,
+    /// or for the first letter typed before that.
+    index: Option<Vec<Item>>,
     /// The plugin switches `index` was built for: switching a plugin on,
     /// off or removing it while the launcher is open rebuilds the index.
     index_switches: IndexSwitches,
@@ -2788,6 +2792,11 @@ pub struct LauncherView {
     /// The launcher's rectangle last frame `(x, y, w, h)`, for pointer tests.
     rect: (f32, f32, f32, f32),
     selected: usize,
+    /// The plain list's first row on screen: the wheel moves it, and it
+    /// follows the selection only when that leaves the rows on screen.
+    top: usize,
+    /// Rows the plain list had room for last frame.
+    page: usize,
     /// Touchpad travel not yet turned into a row step (logical px).
     wheel: f32,
     /// A wheel step moved the selection: rows sliding under a still pointer
@@ -2908,6 +2917,19 @@ fn follow_prefix_settings(
     providers_changed
 }
 
+/// The first row on screen of a list of `count` rows showing `rows`: `top`
+/// as it was, moved only as far as `selected` needs to be on screen.
+fn list_top(top: usize, selected: usize, rows: usize, count: usize) -> usize {
+    let first = (selected + 1).saturating_sub(rows);
+    top.min(count.saturating_sub(rows)).clamp(first, selected.max(first))
+}
+
+/// `top` after the wheel turned by `by` rows, inside a list of `count` rows
+/// showing `rows`.
+fn wheel_top(top: usize, by: isize, rows: usize, count: usize) -> usize {
+    top.saturating_add_signed(by).min(count.saturating_sub(rows))
+}
+
 impl LauncherView {
     /// A launcher on a surface opened for an output of logical size
     /// `expected` ([`crate::outputs::overlay_target`]).
@@ -2930,6 +2952,7 @@ impl LauncherView {
             this.closing = !shell.read(cx).launcher_open;
             if this.closing {
                 this.agent = None;
+                this.app_menu = None;
                 this.marked_range = None;
                 this.preedit_anchor = None;
                 // An answer during the close animation is not shown: give up
@@ -2942,7 +2965,7 @@ impl LauncherView {
                 // Plugins reloaded while it closed: what they declare may
                 // have changed, so the index is built again first.
                 if std::mem::take(&mut this.index_stale) {
-                    this.index = build_index(cx);
+                    this.index_again(cx);
                 }
                 if let Some(seed) = cx.default_global::<LauncherSeed>().0.take() {
                     this.take_seed(seed, cx);
@@ -3033,7 +3056,7 @@ impl LauncherView {
             let switches_changed = !this.index_switches.matches(config.read(cx).get());
             if switches_changed {
                 this.index_switches = IndexSwitches::of(config.read(cx).get());
-                this.index = build_index(cx);
+                this.index_again(cx);
             }
             if look_changed
                 || agent_changed
@@ -3045,6 +3068,7 @@ impl LauncherView {
             } else if file_engine_changed {
                 this.refilter_on_data("files", cx);
             }
+            this.refresh_app_menu(cx);
             cx.notify();
         })
         .detach();
@@ -3058,7 +3082,7 @@ impl LauncherView {
             let affects = change.affects(&this.ctx.plugin_sources);
             match plugin_update(change.rebuilds_index(), affects, this.closing || this.released) {
                 PluginUpdate::Rebuild => {
-                    this.index = build_index(cx);
+                    this.index_again(cx);
                     this.refilter_preserving_selection(cx);
                 }
                 PluginUpdate::Refilter => this.refilter_preserving_selection(cx),
@@ -3129,6 +3153,8 @@ impl LauncherView {
         let mut this = Self {
             agent: None,
             agent_enabled: config(cx).read(cx).get().launcher.agent.enabled,
+            app_menu: None,
+            app_menu_hold: false,
             hint: Default::default(),
             shell,
             focus,
@@ -3144,7 +3170,7 @@ impl LauncherView {
             blink_task: None,
             catalog_key,
             wallpapers_key: config(cx).read(cx).get().wallpaper.directory.clone(),
-            index: build_index(cx),
+            index: None,
             index_switches: IndexSwitches::of(config(cx).read(cx).get()),
             ctx: search,
             clipboard_spilled_seq: 0,
@@ -3158,6 +3184,8 @@ impl LauncherView {
             results: Vec::new(),
             rect: (0.0, 0.0, 0.0, 0.0),
             selected: 0,
+            top: 0,
+            page: 0,
             wheel: 0.0,
             wheel_hold: false,
             rest: SpringValue::new(gpui::Bounds::default(), DRAWER_SPRING),
@@ -3225,6 +3253,7 @@ impl LauncherView {
             this.universe_retained = true;
             this.ctx.universe = crate::universe_search::snapshot(cx);
         }
+        this.index_again(cx);
         this.refilter(cx);
         // Opening is the drawer's animation; tiles don't also reflow in.
         this.reflow.snap_to(1.0);
@@ -3521,6 +3550,7 @@ impl LauncherView {
     fn refilter(&mut self, cx: &mut Context<Self>) {
         self.sync_universe_lease(cx);
         if self.agent_refilter(cx) {
+            self.app_menu = None;
             self.file_search = None;
             return;
         }
@@ -3536,6 +3566,7 @@ impl LauncherView {
             Default::default()
         };
         let query = self.effective_query();
+        self.ready_index(&query, cx);
         self.ctx.ask_plugins(&query, cx);
         self.schedule_spilled_clipboard(&query, cx);
         self.schedule_file_search(&query, cx);
@@ -3555,11 +3586,35 @@ impl LauncherView {
             self.reflow_from.clear();
             self.reflow.snap_to(1.0);
         }
+        self.keep_app_menu();
+    }
+
+    /// Makes the index if `query` needs one (browsing shows only apps).
+    fn ready_index(&mut self, query: &str, cx: &App) {
+        if self.index.is_none() && !query.trim().is_empty() {
+            self.index = Some(build_index(cx));
+        }
+    }
+
+    /// Forgets the index, and makes it once the drawer is at rest: ready for
+    /// the first letter, and out of the way of the opening.
+    fn index_again(&mut self, cx: &mut Context<Self>) {
+        self.index = None;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(INDEX_AFTER).await;
+            this.update(cx, |this, cx| {
+                if this.index.is_none() && !this.closing && !this.released {
+                    this.index = Some(build_index(cx));
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The results for `query` as the list shows them, with their headings.
     fn ranked_results(&self, query: &str) -> launcher_looks::Listed {
-        let mut results = search_with(query, &self.ctx.catalog.apps, &self.index, &self.ctx);
+        let mut results = search_with(query, &self.ctx.catalog.apps, self.index.as_deref().unwrap_or_default(), &self.ctx);
         if self.mode == Some(BeaconMode::Apps) {
             results.retain(|i| matches!(i, Item::App(_)));
         }
@@ -3635,6 +3690,9 @@ impl LauncherView {
         }
         let next = self.selected as isize + rows as isize * step as isize;
         self.selected = next.clamp(0, count as isize - 1) as usize;
+        // Several wheel events can arrive before the next frame: none may
+        // leave the list, or turning back would first undo the excess.
+        self.top = wheel_top(self.top, rows as isize * step as isize, self.page, count);
         self.wheel_hold = true;
         cx.stop_propagation();
         cx.notify();
@@ -3701,6 +3759,7 @@ impl LauncherView {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         self.agent = None;
+        self.app_menu = None;
         self.marked_range = None;
         self.preedit_anchor = None;
         launcher_ext::remember_query(&self.query);
@@ -3733,16 +3792,21 @@ impl LauncherView {
                 self.set_query(query, cx);
                 cx.notify();
             }
-            effect => {
-                launcher_ext::record_use(&usage_key(item), &config(cx).read(cx).snapshot());
-                self.close(cx);
-                // Enter or a click: the person's own gesture.
-                execute(effect, force_launch, true, cx);
-            }
+            effect => self.launch(&usage_key(item), effect, force_launch, cx),
         }
     }
 
+    /// Counts the use of `usage`, closes the launcher and carries out
+    /// `effect`.
+    fn launch(&mut self, usage: &str, effect: Effect, force_launch: bool, cx: &mut Context<Self>) {
+        launcher_ext::record_use(usage, &config(cx).read(cx).snapshot());
+        self.close(cx);
+        // Enter or a click: the person's own gesture.
+        execute(effect, force_launch, true, cx);
+    }
+
     fn set_query(&mut self, q: String, cx: &mut Context<Self>) {
+        self.app_menu = None;
         self.caret = q.chars().count();
         self.query = q;
         self.marked_range = None;
@@ -3789,12 +3853,20 @@ impl LauncherView {
             return;
         }
         let k = &e.keystroke;
+        if self.app_menu_key(k, cx) {
+            return;
+        }
         let count = self.count();
         self.blink_from = Instant::now();
         let beacon = self.look.style == mandara_config::workflow::LauncherStyle::Beacon;
         if beacon_keyboard::handle(self.look.style, &self.focus, k, window, cx) {
             self.clear_preedit();
             self.ime_bounds_dirty.set(true);
+            cx.stop_propagation();
+            return;
+        }
+        if app_menu::opens_menu(k) {
+            self.app_menu_for_selected(window, cx);
             cx.stop_propagation();
             return;
         }
@@ -3846,18 +3918,8 @@ impl LauncherView {
             && let Some(Item::App(app)) = self.results.get(self.selected)
         {
             let id = app.id.clone();
-            crate::state::update_config(cx, move |c| {
-                if let Some(i) = c.launcher.pinned.iter().position(|p| *p == id) {
-                    c.launcher.pinned.remove(i);
-                } else {
-                    c.launcher.pinned.push(id);
-                }
-            });
-            self.ctx.pinned = config(cx).read(cx).get().launcher.pinned.clone();
-            let keep = self.selected;
-            self.refilter(cx);
-            self.selected = keep.min(self.results.len().saturating_sub(1));
-            cx.notify();
+            let pinned = config(cx).read(cx).get().launcher.pinned.iter().any(|p| p.eq_ignore_ascii_case(&id));
+            self.set_pinned(&id, !pinned, cx);
             return;
         }
         if k.modifiers.control {
@@ -4072,6 +4134,10 @@ impl gpui::EntityInputHandler for LauncherView {
         if self.closing {
             return;
         }
+        // Typed through an input method: on with the search.
+        if !text.is_empty() {
+            self.app_menu = None;
+        }
         let clean = crate::ime::sanitize_single_line(text);
         let mut caret_byte = self.caret_byte();
         let mut anchor = if self.select_all && !self.query.is_empty() {
@@ -4108,6 +4174,10 @@ impl gpui::EntityInputHandler for LauncherView {
     ) {
         if self.closing {
             return;
+        }
+        // Typed through an input method: on with the search.
+        if !new_text.is_empty() {
+            self.app_menu = None;
         }
         let clean = crate::ime::sanitize_single_line(new_text);
         let mut caret_byte = self.caret_byte();
@@ -4219,31 +4289,42 @@ impl gpui::EntityInputHandler for LauncherView {
     }
 }
 
-fn fuzzy(items: Vec<Item>, needle: &str, text: impl Fn(&Item) -> String) -> Vec<Item> {
-    let mut matcher = Matcher::new(MatcherConfig::DEFAULT);
-    let pattern = Pattern::parse(needle, CaseMatching::Ignore, Normalization::Smart);
-    let texts: Vec<(usize, String)> = items
-        .iter()
-        .enumerate()
-        .map(|(i, it)| (i, text(it)))
-        .collect();
-    let mut scored: Vec<(usize, u32)> = pattern
-        .match_list(
-            texts.iter().map(|(i, t)| IndexedText(*i, t.as_str())),
-            &mut matcher,
-        )
-        .into_iter()
-        .map(|(t, score)| (t.0, score))
-        .collect();
-    scored.sort_by_key(|a| std::cmp::Reverse(a.1));
-    scored.into_iter().map(|(i, _)| items[i].clone()).collect()
+/// A result that may be shown: copied only if it matches what was typed.
+#[derive(Clone, Copy)]
+enum Candidate<'a> {
+    App(&'a DesktopApp),
+    Item(&'a Item),
 }
 
-struct IndexedText<'a>(usize, &'a str);
-impl AsRef<str> for IndexedText<'_> {
-    fn as_ref(&self) -> &str {
-        self.1
+impl Candidate<'_> {
+    fn haystack(&self) -> String {
+        match self {
+            Self::App(app) => app.haystack(),
+            Self::Item(item) => haystack(item),
+        }
     }
+
+    fn into_item(self) -> Item {
+        match self {
+            Self::App(app) => Item::App(app.clone()),
+            Self::Item(item) => item.clone(),
+        }
+    }
+}
+
+/// The items matching `needle`, best first (equal ones in their own order).
+fn fuzzy<'a>(items: impl Iterator<Item = Candidate<'a>>, needle: &str) -> Vec<Item> {
+    let mut matcher = Matcher::new(MatcherConfig::DEFAULT);
+    let pattern = Pattern::parse(needle, CaseMatching::Ignore, Normalization::Smart);
+    let mut chars = Vec::new();
+    let mut scored: Vec<(u32, Candidate<'a>)> = items
+        .filter_map(|item| {
+            let score = pattern.score(Utf32Str::new(&item.haystack(), &mut chars), &mut matcher)?;
+            Some((score, item))
+        })
+        .collect();
+    scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    scored.into_iter().map(|(_, item)| item.into_item()).collect()
 }
 
 fn format_number(v: f64) -> String {
@@ -4379,7 +4460,10 @@ impl LauncherView {
         let ignore_mouse = look.ignore_mouse;
         let badge = self.badge(i, item, look, cx);
         let hover = cx.listener(move |this, hovered: &bool, _, cx| {
-            if *hovered && !ignore_mouse && !this.wheel_hold {
+            if this.app_menu_hover(i, *hovered) {
+                return;
+            }
+            if *hovered && !ignore_mouse && !this.wheel_hold && !this.app_menu_hold {
                 this.selected = i;
                 cx.notify();
             }
@@ -4473,6 +4557,13 @@ impl LauncherView {
             })
             .on_hover(hover)
             .on_click(click)
+            .when(app_menu::app_of(item).is_some(), |el| {
+                el.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| this.app_menu_at(i, e.position, window, cx)),
+                )
+            })
+            .children(self.app_menu_probe(i))
             .into_any_element()
     }
 
@@ -5046,13 +5137,15 @@ impl Render for LauncherView {
             )
         } else {
             let rows = n.min(max_rows);
+            self.top = list_top(self.top, self.selected, max_rows, n);
+            self.page = max_rows;
             (
                 if rows == 0 {
                     row_h
                 } else {
                     rows as f32 * row_h
                 },
-                self.selected.saturating_sub(max_rows - 1),
+                self.top,
                 max_rows,
                 row_h,
             )
@@ -5151,9 +5244,8 @@ impl Render for LauncherView {
             SearchPosition::Auto => place.edge != Some(LauncherEdge::Bottom),
         };
 
-        // The wheel (or a touchpad) steps the selection a row at a time, and
-        // the window follows it like the arrow keys (the grid scrolls
-        // smoothly on its own).
+        // The wheel (or a touchpad) moves the list and the selection a row at
+        // a time (the grid scrolls smoothly on its own).
         let wheel_row = cell_h;
         let more_than_one = self.count() > 1;
         let list = div()
@@ -5165,7 +5257,10 @@ impl Render for LauncherView {
                 }))
             })
             .on_mouse_move(
-                cx.listener(|this, _: &gpui::MouseMoveEvent, _, _| this.wheel_hold = false),
+                cx.listener(|this, _: &gpui::MouseMoveEvent, _, _| {
+                    this.wheel_hold = false;
+                    this.app_menu_hold = false;
+                }),
             );
         let list = if let Some(g) = g {
             let grid_el = self.grid_element(g, list_h, &palette, cx);
@@ -5435,7 +5530,7 @@ impl Render for LauncherView {
                 cx.listener(|this, e: &KeyDownEvent, window, cx| this.on_key(e, window, cx)),
             )
             .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
-                if inside(this, e.position, LEAVE_SLACK_PX) {
+                if inside(this, e.position, LEAVE_SLACK_PX) || this.on_app_menu(e.position, LEAVE_SLACK_PX) {
                     this.entered = true;
                     this.leave_task = None;
                 } else if this.entered && this.leave_task.is_none() && hover_close {
@@ -5461,11 +5556,11 @@ impl Render for LauncherView {
                     .children(dim_el)
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.close(cx)),
+                        cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.press_outside(cx)),
                     )
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.close(cx)),
+                        cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.press_outside(cx)),
                     ),
             )
             .child(surface)
@@ -5490,6 +5585,7 @@ impl Render for LauncherView {
                     .when(place.fades, |el| el.opacity(progress))
                     .child(body),
             )
+            .children(self.app_menu_element(&palette, window, cx))
             .into_any_element()
     }
 }
@@ -7067,6 +7163,34 @@ mod tests {
     }
 
     #[test]
+    fn pointing_at_a_visible_row_never_moves_the_list() {
+        // Scrolled to row 20 of 60, 8 rows on screen: any of them can be
+        // pointed at.
+        for row in 20..28 {
+            assert_eq!(list_top(20, row, 8, 60), 20);
+        }
+        // The arrow keys take it along by one row at either end.
+        assert_eq!(list_top(20, 28, 8, 60), 21);
+        assert_eq!(list_top(20, 19, 8, 60), 19);
+        // It stops at the last page, and starts over with new results.
+        assert_eq!(list_top(80, 59, 8, 60), 52);
+        assert_eq!(list_top(20, 0, 8, 60), 0);
+        assert_eq!(list_top(20, 2, 8, 3), 0);
+        assert_eq!(list_top(5, 0, 8, 0), 0);
+    }
+
+    #[test]
+    fn turning_the_wheel_back_at_the_end_moves_the_list_at_once() {
+        // 48 rows, 8 on screen, on the last page: down, down, up without a
+        // frame in between.
+        let down = wheel_top(wheel_top(40, 1, 8, 48), 1, 8, 48);
+        assert_eq!(down, 40);
+        assert_eq!(wheel_top(down, -1, 8, 48), 39);
+        assert_eq!(wheel_top(0, -3, 8, 48), 0);
+        assert_eq!(wheel_top(0, 3, 8, 5), 0);
+    }
+
+    #[test]
     fn spilled_clipboard_completion_clears_inflight_when_closing_and_guards_stale_seq() {
         let mut inflight = Some("key-2".to_string());
         let mut task = Some(());
@@ -7127,12 +7251,11 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn launcher_ignores_key_and_ime_events_while_closing_and_tracks_preedit_selection(
+    /// An open launcher in a window, with no results and its own settings.
+    pub(super) fn launcher_in_a_window(
+        name: &str,
         cx: &mut gpui::TestAppContext,
-    ) {
-        use gpui::EntityInputHandler as _;
-
+    ) -> (gpui::AnyWindowHandle, Entity<LauncherView>) {
         struct EmptyView;
         impl Render for EmptyView {
             fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -7141,7 +7264,7 @@ mod tests {
         }
 
         let cfg_path = std::env::temp_dir().join(format!(
-            "mandara-test-launcher-ime-{}.toml",
+            "mandara-test-launcher-{name}-{}.toml",
             std::process::id()
         ));
         let store = mandara_config::ConfigStore::open(&cfg_path).unwrap();
@@ -7160,11 +7283,13 @@ mod tests {
             LauncherView {
                 agent: None,
                 agent_enabled: false,
+                app_menu: None,
+                app_menu_hold: false,
                 hint: Default::default(),
                 shell,
                 focus: cx.focus_handle(),
-                query: "hello".into(),
-                caret: 5,
+                query: String::new(),
+                caret: 0,
                 select_all: false,
                 marked_range: None,
                 preedit_anchor: None,
@@ -7175,7 +7300,7 @@ mod tests {
                 blink_task: None,
                 catalog_key: CatalogRequest::new(&cfg, &[]),
                 wallpapers_key: String::new(),
-                index: Vec::new(),
+                index: Some(Vec::new()),
                 index_switches: IndexSwitches::of(&cfg),
                 ctx: SearchCtx::default(),
                 results: Vec::new(),
@@ -7189,6 +7314,8 @@ mod tests {
                 file_engine_enabled: false,
                 rect: (0.0, 0.0, 0.0, 0.0),
                 selected: 0,
+                top: 0,
+                page: 0,
                 wheel: 0.0,
                 wheel_hold: false,
                 rest: SpringValue::new(gpui::Bounds::default(), DRAWER_SPRING),
@@ -7216,7 +7343,7 @@ mod tests {
                 thumbs: Default::default(),
                 pictures_observed: false,
                 clock: FrameClock::new(),
-                closing: true,
+                closing: false,
                 index_stale: false,
                 entered: false,
                 leave_task: None,
@@ -7225,11 +7352,23 @@ mod tests {
                 created: Instant::now(),
             }
         });
-        let window = gpui::AnyWindowHandle::from(window);
+        (gpui::AnyWindowHandle::from(window), launcher)
+    }
+
+    #[gpui::test]
+    fn launcher_ignores_key_and_ime_events_while_closing_and_tracks_preedit_selection(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::EntityInputHandler as _;
+
+        let (window, launcher) = launcher_in_a_window("ime", cx);
         cx.update_window(window, |_, window, cx| {
             launcher.update(cx, |v, cx| {
                 // While closing, keyboard input (including 1-byte ASCII IME commits)
                 // and IME callbacks must not mutate `query` or `marked_range`.
+                v.closing = true;
+                v.query = "hello".into();
+                v.caret = 5;
                 let char_key = KeyDownEvent {
                     keystroke: gpui::Keystroke {
                         modifiers: Default::default(),

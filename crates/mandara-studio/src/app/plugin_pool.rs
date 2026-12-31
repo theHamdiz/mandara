@@ -1156,9 +1156,9 @@ pub(crate) fn zone_title(lane: Lane, vertical: bool) -> &'static str {
         (Lane::Left, true) => tk("Top"),
         (Lane::Center, true) => tk("Middle"),
         (Lane::Right, true) => tk("Bottom"),
-        (Lane::Side(false, _), _) => tk("Left side bar"),
-        (Lane::Side(true, _), _) => tk("Right side bar"),
-        (Lane::Sidebar | Lane::Tab(_), _) => tk("Sidebar"),
+        (Lane::Side(false, _), _) => tk("Left regular sidebar"),
+        (Lane::Side(true, _), _) => tk("Right regular sidebar"),
+        (Lane::Sidebar | Lane::Tab(_), _) => tk("Widget sidebar"),
         (Lane::Tray, _) => tk("Not placed"),
     }
 }
