@@ -79,8 +79,8 @@ struct Slot {
     on_secondary_click: Option<ClickHandler>,
     measured: Rc<Cell<f32>>,
     measured_cross: Rc<Cell<f32>>,
-    /// Shared with the host: the item's room across the bar.
-    across: Rc<Cell<f32>>,
+    /// The room for it there, which [`ChipHost`] draws it for.
+    room: Rc<Cell<f32>>,
     /// The most content length this frame's zone fitting leaves the slot
     /// along the bar ([`layout::fit_slots`]); `None` while it is left out of
     /// a full zone.
@@ -181,6 +181,8 @@ pub struct ShellView {
     panel: SpringValue<Bounds<Pixels>>,
     /// The panel's size when it set out for its present target.
     panel_from: gpui::Size<Pixels>,
+    /// Where the open panel's item was last ([`Self::panel_chip`]).
+    panel_home: Cell<Option<((usize, usize), Bounds<Pixels>)>>,
     panel_slot: Option<(usize, usize)>,
     panel_visible: bool,
     panel_entered: bool,
@@ -407,12 +409,12 @@ pub struct ChipHost {
     measured: Rc<Cell<f32>>,
     /// Its extent across the bar (a side bar hides content wider than it).
     measured_cross: Rc<Cell<f32>>,
+    /// The room for it there, which the shell sets as it places the chip.
+    room: Rc<Cell<f32>>,
     /// Laid out for a side bar: content stacks in a column.
     vertical: bool,
     /// The bar's `icon_scale`, so its icons follow the bar it sits on.
     icon_scale: f32,
-    /// The room the bar gives the item across it ([`crate::bar::across`]).
-    across: Rc<Cell<f32>>,
     shell: EntityId,
     /// The bar holding this chip is slid away.
     away: bool,
@@ -458,7 +460,7 @@ impl Render for ChipHost {
                     // Typography → Bar font.
                     .font_family(crate::fonts::fonts(cx).bar)
                     // The plugin draws its column form in a side bar.
-                    .child(crate::bar::oriented(vertical, self.view.clone()).with_across(self.across.get()))
+                    .child(crate::bar::oriented(vertical, self.view.clone()).room(self.room.get()))
                     .child(
                         canvas(
                             move |bounds, window, _| {
@@ -897,6 +899,7 @@ impl ShellView {
             held_pills: [zero; 3],
             panel: SpringValue::new(zero, PANEL_SPRING),
             panel_from: zero.size,
+            panel_home: Cell::new(None),
             panel_slot: None,
             panel_visible: false,
             panel_entered: false,
@@ -1127,16 +1130,16 @@ impl ShellView {
         })?;
         let measured = Rc::new(Cell::new(0.0));
         let measured_cross = Rc::new(Cell::new(0.0));
-        let across = Rc::new(Cell::new(0.0));
+        let room = Rc::new(Cell::new(f32::INFINITY));
         let shell_id = cx.entity_id();
         let host = instance.bar.map(|view| {
             cx.new(|_| ChipHost {
                 view,
                 measured: measured.clone(),
                 measured_cross: measured_cross.clone(),
+                room: room.clone(),
                 vertical,
                 icon_scale,
-                across: across.clone(),
                 shell: shell_id,
                 away: false,
             })
@@ -1151,7 +1154,7 @@ impl ShellView {
             on_secondary_click: instance.on_secondary_click,
             measured,
             measured_cross,
-            across,
+            room,
             limit: Cell::new(Some(f32::INFINITY)),
             vertical,
             icon_scale,
@@ -1536,7 +1539,25 @@ impl ShellView {
 
     /// Where a panel comes out of its bar item: the whole item, or the part
     /// of it the panel was opened at, as deep as the item.
-    fn panel_chip(&self, (z, i): (usize, usize)) -> Option<Bounds<Pixels>> {
+    ///
+    /// An item that leaves the bar while its panel is open (it grew too wide
+    /// for it, or a full bar left it out) keeps the panel where it was: the
+    /// panel is what you are using.
+    fn panel_chip(&self, slot: (usize, usize)) -> Option<Bounds<Pixels>> {
+        let open = self.panel_visible && self.panel_slot == Some(slot);
+        match self.shown_panel_chip(slot) {
+            Some(chip) => {
+                if open {
+                    self.panel_home.set(Some((slot, chip)));
+                }
+                Some(chip)
+            }
+            None => self.panel_home.get().filter(|(home, _)| open && *home == slot).map(|(_, chip)| chip),
+        }
+    }
+
+    /// [`Self::panel_chip`] of an item that is on the bar.
+    fn shown_panel_chip(&self, (z, i): (usize, usize)) -> Option<Bounds<Pixels>> {
         let mut chip = self.slot_rects(z).get(i).copied().flatten()?;
         // A panel hangs from the whole height of a pill with two rows, clear
         // of the other row.
@@ -4664,12 +4685,10 @@ impl Render for ShellView {
                 let Some(host) = slot.host.clone() else {
                     continue;
                 };
-                if let Some(r) = rects[i] {
-                    let across = f32::from(if zone_vertical { r.size.width } else { r.size.height });
-                    if (slot.across.get() - across).abs() > MEASURE_EPSILON_PX {
-                        slot.across.set(across);
-                        gpui::App::notify(cx, host.entity_id());
-                    }
+                // A bar made slimmer or wider: the item fits itself anew.
+                if slot.room.replace(look.room) != look.room {
+                    let host = host.entity_id();
+                    window.on_next_frame(move |_, cx| cx.notify(host));
                 }
                 // The host spans the slot's fitted limit along the bar (the
                 // content is at most that long; see [`ChipHost`]), and clips

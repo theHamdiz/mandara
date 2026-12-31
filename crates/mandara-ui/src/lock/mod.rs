@@ -520,7 +520,8 @@ fn current_user() -> PasswdEntry {
 /// then `~/.face` (same order as the greeter).
 fn load_avatar(user: &PasswdEntry, size: u32) -> Option<Pixmap> {
     mandara_services::accounts::avatar_candidates(&user.name, Some(&user.home)).into_iter().find_map(|p| {
-        let img = image::open(&p).ok()?;
+        // By its contents: `~/.face` and AccountsService's have no extension.
+        let img = mandara_media::picture::open_image(&p).ok()?;
         let side = img.width().min(img.height());
         let square = img.crop_imm((img.width() - side) / 2, (img.height() - side) / 2, side, side);
         let rgba = square.resize_exact(size, size, image::imageops::FilterType::Lanczos3).to_rgba8();
@@ -2477,6 +2478,18 @@ mod tests {
             };
             AuthResult { ok: password.as_str() == "open sesame", error: Some("nope".into()), messages: vec![("Account locked for 10 minutes".into(), true)] }
         }
+    }
+
+    /// `~/.face` is a picture without an extension to go by.
+    #[test]
+    fn a_face_without_an_extension_is_shown() {
+        let home = tempfile::tempdir().unwrap();
+        let picture = image::RgbaImage::from_pixel(6, 4, image::Rgba([200, 30, 60, 255]));
+        picture.save_with_format(home.path().join(".face"), image::ImageFormat::Png).unwrap();
+        // (No account of this name has a picture of its own.)
+        let user = PasswdEntry { display: String::new(), name: "no-such-user-of-the-tests".into(), home: home.path().into() };
+        let avatar = load_avatar(&user, 8).expect("the picture");
+        assert_eq!((avatar.width(), avatar.height()), (8, 8));
     }
 
     /// A PAM module that never answers, until `release` is set.

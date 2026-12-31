@@ -146,13 +146,20 @@ pub fn dress_labelled<E: Styled + ParentElement + FluentBuilder>(el: E, design: 
 /// the focus edge round all of it; the other designs draw the field's own
 /// shape, `focused` or not.
 pub fn search_frame(el: gpui::Div, classic_radius: f32, focused: bool, palette: &MandaraPalette) -> gpui::Div {
+    field_frame(el, classic_radius, focused, None, palette)
+}
+
+/// [`search_frame`] for a field that says what it is for: the outlined
+/// design floats `label` into its edge (see
+/// [`crate::text_field::TextField::floating_label`]).
+pub fn field_frame(el: gpui::Div, classic_radius: f32, focused: bool, label: Option<SharedString>, palette: &MandaraPalette) -> gpui::Div {
     match crate::style::input_design() {
         InputDesign::Classic => el
             .rounded(px(crate::style::radius(classic_radius)))
             .bg(palette.surface_container_high.hsla())
             .border_1()
             .border_color(if focused { palette.primary } else { palette.surface_container_high }.hsla()),
-        design => dress(el.relative(), design, focused, false, palette),
+        design => dress_labelled(el.relative(), design, focused, false, label, palette),
     }
 }
 
