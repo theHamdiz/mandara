@@ -52,6 +52,7 @@ mod drop_zone;
 mod ingest;
 pub(crate) mod model;
 mod quicklook;
+mod reach;
 mod shelf;
 mod store;
 mod thumbs;
@@ -735,10 +736,11 @@ pub fn shake_at(output: &str, at: (f32, f32), cx: &mut App) {
     new_shelf(Some(output.to_string()), Some(at), Origin::Shake, cx);
 }
 
-/// Adds items to `shelf`, flying in from `from` (window-local).
-fn add_items(shelf: u64, kinds: Vec<ItemKind>, from: Option<Point<Pixels>>, cx: &mut App) {
+/// Adds items to `shelf`, flying in from `from` (window-local): their ids,
+/// none where the shelf is gone.
+fn add_items(shelf: u64, kinds: Vec<ItemKind>, from: Option<Point<Pixels>>, cx: &mut App) -> Vec<u64> {
     if kinds.is_empty() {
-        return;
+        return Vec::new();
     }
     let ids = change(cx, move |s, _| {
         let now = Instant::now();
@@ -761,8 +763,9 @@ fn add_items(shelf: u64, kinds: Vec<ItemKind>, from: Option<Point<Pixels>>, cx: 
         ids
     })
     .unwrap_or_default();
-    resolve_icons(Some(ids), cx);
+    resolve_icons(Some(ids.clone()), cx);
     enforce_cache(cx);
+    ids
 }
 
 /// Keeps only icon resolutions whose item still belongs to an un-minimized shelf,
@@ -888,7 +891,7 @@ pub fn drop_data(shelf: u64, data: &ExternalData, at: Option<Point<Pixels>>, cx:
             drop(keep_open);
             busy(shelf, -1, cx);
             match result {
-                Ok(kinds) => add_items(shelf, kinds, at, cx),
+                Ok(kinds) => drop(add_items(shelf, kinds, at, cx)),
                 Err(e) => note(shelf, tf("Couldn't keep that drop: {error}", &[("error", &e)]), cx),
             }
         });

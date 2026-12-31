@@ -9,8 +9,9 @@ About → What's new shows it too.
 The lock screen can open with your fingerprint, and community plugins can be
 real controls on any bar: sliders, scrolling and switches, for the night light
 too, with your permission. Your displays come back the way you set them up on
-labwc and other compositors that don't remember them, and panels stay tidy in
-the looks you generate.
+labwc and other compositors that don't remember them, panels stay tidy in the
+looks you generate, and the shelf shared with file managers copes with drives
+that don't answer.
 
 ### New
 
@@ -35,6 +36,10 @@ the looks you generate.
 - **The Network panel on a low screen** shortens the list of networks first, down
   to three rows, before everything scrolls. Rows use their whole width again, and
   make room for a scrollbar only while there is one.
+- **One file that can't be reached no longer holds back the others.** When a
+  file manager puts files on your shelf or renames them, each file is answered
+  for by itself: one on a network share whose server is gone waits, the rest
+  are on the shelf at once.
 
 ### Fixed
 
@@ -61,6 +66,13 @@ the looks you generate.
   starting up.** Mandara tried once and gave up if they changed meanwhile.
 - **The lock screen shows your profile picture** when it's a `~/.face` file, as
   the menu already did. Thanks to @ZeLzzzz.
+
+### Under the hood
+
+- [The shelf on the bus](docs/plugins.md#the-shelf-on-the-bus) is called
+  `sh.mandara.Shelf1` now, `Add` and `Moved` answer for each file, and `List`
+  says when there are more files than it lists and leaves room for details to
+  come. No released file manager used the old name.
 
 ## 0.81.1 — 2026-12-31
 
