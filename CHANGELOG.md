@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+A quick fix for everyone who uses Mandara's fonts in their other apps.
+
+### Fixed
+
+- **Firefox opens again with Mandara's fonts.** With *Fontconfig* or *Web
+  browsers* switched on under Studio → Typography → System fonts, Firefox could
+  crash before its window appeared. Mandara now writes a much smaller font rule,
+  which also makes each font lookup quicker, and it replaces the old one by
+  itself the next time the shell starts. Then open Firefox again.
+
 ## 0.78.0 — 2026-12-30
 
 Studio's Bars page gets a bar builder, and the System pages, Applications,
