@@ -147,9 +147,11 @@ fn describe_report(report: &LockPamReport, trigger: LockBiometricTrigger) -> Vec
     }
 }
 
-/// The fingerprint's own service, or what a shared one costs.
+/// The fingerprint's own service, or what a shared one costs. That the
+/// password's service still asks the reader outweighs a second one.
 fn fingerprint_row(report: &LockPamReport) -> Option<RowCopy> {
-    if let Some(path) = &report.fingerprint {
+    let shared = matches!(&report.state, LockPamState::BiometricReady { modules } if modules.iter().any(|m| m.kind == BiometricKind::Fingerprint));
+    if let Some(path) = report.fingerprint.as_ref().filter(|_| !shared) {
         return Some(RowCopy {
             icon: "check",
             title: tf("Fingerprint service: {service}", &[("service", &FINGERPRINT_SERVICE)]),
@@ -157,8 +159,7 @@ fn fingerprint_row(report: &LockPamReport) -> Option<RowCopy> {
             tone: Tone::Ok,
         });
     }
-    let LockPamState::BiometricReady { modules } = &report.state else { return None };
-    modules.iter().any(|m| m.kind == BiometricKind::Fingerprint).then(|| RowCopy {
+    shared.then(|| RowCopy {
         icon: "alert",
         title: t("The fingerprint reader shares the password's service").to_string(),
         subtitle: t("A typed password waits until the reader gives up. Move pam_fprintd to a file of its own, /etc/pam.d/mandara-lock-fingerprint.").to_string(),
@@ -365,6 +366,21 @@ mod tests {
             assert!(rows.iter().all(|row| row.tone == Tone::Ok));
             assert!(rows[1].title.contains("mandara-lock-fingerprint"));
         }
+    }
+
+    #[test]
+    fn a_reader_left_in_the_passwords_service_keeps_its_warning() {
+        let report = LockPamReport {
+            service: LOCK_SERVICE,
+            file: Some("/etc/pam.d/mandara-lock".into()),
+            using_fallback: false,
+            fingerprint: Some("/etc/pam.d/mandara-lock-fingerprint".into()),
+            state: LockPamState::BiometricReady {
+                modules: vec![DetectedModule { module: "pam_fprintd.so".into(), kind: BiometricKind::Fingerprint, file: "/etc/pam.d/mandara-lock".into() }],
+            },
+        };
+        let rows = describe_report(&report, LockBiometricTrigger::Auto);
+        assert_eq!(rows.last().map(|row| row.tone), Some(Tone::Warn));
     }
 
     #[test]

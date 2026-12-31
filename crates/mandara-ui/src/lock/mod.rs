@@ -816,13 +816,10 @@ impl LockScreen {
             return;
         }
         if self.finger.is_some() {
-            self.finger_wake(event, now);
-            return;
-        }
-        if !self.look.cfg.biometric_trigger.allows_wake() {
-            return;
-        }
-        if !self.wake.on_event(event, now) {
+            if !self.finger_wake(event, now) {
+                return;
+            }
+        } else if !self.look.cfg.biometric_trigger.allows_wake() || !self.wake.on_event(event, now) {
             return;
         }
         // Typing always wins: never interrupt an in-progress typed password,
@@ -922,7 +919,7 @@ impl LockScreen {
             if self.show_finger(Instant::now()) {
                 return;
             }
-            if self.finger.is_none() && self.look.cfg.biometric_trigger.allows_enter() {
+            if !self.finger_ready() && self.look.cfg.biometric_trigger.allows_enter() {
                 self.start_passwordless();
             } else {
                 self.reject(Note::Info(t("Type your password").into()));
@@ -3594,6 +3591,58 @@ mod tests {
         }
         assert_eq!(scans.load(Ordering::Acquire), 4);
         assert!(!s.finger_shown() && s.note.is_none());
+    }
+
+    /// Lets the reader answer while `steps` of 50 ms pass on the screen.
+    fn pass_time(s: &mut LockScreen, now: &mut Instant, steps: usize) {
+        for _ in 0..steps {
+            *now += Duration::from_millis(50);
+            s.update(*now);
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    }
+
+    #[test]
+    fn a_reader_that_asks_and_then_fails_at_once_is_not_asked_forever() {
+        let (mut s, touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        (0..50).for_each(|_| touch.send(Touch::End).unwrap());
+        let mut now = Instant::now();
+        pass_time(&mut s, &mut now, 600);
+        assert_eq!(scans.load(Ordering::Acquire), 4);
+        assert!(!s.finger_shown(), "the password field takes over");
+        assert!(s.show_finger(now), "the button asks it again");
+    }
+
+    #[test]
+    fn no_retry_starts_while_the_displays_are_off() {
+        let (mut s, _touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, true);
+        let mut now = Instant::now();
+        pump_until(&mut s, |s| !s.finger_shown());
+        let before = scans.load(Ordering::Acquire);
+        s.on_wake_event(wake::WakeEvent::DisplayOff, now);
+        assert!(s.finger.as_ref().is_some_and(|f| f.deadline().is_none()), "nothing wakes the screen for it");
+        pass_time(&mut s, &mut now, 100);
+        assert_eq!(scans.load(Ordering::Acquire), before);
+        s.on_wake_event(wake::WakeEvent::DisplayOn, now);
+        pass_time(&mut s, &mut now, 5);
+        assert!(scans.load(Ordering::Acquire) > before, "waking tries again");
+    }
+
+    #[test]
+    fn without_the_reader_enter_and_waking_use_the_passwords_service() {
+        for trigger in [LockBiometricTrigger::OnEnter, LockBiometricTrigger::OnWake] {
+            let (mut s, _touch, scans) = screen_with_reader(trigger, true);
+            press(&mut s, keys::RETURN);
+            pump_until(&mut s, |s| !s.finger_shown());
+            assert_eq!((scans.load(Ordering::Acquire) > 0, s.attempts), (true, 0));
+            if trigger == LockBiometricTrigger::OnEnter {
+                press(&mut s, keys::RETURN);
+            } else {
+                s.on_wake_event(wake::WakeEvent::DisplayOff, Instant::now());
+                s.on_wake_event(wake::WakeEvent::DisplayOn, Instant::now());
+            }
+            assert_eq!(s.attempt_kind, Some(AttemptKind::Passwordless), "{trigger:?}");
+        }
     }
 
     #[test]

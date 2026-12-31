@@ -528,25 +528,38 @@ struct State {
     displays_off: bool,
     /// Display-power transitions observed after the lock was confirmed.
     pending_display_power: Vec<DisplayPower>,
-    /// Lock events not yet handed to the app.
-    pending_keys: Vec<KeyInput>,
+    /// Keys and pointer events not yet handed to the app, as they arrived.
+    pending_input: Vec<Input>,
     keyboard_changed: bool,
     locked_notice: bool,
     closed: bool,
-    /// Pointer input since the last loop iteration.
-    pointer_activity: bool,
-    /// Pointer events not yet handed to the app.
-    pending_pointer: Vec<PointerInput>,
     /// The cursor shown over the lock surfaces.
     cursor: Cursor,
 }
 
+/// What a person did, in one queue: a click on the switch button and the
+/// password typed right after it must not change places.
+#[derive(Clone, Debug, PartialEq)]
+enum Input {
+    Key(KeyInput),
+    /// The pointer moved or a button was pressed.
+    Activity,
+    Pointer(PointerInput),
+}
+
 /// Queues a pointer event. A move replaces the move before it: only the
 /// latest position matters.
-fn queue_pointer(pending: &mut Vec<PointerInput>, input: PointerInput) {
+fn queue_pointer(pending: &mut Vec<Input>, input: PointerInput) {
     match pending.last_mut() {
-        Some(last) if last.kind == PointerKind::Moved && input.kind == PointerKind::Moved => *last = input,
-        _ => pending.push(input),
+        Some(Input::Pointer(last)) if last.kind == PointerKind::Moved && input.kind == PointerKind::Moved => *last = input,
+        _ => pending.push(Input::Pointer(input)),
+    }
+}
+
+/// Queues pointer activity, once between two keys.
+fn queue_activity(pending: &mut Vec<Input>) {
+    if !pending.iter().rev().take_while(|input| !matches!(input, Input::Key(_))).any(|input| *input == Input::Activity) {
+        pending.push(Input::Activity);
     }
 }
 
@@ -554,7 +567,7 @@ impl State {
     /// Queues what the pointer did at `at` on the output with this global name.
     fn note_pointer(&mut self, kind: PointerKind, output: u32, at: (f32, f32)) {
         let output = self.outputs.iter().find(|o| o.global == output).map(|o| o.name.clone()).unwrap_or_default();
-        queue_pointer(&mut self.pending_pointer, PointerInput { kind, output, x: at.0, y: at.1 });
+        queue_pointer(&mut self.pending_input, PointerInput { kind, output, x: at.0, y: at.1 });
     }
 
     /// Changes the cursor on every seat that points at a lock surface.
@@ -713,7 +726,7 @@ impl State {
         let utf8 = state.key_get_utf8(keycode);
         let ctrl = state.mod_name_is_active(xkb::MOD_NAME_CTRL, xkb::STATE_MODS_EFFECTIVE);
         let alt = state.mod_name_is_active(xkb::MOD_NAME_ALT, xkb::STATE_MODS_EFFECTIVE);
-        self.pending_keys.push(KeyInput { keysym, utf8, ctrl, alt });
+        self.pending_input.push(Input::Key(KeyInput { keysym, utf8, ctrl, alt }));
     }
 
     fn refresh_keyboard_state(&mut self) {
@@ -863,12 +876,10 @@ fn connect(
         phase: LockPhase::Pending,
         displays_off: false,
         pending_display_power: Vec::new(),
-        pending_keys: Vec::new(),
+        pending_input: Vec::new(),
         keyboard_changed: false,
         locked_notice: false,
         closed: false,
-        pointer_activity: false,
-        pending_pointer: Vec::new(),
         cursor: Cursor::Hidden,
     };
     globals.contents().with_list(|list| {
@@ -948,14 +959,12 @@ fn drive(
             state.kb.repeat = Some((code, next_repeat(at, now, state.kb.rate)));
             state.handle_key(code);
         }
-        for key in std::mem::take(&mut state.pending_keys) {
-            app.key(key);
-        }
-        if std::mem::take(&mut state.pointer_activity) {
-            app.pointer_activity();
-        }
-        for input in std::mem::take(&mut state.pending_pointer) {
-            app.pointer(&input);
+        for input in std::mem::take(&mut state.pending_input) {
+            match input {
+                Input::Key(key) => app.key(key),
+                Input::Activity => app.pointer_activity(),
+                Input::Pointer(input) => app.pointer(&input),
+            }
         }
         for power in std::mem::take(&mut state.pending_display_power) {
             app.display_power(power);
@@ -1358,14 +1367,14 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 state.note_pointer(PointerKind::Moved, output, at);
             }
             wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
-                state.pointer_activity = true;
+                queue_activity(&mut state.pending_input);
                 let Some(over) = &mut seat.over else { return };
                 over.at = (surface_x as f32, surface_y as f32);
                 let (output, at) = (over.output, over.at);
                 state.note_pointer(PointerKind::Moved, output, at);
             }
             wl_pointer::Event::Button { button, state: button_state, .. } => {
-                state.pointer_activity = true;
+                queue_activity(&mut state.pending_input);
                 let Some(over) = &seat.over else { return };
                 if button == BTN_LEFT && button_state == WEnum::Value(wl_pointer::ButtonState::Pressed) {
                     let (output, at) = (over.output, over.at);
@@ -1456,7 +1465,22 @@ mod tests {
         for input in [at(PointerKind::Moved, 1.0), at(PointerKind::Moved, 2.0), at(PointerKind::Pressed, 2.0), at(PointerKind::Moved, 3.0), at(PointerKind::Moved, 4.0)] {
             queue_pointer(&mut pending, input);
         }
-        assert_eq!(pending, [at(PointerKind::Moved, 2.0), at(PointerKind::Pressed, 2.0), at(PointerKind::Moved, 4.0)]);
+        assert_eq!(pending, [at(PointerKind::Moved, 2.0), at(PointerKind::Pressed, 2.0), at(PointerKind::Moved, 4.0)].map(Input::Pointer));
+    }
+
+    #[test]
+    fn a_click_and_the_keys_after_it_keep_their_order() {
+        let press = PointerInput { kind: PointerKind::Pressed, output: "DP-1".into(), x: 1.0, y: 1.0 };
+        let key = Input::Key(KeyInput { keysym: 0x61, utf8: "a".into(), ctrl: false, alt: false });
+        let mut pending = Vec::new();
+        for _ in 0..2 {
+            queue_activity(&mut pending);
+            queue_pointer(&mut pending, press.clone());
+            queue_activity(&mut pending);
+            pending.push(key.clone());
+        }
+        let turn = [Input::Activity, Input::Pointer(press), key];
+        assert_eq!(pending, [turn.clone(), turn].concat());
     }
 
     #[test]

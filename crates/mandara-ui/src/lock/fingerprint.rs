@@ -281,6 +281,7 @@ impl Finger {
             }
             return;
         }
+        self.stumbles = 0;
         self.quiet += 1;
         if trigger != LockBiometricTrigger::Auto {
             // One scan was asked for, not a standing one.
@@ -513,23 +514,29 @@ impl LockScreen {
 
     /// Displays and suspend: no scan starts while nobody can see the screen,
     /// and the fingerprint is back, scanning, when it can be seen again.
-    pub(super) fn finger_wake(&mut self, event: wake::WakeEvent, now: Instant) {
+    ///
+    /// Whether the password's own service should run its scan on this wake
+    /// instead: the reader isn't there, and `on-wake` asks for one.
+    pub(super) fn finger_wake(&mut self, event: wake::WakeEvent, now: Instant) -> bool {
         let trigger = self.look.cfg.biometric_trigger;
         let fire = self.wake.on_event(event, now);
-        let Some(finger) = &mut self.finger else { return };
+        let Some(finger) = &mut self.finger else { return false };
         if matches!(event, wake::WakeEvent::Suspend | wake::WakeEvent::DisplayOff) {
             finger.paused = true;
-            return;
+            // Nor a retry: waking starts anew.
+            finger.retry_at = None;
+            return false;
         }
+        let instead = finger.unavailable && trigger.allows_wake() && fire;
         finger.paused = false;
         finger.quiet = 0;
         finger.stumbles = 0;
         if !(trigger == LockBiometricTrigger::Auto || trigger == LockBiometricTrigger::OnWake && fire) {
-            return;
+            return false;
         }
         // Typing always wins.
         if self.phase != Phase::Idle || self.active_prompt.is_some() || !self.password.is_empty() {
-            return;
+            return false;
         }
         if !self.show_finger(now)
             && let Some(finger) = &mut self.finger
@@ -537,6 +544,12 @@ impl LockScreen {
             // It didn't answer before; maybe now. It shows itself if so.
             finger.start(&self.user.name, self.demo, now);
         }
+        instead
+    }
+
+    /// The reader's own service can be used, so the password's needn't scan.
+    pub(super) fn finger_ready(&self) -> bool {
+        self.finger.as_ref().is_some_and(|f| !f.unavailable)
     }
 
     /// Follows the scan: takes its messages and its end, starts the next one.
@@ -549,14 +562,16 @@ impl LockScreen {
             match finger.worker.poll() {
                 AuthPoll::Pending => break,
                 AuthPoll::Event(AuthEvent::Message { is_error: false, .. }) => {
+                    // The reader asks for a finger. Some then fail at once
+                    // all the same, so this alone forgives no stumble.
                     finger.ready = true;
-                    finger.stumbles = 0;
                     if std::mem::take(&mut finger.unavailable) && trigger == LockBiometricTrigger::Auto && self.password.is_empty() {
                         self.show_finger(now);
                     }
                 }
                 AuthPoll::Event(AuthEvent::Message { text, .. }) => {
                     finger.missed = true;
+                    finger.stumbles = 0;
                     finger.quiet = 0;
                     if finger.shown {
                         finger.turn_red(now);
