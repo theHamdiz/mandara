@@ -49,7 +49,7 @@ fn reach(file: u64, call: u64) -> Reach {
 /// Waits for the threads given up on.
 async fn ended(reach: &Reach) {
     let asked = Instant::now();
-    while reach.held.iter().any(|(at, _)| Arc::strong_count(at) > 1) {
+    while reach.held.iter().any(|held| !held.ended.is_closed()) {
         assert!(asked.elapsed() < PATIENCE, "they end");
         runtime::sleep(Duration::from_millis(5)).await;
     }
@@ -92,13 +92,33 @@ fn a_call_ends_in_time_and_the_drive_is_asked_again_once_it_answers() {
             assert_eq!(hung.look(paths(&["far", "near"]), drive.look()).await, some(&[None, None]));
         }
         assert!(asked.elapsed() < PATIENCE);
-        assert_eq!(drive.begun.load(Ordering::Acquire), MOST_HELD, "so many threads at most");
+        assert_eq!(drive.begun.load(Ordering::Acquire), 1, "a file that may still answer isn't asked for twice");
         drive.hangs = None;
         ended(&hung).await;
         hung.patience.call = PATIENCE;
         assert_eq!(hung.look(paths(&["far", "near"]), drive.look()).await, some(&[Some("far"), Some("near")]));
         assert!(hung.held.is_empty());
         ended(&hung).await;
+    });
+}
+
+/// A drive whose file is begun when a call has little time left holds one
+/// thread, however often it is asked for, and other drives go on answering.
+#[test]
+fn a_drive_begun_late_holds_one_thread() {
+    let drive = Drive::new();
+    let mut reach = reach(300, 100);
+    let files = vec![PathBuf::from("/proc/far"), PathBuf::from("/tmp/near")];
+    runtime::block_on(async {
+        assert_eq!(reach.look(files.clone(), drive.look()).await, some(&[None, None]));
+        let asked = Instant::now();
+        while reach.look(files.clone(), drive.look()).await != some(&[None, Some("near")]) {
+            assert!(asked.elapsed() < PATIENCE, "the other drive answers");
+        }
+        for _ in 0..MOST_HELD + 3 {
+            reach.look(files.clone(), drive.look()).await;
+        }
+        assert_eq!(drive.begun.load(Ordering::Acquire), 1);
     });
 }
 

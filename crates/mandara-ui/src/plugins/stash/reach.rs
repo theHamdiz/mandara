@@ -30,19 +30,26 @@ pub struct Patience {
     pub call: Duration,
 }
 
-/// Where a thread is: the mount it last entered. The thread holds the only
-/// other share of it, so it has ended once this is the last.
+/// Where a thread is: the mount it last entered.
 type At = Arc<Mutex<PathBuf>>;
 
 fn mount(at: &At) -> PathBuf {
     at.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
+/// A thread given up on.
+struct Held {
+    at: At,
+    /// When its file has had its time. Until then it may only have been begun
+    /// late in a call; after that, the drive it is at hangs.
+    due: Instant,
+    /// Closed once it has ended.
+    ended: async_channel::Receiver<()>,
+}
+
 pub struct Reach {
     patience: Patience,
-    /// The threads given up on, and whether each hung or only had more to do
-    /// than there was time for.
-    held: Vec<(At, bool)>,
+    held: Vec<Held>,
 }
 
 impl Reach {
@@ -63,17 +70,29 @@ impl Reach {
         let mut found: Vec<Option<T>> = Vec::with_capacity(paths.len());
         let work = Arc::new((paths, look));
         while found.len() < work.0.len() {
-            self.held.retain(|(at, _)| Arc::strong_count(at) > 1);
+            self.held.retain(|held| !held.ended.is_closed());
+            // A file begun late in the call before gets the rest of its time
+            // first: another thread would only be held by the same drive.
+            let now = Instant::now();
+            if let Some(held) = self.held.iter().find(|held| held.due > now) {
+                let (left, rest) = (self.patience.call.saturating_sub(begun.elapsed()), held.due - now);
+                if runtime::timeout(left.min(rest), held.ended.recv()).await.is_none() && left <= rest {
+                    break;
+                }
+                continue;
+            }
             if self.held.len() >= MOST_HELD {
                 break;
             }
-            let hung: Vec<PathBuf> = self.held.iter().filter(|(_, hangs)| *hangs).map(|(at, _)| mount(at)).collect();
+            let hung: Vec<PathBuf> = self.held.iter().map(|held| mount(&held.at)).collect();
             let at = At::default();
             // Room for one: a thread whose finds nobody takes goes no further.
             let (finds, taken) = async_channel::bounded(1);
+            let (runs, ended) = async_channel::bounded(1);
             let started = std::thread::Builder::new().name("mandara-shelf".into()).spawn({
                 let (work, at, first) = (work.clone(), at.clone(), found.len());
                 move || {
+                    let _runs = runs;
                     let (paths, look) = &*work;
                     let Some(mut way) = Way::new(at, hung) else { return };
                     for path in &paths[first..] {
@@ -89,14 +108,16 @@ impl Reach {
                 break;
             }
             while found.len() < work.0.len() {
-                let left = self.patience.call.saturating_sub(begun.elapsed());
+                let asked = Instant::now();
+                let left = self.patience.call.saturating_sub(asked - begun);
                 match runtime::timeout(left.min(self.patience.file), taken.recv()).await {
                     Some(Ok(find)) => found.push(find),
                     // It couldn't begin.
                     Some(Err(_)) => return fill(found, work.0.len()),
                     None => {
                         let hangs = left > self.patience.file;
-                        self.held.push((at, hangs));
+                        let due = if hangs { Instant::now() } else { asked + self.patience.file };
+                        self.held.push(Held { at, due, ended });
                         if !hangs {
                             return fill(found, work.0.len());
                         }
