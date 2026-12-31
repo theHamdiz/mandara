@@ -1993,13 +1993,13 @@ pub fn register(r: &mut PluginRegistry) {
     }
     r.command(
         ID,
-        CommandSpec::new(
+        CommandSpec::new_output(
             "media seek",
             tk("Seek to a position in seconds"),
             |a, cx| {
                 let secs = a.number(0)?.max(0.0);
-                send(cx, MediaCommand::SeekTo(Duration::from_secs_f64(secs)));
-                Ok(json!({ "position": secs }))
+                let service = hub(cx).read(cx).media_service.clone().ok_or_else(|| t("Nothing playing").to_string())?;
+                Ok(Output::Pending(service.request(MediaCommand::SeekTo(Duration::from_secs_f64(secs)))))
             },
         )
         .arg(ArgSpec::required(

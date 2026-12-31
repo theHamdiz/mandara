@@ -16,6 +16,7 @@
 //! have their own line (`session do lock`), and the longest match wins.
 
 use mandara_i18n::tk;
+use mandara_services::self_update::companions::INSTALL_ACTION_PREFIX;
 use serde_json::{Map, Value};
 
 /// Most words of one command, and most bytes in all of them.
@@ -425,6 +426,13 @@ const SETTERS: &[&str] = &[
 
 /// What `words` sets, without the value, when it is one of [`SETTERS`].
 pub fn setter(words: &[String]) -> Option<&[String]> {
+    // It takes the seconds to show it after the value.
+    if let [a, b, _, _] = words
+        && a == "nightlight"
+        && b == "preview"
+    {
+        return Some(&words[..2]);
+    }
     let (_, target) = words.split_last()?;
     let named = |line: &str| line.split(' ').count() <= target.len() && line.split(' ').zip(target).all(|(a, b)| a == b);
     SETTERS.iter().any(|line| named(line)).then_some(target)
@@ -466,7 +474,12 @@ pub fn rule(words: &[String]) -> Option<Rule> {
 /// refused rather than taken for the shorter one it starts like.
 pub fn rule_for(path: &str, args: &[String]) -> Option<Rule> {
     let words: Vec<String> = path.split_whitespace().map(str::to_string).chain(args.iter().cloned()).collect();
-    rule(&words).filter(|r| r.words >= path.split_whitespace().count())
+    let mut rule = rule(&words).filter(|r| r.words >= path.split_whitespace().count())?;
+    // The Install button of one of the shell's own notifications.
+    if path == "notifications invoke" && args.get(1).is_some_and(|action| action.starts_with(INSTALL_ACTION_PREFIX)) {
+        rule.level = Level::Ask;
+    }
+    Some(rule)
 }
 
 /// The command of a `run` or `watch` request: `{"command": ["audio",
@@ -573,6 +586,16 @@ mod tests {
         assert!(Area::parse("everything").is_err() && Area::parse("*").is_err());
     }
 
+    /// Mandara's own offer to install a program is never one click in a
+    /// plugin away.
+    #[test]
+    fn installing_from_a_notification_asks() {
+        let args = |line: &str| split(line);
+        let level = |line: &str| rule_for("notifications invoke", &args(line)).unwrap().level;
+        assert_eq!(level("7 default"), Level::ChangeAfterClick);
+        assert_eq!(level(&format!("7 {INSTALL_ACTION_PREFIX}agent")), Level::Ask);
+    }
+
     #[test]
     fn the_longest_line_decides() {
         assert_eq!(level("session do lock"), Some(Level::ChangeAfterClick));
@@ -673,6 +696,7 @@ mod tests {
         assert_ne!(setter(&split("audio stream volume 7 40")), setter(&split("audio stream volume 8 40")));
         // Adding twice is two things.
         assert_eq!(setter(&split("notes append 3 more")), None);
+        assert_eq!(setter(&split("nightlight preview 3400 3")), setter(&split("nightlight preview 3500")));
         assert_eq!(setter(&split("audio volume set")), None);
     }
 

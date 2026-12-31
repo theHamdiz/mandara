@@ -782,6 +782,7 @@ Another program is using the package manager. Wait for it to finish (or close it
 Another translation in your language, by its identifier (`mandara msg quran editions` lists them); empty uses the default. Arabic shows no translation
 Another variation
 Another wallpaper was chosen first
+Answer Mandara's question about a plugin first
 Answer a few questions or set the style yourself; the rest is a surprise. There is always another one, and nothing is saved until you press Save.
 Answer a notification that offers an inline reply
 Answered in {ms} ms

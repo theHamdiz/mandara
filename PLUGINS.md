@@ -771,7 +771,8 @@ Each command has a level, whatever the person granted:
 A `*` stands for any word: `home action * toggle` needs a click, any other
 `home action` asks. `plugin.arguments` in the catalog lists these. A web
 address, a path to write to, a new trusted device or another plugin's card
-always asks, because a click in your plugin doesn't show where it leads.
+always asks, because a click in your plugin doesn't show where it leads. So
+does the Install button of one of Mandara's own notifications.
 
 `notifications send` posts under your plugin's name, and `launcher search`
 finds apps, sums, emoji and wallpapers; copied text, files and windows have

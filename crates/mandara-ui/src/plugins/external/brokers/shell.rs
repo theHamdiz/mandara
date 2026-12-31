@@ -20,10 +20,12 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::App;
 use mandara_config::power::SessionEntryKind;
+use mandara_i18n::{t, tk};
 use mandara_plugins::PluginRegistry;
 use mandara_plugins::extension::Capability;
 use mandara_plugins::shell_control::{self, Level};
@@ -74,6 +76,24 @@ impl Pace {
         !self.setting.is_empty() && job.target().is_some_and(|t| self.setting.contains(&t))
     }
 
+    /// Which of the waiting commands wait for a value on its way: the next
+    /// one for the same thing, and what the plugin sent after it for the same
+    /// area, so "5 % louder" never runs before the volume it is meant for.
+    fn blocked(&self) -> Vec<bool> {
+        let mut behind: Vec<(&str, &Capability)> = Vec::new();
+        self.waiting
+            .iter()
+            .map(|j| {
+                let after = behind.iter().any(|(plugin, area)| *plugin == j.plugin && **area == j.capability);
+                let blocked = after || self.held(j);
+                if blocked && !after {
+                    behind.push((&j.plugin, &j.capability));
+                }
+                blocked
+            })
+            .collect()
+    }
+
     /// Takes one command from `plugin`'s allowance, or says how long until
     /// there is one.
     fn take(&mut self, plugin: &str, now: Instant) -> Result<(), Duration> {
@@ -95,14 +115,16 @@ struct Follower {
     plugin: String,
     id: u64,
     command: &'static str,
+    /// What it was sent last.
+    sent: Rc<Value>,
 }
 
-/// Who follows which state, what was sent last, and what wakes it.
+/// Who follows which state, and what wakes it.
 #[derive(Default)]
 struct Following {
     followers: Vec<Follower>,
-    /// Per command: the source's revision and the value then.
-    last: HashMap<&'static str, (u64, Value)>,
+    /// Per command: the source's revision at the last look.
+    last: HashMap<&'static str, u64>,
     observers: Option<(gpui::Subscription, gpui::Subscription)>,
     /// The config changed since the last look.
     config_changed: bool,
@@ -140,7 +162,7 @@ fn allowed(plugin: &str, capability: &Capability, words: &[String], cx: &App) ->
 }
 
 /// Nothing a plugin opens may cover the shell's question or take its keys.
-const QUESTION_OPEN: &str = "the person is being asked about a plugin's request; try again after";
+pub(crate) const QUESTION_OPEN: &str = tk("Answer Mandara's question about a plugin first");
 
 fn is_open(plugin: &str, id: u64) -> bool {
     loaded(plugin).is_some_and(|p| p.borrow().as_ref().is_some_and(|p| p.is_open(id)))
@@ -163,7 +185,7 @@ pub(super) fn run(plugin: &str, r: &Request, cx: &mut App) -> Option<Result<Valu
         return ask(job, summary, cx);
     }
     if !level.reads() && crate::plugin_question::is_open(cx) {
-        return Some(Err(QUESTION_OPEN.into()));
+        return Some(Err(t(QUESTION_OPEN).into()));
     }
     // First come, first served: nothing overtakes a command that waits.
     let queued = PACE.with_borrow_mut(|p| p.waiting.iter().any(|j| j.plugin == job.plugin) || p.held(&job) || p.take(plugin, Instant::now()).is_err());
@@ -255,8 +277,8 @@ fn only_public(output: mandara_plugins::Output, cx: &mut App) -> mandara_plugins
 /// Wakes when the first waiting command may run.
 fn schedule(cx: &mut App) {
     let wait = PACE.with_borrow_mut(|p| {
-        // A held one is woken by the value before it.
-        if p.scheduled || p.waiting.iter().all(|j| p.held(j)) {
+        // The value before a blocked one wakes it.
+        if p.scheduled || p.blocked().into_iter().all(|b| b) {
             return false;
         }
         p.scheduled = true;
@@ -279,11 +301,13 @@ fn schedule(cx: &mut App) {
 fn run_waiting(now: Instant, cx: &mut App) {
     let ready: Vec<Job> = PACE.with_borrow_mut(|p| {
         // Replaced by a newer value, cancelled, or its plugin went.
-        let waiting: Vec<Job> = std::mem::take(&mut p.waiting).into_iter().filter(|j| is_open(&j.plugin, j.id)).collect();
+        p.waiting.retain(|j| is_open(&j.plugin, j.id));
+        let blocked = p.blocked();
+        let waiting = std::mem::take(&mut p.waiting);
         let (mut ready, mut held): (Vec<Job>, Vec<Job>) = (Vec::new(), Vec::new());
         let mut spent: HashSet<String> = HashSet::new();
-        for job in waiting {
-            if p.held(&job) || spent.contains(&job.plugin) {
+        for (job, blocked) in waiting.into_iter().zip(blocked) {
+            if blocked || spent.contains(&job.plugin) {
                 held.push(job);
             } else if p.take(&job.plugin, now).is_err() {
                 spent.insert(job.plugin.clone());
@@ -298,7 +322,7 @@ fn run_waiting(now: Instant, cx: &mut App) {
     for job in ready {
         // The grant may have gone while it waited.
         let result = match allowed(&job.plugin, &job.capability, &job.words, cx) {
-            Ok((level, _)) if !level.reads() && crate::plugin_question::is_open(cx) => Some(Err(QUESTION_OPEN.into())),
+            Ok((level, _)) if !level.reads() && crate::plugin_question::is_open(cx) => Some(Err(t(QUESTION_OPEN).into())),
             Ok((level, _)) => execute(&job, level, cx),
             Err(why) => Some(Err(why)),
         };
@@ -411,10 +435,9 @@ fn follow(plugin: &str, id: u64, words: &[String], cx: &mut App) -> Option<Resul
     };
     let revision = hub(cx).read(cx).revision(sources(command).0);
     let watching = FOLLOWING.with_borrow_mut(|f| {
-        f.followers.push(Follower { plugin: plugin.to_string(), id, command });
-        // Keep what the others were sent last, or a change still on its way
-        // to them would look like nothing new.
-        f.last.entry(command).or_insert_with(|| (revision, now.clone()));
+        f.followers.push(Follower { plugin: plugin.to_string(), id, command, sent: Rc::new(now.clone()) });
+        // An older look stays: the others may still wait for a change.
+        f.last.entry(command).or_insert(revision);
         f.observers.is_some()
     });
     if !watching {
@@ -446,7 +469,7 @@ fn look_soon(config: bool, cx: &mut App) {
         let hub = hub(cx).read(cx);
         FOLLOWING.with_borrow_mut(|f| {
             f.config_changed |= config;
-            !f.pending && f.last.iter().any(|(command, (seen, _))| f.touched.contains(command) || changed(command, *seen, f.config_changed, hub))
+            !f.pending && f.last.iter().any(|(command, seen)| f.touched.contains(command) || changed(command, *seen, f.config_changed, hub))
         })
     };
     if !due {
@@ -465,7 +488,7 @@ fn changed(command: &str, seen: u64, config_changed: bool, hub: &crate::hub::Hub
     (config && config_changed) || (!domains.is_empty() && hub.revision(domains) != seen)
 }
 
-/// Sends each followed state that differs from what was sent last.
+/// Sends each followed state to the ones who were last sent another.
 fn look(cx: &mut App) {
     let due: Vec<(&'static str, u64)> = {
         let hub = hub(cx).read(cx);
@@ -473,23 +496,27 @@ fn look(cx: &mut App) {
             f.pending = false;
             let config = std::mem::take(&mut f.config_changed);
             let touched = std::mem::take(&mut f.touched);
-            f.last.iter().filter(|(command, (seen, _))| touched.contains(command) || changed(command, *seen, config, hub)).map(|(command, _)| (*command, hub.revision(sources(command).0))).collect()
+            f.last.iter().filter(|(command, seen)| touched.contains(command) || changed(command, **seen, config, hub)).map(|(command, _)| (*command, hub.revision(sources(command).0))).collect()
         })
     };
     for (command, revision) in due {
         let Ok(now) = state(command, cx) else { continue };
+        let now = Rc::new(now);
         let followers: Vec<(String, u64)> = FOLLOWING.with_borrow_mut(|f| {
             // Everyone may have left meanwhile.
             let Some(last) = f.last.get_mut(command) else { return Vec::new() };
-            last.0 = revision;
-            if last.1 == now {
-                return Vec::new();
-            }
-            last.1.clone_from(&now);
-            f.followers.iter().filter(|x| x.command == command).map(|x| (x.plugin.clone(), x.id)).collect()
+            *last = revision;
+            f.followers
+                .iter_mut()
+                .filter(|x| x.command == command && *x.sent != *now)
+                .map(|x| {
+                    x.sent = now.clone();
+                    (x.plugin.clone(), x.id)
+                })
+                .collect()
         });
         for (plugin, id) in followers {
-            deliver(&plugin, id, Ok(now.clone()), cx);
+            deliver(&plugin, id, Ok((*now).clone()), cx);
         }
     }
 }
@@ -616,6 +643,25 @@ mod tests {
         for other in [job("b", "audio volume set 41"), job("a", "audio stream volume 7 41"), job("a", "audio mute")] {
             assert!(!pace.held(&other), "{:?}", other.words);
         }
+    }
+
+    /// What comes after a value that waits stays after it.
+    #[test]
+    fn a_step_never_overtakes_the_value_before_it() {
+        let job = |plugin: &str, area, line: &str| Job { plugin: plugin.into(), id: 1, capability: Capability::ShellControl(area), words: line.split(' ').map(String::from).collect() };
+        use shell_control::Area;
+        let mut pace = Pace::default();
+        pace.setting.insert(job("a", Area::Audio, "audio volume set 40").target().unwrap());
+        pace.waiting = vec![
+            job("a", Area::Audio, "audio mute"),
+            job("a", Area::Audio, "audio volume set 50"),
+            job("a", Area::Audio, "audio volume up 5"),
+            job("a", Area::Media, "media next"),
+            job("b", Area::Audio, "audio volume up 5"),
+        ];
+        assert_eq!(pace.blocked(), [false, true, true, false, false]);
+        pace.setting.clear();
+        assert_eq!(pace.blocked(), [false; 5]);
     }
 
     #[test]

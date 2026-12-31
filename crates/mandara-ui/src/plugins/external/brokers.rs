@@ -57,6 +57,7 @@ mod queue;
 pub mod relay;
 pub mod settings;
 mod shell;
+pub(super) use shell::QUESTION_OPEN;
 
 /// A state a plugin may follow changed by itself ([`shell::changed_now`]).
 pub(crate) fn state_changed(command: &'static str, cx: &mut App) {

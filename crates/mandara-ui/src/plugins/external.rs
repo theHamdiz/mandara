@@ -553,6 +553,11 @@ fn run_commands(plugin: &str, lines: Vec<String>, cx: &mut App) {
     if lines.is_empty() {
         return;
     }
+    // Like the shell commands: nothing covers the question or takes its keys.
+    if crate::plugin_question::is_open(cx) {
+        tracing::warn!(target: "mandara::plugin", "plugin `{plugin}`: {}", brokers::QUESTION_OPEN);
+        return;
+    }
     // Extension plugins also need the capability a command stands for: the
     // v0.1 `commands` permission must not get around a revoked grant.
     let access = discovered(plugin).map(|d| access_for(&d, cx));
