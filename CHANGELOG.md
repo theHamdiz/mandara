@@ -27,6 +27,32 @@ grid can open on your pinned apps, which you can now drag into order.
   other one-line field, cut off a long list at the edge, so you typed out of
   sight. The text now moves with the cursor.
 
+## 0.80.0 — 2026-12-31
+
+The desktop's shelves and the shelf in Skwir, Mandara's Files app, are one.
+
+### New
+
+- **One shelf for the desktop and Files.** With Stash on, its floating shelves
+  and Skwir's shelf hold the same files: drop a file on either and it's on both,
+  take it off either and it's gone from both, and a file you rename in Files
+  stays on the shelf. It works from Skwir's next version on; *Open in Files* in
+  a shelf's menu shows it there. Other file managers can join in:
+  [The shelf on the bus](docs/plugins.md#the-shelf-on-the-bus).
+
+### Improved
+
+- **Show in folder on a shelf selects the file** instead of only opening its
+  folder.
+
+### Fixed
+
+- **A file with an unusual name no longer keeps Stash from saving.** One shelved
+  file whose name isn't valid text could lose every shelf at the next start.
+- **A shelf's shadow fades out** on light windows instead of ending in a faint
+  square.
+- **Menus on a low shelf scroll,** so their last entries can be reached.
+
 ## 0.79.0 — 2026-12-31
 
 Mandara and Skwir, its Files app, keep one list of the apps you install.
