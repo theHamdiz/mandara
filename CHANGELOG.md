@@ -7,7 +7,8 @@ About → What's new shows it too.
 ## Unreleased
 
 The dock's glass can blur what's behind it, like the bar's, and the launcher's
-grid can open on your pinned apps, which you can now drag into order.
+grid can open on your pinned apps, which you can now drag into order. Logging
+out brings SDDM's login screen back.
 
 ### New
 
@@ -26,6 +27,11 @@ grid can open on your pinned apps, which you can now drag into order.
 - **Long text in a field follows what you type.** Studio's fields, and every
   other one-line field, cut off a long list at the edge, so you typed out of
   sight. The text now moves with the cursor.
+- **Logging out of KDE Plasma no longer ends on a black screen.** Mandara's *Log
+  out* now does what Plasma's own does: apps can ask about unsaved work, and
+  SDDM's login screen comes back.
+- **SDDM's login screen comes back after logging out of the other compositors
+  too**, such as labwc or River, and COSMIC logs out as its own menu does.
 
 ## 0.80.0 — 2026-12-31
 

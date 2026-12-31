@@ -186,7 +186,7 @@ pub fn register(r: &mut PluginRegistry) {
                         "`{id}` ends the session; repeat as `session run {id} confirm`"
                     ));
                 }
-                if !action.ends_session() {
+                if !action.ends_session() || action.desktop_shows_it() {
                     return run_off_thread(action, SessionAction::run);
                 }
                 // Like the session menu: the screens fade to the console's
