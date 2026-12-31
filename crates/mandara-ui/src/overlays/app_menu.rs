@@ -421,10 +421,17 @@ impl LauncherView {
                 pinned.push(id.to_string());
             }
         });
+        self.pins_changed(cx);
+    }
+
+    /// Shows the apps after the pinned ones or their order changed.
+    pub(super) fn pins_changed(&mut self, cx: &mut Context<Self>) {
         self.ctx.pinned = config(cx).read(cx).get().launcher.pinned.clone();
         // The Pinned chip comes with the first pin and goes with the last.
         self.categories = super::launcher_looks::categories(&self.ctx.catalog.apps, &self.ctx.pinned);
         self.category = self.category.filter(|c| self.categories.contains(c));
+        // The first pin doesn't turn the page that is open.
+        self.first_page &= self.category.is_some();
         let keep = self.selected;
         self.refilter(cx);
         self.selected = keep.min(self.results.len().saturating_sub(1));
@@ -834,5 +841,25 @@ mod tests {
             });
         })
         .unwrap();
+    }
+
+    /// The page the grid opened on makes way for every app once something is
+    /// typed and comes back with an empty field; a picked chip stays.
+    #[gpui::test]
+    fn typing_leaves_the_page_the_grid_opened_on(cx: &mut TestAppContext) {
+        use crate::overlays::launcher_looks::GridFilter::Pinned;
+        let (_, launcher) = launcher_in_a_window("first-page", cx);
+        launcher.update(cx, |v, cx| {
+            v.category = Some(Pinned);
+            assert!(v.first_page);
+            assert_eq!(v.page(), Some(Pinned));
+            v.query = "f".into();
+            assert_eq!(v.page(), None);
+            v.query.clear();
+            assert_eq!(v.page(), Some(Pinned));
+            v.set_category(Some(Pinned), cx);
+            v.query = "f".into();
+            assert_eq!(v.page(), Some(Pinned), "picked");
+        });
     }
 }

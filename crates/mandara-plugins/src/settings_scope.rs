@@ -237,6 +237,7 @@ pub const PRESENTATION: &[&str] = &[
     "/launcher/look/grid_columns",
     "/launcher/look/grid_icon_size",
     "/launcher/look/grid_categories",
+    "/launcher/look/grid_page",
     "/launcher/look/group_results",
     "/launcher/look/hints",
     "/launcher/look/beacon_width",

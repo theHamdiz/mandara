@@ -22,6 +22,35 @@ The shelf shared with file managers copes with drives that don't answer.
   says when there are more files than it lists and leaves room for details to
   come. No released file manager used the old name.
 
+## 0.81.0 — 2026-12-31
+
+The dock's glass can blur what's behind it, like the bar's, and the launcher's
+grid can open on your pinned apps, which you can now drag into order. Logging
+out brings SDDM's login screen back.
+
+### New
+
+- **Blur behind the dock.** Studio → Dock has a switch for it next to the glass
+  opacity, off until you turn it on, so a see-through dock can match a
+  see-through bar. Your compositor draws the blur; where it can't, Studio says
+  so.
+- **The launcher's grid can open on your pinned apps.** Pick it with *First
+  page* in Studio → Launcher → Results. Typing still searches every app. To
+  pin an app, right-click it and choose *Pin in Launcher*.
+- **Drag pinned apps into your own order.** While nothing is typed, drop one on
+  another in the launcher's grid or list and it takes that place.
+
+### Fixed
+
+- **Long text in a field follows what you type.** Studio's fields, and every
+  other one-line field, cut off a long list at the edge, so you typed out of
+  sight. The text now moves with the cursor.
+- **Logging out of KDE Plasma no longer ends on a black screen.** Mandara's *Log
+  out* now does what Plasma's own does: apps can ask about unsaved work, and
+  SDDM's login screen comes back.
+- **SDDM's login screen comes back after logging out of the other compositors
+  too**, such as labwc or River, and COSMIC logs out as its own menu does.
+
 ## 0.80.0 — 2026-12-31
 
 The desktop's shelves and the shelf in Skwir, Mandara's Files app, are one.

@@ -23,7 +23,7 @@ pub(super) fn set_blur_support(on: bool) {
 pub(super) fn locked(path: &str) -> Option<&'static str> {
     if matches!(
         path,
-        "/bar/blur" | "/studio/frame/blur" | "/studio/frame/sidebar_blur"
+        "/bar/blur" | "/dock/blur" | "/studio/frame/blur" | "/studio/frame/sidebar_blur"
     ) && !BLUR.with(std::cell::Cell::get)
     {
         return Some(tk("Your compositor doesn't offer blur to apps"));
@@ -55,6 +55,9 @@ pub(super) fn note(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'st
             Some(tk(
                 "Lower the bar's or the panels' opacity to see the blur through them",
             ))
+        }
+        "/dock/blur" if cfg.dock.blur && !cfg.dock.see_through() => {
+            Some(tk("Lower the glass opacity to see the blur through it"))
         }
         "/studio/frame/blur" if frame.is_some_and(|f| f.blur && !clear(f.opacity)) => {
             Some(tk("Lower the window opacity to see the blur through it"))
@@ -306,6 +309,7 @@ mod tests {
     fn blur_says_why_it_would_show_nothing() {
         let paths = [
             "/bar/blur",
+            "/dock/blur",
             "/studio/frame/blur",
             "/studio/frame/sidebar_blur",
         ];
@@ -329,6 +333,10 @@ mod tests {
         assert!(note("/bar/blur", &cfg).is_some());
         cfg.panels.opacity = 0.9;
         assert!(note("/bar/blur", &cfg).is_none(), "the panels show it");
+        (cfg.dock.blur, cfg.dock.opacity) = (true, 1.0);
+        assert!(note("/dock/blur", &cfg).is_some());
+        cfg.dock.opacity = 0.9;
+        assert!(note("/dock/blur", &cfg).is_none());
     }
 
     #[test]
