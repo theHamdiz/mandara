@@ -67,6 +67,7 @@ pub const POSITIONS: &[(&str, &str)] = &[
 ];
 const SEARCH_POSITIONS: &[(&str, &str)] = &[("auto", tk("Next to the edge")), ("top", tk("Top")), ("bottom", tk("Bottom"))];
 pub const LAYOUTS: &[(&str, &str)] = &[("list", tk("List")), ("grid", tk("Grid"))];
+const GRID_PAGES: &[(&str, &str)] = &[("all", tk("All")), ("pinned", tk("Pinned"))];
 const STYLES_LAUNCHER: &[(&str, &str)] = &[("classic", tk("Classic")), ("beacon", tk("Beacon (centred search bar)"))];
 const RUNNING_APPS: &[(&str, &str)] = &[("focus", tk("Focus running window")), ("launch", tk("Always launch"))];
 /// The Beacon style's own rows.
@@ -99,6 +100,7 @@ pub(super) fn locked(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'
     match path {
         "/launcher/file_engine/enabled" | "/launcher/file_engine/start" if !files.providers.files.enabled => Some(tk("Turn on Files first")),
         "/launcher/file_engine/start" if !files.file_engine.enabled => Some(tk("Turn on Files from skwird first")),
+        "/launcher/look/grid_page" if !files.look.grid_categories => Some(tk("Turn on Category chips first")),
         "/dock/gloss" | "/dock/refraction" if d.material != mandara_config::dock::DockMaterial::Liquid => Some(tk("For Liquid glass")),
         "/dock/grain/amount" | "/dock/grain/scale" | "/dock/grain/contrast" | "/dock/grain/tint" if d.grain.style == mandara_config::grain::GrainStyle::None => Some(tk("Pick a grain style first")),
         "/dock/border_color" | "/dock/border_custom" | "/dock/border_opacity" if d.border_width <= 0.0 => Some(tk("Set a border width first")),
@@ -205,6 +207,7 @@ pub fn entries() -> Vec<Setting> {
         s(Launcher, GRID, "/launcher/look/grid_columns", tk("Most grid columns"), tk("App tiles per row; fewer fit a narrower launcher"), slider(3.0, 10.0, 1.0, "")),
         s(Launcher, GRID, "/launcher/look/grid_icon_size", tk("Grid icon size"), tk("Size of the app icons in the grid"), slider(f64::from(launcher::LAUNCHER_GRID_ICON_RANGE_PX.0), f64::from(launcher::LAUNCHER_GRID_ICON_RANGE_PX.1), GRID_ICON_STEP_PX, " px")),
         s(Launcher, GRID, "/launcher/look/grid_categories", tk("Category chips"), tk("All, Pinned and app categories above the grid (Tab switches)"), Toggle),
+        s(Launcher, GRID, "/launcher/look/grid_page", tk("First page"), tk("What the grid shows when it opens. Typing searches every app."), Choice(GRID_PAGES)),
         s(Launcher, RESULTS, "/launcher/look/group_results", tk("Group results"), tk("A top hit, then results under headings by kind: Applications, Actions & settings, Files…"), Toggle),
         s(Launcher, RESULTS, "/launcher/look/hints", tk("Keyboard hints"), tk("A strip of key hints under the results"), Toggle),
         s(Launcher, RESULTS, "/launcher/look/compact", tk("Compact rows"), tk("One line per result"), Toggle),
@@ -268,6 +271,7 @@ pub fn entries() -> Vec<Setting> {
         s(Dock, DOCK_APPS, "/dock/media_chip", tk("Now-playing chip"), tk("Album art, title and play / pause at the dock's end while music plays"), Toggle),
         s(Dock, DOCK_MATERIAL, "/dock/material", tk("Dock material"), tk("Classic glass, or liquid glass: a translucent body with a bright top edge, light gathered inside its edges and a soft lens across the top"), Choice(DOCK_MATERIALS)),
         s(Dock, DOCK_MATERIAL, "/dock/opacity", tk("Glass opacity"), tk("0 hides the glass, leaving the icons"), span(dock_ranges::OPACITY, "")),
+        s(Dock, DOCK_MATERIAL, "/dock/blur", tk("Blur behind the dock"), tk("Softens what shows through. Your compositor draws the blur."), Toggle),
         s(Dock, DOCK_MATERIAL, "/dock/tint", tk("Accent tint"), tk("Mixes the theme accent into the glass"), span(dock_ranges::TINT, "")),
         s(Dock, DOCK_MATERIAL, "/dock/gloss", tk("Gloss"), tk("Strength of the liquid glass's edge highlights"), span(dock_ranges::GLOSS, "")),
         s(Dock, DOCK_MATERIAL, "/dock/refraction", tk("Refraction"), tk("Light gathered inside the liquid glass and its lens highlight"), span(dock_ranges::REFRACTION, "")),

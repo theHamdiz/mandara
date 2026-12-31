@@ -763,6 +763,8 @@ pub struct DockConfig {
     pub margin: f32,
     /// Background opacity (0–1).
     pub opacity: f32,
+    /// Blur what shows through the glass, where the compositor offers it.
+    pub blur: bool,
     /// Accent tint of the glass (0–0.5).
     pub tint: f32,
     /// 1 px specular rim on the glass.
@@ -853,6 +855,7 @@ impl Default for DockConfig {
             radius: defaults::DOCK_RADIUS_PX,
             margin: defaults::DOCK_MARGIN_PX,
             opacity: defaults::DOCK_OPACITY,
+            blur: false,
             tint: defaults::DOCK_TINT,
             rim: true,
             border_width: defaults::DOCK_BORDER_PX,
@@ -908,6 +911,12 @@ pub fn pin_file_stem(pin: &str) -> Option<&str> {
 }
 
 impl DockConfig {
+    /// Whether its glass lets the background through (liquid glass always
+    /// does).
+    pub fn see_through(&self) -> bool {
+        self.opacity < 1.0 || self.material == DockMaterial::Liquid
+    }
+
     /// The dock's resting footprint from its screen edge: margin, icons and
     /// padding (also the exclusive zone it reserves), logical px.
     pub fn band(&self) -> f32 {
@@ -1172,6 +1181,14 @@ impl DockConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Blur has something to show through only while the glass lets it.
+    #[test]
+    fn glass_lets_the_background_through_below_full_opacity() {
+        let dock = |opacity, material| DockConfig { opacity, material, ..Default::default() }.see_through();
+        assert!(dock(0.4, DockMaterial::default()));
+        assert!(!dock(1.0, DockMaterial::default()) && dock(1.0, DockMaterial::Liquid));
+    }
 
     #[test]
     fn the_room_kept_every_frame_is_the_sanitized_one() {

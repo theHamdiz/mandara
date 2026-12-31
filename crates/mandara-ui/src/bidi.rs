@@ -21,7 +21,7 @@ use mandara_core::material::ToGpui as _;
 
 pub(crate) mod breaks;
 mod paragraph;
-pub use paragraph::{Kept, LinkHandler, Paragraph, ParagraphLayout, clamped_paragraph, editable_paragraph, linked_paragraph, linked_paragraph_with_layout, paragraph, reading_paragraph, styled_paragraph};
+pub use paragraph::{Kept, LinkHandler, Paragraph, ParagraphLayout, clamped_paragraph, editable_line, editable_paragraph, linked_paragraph, linked_paragraph_with_layout, paragraph, reading_paragraph, styled_paragraph};
 
 /// Whether the UI language reads right to left.
 pub fn rtl() -> bool {
