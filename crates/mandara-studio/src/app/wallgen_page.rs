@@ -1432,6 +1432,7 @@ impl StudioView {
                     f
                 }
             };
+            field.update(cx, |f, _| f.set_min_width(STOP_FIELD_W_PX));
             let color = Color::from_hex(hex).unwrap_or(p.surface_container_high);
             row = row.child(
                 div()

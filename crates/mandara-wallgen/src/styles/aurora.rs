@@ -220,7 +220,7 @@ impl Aurora {
         let c = (x / TREE_CELL).floor() as i32;
         let mut cov: f32 = 0.0;
         for k in c - 2..=c + 2 {
-            let r = |salt| unit(hash3(k, salt, 0, self.tree_seed));
+            let r = |stream| unit(hash3(k, stream, 0, self.tree_seed));
             if r(0) < TREE_GAPS {
                 continue;
             }

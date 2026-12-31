@@ -3588,10 +3588,23 @@ impl Interactivity {
                             .filter(&mut delta, event.touch_phase);
                     }
 
+                    // Mandara patch: an inner area already moved by these. The
+                    // filter above still saw the whole movement: what is left
+                    // of it could point the other way.
+                    let taken = window.scroll_taken;
+                    if taken.x {
+                        delta.x = Pixels::ZERO;
+                    }
+                    if taken.y {
+                        delta.y = Pixels::ZERO;
+                    }
+                    // What is left must not turn into the direction taken.
+                    let keep_directions = restrict_scroll_to_axis || taken.x || taken.y;
+
                     let mut delta_x = match overflow.x {
                         Overflow::Scroll if !delta.x.is_zero() => delta.x,
                         Overflow::Scroll
-                            if !restrict_scroll_to_axis && overflow.y != Overflow::Scroll =>
+                            if !keep_directions && overflow.y != Overflow::Scroll =>
                         {
                             delta.y
                         }
@@ -3600,7 +3613,7 @@ impl Interactivity {
                     let mut delta_y = match overflow.y {
                         Overflow::Scroll if !delta.y.is_zero() => delta.y,
                         Overflow::Scroll
-                            if !restrict_scroll_to_axis && overflow.x != Overflow::Scroll =>
+                            if !keep_directions && overflow.x != Overflow::Scroll =>
                         {
                             delta.x
                         }
@@ -3613,6 +3626,16 @@ impl Interactivity {
                             delta_x = Pixels::ZERO;
                         }
                     }
+                    // Mandara patch: moving along the event's own direction
+                    // takes it; at the end it goes on to the area around.
+                    let moves = |offset: Pixels, delta: Pixels, max: Pixels| {
+                        let within = |v: Pixels| v.clamp(-max, Pixels::ZERO);
+                        within(offset + delta) != within(offset)
+                    };
+                    window.scroll_taken.y |=
+                        !delta.y.is_zero() && moves(scroll_offset.y, delta_y, scroll_max.y);
+                    window.scroll_taken.x |=
+                        !delta.x.is_zero() && moves(scroll_offset.x, delta_x, scroll_max.x);
                     scroll_offset.y += delta_y;
                     scroll_offset.x += delta_x;
                     if *scroll_offset != old_scroll_offset {
@@ -6494,5 +6517,226 @@ mod tests {
         let (_, band3, _) = draw(cx);
         assert_eq!(renders.get(), 2, "changing edge fade must invalidate cached view");
         assert_eq!(band3, fade_b.scale(scale).to_raw());
+    }
+
+    /// Mandara patch: a page with a scrolling box, a list and a sideways
+    /// strip in it, each 100px tall.
+    struct NestedScrolling {
+        page: ScrollHandle,
+        inner: ScrollHandle,
+        strip: ScrollHandle,
+        list: crate::ListState,
+    }
+
+    impl Render for NestedScrolling {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let block = || div().flex_none().h(px(100.)).w_full();
+            div()
+                .id("page")
+                .size_full()
+                .flex()
+                .flex_col()
+                .overflow_y_scroll()
+                .track_scroll(&self.page)
+                .child(
+                    block()
+                        .id("inner")
+                        .overflow_y_scroll()
+                        .track_scroll(&self.inner)
+                        .child(div().h(px(150.))),
+                )
+                .child(
+                    block().child(
+                        crate::list(self.list.clone(), |_, _, _| div().h(px(30.)).into_any())
+                            .size_full(),
+                    ),
+                )
+                .child(
+                    block()
+                        .w(px(200.))
+                        .id("strip")
+                        .flex()
+                        .overflow_x_scroll()
+                        .track_scroll(&self.strip)
+                        .child(div().flex_none().w(px(900.)).h_full()),
+                )
+                .child(div().flex_none().h(px(2000.)))
+        }
+    }
+
+    #[gpui::test]
+    fn an_inner_area_keeps_the_scroll_until_it_reaches_its_end(cx: &mut TestAppContext) {
+        let page = ScrollHandle::new();
+        let inner = ScrollHandle::new();
+        let strip = ScrollHandle::new();
+        let list = crate::ListState::new(5, crate::ListAlignment::Top, px(10.)).measure_all();
+        let window: AnyWindowHandle = cx
+            .add_window({
+                let (page, inner, strip, list) =
+                    (page.clone(), inner.clone(), strip.clone(), list.clone());
+                move |_, _| NestedScrolling { page, inner, strip, list }
+            })
+            .into();
+        let mut scroll = |y: f32, dx: f32, dy: f32| {
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(
+                    ScrollEvent {
+                        position: point(px(50.), px(y)),
+                        delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        };
+        let at = |handle: &ScrollHandle| (f32::from(handle.offset().x), f32::from(handle.offset().y));
+
+        // The box scrolls, also with a slight sideways slip; the page waits.
+        scroll(50., 0., -30.);
+        assert_eq!((at(&inner), at(&page)), ((0., -30.), (0., 0.)));
+        scroll(50., -3., -30.);
+        assert_eq!((at(&inner), at(&page)), ((0., -50.), (0., 0.)));
+        // At its end the page takes over, and the box is first again upwards.
+        scroll(50., 0., -20.);
+        assert_eq!((at(&inner), at(&page)), ((0., -50.), (0., -20.)));
+        scroll(50., 0., 20.);
+        assert_eq!((at(&inner), at(&page)), ((0., -30.), (0., -20.)));
+        scroll(50., 0., 200.);
+        scroll(50., 0., 200.);
+        assert_eq!((at(&inner), at(&page)), ((0., 0.), (0., 0.)));
+
+        // A list does the same (150px of rows).
+        let top = |list: &crate::ListState| {
+            let top = list.logical_scroll_top();
+            top.item_ix as f32 * 30. + f32::from(top.offset_in_item)
+        };
+        scroll(150., 0., -40.);
+        assert_eq!((top(&list), at(&page)), (40., (0., 0.)));
+        scroll(150., 0., -40.);
+        assert_eq!((top(&list), at(&page)), (50., (0., 0.)));
+        scroll(150., 0., -40.);
+        assert_eq!((top(&list), at(&page)), (50., (0., -40.)));
+        scroll(150., 0., 50.);
+        assert_eq!((top(&list), at(&page)), (0., (0., -40.)));
+        scroll(150., 0., 50.);
+        assert_eq!(at(&page), (0., 0.));
+
+        // A strip that only goes sideways never holds the page.
+        scroll(250., 0., -30.);
+        assert_eq!(at(&page), (0., -30.));
+        scroll(250., -40., 0.);
+        assert_eq!(at(&page), (0., -30.));
+        assert!(at(&strip).0 < 0.);
+    }
+
+    /// Mandara patch: a box that scrolls both ways in a page that does too.
+    struct NestedBothWays {
+        page: ScrollHandle,
+        inner: ScrollHandle,
+    }
+
+    impl Render for NestedBothWays {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let both = |id: &'static str, handle: &ScrollHandle| {
+                div().id(id).overflow_scroll().track_scroll(handle)
+            };
+            let inner = both("inner", &self.inner)
+                .flex_none()
+                .size(px(100.))
+                .child(div().size(px(900.)));
+            both("page", &self.page)
+                .size_full()
+                .child(div().size(px(3000.)).child(inner))
+        }
+    }
+
+    #[gpui::test]
+    fn a_direction_left_over_never_locks_the_area_around(cx: &mut TestAppContext) {
+        let page = ScrollHandle::new();
+        let inner = ScrollHandle::new();
+        let window: AnyWindowHandle = cx
+            .add_window({
+                let (page, inner) = (page.clone(), inner.clone());
+                move |_, _| NestedBothWays { page, inner }
+            })
+            .into();
+        for (dx, dy) in [(-10., -20.), (-4., -3.)] {
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(
+                    ScrollEvent {
+                        position: point(px(50.), px(50.)),
+                        delta: ScrollDelta::Pixels(point(px(dx), px(dy))),
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                window.draw(cx).clear(cx);
+            })
+            .unwrap();
+        }
+        // The box moves by the larger part of each; the page by the rest.
+        assert_eq!(inner.offset(), point(px(-4.), px(-20.)));
+        assert_eq!(page.offset(), point(px(-10.), px(-3.)));
+    }
+
+    /// A page kept to one direction, with a box 6 px too tall inside.
+    struct RestrictedPage {
+        page: ScrollHandle,
+        inner: ScrollHandle,
+    }
+
+    impl Render for RestrictedPage {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let inner = div()
+                .id("inner")
+                .flex_none()
+                .size(px(100.))
+                .overflow_y_scroll()
+                .track_scroll(&self.inner)
+                .child(div().h(px(106.)));
+            div()
+                .id("page")
+                .size_full()
+                .overflow_y_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&self.page)
+                .child(div().h(px(3000.)).child(inner))
+        }
+    }
+
+    #[gpui::test]
+    fn a_slanted_gesture_goes_on_past_the_inner_areas_end(cx: &mut TestAppContext) {
+        let page = ScrollHandle::new();
+        let inner = ScrollHandle::new();
+        let window: AnyWindowHandle = cx
+            .add_window({
+                let (page, inner) = (page.clone(), inner.clone());
+                move |_, _| RestrictedPage { page, inner }
+            })
+            .into();
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            // One gesture: the box takes the first two, the page the rest.
+            for _ in 0..4 {
+                window.dispatch_event(
+                    ScrollEvent {
+                        position: point(px(50.), px(50.)),
+                        delta: ScrollDelta::Pixels(point(px(-1.), px(-3.))),
+                        ..Default::default()
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            }
+        })
+        .unwrap();
+        assert_eq!(inner.offset().y, px(-6.));
+        assert_eq!(page.offset().y, px(-6.));
     }
 }

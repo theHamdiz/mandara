@@ -28,6 +28,7 @@ mod look_tests;
 mod motion_settings;
 mod platform_settings;
 pub mod recorder_settings;
+pub mod section_tabs;
 pub mod side_bar_settings;
 mod storage_settings;
 pub(crate) mod studio_settings;
@@ -500,18 +501,16 @@ impl Setting {
 const SEARCH_FIELD_SEP: char = '\u{1f}';
 
 /// One setting's lowercase search text: its label, help, group, page and
-/// Bars tab in English, its config path, and the translated fields when
+/// sub-tab in English, its config path, and the translated fields when
 /// the language isn't English.
 fn search_text(s: &Setting, lang: mandara_i18n::Lang) -> String {
-    let tab = (s.section == Section::Bars)
-        .then(|| bars::BarsTab::for_path(s.path))
-        .flatten();
+    let tab = section_tabs::title_for(s);
     let english = [
         s.label,
         s.help,
         s.group,
         s.section.title(),
-        tab.map_or("", bars::BarsTab::title),
+        tab.unwrap_or_default(),
     ];
     let mut text = String::new();
     for field in english.iter().chain(std::iter::once(&s.path)) {
@@ -1667,7 +1666,7 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Bars,
-            tk("Shape"),
+            surface_settings::BAR_EDGE,
             "/bar/corner_radius",
             tk("Bar radius"),
             tk(
@@ -1677,7 +1676,7 @@ fn build() -> Vec<Setting> {
         ),
         s(
             Bars,
-            tk("Shape"),
+            surface_settings::BAR_EDGE,
             "/bar/flare_radius",
             tk("Flare radius"),
             tk(
@@ -1829,7 +1828,7 @@ fn build() -> Vec<Setting> {
         // Launcher
         s(
             Launcher,
-            tk("Button"),
+            workflow_settings::BUTTON,
             "/appearance/launcher_icon",
             tk("Button icon"),
             tk("Bundled, your distro's logo, any icon from your theme, or your own image"),

@@ -694,7 +694,13 @@ fn conflicts_are_retired_when_accepted() {
 /// naming `target` as the kernel would (symlinks resolved).
 #[cfg(not(target_os = "freebsd"))]
 fn running_shell(f: &Fixture, target: &Path) {
-    let dir = f.root().join("proc/4242");
+    running_as(f, 4242, target);
+}
+
+/// The same, as process `pid`.
+#[cfg(not(target_os = "freebsd"))]
+fn running_as(f: &Fixture, pid: u32, target: &Path) {
+    let dir = f.root().join(format!("proc/{pid}"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("comm"), "mandara\n").unwrap();
     std::os::unix::fs::symlink(target, dir.join("exe")).unwrap();
@@ -753,6 +759,73 @@ fn no_restart_without_a_running_shell_of_this_installation() {
     let mut host = FakeHost::with(&["pacman", "sudo"]);
     run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, no_greeter: true, no_autostart: true, ..Default::default() }).unwrap();
     assert!(!restarted(&host, &f.home().join(".local/bin/mandara")), "{:#?}", host.ran());
+}
+
+/// The fixture's own copy in `/usr/local`, whatever this machine has there.
+#[cfg(not(target_os = "freebsd"))]
+fn old_copy(f: &Fixture) -> PathBuf {
+    let old = f.root().canonicalize().unwrap().join("usr/local/bin/mandara");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(&old, b"old").unwrap();
+    old
+}
+
+#[cfg(not(target_os = "freebsd"))]
+#[test]
+fn a_replaced_program_keeps_its_path_byte_for_byte() {
+    use std::os::unix::ffi::OsStringExt as _;
+    let path = |bytes: &[u8]| PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec()));
+    assert_eq!(undeleted(path(b"/usr/local/b\xffn/mandara (deleted)")), path(b"/usr/local/b\xffn/mandara"));
+    assert_eq!(undeleted(path(b"/usr/local/bin/mandara")), path(b"/usr/local/bin/mandara"));
+}
+
+/// The desktop runs a copy in `/usr/local`, which this install can't
+/// change: the installer says so and how to make it use the new one.
+#[cfg(not(target_os = "freebsd"))]
+#[test]
+fn a_shell_running_from_usr_local_is_pointed_out() {
+    let f = Fixture::new();
+    let old = old_copy(&f);
+    running_shell(&f, &old);
+    let said = |old: &Path| format!("your desktop still runs another copy, {}", old.display());
+    let args = || InstallArgs { yes: true, no_deps: true, no_greeter: true, no_autostart: true, ..Default::default() };
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args()).unwrap();
+    let bin = f.home().join(".local/bin/mandara");
+    let text = host.text();
+    assert!(text.contains(&said(&old)), "{text}");
+    assert!(text.contains(&format!("sudo ln -sf {} {}", registry::shell_word(&bin), registry::shell_word(&old))), "{text}");
+    assert!(!restarted(&host, &bin), "restarting that shell would only start the old copy again");
+
+    // Studio open from this installation doesn't hide the old desktop.
+    let f = Fixture::new();
+    let old = old_copy(&f);
+    running_as(&f, 4242, &old);
+    running_as(&f, 4243, &f.home().join(".local/bin/mandara"));
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args()).unwrap();
+    assert!(host.text().contains(&said(&old)), "{}", host.text());
+
+    // The home copy was a link to the old one: the install puts a file in its
+    // place, and the desktop is left with the old copy.
+    let f = Fixture::new();
+    let old = old_copy(&f);
+    let bin = f.home().join(".local/bin/mandara");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&old, &bin).unwrap();
+    running_shell(&f, &old);
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args()).unwrap();
+    assert!(!bin.is_symlink());
+    assert!(host.text().contains(&said(&old)), "{}", host.text());
+    assert!(!restarted(&host, &bin), "{:#?}", host.ran());
+
+    // This installation's own shell running: nothing to point out.
+    let f = Fixture::new();
+    running_shell(&f, &f.home().join(".local/bin/mandara"));
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args()).unwrap();
+    assert!(!host.text().contains("another copy"), "{}", host.text());
 }
 
 #[test]

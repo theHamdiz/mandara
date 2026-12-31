@@ -100,6 +100,21 @@ impl HStrip {
         scroll.set_offset(point(px(x.clamp(-max, 0.0)), y));
     }
 
+    /// Scrolls as little as shows child `at` whole, clear of the chevron
+    /// that stands at an end with more beyond it. It goes by where the child
+    /// was last laid out.
+    pub fn reveal(&self, at: usize) {
+        let Some(child) = self.scroll.bounds_for_item(at) else { return };
+        let view = self.scroll.bounds();
+        let (start, end) = (f32::from(child.left() - view.left()) - CHEVRON_PX, f32::from(child.right() - view.left()) + CHEVRON_PX);
+        let (x, width) = (f32::from(self.scroll.offset().x), f32::from(view.size.width));
+        if start + x < 0.0 || end - start > width {
+            Self::set_x(&self.scroll, -start);
+        } else if end + x > width {
+            Self::set_x(&self.scroll, width - end);
+        }
+    }
+
     /// The scrolling row (`overflow_x_scroll`, tracked), with the wheel and
     /// drag handling. It already runs in reading order, which the scroll
     /// range relies on: add the children and other layout styles to it.
@@ -399,6 +414,40 @@ mod tests {
                 assert_eq!(wheel(-CHIP), -CHIP, "and back");
             }]);
         });
+    }
+
+    /// The chip in view stands clear of the chevron, in both directions; at
+    /// an end there is none, so the strip goes all the way.
+    #[test]
+    fn revealing_a_chip_shows_it_beside_the_chevron() {
+        for lang in [mandara_i18n::Lang::En, mandara_i18n::Lang::Ar] {
+            mandara_i18n::with_language(Some(lang), || {
+                crate::test_app::run(&[|cx| {
+                    let strip = HStrip::new();
+                    let shown = strip.clone();
+                    let window: WindowHandle<Strip> =
+                        cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: shown, chips: 5, width: WIDTH, first: Default::default() })).expect("a window");
+                    let mut reveal = |at: usize| {
+                        cx.update_window(window.into(), |view, window, cx| {
+                            window.resize(size(px(WIDTH), px(CHIP)));
+                            for _ in 0..2 {
+                                cx.notify(view.entity_id());
+                                window.draw(cx).clear(cx);
+                            }
+                        })
+                        .expect("the window");
+                        strip.reveal(at);
+                        f32::from(strip.scroll.offset().x)
+                    };
+                    let end = WIDTH - 5.0 * CHIP;
+                    // The offset that puts chip `at` before the far chevron.
+                    let beside = |at: usize| (at + 1) as f32 * CHIP + super::CHEVRON_PX - WIDTH;
+                    let offsets = [reveal(2), reveal(2), reveal(4), reveal(0)];
+                    let expected = [-beside(2), -beside(2), end, 0.0];
+                    assert_eq!(offsets, if crate::bidi::rtl() { expected.map(|x| end - x) } else { expected });
+                }]);
+            });
+        }
     }
 
     #[test]

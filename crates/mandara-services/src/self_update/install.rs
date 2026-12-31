@@ -71,9 +71,24 @@ impl Install {
             Install::Dev(p) if force_dev => Ok(p),
             Install::Dev(p) => Err(tf("{path} is a development build; rebuild it from source (or pass --force-dev)", &[("path", &p.display())])),
             Install::Managed { manager, .. } => Err(managed_note(manager)),
-            Install::ReadOnly(p) => Err(tf("{path} isn't writable; re-run `mandara install` to update it", &[("path", &p.display())])),
+            Install::ReadOnly(p) => Err(read_only_note(p, "mandara install")),
         }
     }
+}
+
+/// Why the copy at `exe` can't update itself, and the way out
+/// (translated): an installer run as you writes your own copy in
+/// `~/.local/bin`, and the desktop goes on starting this one until its
+/// path leads there. `install` is the command that installs what was asked
+/// for.
+pub fn read_only_note(exe: &Path, install: &str) -> String {
+    // Its own place is unknown (its file is gone): there is no path to link.
+    if !exe.is_absolute() {
+        return tf("{path} isn't writable; re-run `mandara install` to update it", &[("path", &exe.display())]);
+    }
+    let command = format!("sudo ln -sf ~/.local/bin/mandara {}", mandara_config::compositor::shell_quote(&exe.to_string_lossy()));
+    let steps = tf("{path} isn't writable, so Mandara can't update itself there. Run `{install}`, then `{command}`, and log in again.", &[("path", &exe.display()), ("install", &install), ("command", &command)]);
+    format!("{steps} {}", t("Only on a computer nobody else uses: `sudo mandara` then runs the file in your home."))
 }
 
 /// "Installed with pacman — update through your package manager".
@@ -538,6 +553,9 @@ mod tests {
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(&exe, b"\x7fELF old").unwrap();
         assert_eq!(classify(&exe, &|_| None), Install::SelfManaged(exe.clone()));
+        let note = Install::ReadOnly("/usr/local/bin/mandara".into()).updatable(false).unwrap_err();
+        assert!(note.contains("sudo ln -sf ~/.local/bin/mandara /usr/local/bin/mandara"), "installing again alone leaves this copy running: {note}");
+        assert!(note.contains("a computer nobody else uses"), "root would run a file from a home folder: {note}");
         assert!(matches!(classify(Path::new("/usr/local/bin/definitely-not-here"), &|_| None), Install::ReadOnly(_) | Install::SelfManaged(_)));
     }
 

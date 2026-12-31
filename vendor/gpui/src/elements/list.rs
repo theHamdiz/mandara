@@ -887,6 +887,20 @@ impl StateInner {
         items.has_unknown_height || items.height + padding.top + padding.bottom > height
     }
 
+    /// Mandara patch: how far down the list is scrolled in a view of
+    /// `height`. A bottom-aligned list without an anchor sits past its last
+    /// row; its view ends there. A provisional anchor is drawn where it is,
+    /// past the end of the rows measured so far too.
+    fn position(&self, height: Pixels) -> Pixels {
+        let top = self.scroll_top(&self.logical_scroll_top());
+        if self.is_provisional() {
+            return top;
+        }
+        let padding = self.last_padding.unwrap_or_default();
+        let content = self.items.summary().height + padding.top + padding.bottom;
+        top.min((content - height).max(px(0.)))
+    }
+
     fn scroll(
         &mut self,
         scroll_top: &ListOffset,
@@ -1731,7 +1745,13 @@ impl Element for List {
             }) {
                 return;
             }
-            if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
+            // Mandara patch: an inner area that moved keeps the scroll, and so
+            // does this list from the areas around it.
+            if phase == DispatchPhase::Bubble
+                && !window.scroll_taken.y
+                && hitbox_id.should_handle_scroll(window)
+            {
+                let before = list_state.0.borrow().position(height);
                 accumulated_scroll_delta = accumulated_scroll_delta.coalesce(event.delta);
                 let pixel_delta = accumulated_scroll_delta.pixel_delta(px(20.));
                 list_state.0.borrow_mut().scroll(
@@ -1741,7 +1761,8 @@ impl Element for List {
                     current_view,
                     window,
                     cx,
-                )
+                );
+                window.scroll_taken.y = list_state.0.borrow().position(height) != before;
             }
         });
 
@@ -4222,5 +4243,118 @@ mod test {
             small_tail.bands(),
             &[EdgeFadeBand::vertical(px(0.), px(0.), px(100.), px(6.))]
         );
+    }
+
+    /// A bottom-aligned list resting at its end on an explicit row lets the
+    /// page around it scroll: only its anchor changes, not its place.
+    #[gpui::test]
+    fn a_list_at_its_end_leaves_the_scroll_to_the_page(cx: &mut TestAppContext) {
+        use crate::{InputEvent as _, StatefulInteractiveElement as _};
+
+        struct Page {
+            page: crate::ScrollHandle,
+            list: ListState,
+        }
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let rows = list(self.list.clone(), |_, _, _| {
+                    div().h(px(30.)).w_full().into_any()
+                });
+                div()
+                    .id("page")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.page)
+                    .child(
+                        div()
+                            .h(px(3000.))
+                            .child(rows.w(px(100.)).h(px(100.))),
+                    )
+            }
+        }
+        let page = crate::ScrollHandle::new();
+        let list = ListState::new(5, crate::ListAlignment::Bottom, px(0.)).measure_all();
+        let window: crate::AnyWindowHandle = cx
+            .add_window({
+                let (page, list) = (page.clone(), list.clone());
+                move |_, _| Page { page, list }
+            })
+            .into();
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            list.scroll_to(crate::ListOffset {
+                item_ix: 1,
+                offset_in_item: px(20.),
+            });
+            window.draw(cx).clear(cx);
+            window.dispatch_event(
+                ScrollEvent {
+                    position: point(px(50.), px(50.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-10.))),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+        assert_eq!(page.offset().y, px(-10.));
+    }
+
+    /// Rows still being measured can sit past the end of a short list; a
+    /// scroll that brings them back is the list's, not the page's too.
+    #[gpui::test]
+    fn a_provisional_list_that_moves_keeps_the_scroll(cx: &mut TestAppContext) {
+        use crate::{InputEvent as _, StatefulInteractiveElement as _};
+
+        struct Page {
+            page: crate::ScrollHandle,
+            list: ListState,
+        }
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let rows = list(self.list.clone(), |_, _, _| {
+                    div().h(px(20.)).w_full().into_any()
+                });
+                div()
+                    .id("page")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.page)
+                    .child(
+                        div()
+                            .h(px(3000.))
+                            .child(rows.w(px(100.)).h(px(100.))),
+                    )
+            }
+        }
+        let page = crate::ScrollHandle::new();
+        let list = ListState::new(3, crate::ListAlignment::Top, px(0.)).measure_all();
+        list.set_item_measurement_readiness(|_, _| false);
+        let window: crate::AnyWindowHandle = cx
+            .add_window({
+                let (page, list) = (page.clone(), list.clone());
+                move |_, _| Page { page, list }
+            })
+            .into();
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            list.scroll_to(list_offset(1, 20.));
+            list.remeasure_items(1..2);
+            window.draw(cx).clear(cx);
+            assert!(list.0.borrow().is_provisional());
+            window.dispatch_event(
+                ScrollEvent {
+                    position: point(px(50.), px(50.)),
+                    delta: ScrollDelta::Pixels(point(px(0.), px(-10.))),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        })
+        .unwrap();
+        assert_eq!(list.logical_scroll_top().item_ix, 0);
+        assert_eq!(page.offset().y, px(0.));
     }
 }

@@ -68,6 +68,9 @@ const SHA256_SUFFIX: &str = ".sha256";
 const MAX_RUSTUP_BYTES: u64 = 64 << 20;
 /// Exit text marking a deleted executable in `/proc/<pid>/exe`.
 const DELETED_SUFFIX: &str = " (deleted)";
+/// The administrator's own folder: a Mandara put there by hand can't update
+/// itself, and starts before the one in your home.
+const ADMIN_PREFIX: &str = "/usr/local";
 /// Lines of `mandara setup --fix-conflicts` worth showing.
 const FIX_CONFLICT_WORDS: &[&str] = &["retired", "rejected", "restored"];
 /// Mode of a staged binary.
@@ -600,8 +603,18 @@ impl<'a> Installer<'a> {
         // Checked before the binary is replaced: afterwards the path names
         // the new file, not the one the running shell was started from.
         let bin = self.paths.binary();
-        let running = self.shell_runs(&bin);
+        let shells = self.running_shells();
+        let own = canonical(&bin).into_owned();
+        let running = shells.contains(&own);
         self.install_files(&stage, installed.as_deref())?;
+        // A link at `bin` that led to an administrator's copy is a file of
+        // its own now, and the desktop may well start that copy itself.
+        let admin = self.facts.sys(ADMIN_PREFIX);
+        let left = own.starts_with(&admin) && *canonical(&bin) != *own;
+        let running = running && !left;
+        // Said even when this installation runs too: Studio can be open
+        // from it while the desktop is still the other copy.
+        let other = shells.into_iter().find(|exe| (left || *exe != own) && exe.starts_with(&admin));
         self.compositor();
         self.admin_helper(&bin);
         self.greeter(&bin);
@@ -614,6 +627,9 @@ impl<'a> Installer<'a> {
         self.image_packages();
         if running {
             self.restart(&bin);
+        }
+        if let Some(other) = other {
+            self.other_copy(&other, &bin);
         }
         self.completion();
         Ok(())
@@ -2364,7 +2380,15 @@ impl<'a> Installer<'a> {
         }
     }
 
-    /// Restarts the running shell (one [`Self::shell_runs`] found running
+    /// The desktop runs the copy at `other`, which this install left as it
+    /// was: says so, and how to make that path lead to the new one.
+    fn other_copy(&mut self, other: &Path, bin: &Path) {
+        self.say(Level::Warn, format!("your desktop still runs another copy, {}, which this install doesn't update", other.display()));
+        self.say(Level::Info, format!("  make it use the new one: sudo ln -sf {} {} (then log in again)", registry::shell_word(bin), registry::shell_word(other)));
+        self.say(Level::Info, "  only on a computer nobody else uses: `sudo mandara` then runs the file in your home. On a shared one, remove the other copy and start yours from your own desktop's settings");
+    }
+
+    /// Restarts the running shell (one of [`Self::running_shells`] that runs
     /// this installation) on the new binary.
     fn restart(&mut self, bin: &Path) {
         if self.run(Cmd::new(&[bin.to_string_lossy().as_ref(), "msg", "restart"]).io(Io::Quiet)).is_some_and(|o| o.success) {
@@ -2372,28 +2396,31 @@ impl<'a> Installer<'a> {
         }
     }
 
-    /// Whether a running `mandara` process runs `bin` (procfs). The kernel
-    /// names the binary with every symlink resolved, so `bin` is too.
+    /// The binaries the running `mandara` processes run, this installer
+    /// aside (procfs). The kernel names them with every symlink resolved.
     #[cfg(not(target_os = "freebsd"))]
-    fn shell_runs(&mut self, bin: &Path) -> bool {
-        let Ok(procs) = std::fs::read_dir(self.facts.sys("/proc")) else { return false };
-        let bin = canonical(bin);
-        procs.flatten().any(|e| {
-            let dir = e.path();
-            e.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit())
-                && std::fs::read_to_string(dir.join("comm")).is_ok_and(|c| c.trim() == files::BINARY)
-                && std::fs::read_link(dir.join("exe")).is_ok_and(|target| canonical(Path::new(target.to_string_lossy().trim_end_matches(DELETED_SUFFIX))) == bin)
-        })
+    fn running_shells(&mut self) -> Vec<PathBuf> {
+        let Ok(procs) = std::fs::read_dir(self.facts.sys("/proc")) else { return Vec::new() };
+        let own = std::process::id();
+        procs
+            .flatten()
+            .filter(|e| e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()).is_some_and(|pid| pid != own))
+            .map(|e| e.path())
+            .filter(|dir| std::fs::read_to_string(dir.join("comm")).is_ok_and(|c| c.trim() == files::BINARY))
+            .filter_map(|dir| std::fs::read_link(dir.join("exe")).ok())
+            .map(|target| canonical(&undeleted(target)).into_owned())
+            .collect()
     }
 
-    /// Whether a running `mandara` process runs `bin`. FreeBSD has no
-    /// procfs: `pgrep` finds the processes and the kernel names each one's
-    /// binary (`kern.proc.pathname`), with symlinks resolved.
+    /// The binaries the running `mandara` processes run, this installer
+    /// aside. FreeBSD has no procfs: `pgrep` finds the processes and the
+    /// kernel names each one's binary (`kern.proc.pathname`), with symlinks
+    /// resolved.
     #[cfg(target_os = "freebsd")]
-    fn shell_runs(&mut self, bin: &Path) -> bool {
+    fn running_shells(&mut self) -> Vec<PathBuf> {
         let pids = self.run(Cmd::new(&["pgrep", "-x", files::BINARY]).io(Io::Capture)).map(|o| o.stdout).unwrap_or_default();
-        let bin = canonical(bin);
-        pids.split_whitespace().filter_map(|p| p.parse::<i32>().ok()).any(|pid| freebsd_exe(pid).is_some_and(|exe| canonical(&exe) == bin))
+        let own = std::process::id() as i32;
+        pids.split_whitespace().filter_map(|p| p.parse::<i32>().ok()).filter(|pid| *pid != own).filter_map(freebsd_exe).map(|exe| canonical(&exe).into_owned()).collect()
     }
 
     // ── Uninstall ───────────────────────────────────────────────────────
@@ -2598,6 +2625,18 @@ fn entries_starting(folder: &Path, dir: &Path) -> Vec<PathBuf> {
 /// `path` with its symlinks resolved, or as it is when it doesn't exist.
 fn canonical(path: &Path) -> Cow<'_, Path> {
     std::fs::canonicalize(path).map_or(Cow::Borrowed(path), Cow::Owned)
+}
+
+/// The path the kernel names a running program by, without the mark it adds
+/// once the file is gone or replaced.
+#[cfg(not(target_os = "freebsd"))]
+fn undeleted(target: PathBuf) -> PathBuf {
+    use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+    let mut path = target.as_os_str().as_bytes();
+    while let Some(rest) = path.strip_suffix(DELETED_SUFFIX.as_bytes()) {
+        path = rest;
+    }
+    PathBuf::from(std::ffi::OsString::from_vec(path.to_vec()))
 }
 
 /// The binary process `pid` runs (`kern.proc.pathname`).

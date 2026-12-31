@@ -385,7 +385,8 @@ pub fn refusal(companion: &Companion, ownership: Ownership, shell_exe: &Path) ->
         Ownership::SelfManaged => None,
         Ownership::Managed => Some(t("Installed by your package manager, together with Mandara").to_string()),
         Ownership::Dev => Some(tf("{path} is a development build: build the companion next to it with `cargo build -p {package}`", &[("path", &shell_exe.display()), ("package", &companion.package)])),
-        Ownership::ReadOnly => Some(tf("{path} isn't writable; re-run `mandara install --companion {id}`", &[("path", &mandara_version::companions::dir_for(shell_exe).as_deref().unwrap_or(shell_exe).display()), ("id", &companion.id)])),
+        Ownership::ReadOnly if shell_exe.is_absolute() => Some(super::install::read_only_note(shell_exe, &format!("mandara install --companion {}", companion.id))),
+        Ownership::ReadOnly => Some(tf("{path} isn't writable; re-run `mandara install --companion {id}`", &[("path", &shell_exe.display()), ("id", &companion.id)])),
     }
 }
 
@@ -2283,11 +2284,11 @@ mod tests {
         assert!(summary.contains("AI Shell Agent") && body.contains("mandara-agent") && body.contains("package"), "{summary} / {body}");
         notice_shown_in(&record(2), "0.54.0", &AGENT);
         assert_eq!(restore(2, "0.54.0", Ownership::Managed, &stale), []);
-        // A development build builds its own; a folder that isn't
-        // writable says how to install it.
+        // A development build builds its own; a copy that isn't writable
+        // says how to switch to one of yours, companion included.
         assert_eq!(restore(3, "0.54.0", Ownership::Dev, &stale), []);
         let notices = restore(4, "0.54.0", Ownership::ReadOnly, &stale);
-        assert!(matches!(notices.as_slice(), [Notice::Refused(c, why)] if c.id == "agent" && why.contains("--companion agent")), "{notices:?}");
+        assert!(matches!(notices.as_slice(), [Notice::Refused(c, why)] if c.id == "agent" && why.contains("mandara install --companion agent") && why.contains("sudo ln -sf ~/.local/bin/mandara")), "{notices:?}");
         assert!(asked.borrow().is_empty(), "only a self-managed install downloads");
         assert!(!boot.exists());
     }

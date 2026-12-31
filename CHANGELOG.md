@@ -6,6 +6,49 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.77.0 — 2026-12-30
+
+Studio's desktop pages are tidied into tabs, so every setting is a glance away.
+Lists inside a page scroll on their own, the Main Menu's corners match the bar,
+and Maintenance reports only what matters to you.
+
+### Improved
+
+- **The Desktop pages in Studio are easy to look through.** Dock, Launcher,
+  Window Switcher, Notifications and On-Screen Displays are split into tabs like
+  Themes, each with a few short groups that are already open. Search results say
+  which tab a setting is on, and every tab has its own link, such as
+  `mandara studio dock/appearance`.
+- **Bars has a tab for each job.** Items, Presets, Layout, Appearance and
+  Behaviour each hold one part of a bar, and one line switches between your bars.
+- **The dock's preview sits with the settings it shows.** Change the size,
+  magnification or material and see it right above.
+- **The launcher's search sources fit in one short list.** Each has its prefix, its
+  switch and whether plain searches include it on a single row.
+
+### Fixed
+
+- **Every tab is in reach in a narrow Studio window.** Tabs that don't fit scroll
+  with the wheel or a drag, small arrows show where there are more, and the tab
+  you open is always in view, in Arabic, Persian and Urdu too.
+- **Short text fields keep to their place.** Keyboard labels and colour stops in
+  Studio no longer reach over what is next to them.
+- **Scrolling a list no longer moves the page behind it.** In Studio and
+  everywhere else, a list inside a page scrolls alone until it reaches its end,
+  and only then the page goes on. Thanks to @Asanilo.
+- **Bright windows no longer show through the Main Menu's corners.** The two
+  curved corners now take the bar's colour, and the tab that slides out under
+  the pointer stays solid. Thanks to @Nasrullaunais.
+- **An old copy no longer hides your update.** If your desktop starts a Mandara
+  in `/usr/local/bin`, Studio and the installer now show the one command that
+  makes it use the new version. Thanks to @cikurman.
+- **Commented-out Hyprland shortcuts are left alone.** Maintenance no longer
+  counts shortcuts and startup programs inside a Lua `--[[ … ]]` comment as
+  conflicts. Thanks to @haooodev.
+- **Maintenance follows your text recognition setting.** It counts and repairs
+  only the models for the script you chose under Screenshot, and none while the
+  Screenshot plugin is off. Thanks to @BerniceHole.
+
 ## 0.76.0 — 2026-12-30
 
 Mandara makes you whole desktops in 24 art styles, without end. The dock can sit

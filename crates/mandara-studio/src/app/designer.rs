@@ -1110,15 +1110,13 @@ impl StudioView {
             .into_any_element()
     }
 
-    pub(super) fn bar_designer(
+    /// Studio → Bars → Presets: a card per ready-made bar.
+    pub(super) fn bar_presets(
         &mut self,
         cfg: &ShellConfig,
         p: &MandaraPalette,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let scale = window.scale_factor();
-        let vertical = cfg.bar().position.is_vertical();
         let replace_items = self.designer.replace_items;
         let selected = self.designer.preset_selection.active(cfg);
 
@@ -1285,7 +1283,30 @@ impl StudioView {
         let presets = super::grid::fit(self.page.column_w, BAR_PRESET_GRID)
             .balanced(presets.len())
             .render(presets);
+        div()
+            .row()
+            .flex_col()
+            .gap(px(SPACE_12_PX))
+            .child(super::grouped::header(t("Presets"), Some(t("Changes the bar's style, position and height. With the preset's items on, they replace the last preset's; items you added yourself always stay.").into()), Vec::new(), p))
+            .child(super::compositor_page::chip("bar-preset-replace-items", t("Use the preset's items"), replace_items, p).self_start().on_click(cx.listener(|this, _, _, cx| {
+                this.designer.replace_items = !this.designer.replace_items;
+                cx.notify();
+            })))
+            .child(presets)
+            .into_any_element()
+    }
 
+    /// Studio → Bars → Items: the bar's zones with their items, and every
+    /// plugin that can join them.
+    pub(super) fn bar_items(
+        &mut self,
+        cfg: &ShellConfig,
+        p: &MandaraPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let scale = window.scale_factor();
+        let vertical = cfg.bar().position.is_vertical();
         // The bar's zones as columns where they are on the screen, items
         // stacked in order (Top / Middle / Bottom on a bar standing on a
         // side edge); they stack on narrow pages.
@@ -1331,37 +1352,11 @@ impl StudioView {
         let bar = bar.into_any_element();
         let pool = self.plugin_pool(cfg, p, window, cx);
         let menu = self.plugin_menu(cfg, p, window, cx);
-        let header = |title: &'static str, sub: &'static str| {
-            div()
-                .px(px(SPACE_6_PX))
-                .row()
-                .flex_col()
-                .gap(px(SPACE_3_PX))
-                .child(
-                    div()
-                        .text_size(px(TEXT_12_PX))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.primary.hsla())
-                        .child(t(title)),
-                )
-                .child(
-                    div()
-                        .text_size(px(TEXT_11_5_PX))
-                        .text_color(p.on_surface_variant.hsla())
-                        .child(mandara_ui::bidi::paragraph(t(sub))),
-                )
-        };
         div()
             .row()
             .flex_col()
             .gap(px(SPACE_12_PX))
-            .child(header(tk("Presets"), tk("Changes the bar's style, position and height. With the preset's items on, they replace the last preset's; items you added yourself always stay.")))
-            .child(super::compositor_page::chip("bar-preset-replace-items", t("Use the preset's items"), replace_items, p).self_start().on_click(cx.listener(|this, _, _, cx| {
-                this.designer.replace_items = !this.designer.replace_items;
-                cx.notify();
-            })))
-            .child(presets)
-            .child(header(tk("Layout designer"), tk("Drag items to reorder them or move them between zones; click one for more")))
+            .child(super::grouped::header(t("Layout designer"), Some(t("Drag items to reorder them or move them between zones; click one for more").into()), Vec::new(), p))
             .child(bar)
             .child(pool)
             .children(menu)

@@ -184,6 +184,27 @@ plain file: a link finds its companions beside its target, so there (and
 when you asked for the agent with `--companion agent`) building the
 matching `mandara-agent` is the only way on.
 
+### Studio still shows the old version
+
+If you updated in a terminal and Studio → About keeps showing the older
+version, your desktop starts another copy of Mandara, usually one put in
+`/usr/local/bin`. Only root can change that one, so it can't update itself.
+Make its path lead to the copy you installed, then log in again. `mandara
+install` prints this command with the right path when it finds another copy;
+if you installed with `--prefix`, yours is `<prefix>/bin/mandara`:
+
+```sh
+target="$HOME/.local/bin/mandara"
+test -x "$target" && sudo ln -sf "$target" /usr/local/bin/mandara
+```
+
+Do this only on a computer nobody else uses: from then on, `sudo mandara`
+runs the file in your home. On a shared computer, remove the old copy instead
+(`sudo rm /usr/local/bin/mandara`) and have your desktop start
+`~/.local/bin/mandara run`.
+
+`type -a mandara` lists every copy you have.
+
 ### Updating from 0.55 or earlier
 
 Up to 0.55, the AI Shell Agent, the wallpaper generator and Boot look were
@@ -1109,8 +1130,8 @@ with the full path that `command -v mandara` prints in a terminal, for example
 ([Commands](commands.md)).
 
 **Two volume pills on Plasma.** Plasma shows its own volume and brightness
-pills next to Mandara's. Turn on **Studio → On-Screen Displays → Hide Plasma's
-own pills** to keep only Mandara's. It changes one Plasma setting (`Enabled`
+pills next to Mandara's. Turn on **Studio → On-Screen Displays →
+Appearance → Hide Plasma's own pills** to keep only Mandara's. It changes one Plasma setting (`Enabled`
 under `[OSD]` in `~/.config/plasmarc`), and puts back what was there when you
 turn it off, turn Mandara's pills off or uninstall Mandara.
 
