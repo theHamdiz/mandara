@@ -1,7 +1,7 @@
 # Maintainer: Ahmad Hamdi <ahmad dot hamdi dot emara at gmail dot com>
 
 pkgname=mandara-shell-bin
-pkgver=0.78.0
+pkgver=0.78.1
 pkgrel=1
 pkgdesc="GPU-accelerated, design-first desktop shell for sixteen Wayland compositors, written in Rust"
 arch=('x86_64' 'aarch64')
@@ -36,8 +36,8 @@ source_aarch64=("$url/releases/download/v$pkgver/mandara-$pkgver-aarch64-linux-g
                 "$url/releases/download/v$pkgver/mandara-agent-$pkgver-aarch64-linux-gnu.tar.zst"
                 "$url/releases/download/v$pkgver/mandara-wallgen-$pkgver-aarch64-linux-gnu.tar.zst"
                 "$url/releases/download/v$pkgver/mandara-boot-look-$pkgver-aarch64-linux-gnu.tar.zst")
-sha256sums_x86_64=('bdf693245402a14ba9aa3fa5dbd682b88947dff782c34b48b96de377bb6058ac' 'e2e20c21d5462e7635b059c286c54ed9d6e4b7f641d4b53332791f950ace8f83' '101b9d2c4ed1f38884278649988fec0771e98ace5e0caf8ee80191abb8cf42af' 'a931efaf7d029f8316114efc192b5bb02b3c786c20eed6a9acb60262bbb44cdb')
-sha256sums_aarch64=('b015065c7618b7c44ab26e555d47fe081302a040076123a42e900c3405cfc040' '871b0470393d6f497789f9cb99d4d4d6381ffb5c6fbe58a984fcc90559fad097' 'e7b668fdf641ee8810485ec7c4335f4d033484d1d09513667f292fecaf7f48e2' 'f24ae4ab3abaa288f5e66d2b1a1a2c840a6601dc2015e47146611fa836f0b4d6')
+sha256sums_x86_64=('fd35723daafc1871d5cc2528b746bd4bee8b4f04260f9fa10e4c0d1d3e13424b' '2e1a7a740400bbcd11a2ce8fbde626e2c047ab1aa6b192adedee5827fde77355' '4226744c41401d27ccb57ad3732ba74e3097b619df8495a361e6d50feff9c396' '4aee2fa812bf72db3f525bbbefb8c2b0715e202b0f975ff56f3bca47e16d633a')
+sha256sums_aarch64=('045f02f5417a9217e17fd64a2d087da053657804816550cf95105c4e8d067382' 'e5e6a375c699a1fea473a129d1d88b6a9b5e97a685982cecd526610e320f81ae' '3199a4d839c97e2a9ea61c88f06a0a8a9f1441479445ac932c46766d99395223' '2247961b28f2458f78a2db69fe99036066c3da7eb700471e86ae879d188ff612')
 
 package() {
   cd "mandara-$pkgver-$CARCH-linux-gnu"
