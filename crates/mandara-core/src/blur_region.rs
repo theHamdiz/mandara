@@ -15,7 +15,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{Bounds, Corners, IntoElement, ParentElement as _, Pixels, Styled, Window, canvas, div, point, px, size};
+use gpui::{App, Bounds, Corners, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Position, Style, Window, point, px, size};
 use smallvec::SmallVec;
 
 use crate::frame::{DrawerEnd, Edge, FlareCenter, drawer_parts};
@@ -207,8 +207,7 @@ impl BlurRegistry {
     /// An invisible element that applies the frame's shapes. Place it last,
     /// after the input mask's: that one commits the surface.
     pub fn commit(&self) -> impl IntoElement {
-        let registry = self.clone();
-        div().absolute().size_0().child(canvas(|_, _, _| {}, move |_, _, window, _| registry.flush(window)).size_0())
+        Commit(self.clone())
     }
 
     /// Sends the frame's shapes when they differ from the last ones.
@@ -228,6 +227,43 @@ impl BlurRegistry {
             apply((!rows.is_empty()).then_some(rows.as_slice()));
         }
         pending.clear();
+    }
+}
+
+/// [`BlurRegistry::commit`]: takes no room, and holds the registry itself, so
+/// a frame allocates nothing for it.
+struct Commit(BlurRegistry);
+
+impl IntoElement for Commit {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Commit {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
+        let mut style = Style { position: Position::Absolute, ..Style::default() };
+        style.size = size(px(0.0).into(), px(0.0).into());
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut Window, _: &mut App) {}
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, _: &mut App) {
+        self.0.flush(window);
     }
 }
 

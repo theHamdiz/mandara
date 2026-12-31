@@ -362,8 +362,8 @@ it: its panels, the sidebar, the regular sidebars and popped-out panels. Extra b
 have their own switch. `dock.blur` blurs what shows through the dock's glass,
 also through liquid glass at full opacity. `studio.frame.blur` and `studio.frame.sidebar_blur` do
 the same behind Studio's pages and behind its sidebar, each on its own. All
-are off by default, and a surface shows its blur only while its opacity is
-below 1.
+are off by default. Except for the dock's liquid glass, a surface shows its
+blur only while its opacity is below 1.
 
 The compositor draws the blur, so its strength is the compositor's setting,
 and it needs one that offers blur to apps through `ext-background-effect-v1`

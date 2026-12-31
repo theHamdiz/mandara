@@ -3053,6 +3053,8 @@ impl LauncherView {
             if look_changed {
                 this.ctx
                     .set_catalog(this.ctx.catalog.clone(), this.look.app_actions);
+                // The page to open on goes with the chips.
+                this.offer_categories();
             }
             let file_engine_enabled = config.read(cx).get().launcher.file_engine.enabled;
             let file_engine_changed = file_engine_enabled != this.file_engine_enabled;

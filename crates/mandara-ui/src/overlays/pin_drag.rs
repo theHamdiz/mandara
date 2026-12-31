@@ -66,6 +66,8 @@ impl LauncherView {
         }
         let (view, target) = (cx.weak_entity(), app.id.clone());
         let (accent, on_accent) = (palette.primary, palette.on_primary);
+        // As large as in its tile: the same picture, let go with the launcher's.
+        let size = crate::icon_shape::inner(crate::icon_shape::current(cx), size);
         el.on_drag(PinDrag(app.id.clone()), move |drag, at, _, cx| {
             let app = view.upgrade().and_then(|view| view.read(cx).ctx.catalog.apps.iter().find(|app| app.id == drag.0).map(|app| (app.icon.clone(), app.name.clone())));
             let (icon, name) = app.unwrap_or_default();
@@ -84,6 +86,9 @@ impl LauncherView {
         }
         self.pins_changed(cx);
         self.selected = self.results.iter().position(|item| matches!(item, Item::App(app) if app.id.eq_ignore_ascii_case(id))).unwrap_or(0);
+        if self.grid_active() {
+            self.reveal_selected();
+        }
     }
 }
 
