@@ -1,5 +1,7 @@
 //! Row events carry one small target and the panel's existing state handle.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::App;
 use mandara_services::clipboard::{ClipEntry, ClipboardCommand};
 

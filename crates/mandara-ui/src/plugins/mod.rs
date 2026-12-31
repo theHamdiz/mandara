@@ -1,6 +1,8 @@
 //! Shipped plugins. Each module registers a manifest, a builder for its bar
 //! item / panel / sidebar card, and its documented commands.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 pub mod app_installer;
 mod at_rest;
 pub mod app_permissions;
@@ -119,7 +121,7 @@ mod integration;
 pub mod adhan;
 
 mod view;
-pub use view::{FnView, domain_view, domain_view_observing, fn_view, fn_view_observing, model_view, on_panel_open, on_panel_shown};
+pub use view::{FnView, domain_view, domain_view_observing, model_view, on_panel_open, on_panel_shown};
 
 use gpui::{AnyView, App};
 use mandara_plugins::PluginRegistry;

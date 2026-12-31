@@ -19,6 +19,8 @@
 //! bounce); failures shake their placeholder and show the error as its
 //! tooltip until it is dismissed (click) or [`FAILED_FOR`] passes.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;

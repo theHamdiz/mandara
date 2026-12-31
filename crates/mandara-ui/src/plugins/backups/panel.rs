@@ -1,5 +1,7 @@
 //! A quiet archive timeline with live operation progress and restore-to-copy actions.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::rc::Rc;
 use gpui::{AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px};

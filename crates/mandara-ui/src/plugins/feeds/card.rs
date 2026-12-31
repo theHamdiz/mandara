@@ -5,6 +5,8 @@
 //! or the saved history on disk (off the UI thread) when the panel is
 //! closed, and lets go of its rows when the sidebar hides.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px};

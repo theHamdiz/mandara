@@ -1,5 +1,7 @@
 //! The geometry monitor follows smart hiding, rather than the dock's lifetime.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_config::workflow::DockAutoHide;
 
 /// Lifecycle change for the dock's compositor-geometry monitor.

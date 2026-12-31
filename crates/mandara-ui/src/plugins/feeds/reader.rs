@@ -3,6 +3,8 @@
 //! are allowed). No web engine, no scripts, no remote requests unless
 //! article pictures are switched on.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::{AnyElement, FontWeight, ImageSource, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Window, div, img, px};
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf};
@@ -159,8 +161,8 @@ pub fn body(b: Body<'_>, images: &Shared, mono: SharedString, palette: &MandaraP
         }
     }
     let link = b.entry.link.clone();
-    column = column.child(div().row().pt(px(tokens::SM)).child(pill_button("feeds-read-online", Some("external"), t("Read on the website"), readable(palette.primary, palette), palette, move |_, _| {
-        if let Err(error) = super::open_in_browser(&link) { super::hub().borrow().flash.show(false, error); }
+    column = column.child(div().row().pt(px(tokens::SM)).child(pill_button("feeds-read-online", Some("external"), t("Read on the website"), readable(palette.primary, palette), palette, move |_, cx| {
+        if let Err(error) = super::open_in_browser(&link) { super::say(false, error, cx); }
     }).focusable().tab_index(0)));
     column.into_any_element()
 }

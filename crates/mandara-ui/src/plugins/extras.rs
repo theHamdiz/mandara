@@ -3,6 +3,8 @@
 //! boxes, transient toasts, monogram avatars and a time-limited flash
 //! state, all in the panel_fx visual vocabulary.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -214,9 +216,12 @@ pub fn search_box(id: &'static str, field: &Entity<TextField>, query: &str, pale
         .child(icon("search", SEARCH_ICON_PX, palette.on_surface_variant))
         .child(div().flex_1().min_w(px(0.0)).child(field.clone()))
         .when(!query.is_empty(), |el| {
-            el.child(icon_button(id, "close", SEARCH_CLEAR_PX, palette.on_surface_variant, None, move |window, cx| {
-                f.update(cx, |f, _| f.set(""));
-                window.refresh();
+            el.child(icon_button(id, "close", SEARCH_CLEAR_PX, palette.on_surface_variant, None, move |_, cx| {
+                // The field is drawn inside its owner, which redraws with it.
+                f.update(cx, |f, cx| {
+                    f.set("");
+                    cx.notify();
+                });
             }))
         })
         .into_any_element()

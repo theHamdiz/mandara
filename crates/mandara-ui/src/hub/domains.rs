@@ -5,8 +5,8 @@
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Domains(u16);
 
-/// Twelve service and compositor sources fit in one small mask.
-const COUNT: usize = 12;
+/// Thirteen service and compositor sources fit in one small mask.
+const COUNT: usize = 13;
 
 impl Domains {
     pub const NONE: Self = Self(0);
@@ -22,6 +22,9 @@ impl Domains {
     pub const CLIENTS: Self = Self(1 << 9);
     pub const KEYBOARD: Self = Self(1 << 10);
     pub const PRIVACY: Self = Self(1 << 11);
+    /// A window's title alone, of the focused one or another: pages, songs
+    /// and terminals change theirs often, and few views show one.
+    pub const TITLES: Self = Self(1 << 12);
     pub const ALL: Self = Self((1 << COUNT) - 1);
 
     pub const fn union(self, other: Self) -> Self { Self(self.0 | other.0) }

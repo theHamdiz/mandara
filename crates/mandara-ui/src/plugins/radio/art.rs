@@ -4,6 +4,8 @@
 //! initials. Only the initials are cached (by station id, bounded); the
 //! colours are a little arithmetic per draw.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 

@@ -1,5 +1,7 @@
 //! Reuse the complete card's corner coverage without translating it per strip.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_i18n::t;
 use tiny_skia::{FillRule, Mask, Transform};
 

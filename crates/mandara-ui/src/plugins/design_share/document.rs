@@ -1,5 +1,7 @@
 //! A complete reading card, independent of its panel's scroll position.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use cosmic_text::Align;
 use mandara_i18n::t;
 use mandara_theme::{Color, MandaraPalette};

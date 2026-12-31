@@ -9,6 +9,8 @@
 //! reporting when the panel closes and reopens; the panel only reads its
 //! state. Redraws are coalesced to [`job::REDRAW_EVERY`].
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,7 +32,7 @@ use super::super::panel_fx::{
     ANGLE_RIGHT_DEG, PILL_H_PX, SECTION_H_PX, SMALL_ICON_PX, TINT_FILL, TINT_HOVER, WASH_SOFT,
     alpha, glass_card, meter, partner, pill_button, readable, section, wash,
 };
-use super::{Shared, alive, notify};
+use super::{Shared, alive, notify_panels};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
@@ -223,7 +225,7 @@ fn start_inner(request: Request, cx: &mut App) -> Result<(), String> {
         while rx.recv().await.is_ok() {
             cx.update(|cx| {
                 if let Some(m) = alive() {
-                    notify(&m, cx);
+                    notify_panels(&m, cx);
                 }
             });
             cx.background_executor().timer(job::REDRAW_EVERY).await;
@@ -233,7 +235,7 @@ fn start_inner(request: Request, cx: &mut App) -> Result<(), String> {
     })
     .detach();
     if let Some(m) = alive() {
-        notify(&m, cx);
+        notify_panels(&m, cx);
     }
     Ok(())
 }
@@ -280,7 +282,7 @@ fn finished(job: &Job, generation: u64, cx: &mut App) {
             m.borrow_mut().held_restart = f.restart.clone();
             REFRESH_AFTER_CARGO.with(|flag| flag.set(done));
         }
-        notify(&m, cx);
+        notify_panels(&m, cx);
         if !cargo.is_empty()
             && let Err(e) = start(Request::Cargo { packages: cargo }, cx)
         {
@@ -585,7 +587,7 @@ fn log_toggle(m: &Shared, open: bool, palette: &MandaraPalette) -> AnyElement {
                 mb.log_open
             };
             let _ = open;
-            notify(&m, cx);
+            notify_panels(&m, cx);
         },
     )
     .into_any_element()
@@ -1022,7 +1024,7 @@ fn finished_card(
                         palette,
                         move |_, cx| {
                             let _ = super::run_in_terminal(Some(&terminal_m), command, cx);
-                            notify(&terminal_m, cx);
+                            notify_panels(&terminal_m, cx);
                         },
                     ))
                 })
@@ -1038,7 +1040,7 @@ fn finished_card(
                             if let Err(e) = start(request.clone(), cx) {
                                 tracing::warn!("updates: {e}");
                             }
-                            notify(&retry_m, cx);
+                            notify_panels(&retry_m, cx);
                         },
                     ))
                 })
@@ -1050,7 +1052,7 @@ fn finished_card(
                     palette,
                     move |_, cx| {
                         dismiss();
-                        notify(&m2, cx);
+                        notify_panels(&m2, cx);
                     },
                 )),
         )
@@ -1149,7 +1151,7 @@ pub(super) fn load_nix(m: &Shared, cx: &mut App) {
             if m.borrow().open_panels > 0 && !m.borrow().nix.loaded {
                 load_nix(&m, cx);
             }
-            notify(&m, cx);
+            notify_panels(&m, cx);
         });
     })
     .detach();
@@ -1180,7 +1182,7 @@ fn compare(m: &Shared, a: u32, b: u32, cx: &mut App) {
                 mb.nix.diff = Some((a, b, diff));
             }
         }
-        cx.update(|cx| notify(&m, cx));
+        cx.update(|cx| notify_panels(&m, cx));
     })
     .detach();
 }
@@ -1241,7 +1243,7 @@ fn run_nix(m: &Shared, action: NixAction, cx: &mut App) {
     if let Err(e) = start(Request::Nix { action }, cx) {
         m.borrow_mut().status = Some((false, e, std::time::Instant::now()));
     }
-    notify(m, cx);
+    notify_panels(m, cx);
 }
 
 fn nix_allowed(m: &Shared, action: NixAction) -> bool {
@@ -1264,22 +1266,14 @@ pub(super) fn nix_view(
     let rebuild_allowed = nix_allowed(m, NixAction::Rebuild(RebuildMode::Switch));
     let rollback_allowed = nix_allowed(m, NixAction::Rollback);
     let cleanup_allowed = nix_allowed(m, NixAction::Clean(Cleanup::KeepLatest(DEFAULT_KEEP)));
-    let (gens, home, setup, selected, confirm, mode, keep, diff, diff_loading, loaded) = {
-        let mb = m.borrow();
-        let n = &mb.nix;
-        (
-            n.gens.clone(),
-            n.home.clone(),
-            n.setup.clone(),
-            n.selected,
-            n.confirm,
-            n.mode.unwrap_or(RebuildMode::Switch),
-            n.keep.unwrap_or(DEFAULT_KEEP),
-            n.diff.clone(),
-            n.diff_loading,
-            n.loaded,
-        )
-    };
+    // Borrowed for the whole build (a running job redraws this ten times a
+    // second); only the click handlers change the model.
+    let mb = m.borrow();
+    let n = &mb.nix;
+    let (gens, home, setup, diff) = (&n.gens, &n.home, &n.setup, &n.diff);
+    let (selected, confirm, diff_loading, loaded) = (n.selected, n.confirm, n.diff_loading, n.loaded);
+    let mode = n.mode.unwrap_or(RebuildMode::Switch);
+    let keep = n.keep.unwrap_or(DEFAULT_KEEP);
     let gap = super::GAP;
     let mut out: Vec<AnyElement> = Vec::new();
     let mut h = 0.0;
@@ -1294,7 +1288,7 @@ pub(super) fn nix_view(
     // ── Setup ────────────────────────────────────────────────────────────
     let current = gens.iter().find(|g| g.current);
     let booted = gens.iter().find(|g| g.booted);
-    let (setup_title, setup_icon) = match &setup {
+    let (setup_title, setup_icon) = match setup {
         Some(Setup::Flake { dir, .. }) => (
             tf("Flake · {path}", &[("path", &dir.display())]),
             "git-branch",
@@ -1390,7 +1384,7 @@ pub(super) fn nix_view(
                 .child(mode_label(md))
                 .on_click(move |_, _, cx| {
                     m.borrow_mut().nix.mode = Some(md);
-                    notify(&m, cx);
+                    notify_panels(&m, cx);
                 })
         }),
     );
@@ -1462,9 +1456,9 @@ pub(super) fn nix_view(
 
     // ── Confirmation ─────────────────────────────────────────────────────
     let now = chrono::Utc::now().timestamp();
-    let deletes = nixos::to_delete(&gens, Cleanup::KeepLatest(keep), now).len();
+    let deletes = nixos::to_delete(gens, Cleanup::KeepLatest(keep), now).len();
     if let Some(action) = confirm {
-        let confirm_deletes = confirm_deletes(action, keep, deletes, &gens, now);
+        let confirm_deletes = confirm_deletes(action, keep, deletes, gens, now);
         let (mc, mk) = (m.clone(), m.clone());
         let danger = readable(palette.urgent_coral, palette);
         let label = match action {
@@ -1498,7 +1492,7 @@ pub(super) fn nix_view(
                 palette,
                 move |_, cx| {
                     mc.borrow_mut().nix.confirm = None;
-                    notify(&mc, cx);
+                    notify_panels(&mc, cx);
                 },
             ))
             .child(pill_button(
@@ -1524,7 +1518,7 @@ pub(super) fn nix_view(
         move |_, cx| {
             if !running() && nix_allowed(&mrb, NixAction::Rollback) {
                 mrb.borrow_mut().nix.confirm = Some(NixAction::Rollback);
-                notify(&mrb, cx);
+                notify_panels(&mrb, cx);
             }
         },
     )
@@ -1539,7 +1533,7 @@ pub(super) fn nix_view(
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut rows_h = 0.0;
     let current_n = current.map(|g| g.number);
-    for g in &gens {
+    for g in gens {
         let is_sel = selected == Some(g.number);
         rows.push(gen_row(m, g, is_sel, row_r, palette));
         rows_h += GEN_ROW_H + GEN_ROW_GAP;
@@ -1598,7 +1592,7 @@ pub(super) fn nix_view(
                     *nixos::KEEP_RANGE.end() as i32,
                 ) as u32);
                 drop(mb);
-                notify(&mm, cx);
+                notify_panels(&mm, cx);
             },
         )
         .into_any_element()
@@ -1645,7 +1639,7 @@ pub(super) fn nix_view(
                         let keep = clean.borrow().nix.keep.unwrap_or(DEFAULT_KEEP);
                         clean.borrow_mut().nix.confirm =
                             Some(NixAction::Clean(Cleanup::KeepLatest(keep)));
-                        notify(&clean, cx);
+                        notify_panels(&clean, cx);
                     }
                 },
             )
@@ -1782,7 +1776,7 @@ fn gen_row(
                     Some(n)
                 };
             }
-            notify(&m, cx);
+            notify_panels(&m, cx);
         })
         .into_any_element()
 }
@@ -1817,7 +1811,7 @@ fn gen_actions(
                         return;
                     }
                     ms.borrow_mut().nix.confirm = Some(NixAction::SwitchTo(n));
-                    notify(&ms, cx);
+                    notify_panels(&ms, cx);
                 },
             ).when(!switch_allowed, |button| button.opacity(DISABLED_OPACITY))
                 .when(!switch_allowed, |button| button.cursor_default()))
@@ -1832,7 +1826,7 @@ fn gen_actions(
                 move |_, cx| {
                     let (a, b) = if n < c { (n, c) } else { (c, n) };
                     compare(&mc, a, b, cx);
-                    notify(&mc, cx);
+                    notify_panels(&mc, cx);
                 },
             ))
         })

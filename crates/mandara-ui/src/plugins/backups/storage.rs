@@ -1,5 +1,7 @@
 //! Native snapshot selection and a concrete review before filesystem changes.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};

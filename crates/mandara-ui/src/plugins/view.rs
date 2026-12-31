@@ -1,5 +1,7 @@
 //! Closure-backed plugin views and their data subscriptions.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -10,6 +12,8 @@ use crate::hub::Domains;
 
 /// A view produced by a closure. Theme, configuration and shell state stay
 /// reactive; model-owned views receive data changes from their own model.
+/// There is no view that redraws on every change in the shell: each says
+/// what it reads ([`domain_view`]) or is told by its model ([`model_view`]).
 pub struct FnView {
     render: Box<dyn Fn(&MandaraPalette, &mut Window, &mut App) -> AnyElement>,
     /// Set once the render closure panicked (it is never called again).
@@ -24,19 +28,9 @@ pub struct FnView {
 }
 
 #[derive(Clone, Copy)]
-enum Updates { Hub, Domains(Domains), Model }
+enum Updates { Domains(Domains), Model }
 
 impl FnView {
-    #[track_caller]
-    pub fn new(
-        tick: Option<Duration>,
-        render: impl Fn(&MandaraPalette, &mut Window, &mut App) -> AnyElement + 'static,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self::with_updates(tick, Updates::Hub, render, cx)
-    }
-
     /// Model views already receive their data notifications through `ViewSet`.
     #[track_caller]
     fn with_updates(
@@ -44,19 +38,8 @@ impl FnView {
         render: impl Fn(&MandaraPalette, &mut Window, &mut App) -> AnyElement + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
-        // At most six: hub, productivity, recorder, theme, config, shell
-        // (plus one a caller adds), reserved once.
-        let mut subscriptions = Vec::with_capacity(7);
-        if matches!(updates, Updates::Hub) {
-            let hub = crate::hub::hub(cx);
-            subscriptions.push(cx.observe(&hub, |_, _, cx| cx.notify()));
-            if let Some(p) = cx.try_global::<crate::productivity::GlobalProductivity>().map(|g| g.0.clone()) {
-                subscriptions.push(cx.observe(&p, |_, _, cx| cx.notify()));
-            }
-            if let Some(r) = crate::recorder::recorder(cx) {
-                subscriptions.push(cx.observe(&r, |_, _, cx| cx.notify()));
-            }
-        }
+        // The hub's domains, theme, config and shell, plus what a caller adds.
+        let mut subscriptions = Vec::with_capacity(6);
         if let Updates::Domains(domains) = updates {
             let hub = crate::hub::hub(cx);
             let mut revision = hub.read(cx).revision(domains);
@@ -128,31 +111,6 @@ impl Render for FnView {
             .child(mandara_i18n::t("plugin error"))
             .into_any_element()
     }
-}
-
-/// Convenience: builds an [`FnView`] as an `AnyView`.
-#[track_caller]
-pub fn fn_view(
-    tick: Option<Duration>,
-    render: impl Fn(&MandaraPalette, &mut Window, &mut App) -> AnyElement + 'static,
-    _window: &mut Window,
-    cx: &mut App,
-) -> AnyView {
-    build(tick, Updates::Hub, |_| None, render, cx)
-}
-
-/// [`fn_view`] that also re-renders on what `observe` subscribes it to
-/// (an entity only this view cares about, such as a running clock). The
-/// returned subscription lives as long as the view.
-#[track_caller]
-pub fn fn_view_observing(
-    tick: Option<Duration>,
-    observe: impl FnOnce(&mut Context<FnView>) -> Option<Subscription>,
-    render: impl Fn(&MandaraPalette, &mut Window, &mut App) -> AnyElement + 'static,
-    _window: &mut Window,
-    cx: &mut App,
-) -> AnyView {
-    build(tick, Updates::Hub, observe, render, cx)
 }
 
 /// A view whose data comes from its own model, independent of hub services.

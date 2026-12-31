@@ -16,6 +16,26 @@
 //! Commands: `updates list|check|sources|run|apply|job|cancel|news` and
 //! `updates nixos …`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 mod system;
 
 use std::cell::{Cell, RefCell};
@@ -44,7 +64,7 @@ use mandara_services::updates::{
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
-use super::model_view as fn_view;
+use super::model_view;
 use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, scroll_list,
     PanelShape, SMALL_ICON_PX, TINT_FILL, TINT_HOVER, ViewSet, alpha, empty_state, glass_card,
@@ -238,6 +258,9 @@ struct Model {
     status: Option<(bool, String, Instant)>,
     /// The chip and panel views; async results notify only these.
     views: ViewSet,
+    /// The panel views alone: job progress, the filter and opened groups
+    /// change nothing on the chip.
+    panels: ViewSet,
     /// How this system updates (detected off the UI thread).
     system: Option<System>,
     /// The job card's log is open, and its visible lines (copied only when
@@ -258,6 +281,20 @@ impl Model {
         self.count = r.total();
         self.checked_at = Some(r.checked_at);
         self.result = (self.open_panels > 0).then(|| Rc::new(r));
+    }
+
+    /// Takes the reloaded cache for a reopened panel. A check that finished
+    /// meanwhile is newer. A cache that can't be read any more counts as "not
+    /// checked", or the open panel would ask for it again on every frame.
+    fn reloaded(&mut self, cached: Option<CheckResult>) {
+        self.reloading = false;
+        if self.result.is_some() || self.open_panels == 0 {
+            return;
+        }
+        match cached {
+            Some(r) => self.result = Some(Rc::new(r)),
+            None => self.checked_at = None,
+        }
     }
 
     /// Drops panel-only data once no panel is open (the chip keeps its
@@ -288,18 +325,8 @@ fn reload_result(m: &Shared, cx: &mut App) {
     cx.spawn(async move |cx| {
         let cached = task.await;
         let Some(m) = weak.upgrade() else { return };
-        {
-            let mut mb = m.borrow_mut();
-            mb.reloading = false;
-            // A check that finished meanwhile is newer than the cache.
-            if mb.result.is_none()
-                && mb.open_panels > 0
-                && let Some(r) = cached
-            {
-                mb.result = Some(Rc::new(r));
-            }
-        }
-        cx.update(|cx| notify(&m, cx));
+        m.borrow_mut().reloaded(cached);
+        cx.update(|cx| notify_panels(&m, cx));
     })
     .detach();
 }
@@ -308,6 +335,12 @@ fn reload_result(m: &Shared, cx: &mut App) {
 fn notify(m: &Shared, cx: &mut App) {
     let views = m.borrow().views.clone();
     views.notify(cx);
+}
+
+/// Re-renders the panels of `m` for a change the chip doesn't show.
+fn notify_panels(m: &Shared, cx: &mut App) {
+    let panels = m.borrow().panels.clone();
+    panels.notify(cx);
 }
 
 type Shared = Rc<RefCell<Model>>;
@@ -344,9 +377,6 @@ struct Settings {
     interval_secs: i64,
     opts: CheckOptions,
     notify: bool,
-    news: bool,
-    /// News headlines shown (`news_count`, 1–5).
-    news_count: usize,
     /// Wait after login before the first check (`first_check_delay_s`).
     first_check_delay: Duration,
     terminal: String,
@@ -354,8 +384,16 @@ struct Settings {
     in_mandara: bool,
     /// The AUR helper chosen in Studio (`aur_helper`; `None`: automatic).
     aur_helper: Option<AurHelper>,
-    /// NixOS: generations a clean-up keeps by default (`nixos_keep`).
-    nixos_keep: u32,
+}
+
+/// News headlines shown (`news_count`).
+fn news_count(s: &mandara_config::PluginsConfig) -> usize {
+    (s.setting(ID, "news_count", DEFAULT_NEWS_COUNT as f64).round().max(1.0) as usize).min(MAX_NEWS_COUNT)
+}
+
+/// NixOS generations a clean-up keeps by default (`nixos_keep`).
+fn nixos_keep(s: &mandara_config::PluginsConfig) -> u32 {
+    (s.setting(ID, "nixos_keep", f64::from(system::DEFAULT_KEEP)).round().max(1.0) as u32).min(*nix::KEEP_RANGE.end())
 }
 
 fn settings(cx: &App) -> Settings {
@@ -372,12 +410,6 @@ fn settings(cx: &App) -> Settings {
             cargo: s.setting(ID, "cargo", true),
         },
         notify: s.setting(ID, "notify", true),
-        news: s.setting(ID, "arch_news", true),
-        news_count: (s
-            .setting(ID, "news_count", DEFAULT_NEWS_COUNT as f64)
-            .round()
-            .max(1.0) as usize)
-            .min(MAX_NEWS_COUNT),
         first_check_delay: Duration::from_secs(
             (s.setting(
                 ID,
@@ -394,11 +426,6 @@ fn settings(cx: &App) -> Settings {
             .unwrap_or_else(|| cfg.apps.terminal_command().unwrap_or_default()),
         in_mandara: s.setting(ID, "run_in", String::from(RUN_IN_MANDARA)) != RUN_IN_TERMINAL,
         aur_helper: AurHelper::from_id(&s.setting(ID, "aur_helper", String::from(AUR_HELPER_AUTO))),
-        nixos_keep: (s
-            .setting(ID, "nixos_keep", f64::from(system::DEFAULT_KEEP))
-            .round()
-            .max(1.0) as u32)
-            .min(*nix::KEEP_RANGE.end()),
     }
 }
 
@@ -514,9 +541,12 @@ fn absorb(m: &Shared, result: CheckResult, cx: &mut App) {
         mb.checking = false;
         let grew = total > mb.announced;
         mb.announced = total;
-        let json = result_json(&result);
-        for w in std::mem::take(&mut mb.waiters) {
-            let _ = w.try_send(Ok(json.clone()));
+        let waiters = std::mem::take(&mut mb.waiters);
+        if !waiters.is_empty() {
+            let json = result_json(&result);
+            for w in waiters {
+                let _ = w.try_send(Ok(json.clone()));
+            }
         }
         grew
     };
@@ -581,7 +611,7 @@ fn fetch_news(m: &Shared, cx: &mut App) {
                 mb.news_at = Some(Instant::now());
                 mb.news_loading = false;
             }
-            cx.update(|cx| notify(&m, cx));
+            cx.update(|cx| notify_panels(&m, cx));
         }
     })
     .detach();
@@ -825,7 +855,7 @@ fn run_action(m: &Shared, action: &UpdateAction, cx: &mut App) {
             m.borrow_mut().status = Some((false, reason.clone(), Instant::now()));
         }
     }
-    notify(m, cx);
+    notify_panels(m, cx);
 }
 
 /// The accent gradient "Update" button (runs the update, or opens the
@@ -1104,19 +1134,21 @@ fn group_row(
                 palette,
             ))
         })
-        .on_click(move |_, window, _| {
+        .on_click(move |_, _, cx| {
             if n == 0 {
                 return;
             }
-            let mut mb = m2.borrow_mut();
-            let first = first_open(mb.result.as_deref());
-            let set = mb
-                .expanded
-                .get_or_insert_with(|| first.into_iter().collect());
-            if !set.remove(&kind) {
-                set.insert(kind);
+            {
+                let mut mb = m2.borrow_mut();
+                let first = first_open(mb.result.as_deref());
+                let set = mb
+                    .expanded
+                    .get_or_insert_with(|| first.into_iter().collect());
+                if !set.remove(&kind) {
+                    set.insert(kind);
+                }
             }
-            window.refresh();
+            notify_panels(&m2, cx);
         })
         .into_any_element()
 }
@@ -1392,12 +1424,13 @@ fn check_button(m: &Shared, checking: bool, palette: &MandaraPalette) -> AnyElem
 }
 
 fn search_box(
+    m: &Shared,
     field: &Entity<TextField>,
     query: &str,
     palette: &MandaraPalette,
     cx: &mut App,
 ) -> AnyElement {
-    let f = field.clone();
+    let (m, f) = (m.clone(), field.clone());
     let focused = crate::components::inputs::embed(field, cx);
     crate::components::inputs::search_frame(div(), SEARCH_RADIUS_PX, focused, palette)
         .flex_1()
@@ -1417,9 +1450,12 @@ fn search_box(
                 CLEAR_BUTTON_PX,
                 palette.on_surface_variant,
                 None,
-                move |window, cx| {
-                    f.update(cx, |f, _| f.set(""));
-                    window.refresh();
+                move |_, cx| {
+                    f.update(cx, |f, cx| {
+                        f.set("");
+                        cx.notify();
+                    });
+                    notify_panels(&m, cx);
                 },
             ))
         })
@@ -1488,61 +1524,30 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
 
 // ── Panel ────────────────────────────────────────────────────────────────
 
-/// How often an open panel checks (without re-rendering) whether the
-/// host has closed it.
-const CLOSE_POLL: Duration = Duration::from_secs(1);
-
-/// Runs a panel's clean-up once the host has fully closed it: armed by
-/// the first visible render, it polls the host-set progress (no renders)
-/// and stops itself after `on_close`.
-#[derive(Clone, Default)]
-struct CloseWatch(Rc<Cell<bool>>);
-
-impl CloseWatch {
-    /// Starts watching `p` unless already watching; reports whether it did.
-    fn arm(&self, p: &PanelCx, on_close: impl FnOnce(&mut App) + 'static, cx: &mut App) -> bool {
-        if self.0.replace(true) {
-            return false;
-        }
-        let (flag, p) = (self.0.clone(), p.clone());
-        cx.spawn(async move |cx| {
-            while p.progress() > 0.0 {
-                cx.background_executor().timer(CLOSE_POLL).await;
-            }
-            flag.set(false);
-            cx.update(on_close);
-        })
-        .detach();
-        true
-    }
-}
-
 struct View {
     p: PanelCx,
     m: Shared,
     field: Entity<TextField>,
     size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>,
-    watch: CloseWatch,
+    /// The close watch of this panel runs.
+    watching: Rc<Cell<bool>>,
 }
 
 impl View {
     /// Frees the package lists when the last panel closes.
     fn watch_close(&self, cx: &mut App) {
-        let m = self.m.clone();
-        let armed = self.watch.arm(
-            &self.p,
-            move |_| {
-                let mut mb = m.borrow_mut();
-                mb.open_panels = mb.open_panels.saturating_sub(1);
-                if mb.open_panels == 0 {
-                    mb.free_panel_data();
-                }
-            },
-            cx,
-        );
-        if armed {
-            self.m.borrow_mut().open_panels += 1;
+        if self.watching.get() {
+            return;
         }
+        self.m.borrow_mut().open_panels += 1;
+        let m = self.m.clone();
+        super::panel_fx::visibility::on_close(&self.p, &self.watching, cx, move |_| {
+            let mut mb = m.borrow_mut();
+            mb.open_panels = mb.open_panels.saturating_sub(1);
+            if mb.open_panels == 0 {
+                mb.free_panel_data();
+            }
+        });
     }
 
     /// The reopened panel while its result reloads: the header and a
@@ -1583,8 +1588,16 @@ impl View {
 
     fn render(&self, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
         let m = &self.m;
-        m.borrow().views.track(window);
-        let s = settings(cx);
+        {
+            let mb = m.borrow();
+            mb.views.track(window);
+            mb.panels.track(window);
+        }
+        let (news, news_count, nixos_keep) = {
+            let cfg = crate::state::config(cx).read(cx).get();
+            let s = &cfg.plugins;
+            (s.setting(ID, "arch_news", true), news_count(s), nixos_keep(s))
+        };
         let visible = self.p.progress() > 0.0;
         if visible {
             self.watch_close(cx);
@@ -1603,7 +1616,7 @@ impl View {
         let card_r = shape.inner(PAD);
         let row_r = (card_r - ROW_RADIUS_INSET_PX).max(MIN_ROW_RADIUS_PX);
         let query = self.field.read(cx).value.clone();
-        let q = query.trim().to_string();
+        let q = query.trim();
 
         // Toast lifetime.
         let status = {
@@ -1646,7 +1659,7 @@ impl View {
         let total: usize = reports.iter().map(|r| r.packages.len()).sum();
         let has_pacman = reports.iter().any(|r| r.kind == SourceKind::Pacman);
         let nixos = system == Some(System::NixOs);
-        let show_news = s.news && has_pacman && !nixos;
+        let show_news = news && has_pacman && !nixos;
 
         // ── The system update job, and NixOS generations ─────────────────
         let job = system::job_card(m, card_r, palette, cx);
@@ -1654,7 +1667,7 @@ impl View {
             if visible {
                 system::load_nix(m, cx);
             }
-            m.borrow_mut().nix.keep.get_or_insert(s.nixos_keep);
+            m.borrow_mut().nix.keep.get_or_insert(nixos_keep);
             system::nix_view(m, card_r, row_r, palette)
         });
         if visible && show_news {
@@ -1721,7 +1734,7 @@ impl View {
         let mut matches = 0usize;
         let mut package_index = 0usize;
         for r in reports {
-            let hits = matching(r, &q);
+            let hits = matching(r, q);
             matches += hits.len();
             if searching && hits.is_empty() {
                 continue;
@@ -1820,7 +1833,7 @@ impl View {
             .items_center()
             .gap(px(tokens::SM))
             .when(total > SEARCH_MIN, |el| {
-                el.child(search_box(&self.field, &query, palette, cx))
+                el.child(search_box(m, &self.field, &query, palette, cx))
             })
             .when(total <= SEARCH_MIN, |el| {
                 el.child(
@@ -1857,7 +1870,7 @@ impl View {
             height += GAP + tiles_h;
         }
         let news_n = if show_news {
-            news_shown(m, s.news_count)
+            news_shown(m, news_count)
         } else {
             0
         };
@@ -2009,15 +2022,15 @@ fn check_now(cx: &mut App) -> Output {
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Updates"), tk("Pending package updates from pacman, the AUR, APT, DNF, Zypper, XBPS, apk, Cargo and Flatpak, installed with live progress; NixOS generations"), None).opt_in(), |window, cx, panel_cx| {
         let m = shared(cx);
-        // Typing re-renders this plugin's views only.
-        let views = m.borrow().views.clone();
+        // Typing re-renders this plugin's panels only.
+        let views = m.borrow().panels.clone();
         let field = cx.new(|cx| TextField::new(String::new(), t("Filter packages…"), true, Rc::new(move |_, _, cx| views.notify(cx)), cx));
         let bar_m = m.clone();
-        let bar = fn_view(None, move |palette, window, cx| chip(&bar_m, palette, window, cx), window, cx);
+        let bar = model_view(None, move |palette, window, cx| chip(&bar_m, palette, window, cx), window, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(EMPTY_H + HEADER_H + PAD * 2.0 + GAP))));
         let secondary_m = m.clone();
-        let view = View { p: panel_cx.clone(), m, field, size_cell: size_cell.clone(), watch: CloseWatch::default() };
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let view = View { p: panel_cx.clone(), m, field, size_cell: size_cell.clone(), watching: Rc::default() };
+        let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance {
             bar: Some(bar),
             panel: Some(PanelSpec { view: panel, size: size_cell }),
@@ -2944,6 +2957,22 @@ mod tests {
         assert_eq!(checked_label(now), t("Checked just now"));
         assert!(checked_label(now - 5 * 60).contains('5'));
         assert!(checked_label(now - 2 * SECS_PER_HOUR).contains('2'));
+    }
+
+    #[test]
+    fn an_unreadable_cache_is_not_asked_for_on_every_frame() {
+        let cached = || CheckResult { sources: vec![report(SourceKind::Aur, &["paru"])], checked_at: 42 };
+        let mut m = Model { checked_at: Some(42), open_panels: 1, reloading: true, ..Model::default() };
+        m.reloaded(None);
+        assert_eq!((m.reloading, m.checked_at), (false, None), "shown as not checked yet");
+        m.checked_at = Some(42);
+        m.reloaded(Some(cached()));
+        assert_eq!(m.result.as_ref().map(|r| r.total()), Some(1));
+        // The panel closed meanwhile: nothing is kept.
+        let mut closed = Model { checked_at: Some(42), ..Model::default() };
+        closed.reloaded(Some(cached()));
+        assert!(closed.result.is_none());
+        assert_eq!(closed.checked_at, Some(42));
     }
 
     #[test]

@@ -1,5 +1,7 @@
 //! App labels and the search index are built once per installed-app snapshot.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::SharedString;
 use super::InstalledApp;
 

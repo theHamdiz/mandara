@@ -1,5 +1,7 @@
 //! Preparation belongs to the latest request on each display.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::path::{Path, PathBuf};

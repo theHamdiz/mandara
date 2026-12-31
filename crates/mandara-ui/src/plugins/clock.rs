@@ -6,6 +6,26 @@
 //! minute boundary (or second, with `bar.show_seconds`), the panel every
 //! second while it is open. Labels are formatted once per change.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 mod days;
 mod event_form;
 mod panel;
@@ -26,7 +46,7 @@ use mandara_plugins::{
 use mandara_services::calendar::{Occurrence, day_start};
 use serde_json::json;
 
-use super::fn_view;
+use super::model_view;
 use super::panel_fx::{EXPIRY_MARGIN, redraw_in};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -94,7 +114,7 @@ pub fn month_grid(year: i32, month: u32, first_weekday: u32) -> Vec<[Option<u32>
 }
 
 /// Delay until just past the next whole second (or minute) of `now`.
-fn until_next_tick(now: &DateTime<Local>, seconds: bool) -> Duration {
+pub(super) fn until_next_tick(now: &DateTime<Local>, seconds: bool) -> Duration {
     let into_second = u64::from(now.timestamp_subsec_millis()).min(MS_PER_S - 1);
     let (period, into) = if seconds {
         (MS_PER_S, into_second)
@@ -171,7 +191,8 @@ pub fn register(r: &mut PluginRegistry) {
         ),
         |window, cx, panel_cx| {
             let bar_text = RefCell::new(BarText::default());
-            let bar = fn_view(
+            // The time only: a clock or zone change redraws every window.
+            let bar = model_view(
                 None,
                 move |palette, window, cx| {
                     let now = Local::now();
@@ -278,7 +299,7 @@ pub fn register(r: &mut PluginRegistry) {
                 px(panel::PANEL_W_PX),
                 px(panel::PANEL_MIN_H_PX),
             )));
-            let panel = fn_view(
+            let panel = model_view(
                 None,
                 panel::view(panel_cx.clone(), panel_size.clone(), cx.focus_handle()),
                 window,

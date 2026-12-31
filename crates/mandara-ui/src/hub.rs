@@ -205,6 +205,11 @@ fn set<T: PartialEq>(slot: &mut T, value: T) -> bool {
     true
 }
 
+/// Whether two window lists differ in their titles at most.
+fn same_but_titles(old: &[ClientInfo], new: &[ClientInfo]) -> bool {
+    old.len() == new.len() && old.iter().zip(new).all(|(old, new)| old.same_but_title(new))
+}
+
 /// Applies one native delta and identifies only the data it changed.
 /// The caller combines these domains before notifying; events themselves
 /// must remain ordered rather than being replaced by the newest message.
@@ -218,8 +223,14 @@ fn apply_compositor(hub: &mut Hub, event: CompositorEvent) -> Domains {
             };
             (Domains::NAVIGATION, changed)
         }
-        CompositorEvent::FocusedClient(client) => (Domains::FOCUS, set(&mut hub.focused, client)),
-        CompositorEvent::Clients(clients) => (Domains::CLIENTS, set(&mut hub.clients, clients)),
+        CompositorEvent::FocusedClient(client) => {
+            let source = if same_but_titles(hub.focused.as_slice(), client.as_slice()) { Domains::TITLES } else { Domains::FOCUS };
+            (source, set(&mut hub.focused, client))
+        }
+        CompositorEvent::Clients(clients) => {
+            let source = if same_but_titles(&hub.clients, &clients) { Domains::TITLES } else { Domains::CLIENTS };
+            (source, set(&mut hub.clients, clients))
+        }
         CompositorEvent::Keymode(mode) => (Domains::KEYBOARD, set(&mut hub.keymode, mode)),
         CompositorEvent::KeyboardLayout(layout) => (Domains::KEYBOARD, set(&mut hub.keyboard_layout, layout)),
         CompositorEvent::Overview(open) => {
@@ -504,6 +515,14 @@ mod tests {
         assert_eq!(apply_compositor(&mut hub, CompositorEvent::Overview(true)), Domains::NAVIGATION);
         assert_eq!(apply_compositor(&mut hub, CompositorEvent::Overview(true)), Domains::NONE);
         assert_eq!(apply_compositor(&mut hub, CompositorEvent::Clients(vec![ClientInfo { id: 1, ..Default::default() }])), Domains::CLIENTS);
+        // A new title alone: only what shows titles redraws.
+        let titled = |title: &str, tags| ClientInfo { id: 1, title: title.into(), tags, ..Default::default() };
+        assert_eq!(apply_compositor(&mut hub, CompositorEvent::Clients(vec![titled("Page", vec![])])), Domains::TITLES);
+        assert_eq!(hub.clients[0].title, "Page");
+        assert_eq!(apply_compositor(&mut hub, CompositorEvent::Clients(vec![titled("Next page", vec![2])])), Domains::CLIENTS);
+        assert_eq!(apply_compositor(&mut hub, CompositorEvent::FocusedClient(Some(titled("Next page", vec![])))), Domains::TITLES);
+        assert_eq!(apply_compositor(&mut hub, CompositorEvent::FocusedClient(None)), Domains::FOCUS);
+        assert_eq!(apply_compositor(&mut hub, CompositorEvent::FocusedClient(None)), Domains::NONE);
     }
 
     #[test]

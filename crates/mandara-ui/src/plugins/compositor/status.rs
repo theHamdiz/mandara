@@ -1,5 +1,7 @@
 //! Inspect filesystem-backed startup state away from the UI thread.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_compositor::CompositorKind;
 use mandara_plugins::Output;
 use serde_json::json;

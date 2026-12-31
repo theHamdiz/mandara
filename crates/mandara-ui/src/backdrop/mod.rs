@@ -1034,7 +1034,9 @@ fn media_data(d: &mut widgets::WidgetData, items: &[mandara_config::desktop_widg
         artist: state.artist.clone(),
         playing: state.status == mandara_services::PlaybackStatus::Playing,
         position_ms: ms(state.position),
-        at_ms: now_ms - ms(state.position_at.elapsed()),
+        // The two clocks are read a moment apart: rounded, so that the same
+        // position is the same scene.
+        at_ms: (now_ms - ms(state.position_at.elapsed()) + POSITION_STEP_MS / 2).div_euclid(POSITION_STEP_MS) * POSITION_STEP_MS,
         rate: state.rate,
         length_ms: state.length.map(ms).unwrap_or(0),
         live: state.is_live(),
@@ -1043,6 +1045,9 @@ fn media_data(d: &mut widgets::WidgetData, items: &[mandara_config::desktop_widg
         lyrics_loading: loading,
     });
 }
+
+/// How exactly a song's position is kept.
+const POSITION_STEP_MS: i64 = 50;
 
 /// Physical px a picture is decoded for: its reference size at the
 /// tallest display's density (a 4K screen is twice the reference).
@@ -1060,7 +1065,7 @@ fn identity_data(d: &mut widgets::WidgetData, items: &[mandara_config::desktop_w
                 let me = crate::plugins::main_menu::me();
                 let avatar = me.picture.as_deref().and_then(|p| crate::desktop_media::picture(p, edge(PROFILE_AVATAR_PX, w.place.scale()), cx));
                 let dnd = crate::hub::try_hub(cx).is_some_and(|h| h.read(cx).notifications.dnd);
-                d.me = Some(widgets::MeInfo { name: me.name, login: me.login, host: me.host, uptime_s: crate::plugins::main_menu::uptime_secs().unwrap_or(0), avatar, dnd });
+                d.me = Some(widgets::MeInfo { name: me.name, login: me.login, host: me.host, uptime_s: crate::desktop_info::whole_minutes(crate::plugins::main_menu::uptime_secs().unwrap_or(0)), avatar, dnd });
             }
             K::Shortcuts(sw) => {
                 let mut tiles = Vec::new();
@@ -1494,7 +1499,8 @@ impl Out {
 
 struct Renderer {
     text_editing: bool,
-    scene: Option<Scene>,
+    /// Shared, so a step borrows nothing of the engine and copies nothing.
+    scene: Option<Arc<Scene>>,
     outs: Vec<Out>,
     text: Option<TextPainter>,
     alpha: bool,
@@ -1558,7 +1564,7 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
         loop {
             match rx.try_recv() {
                 Ok(Msg::Scene(s)) => {
-                    r.scene = Some(*s);
+                    r.scene = Some(Arc::from(s));
                     new_scene = true;
                 }
                 Ok(Msg::Edit(widget, action)) => {

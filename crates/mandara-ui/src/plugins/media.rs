@@ -13,6 +13,27 @@
 //! decoded); and panel-only state (decoded art, lyrics, labels) is freed a
 //! moment after the panel or card stops rendering.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
+use super::panel_fx::visibility::Showing;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -193,8 +214,6 @@ const LIVE_FRAME: Duration = Duration::from_millis(16);
 /// Panel redraw while playing without live audio (waits for capture and
 /// ticks the time readouts).
 const PLAYING_FRAME: Duration = Duration::from_millis(250);
-/// Panel redraw while paused.
-const PAUSED_FRAME: Duration = Duration::from_secs(1);
 /// Sidebar card redraw while playing (its scrubber and times).
 const SIDEBAR_TICK: Duration = Duration::from_secs(1);
 /// Between tracks some players publish metadata without a title for a
@@ -485,9 +504,10 @@ fn drop_images(window: &mut Window, images: impl IntoIterator<Item = Arc<RenderI
     }
 }
 
-/// Frees a view's panel-only state once it hasn't rendered for
-/// [`RELEASE_AFTER`] (the panel closed / the card scrolled away). A single
-/// watchdog per view runs only while the view is on screen.
+/// Frees a view's panel-only state once it is off screen and hasn't
+/// rendered for [`RELEASE_AFTER`] (the panel or the sidebar closed). A single
+/// watchdog per view runs only while the view is on screen, and ends with a
+/// view that was replaced.
 #[derive(Default)]
 struct IdleRelease {
     last: Cell<Option<Instant>>,
@@ -498,6 +518,7 @@ struct IdleRelease {
 impl IdleRelease {
     fn touch(
         this: &Rc<Self>,
+        showing: &Showing,
         window: &Window,
         cx: &mut App,
         release: impl FnOnce(&mut Window) + 'static,
@@ -507,11 +528,15 @@ impl IdleRelease {
         if this.armed.replace(true) {
             return;
         }
-        let this = this.clone();
+        let (this, showing) = (this.clone(), showing.clone());
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(RELEASE_CHECK).await;
-                if this.last.get().is_none_or(|t| t.elapsed() >= RELEASE_AFTER) {
+                // Only the watchdog still holds it: the view is gone.
+                if Rc::strong_count(&this) == 1 {
+                    break;
+                }
+                if this.last.get().is_none_or(|t| t.elapsed() >= RELEASE_AFTER) && !cx.update(|cx| showing.now(cx)) {
                     break;
                 }
             }
@@ -1510,12 +1535,13 @@ fn panel_view(
     let labels = Rc::new(RefCell::new(ScrubLabels::default()));
     let keeper = Rc::new(IdleRelease::default());
     let gap = Rc::new(RefCell::new(TitleGap::default()));
+    let showing = Showing::Panel(p.downgrade());
     move |palette, window, cx| {
         let visible = p.progress() > 0.0;
         if visible {
             let (fx, lyrics, labels, gap) =
                 (fx.clone(), lyrics.clone(), labels.clone(), gap.clone());
-            IdleRelease::touch(&keeper, window, cx, move |window| {
+            IdleRelease::touch(&keeper, &showing, window, cx, move |window| {
                 fx.borrow_mut().release(window);
                 lyrics.borrow_mut().release();
                 *labels.borrow_mut() = ScrubLabels::default();
@@ -1585,18 +1611,19 @@ fn panel_view(
 
         let (m, theme_moving) = fx.borrow_mut().theme(ArtTheme::of(state, palette));
         let fonts = crate::fonts::fonts(cx);
-        let (lyrics_el, lyrics_moving) = if show_lyrics {
-            let (el, moving) = lyrics.borrow_mut().element(
+        let (lyrics_el, lyrics_move_in) = if show_lyrics {
+            let (el, moves_in) = lyrics.borrow_mut().element(
                 state,
                 (m.a, m.b),
                 palette,
                 &fonts.ui,
                 &fonts.arabic,
                 PANEL_W - PAD * 2.0,
+                window.scale_factor(),
             );
-            (Some(el), moving)
+            (Some(el), moves_in)
         } else {
-            (None, false)
+            (None, None)
         };
         let art = backdrop(&fx, state.art_path.as_deref(), window, cx);
         let bands = SpectrumTap::bands(
@@ -1609,17 +1636,18 @@ fn panel_view(
             let frame = if bands.is_some()
                 || theme_moving
                 || art.fading
-                || lyrics_moving
                 || crate::slider_model::dragging(&PANEL_SCRUBBER.into())
             {
-                LIVE_FRAME
+                Some(LIVE_FRAME)
             } else if playing {
                 // Waiting for sound (or no capture): poll gently, tick time.
-                PLAYING_FRAME
+                Some(PLAYING_FRAME)
             } else {
-                PAUSED_FRAME
+                None
             };
-            redraw_in(frame, window, cx);
+            if let Some(frame) = frame.into_iter().chain(lyrics_move_in).min() {
+                redraw_in(frame.max(LIVE_FRAME), window, cx);
+            }
         }
 
         let art_alpha = alpha(BACKDROP_ALPHA, palette) * p.progress();
@@ -1829,6 +1857,7 @@ pub fn register(r: &mut PluginRegistry) {
                 c.push(Rc::downgrade(&side_cover));
             });
             let side_keeper = Rc::new(IdleRelease::default());
+            let side_showing = Showing::Card(panel_cx.monitor().into());
             let sidebar = domain_view_observing(
                 Domains::MEDIA,
                 None,
@@ -1840,7 +1869,7 @@ pub fn register(r: &mut PluginRegistry) {
                     let state = &snap.state;
                     {
                         let (cover, labels) = (side_cover.clone(), side_labels.clone());
-                        IdleRelease::touch(&side_keeper, window, cx, move |window| {
+                        IdleRelease::touch(&side_keeper, &side_showing, window, cx, move |window| {
                             cover.borrow_mut().release(window);
                             *labels.borrow_mut() = ScrubLabels::default();
                         });

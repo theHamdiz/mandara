@@ -1,5 +1,7 @@
 //! Studio forwards typed live-wallpaper requests; the shell owns every renderer.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;

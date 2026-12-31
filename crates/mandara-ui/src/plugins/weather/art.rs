@@ -3,6 +3,8 @@
 //! sunbeams, the moon). All are computed, small, and made once per sky, so a
 //! frame only has to place them.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 /// Straight-alpha BGRA pixels, as GPUI takes them.
 pub(super) struct Bitmap {
     pub(super) width: u32,

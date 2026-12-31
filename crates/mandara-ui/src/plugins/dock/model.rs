@@ -3,6 +3,8 @@
 //! recent apps and opening files with an app. No GPUI state here, so all
 //! of it is unit-tested.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_config::dock::{AttentionFeedback, DockReveal, IndicatorMotion, ItemMotion, LAUNCHER_PIN, LaunchFeedback, MinimizeFeedback};
 use mandara_config::workflow::{DockConfig, DockPosition};
 use mandara_services::notifications::{Notification, Urgency};
@@ -381,8 +383,8 @@ pub fn middle_click_closes(action: mandara_config::dock::DockMiddleClick, window
 }
 
 /// The icon drawn under `at`, by its rectangle on the surface.
-pub fn icon_at(rects: &[(String, (f32, f32, f32, f32))], at: (f32, f32)) -> Option<&str> {
-    rects.iter().find(|(_, r)| at.0 >= r.0 && at.0 < r.0 + r.2 && at.1 >= r.1 && at.1 < r.1 + r.3).map(|(key, _)| key.as_str())
+pub fn icon_at<K: AsRef<str>>(rects: &[(K, (f32, f32, f32, f32))], at: (f32, f32)) -> Option<&str> {
+    rects.iter().find(|(_, r)| at.0 >= r.0 && at.0 < r.0 + r.2 && at.1 >= r.1 && at.1 < r.1 + r.3).map(|(key, _)| key.as_ref())
 }
 
 // ── Curves ───────────────────────────────────────────────────────────────

@@ -1,5 +1,7 @@
 //! The translation editor and searchable provider language picker.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;

@@ -25,12 +25,14 @@
 //! shapes nothing. Nothing animates and nothing waits on a timer beyond the
 //! scroll bar's own fade.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point,
+    AnyElement, App, Div, EntityId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point,
     prelude::FluentBuilder as _, px,
 };
 use mandara_core::ToGpui as _;
@@ -79,13 +81,15 @@ pub(crate) struct Page {
     whole: Rc<Cell<f32>>,
     /// Where in it the words end and the first line after them ends.
     next: Rc<Cell<(f32, f32)>>,
+    /// The view it was last painted in: a key press redraws only that.
+    host: Rc<Cell<Option<EntityId>>>,
     bar: Rc<ScrollbarState>,
     kept: Kept,
 }
 
 impl Page {
     fn new(key: u64) -> Self {
-        Self { key, handle: ScrollHandle::new(), rest: Rc::default(), whole: Rc::default(), next: Rc::default(), bar: ScrollbarState::new(), kept: Kept::default() }
+        Self { key, handle: ScrollHandle::new(), rest: Rc::default(), whole: Rc::default(), next: Rc::default(), host: Rc::default(), bar: ScrollbarState::new(), kept: Kept::default() }
     }
 
     /// Another item starts at its top, with nothing kept of the last one.
@@ -176,6 +180,7 @@ pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, palette: &MandaraP
     let (wheel, keys, cue) = (page.handle.clone(), page.handle.clone(), page.handle.clone());
     let (from, painted) = (page.rest.clone(), page.rest.clone());
     let (whole, next) = (page.whole.clone(), page.next.clone());
+    let (shown_in, host) = (page.host.clone(), page.host.clone());
     let given = reach(whole.get(), max_h, next.get());
     let scroller = div()
         .id((id, 1usize))
@@ -196,7 +201,7 @@ pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, palette: &MandaraP
                 cx.stop_propagation();
             }
         })
-        .on_key_down(move |ev, window, cx| {
+        .on_key_down(move |ev, _, cx| {
             if ev.keystroke.modifiers.modified() {
                 return;
             }
@@ -204,7 +209,9 @@ pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, palette: &MandaraP
             let now = -f32::from(keys.offset().y);
             if let Some(to) = key_target(&ev.keystroke.key, now, seen, max) {
                 keys.set_offset(point(keys.offset().x, px(-to)));
-                window.refresh();
+                if let Some(view) = shown_in.get() {
+                    cx.notify(view);
+                }
                 cx.stop_propagation();
             }
         })
@@ -213,6 +220,8 @@ pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, palette: &MandaraP
         // After the scroller, so it reads this very frame's position.
         |_, _, _| {},
         move |bounds, (), window, _| {
+            let view = window.current_view();
+            host.set(Some(view));
             let max = f32::from(cue.max_offset().y);
             let scrolled = -f32::from(cue.offset().y);
             painted.set(-scrolled);
@@ -220,7 +229,7 @@ pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, palette: &MandaraP
             // Known only once it is laid out: the next frame gives it the
             // little more it needs.
             if reach(whole.get(), max_h, next.get()) != given {
-                window.on_next_frame(|window, _| window.refresh());
+                window.on_next_frame(move |_, cx| cx.notify(view));
             }
         },
     )

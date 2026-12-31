@@ -1,5 +1,7 @@
 //! Resolve the exact displayed hadith without copying its complete text every render.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::{AnyElement, Window};
 use mandara_i18n::t;
 use mandara_services::hadith::{Grade, GradeClass, Library};

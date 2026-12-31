@@ -1,3 +1,5 @@
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use super::*;
 
 fn item(id: u64, kind: ItemKind) -> Item {

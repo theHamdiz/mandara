@@ -4,6 +4,26 @@
 //! [`crate::alerts`] (the privacy monitor runs only while `[privacy]`
 //! indicators are enabled).
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -15,7 +35,7 @@ use mandara_services::privacy::{AppUse, PrivacyState};
 use mandara_theme::MandaraPalette;
 
 use super::panel_fx::{ANGLE_DIAGONAL_DEG, HEADER_H, SECTION_H_PX, empty_state, glass_card, glow, header, partner, readable, section};
-use super::{fn_view, json};
+use super::{domain_view, json};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{reveal, text, tokens};
@@ -84,7 +104,8 @@ fn app_row(app: &AppUse, glyph: &'static str, palette: &MandaraPalette) -> AnyEl
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Privacy"), tk("Shows when apps use your microphone, camera or screen"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
-        let bar = fn_view(
+        let bar = domain_view(
+            crate::hub::Domains::PRIVACY,
             None,
             |palette, _, cx| {
                 let st = crate::alerts::privacy_state(cx);
@@ -107,7 +128,8 @@ pub fn register(r: &mut PluginRegistry) {
         let p: PanelCx = panel_cx.clone();
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + tokens::MD + EMPTY_H))));
         let sc = size_cell.clone();
-        let panel = fn_view(
+        let panel = domain_view(
+            crate::hub::Domains::PRIVACY,
             None,
             move |palette, _, cx| {
                 let st = crate::alerts::privacy_state(cx);

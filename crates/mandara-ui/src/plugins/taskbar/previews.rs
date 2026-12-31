@@ -7,6 +7,8 @@
 //! "horizontal"`, the same pictures in a row that scrolls sideways). The
 //! pictures live only while they are drawn ([`crate::window_pictures`]).
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -237,6 +239,7 @@ pub(super) fn panel(window: &mut Window, cx: &mut App) -> PanelSpec {
     let start = panel_size(1, &TaskbarSettings::default());
     let cell = Rc::new(Cell::new(size(px(start.0), px(start.1))));
     let (size_cell, follow) = (cell.clone(), windows.clone());
+    let settings = super::Settings::default();
     let (strip, scroll, bar) = (HStrip::new(), ScrollHandle::new(), ScrollbarState::new());
     let view = domain_view_observing(
         Domains::NONE,
@@ -250,7 +253,7 @@ pub(super) fn panel(window: &mut Window, cx: &mut App) -> PanelSpec {
         },
         move |palette, window, cx| {
             let cfg = crate::state::config(cx).read(cx).snapshot();
-            let s = TaskbarSettings::from_plugins(&cfg.plugins);
+            let s = settings.of(&cfg);
             let about = m.read(cx).about.clone();
             let shown = {
                 let list = windows.read(cx).list();

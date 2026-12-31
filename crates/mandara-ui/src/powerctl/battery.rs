@@ -400,7 +400,7 @@ impl PowerPolicy {
 /// `true` while the battery is at or below the critical threshold and
 /// discharging (the bar chip pulses then).
 pub fn critical(cx: &App) -> bool {
-    let cfg = config(cx).read(cx).get().power.clone();
+    let cfg = &config(cx).read(cx).get().power;
     policy(cx).and_then(|p| p.read(cx).summary).is_some_and(|s| cfg.critical_pulse && s.present && s.on_battery && !s.charging && s.percent <= cfg.critical_percent)
 }
 

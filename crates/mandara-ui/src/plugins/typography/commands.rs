@@ -7,6 +7,8 @@
 //! At most [`AT_ONCE`] run at a time, and switching the plugin off stops
 //! them.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};

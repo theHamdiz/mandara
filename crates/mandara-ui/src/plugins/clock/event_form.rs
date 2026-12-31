@@ -9,6 +9,8 @@
 //! The form exists only while it is open; its labels are formatted when it
 //! changes, and saving happens off the UI thread ([`crate::calendar`]).
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 

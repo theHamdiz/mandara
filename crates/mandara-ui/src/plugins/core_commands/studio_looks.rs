@@ -1,5 +1,7 @@
 //! Studio appearance commands update only the independent snapshot.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_config::studio::StudioLook;
 use mandara_i18n::{t, tf, tk, tr};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginRegistry};

@@ -10,6 +10,26 @@
 //! `[plugins.settings.tray] show_passive = true` keeps passive items in the
 //! bar.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,8 +48,8 @@ use mandara_services::tray::{ItemStatus, MenuNode, Pixmap, ToggleKind, TrayComma
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
-use super::panel_fx::{ANGLE_DIAGONAL_DEG, HEADER_CHIP_PX, HEADER_H, PanelShape, SMALL_ICON_PX, empty_state, glass_card, partner, pill_button, readable};
-use super::{FnView, json};
+use super::panel_fx::{ANGLE_DIAGONAL_DEG, HEADER_CHIP_PX, HEADER_H, PanelShape, SMALL_ICON_PX, ViewSet, empty_state, glass_card, partner, pill_button, readable};
+use super::{follow, json, model_view};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{reveal, text, tokens};
@@ -150,6 +170,17 @@ pub struct TrayModel {
 struct GlobalTray(Entity<TrayModel>);
 impl Global for GlobalTray {}
 
+thread_local! {
+    /// The bar items and the panel. They follow the tray that runs now: a
+    /// restart ([`stop`], then [`model`]) replaces the model they were built
+    /// with.
+    static VIEWS: ViewSet = ViewSet::default();
+}
+
+fn views() -> ViewSet {
+    VIEWS.with(ViewSet::clone)
+}
+
 /// The tray model, starting the actor on first use.
 pub fn model(cx: &mut App) -> Entity<TrayModel> {
     if let Some(g) = cx.try_global::<GlobalTray>() {
@@ -158,6 +189,7 @@ pub fn model(cx: &mut App) -> Entity<TrayModel> {
     let service = mandara_services::tray::spawn_tray_service();
     let entity = cx.new(|_| TrayModel { state: Rc::default(), service: Some(service.clone()), selected: None, stack: Vec::new(), stale: true });
     cx.set_global(GlobalTray(entity.clone()));
+    cx.observe(&entity, |_, cx| views().notify(cx)).detach();
     let updates = service.updates.clone();
     let weak = entity.downgrade();
     cx.spawn(async move |cx| {
@@ -199,12 +231,15 @@ pub fn model(cx: &mut App) -> Entity<TrayModel> {
 }
 
 /// Stops the tray host because the plugin was turned off: the actor ends
-/// and releases the StatusNotifierWatcher name. The next [`model`] call
-/// (the plugin back on) starts a fresh one.
+/// and releases the StatusNotifierWatcher name. The icons made from the
+/// items go too. The next [`model`] call (the plugin back on) starts a
+/// fresh one, which views still there after a restart make right away.
 pub fn stop(cx: &mut App) {
     if let Some(GlobalTray(entity)) = cx.try_global::<GlobalTray>().cloned() {
         entity.update(cx, |m, _| m.service = None);
         cx.remove_global::<GlobalTray>();
+        release_images(cx);
+        views().notify(cx);
     }
 }
 
@@ -410,6 +445,17 @@ fn drop_evicted(window: &mut gpui::Window, cx: &mut App) {
     }
 }
 
+/// Frees every decoded icon and the found icon files (the tray stopped).
+fn release_images(cx: &mut App) {
+    release_menu_images(cx);
+    let items = IMAGES.with(|m| std::mem::take(&mut *m.borrow_mut()));
+    let evicted = EVICTED.with(|e| std::mem::take(&mut *e.borrow_mut()));
+    for img in items.into_values().chain(evicted) {
+        cx.drop_image(img, None);
+    }
+    THEME_PATHS.with(|m| *m.borrow_mut() = HashMap::new());
+}
+
 /// Frees the decoded menu icons (memory and GPU textures) once the menu
 /// is released.
 fn release_menu_images(cx: &mut App) {
@@ -538,6 +584,7 @@ fn scroll_steps(e: &ScrollEvent) -> (i32, bool) {
 }
 
 fn bar_view(palette: &MandaraPalette, window: &mut gpui::Window, cx: &mut App) -> AnyElement {
+    views().track(window);
     drop_evicted(window, cx);
     let m = model(cx);
     // Remember that the panel closed so the chip reopens the overview.
@@ -548,7 +595,8 @@ fn bar_view(palette: &MandaraPalette, window: &mut gpui::Window, cx: &mut App) -
         cx.spawn(async move |cx| {
             cx.background_executor().timer(MENU_RELEASE_DELAY).await;
             cx.update(|cx| {
-                let m = model(cx);
+                // Switched off meanwhile: asking for the model would start it.
+                let Some(GlobalTray(m)) = cx.try_global::<GlobalTray>().cloned() else { return };
                 if m.read(cx).stale && !panel_open(cx) {
                     // The service drops the menu tree and publishes the
                     // state without it; free the menu's icons and path too.
@@ -873,7 +921,8 @@ fn overview_row(i: usize, item: &TrayItem, monochrome: bool, palette: &MandaraPa
 }
 
 fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl Fn(&MandaraPalette, &mut gpui::Window, &mut App) -> AnyElement {
-    move |palette, _, cx| {
+    move |palette, window, cx| {
+        views().track(window);
         let m = model(cx);
         let monochrome = config(cx).read(cx).get().appearance.bar_icons == mandara_config::IconStyle::Monochrome;
         let shape = PanelShape::of(cx);
@@ -991,26 +1040,15 @@ fn saturate_i32(v: i64) -> i32 {
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("System tray"), tk("Status icons and menus of background apps"), Some(Zone::Right)), |window, cx, panel_cx| {
-        let m = model(cx);
+        // Placed: the actor starts.
+        model(cx);
         let stash = super::stash::entity(cx);
-        let bar = cx
-            .new(|cx| {
-                let v = FnView::new(None, bar_view, window, cx);
-                cx.observe(&m, |_, _, cx| cx.notify()).detach();
-                // Minimized shelves show here too.
-                cx.observe(&stash, |_, _, cx| cx.notify()).detach();
-                v
-            })
-            .into();
+        let bar = model_view(None, bar_view, window, cx);
+        // Minimized shelves show here too.
+        follow(&bar, &stash, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(INITIAL_PANEL_H))));
         let render = panel_view(panel_cx.clone(), size_cell.clone());
-        let panel = cx
-            .new(|cx| {
-                let v = FnView::new(None, render, window, cx);
-                cx.observe(&m, |_, _, cx| cx.notify()).detach();
-                v
-            })
-            .into();
+        let panel = model_view(None, render, window, cx);
         PluginInstance {
             bar: Some(bar),
             panel: Some(PanelSpec { view: panel, size: size_cell }),

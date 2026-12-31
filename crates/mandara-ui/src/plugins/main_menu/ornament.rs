@@ -19,6 +19,8 @@
 //! new raster, and nothing runs while the menu is idle. Faith plugins never
 //! get religious calligraphy here: the words are plain tool names.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::f32::consts::{FRAC_PI_4, FRAC_PI_8, PI, TAU};
 use std::fmt::Write as _;
 use std::sync::OnceLock;

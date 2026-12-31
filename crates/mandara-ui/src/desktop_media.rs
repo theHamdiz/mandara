@@ -30,7 +30,9 @@ const PICTURE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "svg"];
 struct Pictures {
     ready: HashMap<(PathBuf, u32), Option<Picture>>,
     loading: HashSet<(PathBuf, u32)>,
-    folders: HashMap<PathBuf, (Instant, Vec<PathBuf>)>,
+    folders: HashMap<PathBuf, (Instant, Arc<[PathBuf]>)>,
+    /// Folders being listed now.
+    listing: HashSet<PathBuf>,
     /// Installed apps: desktop id → (name, icon file).
     apps: Option<Arc<HashMap<String, (String, Option<PathBuf>)>>>,
     apps_loading: bool,
@@ -131,21 +133,40 @@ pub fn retain_asked(cx: &mut App) {
     s.pets_shown.retain(|_, k| pets.contains_key(k));
 }
 
-/// Picture files in `folder`, sorted by name (listed again every few
-/// minutes).
-pub fn folder_pictures(folder: &Path, cx: &mut App) -> Vec<PathBuf> {
+/// Picture files in `folder`, sorted by name. They are listed in the
+/// background, and again every few minutes: none until the first list is
+/// there, then the last one until the next is.
+pub fn folder_pictures(folder: &Path, cx: &mut App) -> Arc<[PathBuf]> {
     let s = state(cx);
-    if let Some((at, list)) = s.folders.get(folder)
-        && at.elapsed() < FOLDER_TTL
-    {
-        return list.clone();
+    let known = s.folders.get(folder);
+    let list = known.map(|(_, list)| list.clone()).unwrap_or_default();
+    if known.is_some_and(|(at, _)| at.elapsed() < FOLDER_TTL) || !s.listing.insert(folder.to_path_buf()) {
+        return list;
     }
+    let folder = folder.to_path_buf();
+    cx.spawn(async move |cx| {
+        let read = folder.clone();
+        let found = cx.background_executor().spawn(async move { pictures_in(&read) }).await;
+        cx.update(|cx| {
+            let s = state(cx);
+            s.listing.remove(&folder);
+            let changed = s.folders.get(&folder).is_none_or(|(_, known)| known[..] != found[..]);
+            s.folders.insert(folder, (Instant::now(), found));
+            if changed {
+                crate::backdrop::refresh(cx);
+            }
+        });
+    })
+    .detach();
+    list
+}
+
+fn pictures_in(folder: &Path) -> Arc<[PathBuf]> {
     let mut list: Vec<PathBuf> = std::fs::read_dir(folder)
-        .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| PICTURE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))).collect())
+        .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| PICTURE_EXTENSIONS.iter().any(|known| known.eq_ignore_ascii_case(e)))).collect())
         .unwrap_or_default();
     list.sort();
-    s.folders.insert(folder.to_path_buf(), (Instant::now(), list.clone()));
-    list
+    list.into()
 }
 
 /// The installed apps (desktop id → name, icon file), once listed; the
