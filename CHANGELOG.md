@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.81.0 — 2026-12-31
+
 The dock's glass can blur what's behind it, like the bar's, and the launcher's
 grid can open on your pinned apps, which you can now drag into order. Logging
 out brings SDDM's login screen back.
