@@ -1113,7 +1113,7 @@ mod tests {
         assert!(list_max > 0.0, "the inner network list overflows");
         let row = first_row.borrow().unwrap();
         assert!(
-            row.right() - px(ROW_END_PAD_PX) <= list_viewport.right() - px(2.0 * HIT_W_PX),
+            row.right() <= list_viewport.right() - px(2.0 * HIT_W_PX),
             "the row's trailing control stays clear of both scrollbar lanes"
         );
 
