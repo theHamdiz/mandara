@@ -276,7 +276,9 @@ NixOS updates through its own configuration, so on NixOS the panel manages
   before it, so skipping a few updates still takes the small download. If a
   patch can't be used for any reason (or your version is older than that),
   Mandara falls back to the full download, verified the same way;
-  `mandara update rollback` restores the previous version. The
+  `mandara update rollback` restores the previous version. A plain x86-64
+  install on a processor with AVX2 moves to the x86-64-v3 build with its next
+  update, which is a full download that one time. The
   [companions](command-agent.md#companions) you have follow the same way: a
   patch each, or nothing at all when one didn't change. Full downloads are
   zstd archives, about a quarter smaller than before. Before the

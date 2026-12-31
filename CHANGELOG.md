@@ -7,8 +7,9 @@ About → What's new shows it too.
 ## Unreleased
 
 Every built-in plugin was gone through, line by line, to do less work: the bar,
-its panels, the sidebar and the desktop now draw only what changed. And Firefox
-opens again with Mandara's fonts.
+its panels, the sidebar and the desktop now draw only what changed. Video
+wallpapers and screen recordings use what your processor is best at, and updates
+bring the build that fits it. And Firefox opens again with Mandara's fonts.
 
 ### Improved
 
@@ -20,6 +21,17 @@ opens again with Mandara's fonts.
   busy network and resources panels need 28% and 39% less. Memory stays as it
   was. Measured with release builds of before and after, side by side on one
   computer.
+- **Video is about five times lighter on the processor.** Playing AV1 without the
+  graphics card's help, and encoding screen recordings and generated video
+  wallpapers, now runs on code made for AVX2, AVX-512 or ARM's NEON. Mandara
+  checks what your processor has while it runs, so every download gets it. For the
+  same 1080p clip on a Ryzen 9 9950X, decoding took 58 ms instead of 319 ms and
+  encoding 2.1 s instead of 10.7 s.
+- **You get the build for your processor.** Updates now move a plain x86-64 install
+  to the build for AVX2 processors when yours is one, as `mandara install` already
+  does; that single update downloads the full package. There, shrinking a 4K
+  picture takes about half the time. On Arch, `mandara-shell-bin` follows the
+  `-march` in your `makepkg.conf`.
 - **Plugins rest when you can't see them.** Panels you closed or replaced stop
   their timers and lookups at once, and pictures they loaded are let go.
 - **Downloads leave the dock alone.** A file on its way no longer makes the dock
