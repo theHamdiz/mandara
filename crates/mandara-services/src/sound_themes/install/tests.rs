@@ -171,6 +171,22 @@ fn the_file_budget_holds() {
     assert!(b.take(MAX_THEME_BYTES + 1).is_err());
 }
 
+/// Themes removed at the same moment all leave the record.
+#[test]
+fn removing_several_at_once_forgets_them_all() {
+    let root = tempfile::tempdir().unwrap();
+    let env = Env::under(root.path());
+    let names: Vec<String> = (0..8).map(|i| format!("Theme{i}")).collect();
+    let themes = names.iter().map(|n| Installed { theme: n.clone(), source: Source::Catalog { id: n.clone() }, sha256: String::new(), dir: env.sounds.join(n), installed_at: 0 }).collect();
+    Manifest { themes, ..Manifest::default() }.save(&env.manifest).unwrap();
+    std::thread::scope(|s| {
+        for name in &names {
+            s.spawn(|| remove(name, &env).unwrap());
+        }
+    });
+    assert!(installed(&env).is_empty());
+}
+
 #[test]
 fn remove_deletes_only_what_mandara_installed() {
     let root = tempfile::tempdir().unwrap();
