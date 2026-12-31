@@ -240,7 +240,8 @@ export!(MyPlugin);
 `net.public-images` (the `net.images` capability), `net.large-bodies`
 (the larger response limits below), `ui.pointer` and `ui.item-panel` (the
 pointer on one part of a view, and a panel that opens there), `ui.app-icon`
-(an app's own icon) and `ui.window-preview` (a window's live picture). Name the ones you rely on: an older
+(an app's own icon), `ui.window-preview` (a window's live picture) and `ui.bar`
+(controls on a bar item, see [On a bar](#on-a-bar)). Name the ones you rely on: an older
 Mandara then says what it lacks instead of loading a plugin that half
 works, and plugins that don't name them load exactly as before.
 
@@ -268,14 +269,14 @@ tooltip or image description), `action`, `value`, `min`, `max`, `step`,
 | `group` | An inset grouped section: one quiet rounded surface whose children are rows separated by hairlines, the settings-list look. Prefer groups to cards in cards. |
 | `card` | A rounded card. |
 | `grid` | Children in `index` equal columns (1–12). |
-| `scroll` | A vertical scroll area, `style.height` tall. |
-| `list` | A virtual list: `index` rows of `style.min-height` each (default 36) in a `style.height` viewport. Send only the rows around what's visible as children (rows `value` .. `value + children`); scrolling elsewhere sends a `range(first, count)` event, and rows you haven't sent draw as placeholders. Mark rows `grow` to fill the width. |
+| `scroll` | A vertical scroll area, `style.height` tall. A slim scrollbar shows while it moves or the pointer is at its edge. |
+| `list` | A virtual list: `index` rows of `style.min-height` each (default 36) in a `style.height` viewport. Send only the rows around what's visible as children (rows `value` .. `value + children`); scrolling elsewhere sends a `range(first, count)` event, and rows you haven't sent draw as placeholders. It has the same scrollbar. Mark rows `grow` to fill the width. |
 | `text`, `icon` | A label; a bundled icon by name, or an app's own icon with `text` set to `app:` and its app id (`app:org.mozilla.firefox`), from the person's icon theme. |
 | `button` | `style.tone`: `accent` is your one filled primary action, `muted` a plain text button, anything else a quiet tinted button. Children (an icon) come before `text`. |
 | `meter`, `spacer`, `divider` | Progress (`value` 0–1), flexible space, a thin rule. |
 | `input` | A text field: `text` is its value, `hint` its placeholder; sends `text` while typing and `submit` on Enter. |
 | `toggle` | A switch (on when `value` ≥ 0.5) with `text` as its label; sends `checked`. |
-| `slider` | `min`..`max`, snapping to `step`; sends `number` once per value reached, not per pointer move. |
+| `slider` | `min`..`max`, snapping to `step`; sends `number` once per value reached, not per pointer move. It stands upright where its `style.height` is larger than a `style.width` you set, and on a side bar unless its `style.width` is larger than its `style.height`. |
 | `choice` | A segmented control: `options` (`value`, `label`), the chosen one at `index`, raised; sends `choice`. |
 | `image` | A host-issued image handle, drawn at `style.width` × `style.height` with `style.radius`. Pictures are decoded once at the size they're drawn by Mandara's bounded thumbnail worker, never full size. With `image` 0 and `text` set to `window:` and a window's id (from `windows.read`), a live picture of that window: see [Window pictures](#window-pictures). |
 | `canvas` | Vector `marks` (`rect`, `ellipse`, `line`) in fractions of the canvas, with a tone, opacity and corner radius: bars, rings, sparklines and charts. Without a width a canvas fills its parent. |
@@ -297,6 +298,7 @@ don't take: put it on the card, icon, button or image inside):
 | `hover` | an action | `checked(true)` when the pointer comes onto the part, `checked(false)` when it leaves. No user gesture. |
 | `secondary` | an action | `activate` on a right click. |
 | `middle` | an action | `activate` on a middle click. |
+| `scroll` | an action | `number(steps)` as the wheel turns: 1 up, -1 down, more for a fast wheel. A touchpad's small moves add up to steps. A slider takes it too (feature `ui.bar`). |
 | `panel` | `hover`, `secondary` or `click` | Your panel opens at this part on that gesture (feature `ui.item-panel`). List it once per gesture. |
 | `panel` | `none` | A click on this part doesn't open your panel. |
 
@@ -333,6 +335,65 @@ fn app_button(app: &App) -> Node {
     }
 }
 ```
+
+### On a bar
+
+Your bar item, your panel and your sidebar card come with every plugin: people
+place the item on any top, bottom or side bar and the card in the sidebar,
+in Studio → Bars and Studio → Sidebar, and one item can sit on several bars at
+once. A bar item isn't only a label: sliders, switches, buttons, segmented
+controls and progress bars work there too (feature `ui.bar`).
+
+- `context.instance` says how the bar runs, `horizontal` or `vertical`, and
+  `context.height` (or `context.width` on a vertical one) is the room across
+  it. The other is 0: your content decides it. Stack your parts in a column on
+  a vertical bar; content wider than it is cut off.
+- A slider is 96 px long unless you give it a `style.width`, or on a vertical
+  bar, where it stands upright, a `style.height`. Dragging it never opens your
+  panel.
+- A switch or a button on the item opens the panel as well when it is clicked.
+  Give it the option `panel` / `none` to stop that.
+- With the option `scroll` on the item, people turn the wheel over it to
+  change a value. Setting something this way is the person's own gesture, so a
+  `settings:` change is allowed.
+
+A night light item, for instance, needs the permission `settings:/night_light`:
+
+```rust
+fn bar_item(tree: &mut Tree, context: &Context, on: bool, kelvin: f32) -> u32 {
+    let lamp = tree.add(Kind::Icon, "moon");
+    tree.node(lamp).id = "lamp".into();
+    tree.node(lamp).action = "switch".into();
+    tree.node(lamp).options = vec![option("panel", "none")];
+    tree.node(lamp).style.tone = if on { Tone::Accent } else { Tone::Muted };
+
+    let warmth = tree.add(Kind::Slider, "");
+    let n = tree.node(warmth);
+    (n.id, n.action) = ("warmth".into(), "warmth".into());
+    // From cool to warm: fewer kelvins are warmer.
+    (n.min, n.max, n.step, n.value) = (0.0, 4000.0, 100.0, 6500.0 - kelvin);
+
+    let item = if context.instance == "vertical" { tree.column(6.0, &[warmth, lamp]) } else { tree.row(6.0, &[lamp, warmth]) };
+    tree.node(item).id = "item".into();
+    tree.node(item).options = vec![option("scroll", "step")];
+    item
+}
+
+fn on_event(event: Event) {
+    let (setting, value) = match (event.action.as_str(), event.value) {
+        ("switch", _) => ("enabled", toggle().to_string()),
+        ("warmth", Value::Number(v)) => ("night_temperature", set_kelvin(6500.0 - v).to_string()),
+        ("step", Value::Number(steps)) => ("night_temperature", set_kelvin(kelvin() - steps * 100.0).to_string()),
+        _ => return,
+    };
+    let payload = format!(r#"{{"pointer":"/night_light/{setting}","value":{value}}}"#);
+    let _ = broker::submit(&broker::Request { capability: "settings:/night_light".into(), operation: "set".into(), payload });
+}
+```
+
+(`Tree` is the small builder in the moon-phase example, `option` makes an
+`OptionItem`, and `toggle`, `kelvin` and `set_kelvin` keep the plugin's own
+state, as whole kelvins.)
 
 ### Window pictures
 
@@ -559,7 +620,10 @@ and speed, grain, panels' look, the bars' and side bars' look, the dock's
 look, the sidebar, the launcher's look, notifications' and OSDs'
 placement and look, screen corners, the window switcher's and session
 menu's look, the wallpaper's fill, transition, desktop clock and depth
-split, and the desktop menu's look.
+split, the desktop menu's look, and the night light: `/night_light/enabled`,
+`/night_light/schedule` (`sun`, `fixed` or `always`) and
+`/night_light/night_temperature`. Declare `settings:/night_light` for a bar
+item that switches it and sets its warmth.
 It can never reach (Mandara refuses them whatever you declare, and checks
 again on every request): what runs or opens something (apps, commands,
 hooks, scripts, launcher commands, skills and providers, startup apps,

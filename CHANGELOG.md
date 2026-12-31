@@ -6,14 +6,22 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The lock screen can open with your fingerprint, on a reader checked next to the
-password instead of before it, and shows your picture again. Your displays come
-back the way you set them up on labwc and other compositors that don't remember
-them, panels stay tidy in the looks you generate, and the shelf shared with
-file managers copes with drives that don't answer.
+The lock screen can open with your fingerprint, and community plugins can be
+real controls on any bar: sliders, scrolling and switches, for the night light
+too, with your permission. Your displays come back the way you set them up on
+labwc and other compositors that don't remember them, panels stay tidy in the
+looks you generate, and the shelf shared with file managers copes with drives
+that don't answer.
 
 ### New
 
+- **Community plugins can put controls on any bar.** A plugin's bar item can now
+  hold a slider, upright on a side bar, and change a value as you scroll over
+  it. It knows which way its bar runs and how much room it has, so one plugin
+  fits the top bar, a side bar and the sidebar.
+- **Plugins can switch the night light and set its warmth**, if you grant them
+  the night light setting, so a bar item for it is possible. Your place and the
+  apps that pause it stay private.
 - **Unlock with your fingerprint.** The lock screen can show a fingerprint first:
   its glass lines fill with your accent colours, like liquid, when it knows your
   finger, and with red when it doesn't. A button under it switches to the
@@ -23,13 +31,15 @@ file managers copes with drives that don't answer.
 
 ### Improved
 
+- **Long lists in community plugins show a scrollbar**, in their panels and
+  sidebar cards.
+- **The Network panel on a low screen** shortens the list of networks first, down
+  to three rows, before everything scrolls. Rows use their whole width again, and
+  make room for a scrollbar only while there is one.
 - **One file that can't be reached no longer holds back the others.** When a
   file manager puts files on your shelf or renames them, each file is answered
   for by itself: one on a network share whose server is gone waits, the rest
   are on the shelf at once.
-- **The Network panel on a low screen** shortens the list of networks first, down
-  to three rows, before everything scrolls. Rows use their whole width again, and
-  make room for a scrollbar only while there is one.
 
 ### Fixed
 

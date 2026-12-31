@@ -460,7 +460,7 @@ impl Render for ChipHost {
                     // Typography → Bar font.
                     .font_family(crate::fonts::fonts(cx).bar)
                     // The plugin draws its column form in a side bar.
-                    .child(crate::bar::oriented(vertical, self.view.clone()).room(if vertical { self.room.get() } else { f32::INFINITY }))
+                    .child(crate::bar::oriented(vertical, self.view.clone()).room(self.room.get()))
                     .child(
                         canvas(
                             move |bounds, window, _| {
@@ -4685,8 +4685,8 @@ impl Render for ShellView {
                 let Some(host) = slot.host.clone() else {
                     continue;
                 };
-                // A bar made slimmer or wider: the item fits its figures anew.
-                if zone_vertical && slot.room.replace(look.room) != look.room {
+                // A bar made slimmer or wider: the item fits itself anew.
+                if slot.room.replace(look.room) != look.room {
                     let host = host.entity_id();
                     window.on_next_frame(move |_, cx| cx.notify(host));
                 }

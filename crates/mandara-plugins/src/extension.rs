@@ -26,7 +26,7 @@ pub const API_LEVEL: u32 = 1;
 /// half-works on an older Mandara.
 pub const FEATURES: &[&str] = &[
     "ui.layout", "ui.input", "ui.toggle", "ui.slider", "ui.choice", "ui.grid", "ui.scroll", "ui.list", "ui.image", "ui.canvas", "ui.keys", "launcher", "studio-tabs", "broker", "plugin-calls", "files.read", "net.binary", "net.images", "launcher.async", "studio.live-wallpaper", "settings", "studio-pages", "net.public-images", "net.large-bodies",
-    "ui.pointer", "ui.item-panel", "ui.app-icon", "ui.window-preview",
+    "ui.pointer", "ui.item-panel", "ui.app-icon", "ui.window-preview", "ui.bar",
 ];
 
 /// Features a plugin asks for that this host lacks.

@@ -21,8 +21,8 @@ thread_local! {
     /// top bar holds the same plugins in their column form, so the config's
     /// bar position alone can't tell a plugin which form to draw.
     static AXIS: Cell<Option<bool>> = const { Cell::new(None) };
-    /// The room across the side bar for the item being laid out right now,
-    /// px, set with the axis (unlimited in a top bar and in a panel).
+    /// The room across the bar for the item being laid out right now, px,
+    /// set with the axis (unlimited in a panel).
     static ROOM: Cell<f32> = const { Cell::new(f32::INFINITY) };
 }
 
@@ -41,8 +41,15 @@ pub fn vertical(cx: &App) -> bool {
     })
 }
 
-/// Runs `f` with [`vertical`] answering `axis`, for an item with `room`
-/// across the bar.
+/// The room the bar item being drawn has across its bar, px: its height on
+/// a top or bottom bar, its width on a side bar. 0 where nothing bounds it,
+/// as in a panel.
+pub fn across() -> f32 {
+    Some(ROOM.get()).filter(|room| room.is_finite()).unwrap_or(0.0)
+}
+
+/// Runs `f` with [`vertical`] and [`fn@across`] answering for an item with
+/// `room` across a side bar (`axis`) or a top or bottom one.
 fn with_axis<R>(axis: bool, room: f32, f: impl FnOnce() -> R) -> R {
     let before = (AXIS.with(|a| a.replace(Some(axis))), ROOM.with(|r| r.replace(room)));
     let out = f();
@@ -66,7 +73,7 @@ pub fn column_figure(text: gpui::SharedString, text_px: f32, window: &Window) ->
         }
         f32::from(window.text_system().shape_line(text.clone(), px(text_px), &[run], None).width).ceil()
     };
-    let (text, text_px) = if room.is_finite() { fit_figure(text, text_px, room, width) } else { (text, text_px) };
+    let (text, text_px) = if room.is_finite() && AXIS.get() == Some(true) { fit_figure(text, text_px, room, width) } else { (text, text_px) };
     div().font_features(crate::fonts::tabular_nums()).text_size(px(text_px)).child(text)
 }
 
@@ -131,7 +138,7 @@ pub fn oriented(vertical: bool, child: impl IntoElement) -> Oriented {
 }
 
 impl Oriented {
-    /// The room across a side bar for the item ([`column_figure`]).
+    /// The room across the bar for the item ([`fn@across`]).
     pub fn room(self, room: f32) -> Self {
         Self { room, ..self }
     }
@@ -294,17 +301,15 @@ mod tests {
     }
 
     #[test]
-    fn the_axis_is_scoped_and_nests() {
-        assert_eq!(AXIS.with(Cell::get), None);
+    fn the_axis_and_the_room_are_scoped_and_nest() {
+        let now = || (AXIS.get(), across());
+        assert_eq!(now(), (None, 0.0));
         with_axis(true, 32.0, || {
-            assert_eq!(AXIS.with(Cell::get), Some(true));
-            with_axis(false, f32::INFINITY, || assert_eq!(AXIS.with(Cell::get), Some(false)));
-            assert_eq!(
-                AXIS.with(Cell::get),
-                Some(true),
-                "an inner item restores the outer axis"
-            );
+            assert_eq!(now(), (Some(true), 32.0));
+            with_axis(false, 28.0, || assert_eq!(now(), (Some(false), 28.0)));
+            with_axis(true, f32::INFINITY, || assert_eq!(now(), (Some(true), 0.0), "a panel is unbounded"));
+            assert_eq!(now(), (Some(true), 32.0), "an inner item restores the outer one's");
         });
-        assert_eq!(AXIS.with(Cell::get), None);
+        assert_eq!(now(), (None, 0.0));
     }
 }
