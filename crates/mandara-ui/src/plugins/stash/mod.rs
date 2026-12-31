@@ -316,6 +316,9 @@ pub fn apply_settings(cx: &mut App) {
     let on = running(cx);
     let level = if on { ShakeSensitivity::from_u8(s.shake) } else { ShakeSensitivity::Off };
     mandara_core::shake::set_level(level);
+    if on {
+        bus::follow_files(cx);
+    }
     // Reported once the shell is up (the load that follows start-up runs
     // this again).
     if !on || cx.try_global::<crate::hub::GlobalHub>().is_none() {
@@ -395,8 +398,11 @@ fn finish_save_completion(
     if let Err((err, cleanups)) = res {
         tracing::warn!("stash: saving: {err:#}");
         s.pending_cleanups.splice(0..0, cleanups);
-        s.dirty = true;
-        (true, true, false)
+        // What can't be written as text can't be a moment later either: it
+        // is tried again with the next change.
+        let retry = !err.is::<serde_json::Error>();
+        s.dirty |= retry;
+        (true, retry, false)
     } else {
         let trimmed = s.state.trim_closed_preserving(&protected_shelf_ids(s));
         let did_trim = !trimmed.is_empty();

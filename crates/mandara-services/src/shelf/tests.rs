@@ -65,10 +65,14 @@ impl Bus {
 
     /// Serves a shelf holding `files` on this bus, answering on a thread.
     fn serve(&self, files: Vec<SharedFile>) -> Server {
-        let address = self.address.clone();
-        let (server, calls) = Server::start_on(move || zbus::connection::Builder::address(zbus::Address::try_from(address.as_str())?), 1);
+        let (server, calls) = self.start();
         std::thread::spawn(move || answer(&calls, files));
         server
+    }
+
+    fn start(&self) -> (Server, Receiver<Request>) {
+        let address = self.address.clone();
+        Server::start_on(move || zbus::connection::Builder::address(zbus::Address::try_from(address.as_str())?), 1)
     }
 
     async fn client(&self) -> Connection {
@@ -114,7 +118,7 @@ fn answer(calls: &Receiver<Request>, mut files: Vec<SharedFile>) {
                         file.path = to.clone();
                     }
                 }
-                let _ = reply.send_blocking(revision);
+                let _ = reply.send_blocking(Ok((revision, 0)));
             }
         }
     }
@@ -235,4 +239,68 @@ fn the_name_is_taken_over_and_comes_back_with_the_bus() {
         assert_eq!(holder(&conn).await, 2);
     });
     drop(second);
+}
+
+/// While a call waits for a drive, the same one asked again waits with it,
+/// unless something else is to change in between, and only so many wait.
+#[test]
+fn a_call_asked_again_joins_the_one_that_waits() {
+    let Some(bus) = Bus::new() else { return };
+    let (_server, calls) = bus.start();
+    runtime::block_on(async {
+        let conn = bus.client().await;
+        let add = |uri: &'static str| {
+            let conn = conn.clone();
+            async move { call::<_, (u64, u64)>(&conn, "Add", &(0u64, vec![uri])).await }
+        };
+        let taken = async || runtime::timeout(PATIENCE, calls.recv()).await.unwrap().unwrap();
+        let none_more = async || assert!(runtime::timeout(SETTLE * 4, calls.recv()).await.is_none());
+
+        let first = (add("file:///a"), add("file:///a"), async {
+            let Request::Add { paths, reply, .. } = taken().await else { panic!("not an Add") };
+            assert_eq!(paths, [PathBuf::from("/a")]);
+            none_more().await;
+            reply.send(Ok((2, 7))).await.unwrap();
+        });
+        let (one, same, ()) = futures::join!(first.0, first.1, first.2);
+        assert_eq!((one.unwrap(), same.unwrap()), ((2, 7), (2, 7)));
+
+        // Answered, it is asked anew; and so it is past a Remove.
+        let begun = Instant::now();
+        let later = async {
+            let Request::Add { reply: slow, .. } = taken().await else { panic!("not an Add") };
+            let removed = async { call::<_, u64>(&conn, "Remove", &(vec![1u64],)).await };
+            let again = async {
+                let Request::Remove { reply, .. } = taken().await else { panic!("not a Remove") };
+                let asked = add("file:///a");
+                let answered = async {
+                    let Request::Add { reply: anew, .. } = taken().await else { panic!("not an Add") };
+                    slow.send(Err(Refused::NoAnswer)).await.unwrap();
+                    reply.send(3).await.unwrap();
+                    anew.send(Ok((4, 7))).await.unwrap();
+                };
+                futures::join!(asked, answered).0
+            };
+            futures::join!(removed, again)
+        };
+        let (failed, (removed, anew)) = futures::join!(add("file:///a"), later);
+        refused(&failed, "Failed");
+        assert_eq!((removed.unwrap(), anew.unwrap()), (3, (4, 7)));
+        assert!(begun.elapsed() < PATIENCE);
+
+        // Nobody takes them: past what may wait, a call is refused at once.
+        let lists = futures::future::join_all((0..=REQUESTS_QUEUED).map(|_| call::<_, (u64, Vec<Listed>)>(&conn, "List", &())));
+        let answers = async {
+            runtime::sleep(SETTLE * 4).await;
+            assert_eq!(calls.len(), REQUESTS_QUEUED);
+            while let Ok(call) = calls.try_recv() {
+                let Request::List { reply } = call else { panic!("not a List") };
+                reply.send((4, Vec::new())).await.unwrap();
+            }
+        };
+        let (lists, ()) = futures::join!(lists, answers);
+        let (listed, over): (Vec<_>, Vec<_>) = lists.into_iter().partition(Result::is_ok);
+        assert_eq!((listed.len(), over.len()), (REQUESTS_QUEUED, 1));
+        refused(&over[0], "LimitsExceeded");
+    });
 }

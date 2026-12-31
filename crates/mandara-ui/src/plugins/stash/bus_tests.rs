@@ -58,6 +58,53 @@ fn a_file_is_taken_once_whatever_shelf_it_is_on() {
 }
 
 #[test]
+fn files_already_shelved_are_answered_with_their_shelf() {
+    let s = state(vec![vec![file("/a")], vec![file("/b")]]);
+    let on = s.shelves[1].id;
+    assert_eq!(holder(&s, &[file("/c"), file("/b")]), on);
+    assert_eq!(holder(&s, &[file("/c")]), 0);
+    assert_eq!(holder(&s, &[]), 0);
+}
+
+/// A drive that hangs holds one thread, whatever is asked meanwhile, and
+/// what it finds after all is dropped.
+#[test]
+fn a_look_that_hangs_is_given_up_and_nothing_else_begun() {
+    const PATIENCE: Duration = Duration::from_secs(20);
+    let mut reader = Reader::new(Duration::from_millis(50));
+    let begun = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let look = |on: async_channel::Receiver<()>| {
+        let begun = begun.clone();
+        move || {
+            begun.fetch_add(1, Ordering::AcqRel);
+            let _ = on.recv_blocking();
+            std::thread::current().id()
+        }
+    };
+    let (drive, hangs) = async_channel::bounded::<()>(1);
+    runtime::block_on(async {
+        assert!(reader.read(look(hangs.clone())).await.is_none());
+        let asked = std::time::Instant::now();
+        for _ in 0..100 {
+            assert!(reader.read(look(hangs.clone())).await.is_none());
+        }
+        assert!(asked.elapsed() < reader.patience * 100, "they don't wait for it");
+        assert_eq!(begun.load(Ordering::Acquire), 1);
+
+        // The drive is back.
+        drop(drive);
+        reader.patience = PATIENCE;
+        let asked = std::time::Instant::now();
+        while reader.busy.load(Ordering::Acquire) {
+            assert!(asked.elapsed() < PATIENCE, "it ends");
+            runtime::sleep(Duration::from_millis(5)).await;
+        }
+        let on = reader.read(look(hangs.clone())).await.unwrap();
+        assert_eq!(reader.read(look(hangs)).await, Some(on), "one thread for all");
+    });
+}
+
+#[test]
 fn moved_files_are_followed_at_once_on_closed_shelves_too() {
     let mut s = state(vec![vec![file("/a"), file("/b"), file("/c")], vec![file("/a")]]);
     let closed = s.shelves.remove(1);

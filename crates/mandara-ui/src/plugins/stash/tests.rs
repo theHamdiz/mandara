@@ -239,6 +239,14 @@ fn stash_session_save_and_scan_guards_reject_stale_completions() {
     assert!(!rt.saving && rt.dirty && rt.active_save.is_none());
     assert_eq!(rt.pending_cleanups, cleanup_new);
 
+    // A state that can't be written as text waits for the next change, not for the clock.
+    let mut rt = Stash { running: true, session_id: 10, saving: true, active_save: Some((10, 43)), ..Default::default() };
+    let unwritable = serde_json::to_string(&HashMap::from([((), ())])).unwrap_err();
+    let (cont, retry, _) = finish_save_completion(&mut rt, 10, 43, Err((unwritable.into(), cleanup_new.clone())));
+    assert!((cont, retry) == (true, false));
+    assert!(!rt.saving && !rt.dirty);
+    assert_eq!(rt.pending_cleanups, cleanup_new);
+
     // 2b) Successful save completion that trims overflowed closed shelves queues folder
     //     removals via `pending_cleanups` and marks `dirty = true` rather than deleting early.
     let mut overflow = StashState::default();

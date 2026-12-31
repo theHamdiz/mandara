@@ -93,6 +93,7 @@ pub struct Item {
 pub enum ItemKind {
     /// A file or folder, by reference.
     File {
+        #[serde(with = "path_text")]
         path: PathBuf,
         #[serde(default)]
         dir: bool,
@@ -131,6 +132,28 @@ pub enum ItemKind {
     },
     /// Anything else, as raw bytes with its MIME type.
     Data { blob: String, mime: String, bytes: u64 },
+}
+
+/// A path in the state file: as it is, or as a `file://` URI where its name
+/// isn't UTF-8, which JSON has no text for. Items' paths are absolute, so none
+/// begins like a URI by itself.
+mod path_text {
+    use std::path::{Path, PathBuf};
+
+    use mandara_services::shelf::{file_uri, file_uri_path};
+    use serde::{Deserialize as _, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(path: &Path, to: S) -> Result<S::Ok, S::Error> {
+        match path.to_str() {
+            Some(path) => to.serialize_str(path),
+            None => to.serialize_str(&file_uri(path)),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<PathBuf, D::Error> {
+        let text = String::deserialize(from)?;
+        Ok(file_uri_path(&text).unwrap_or_else(|| text.into()))
+    }
 }
 
 impl ItemKind {

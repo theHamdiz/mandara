@@ -5,18 +5,20 @@
 //! that any desktop may serve it and any file manager follow it.
 //!
 //! Only the transport is here: calls are checked, bounded and handed to
-//! whoever holds the shelves as [`Request`]s, and [`Server::changed`] is
-//! told once for many changes. It runs as a task on the shared service
-//! runtime with a connection of its own; nothing is polled. Dropping the
-//! [`Server`] ends the task and lets go of the name.
+//! whoever holds the shelves as [`Request`]s, one queue in the order they
+//! came, and [`Server::changed`] is told once for many changes. It runs as a
+//! task on the shared service runtime with a connection of its own; nothing
+//! is polled. Dropping the [`Server`] ends the task and lets go of the name.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
+use futures::FutureExt as _;
+use futures::future::{BoxFuture, Shared};
 use zbus::fdo;
 use zbus::object_server::SignalEmitter;
 
@@ -32,7 +34,7 @@ pub const MAX_SHARED: usize = 5_000;
 
 /// Changes within this time are told as one.
 const SETTLE: Duration = Duration::from_millis(50);
-/// Calls handed on and not taken yet; more wait their turn.
+/// Calls handed on and not taken yet; more are refused.
 const REQUESTS_QUEUED: usize = 16;
 /// Waits before connecting again once the bus is gone.
 const RECONNECT: Backoff = Backoff::new(Duration::from_secs(1), Duration::from_secs(60));
@@ -59,19 +61,35 @@ pub struct SharedShelf {
 pub enum Refused {
     /// No open shelf has that id.
     NoSuchShelf,
+    /// The files are on a drive that doesn't answer. Nothing was done, and
+    /// nothing will be.
+    NoAnswer,
 }
 
+impl From<Refused> for fdo::Error {
+    fn from(refused: Refused) -> Self {
+        match refused {
+            Refused::NoSuchShelf => Self::InvalidArgs("no open shelf has that id".into()),
+            Refused::NoAnswer => Self::Failed("a drive doesn't answer: nothing was done".into()),
+        }
+    }
+}
+
+/// What a call that looked at files did: the revision then, and the shelf
+/// the files are on (0: none, or not asked).
+pub type Landed = Result<(u64, u64), Refused>;
+
 /// A call, already checked, to answer once it is done: what `List` says
-/// next includes it. One dropped unanswered fails for its caller.
+/// next includes it. They are to be done in the order they arrive, each
+/// before the next is begun. One dropped unanswered fails for its caller.
 #[derive(Debug)]
 pub enum Request {
     List { reply: Sender<(u64, Vec<SharedShelf>)> },
-    /// Files for `shelf` (0: the newest open one). Answers the revision and
-    /// the shelf they are on (0: none was needed).
-    Add { shelf: u64, paths: Vec<PathBuf>, reply: Sender<Result<(u64, u64), Refused>> },
+    /// Files for `shelf` (0: the newest open one).
+    Add { shelf: u64, paths: Vec<PathBuf>, reply: Sender<Landed> },
     Remove { items: HashSet<u64>, reply: Sender<u64> },
     /// Files that are elsewhere now, by where they were.
-    Moved { files: HashMap<PathBuf, PathBuf>, reply: Sender<u64> },
+    Moved { files: HashMap<PathBuf, PathBuf>, reply: Sender<Landed> },
 }
 
 /// The running service; dropping it ends the task and frees the name.
@@ -106,7 +124,6 @@ impl Server {
                 // A server dropped meanwhile isn't waited for.
                 let mut wait = std::pin::pin!(runtime::sleep(backoff.next_delay()));
                 loop {
-                    use futures::FutureExt as _;
                     futures::select! {
                         () = wait.as_mut().fuse() => break,
                         ping = pings.recv().fuse() => if ping.is_err() { return },
@@ -130,8 +147,7 @@ enum Ended {
 }
 
 async fn serve(bus: &impl Fn() -> zbus::Result<zbus::connection::Builder<'static>>, requests: &Sender<Request>, pings: &Receiver<()>, revision: &AtomicU64) -> zbus::Result<Ended> {
-    use futures::FutureExt as _;
-    let conn = runtime::connect(bus()?.serve_at(PATH, Shelf1 { requests: requests.clone() })?).await?;
+    let conn = runtime::connect(bus()?.serve_at(PATH, Shelf1::new(requests.clone()))?).await?;
     // Queued behind another owner, so a shell that takes over from one that
     // is ending has the name as soon as that lets go, and never replaces it.
     // (Two different flags have none in common: no flag. The default set
@@ -163,17 +179,75 @@ async fn serve(bus: &impl Fn() -> zbus::Result<zbus::connection::Builder<'static
 /// whether a folder).
 type Listed = (u64, bool, Vec<(u64, String, bool)>);
 
+/// A call that looks at files.
+#[derive(Clone, PartialEq, Eq)]
+enum Looks {
+    Add(u64, Vec<PathBuf>),
+    Moved(HashMap<PathBuf, PathBuf>),
+}
+
+/// The answer to one, for everyone who asked the same (`None`: put away).
+type Answer = Shared<BoxFuture<'static, Option<Landed>>>;
+
 struct Shelf1 {
     requests: Sender<Request>,
+    /// The last change handed on, while it is one that looks at files and
+    /// isn't answered.
+    last: Mutex<Option<(Looks, Answer)>>,
 }
 
 impl Shelf1 {
-    async fn ask<T>(&self, request: impl FnOnce(Sender<T>) -> Request) -> fdo::Result<T> {
-        let gone = |_| fdo::Error::Failed("the shelf is being put away".into());
-        let (reply, answer) = async_channel::bounded(1);
-        self.requests.send(request(reply)).await.map_err(|e| gone(e.to_string()))?;
-        answer.recv().await.map_err(|e| gone(e.to_string()))
+    fn new(requests: Sender<Request>) -> Self {
+        Self { requests, last: Mutex::default() }
     }
+
+    fn last(&self) -> std::sync::MutexGuard<'_, Option<(Looks, Answer)>> {
+        self.last.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn hand_on(&self, request: Request) -> fdo::Result<()> {
+        self.requests.try_send(request).map_err(|e| if e.is_full() { fdo::Error::LimitsExceeded("too many calls are waiting".into()) } else { put_away() })
+    }
+
+    async fn ask<T>(&self, request: impl FnOnce(Sender<T>) -> Request) -> fdo::Result<T> {
+        let (reply, answer) = async_channel::bounded(1);
+        self.hand_on(request(reply))?;
+        answer.recv().await.map_err(|_| put_away())
+    }
+
+    /// Asks what looks at files. A caller that gave up and asks again joins
+    /// its first call while that still waits, unless something else was to
+    /// change in between: files are looked at once.
+    async fn look(&self, looks: Looks) -> fdo::Result<(u64, u64)> {
+        let answer = {
+            let mut last = self.last();
+            match last.as_ref().filter(|(same, answer)| *same == looks && answer.peek().is_none()) {
+                Some((_, answer)) => answer.clone(),
+                None => {
+                    let (reply, answer) = async_channel::bounded(1);
+                    self.hand_on(match looks.clone() {
+                        Looks::Add(shelf, paths) => Request::Add { shelf, paths, reply },
+                        Looks::Moved(files) => Request::Moved { files, reply },
+                    })?;
+                    let answer = async move { answer.recv().await.ok() }.boxed().shared();
+                    *last = Some((looks, answer.clone()));
+                    answer
+                }
+            }
+        };
+        let landed = answer.await;
+        // Its paths aren't kept past the answer.
+        let mut last = self.last();
+        if last.as_ref().is_some_and(|(_, answer)| answer.peek().is_some()) {
+            *last = None;
+        }
+        drop(last);
+        Ok(landed.ok_or_else(put_away)??)
+    }
+}
+
+fn put_away() -> fdo::Error {
+    fdo::Error::Failed("the shelf is being put away".into())
 }
 
 fn at_most(max: usize, n: usize) -> fdo::Result<()> {
@@ -200,13 +274,15 @@ impl Shelf1 {
     async fn add(&self, shelf: u64, uris: Vec<String>) -> fdo::Result<(u64, u64)> {
         at_most(MAX_ADDED, uris.len())?;
         let paths = uris.iter().map(|uri| local(uri)).collect::<fdo::Result<Vec<PathBuf>>>()?;
-        self.ask(|reply| Request::Add { shelf, paths, reply }).await?.map_err(|Refused::NoSuchShelf| fdo::Error::InvalidArgs("no open shelf has that id".into()))
+        self.look(Looks::Add(shelf, paths)).await
     }
 
     #[zbus(out_args("revision"))]
     async fn remove(&self, items: Vec<u64>) -> fdo::Result<u64> {
         at_most(MAX_SHARED, items.len())?;
         let items = items.into_iter().collect();
+        // Files added again after this aren't what was added before it.
+        *self.last() = None;
         self.ask(|reply| Request::Remove { items, reply }).await
     }
 
@@ -214,7 +290,7 @@ impl Shelf1 {
     async fn moved(&self, files: Vec<(String, String)>) -> fdo::Result<u64> {
         at_most(MAX_SHARED, files.len())?;
         let files = files.iter().map(|(from, to)| Ok((local(from)?, local(to)?))).collect::<fdo::Result<HashMap<PathBuf, PathBuf>>>()?;
-        self.ask(|reply| Request::Moved { files, reply }).await
+        self.look(Looks::Moved(files)).await.map(|(revision, _)| revision)
     }
 
     #[zbus(signal)]

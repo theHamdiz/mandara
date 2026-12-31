@@ -80,9 +80,11 @@ pub(super) const IGNORE_ZONES: f32 = -1.0;
 /// The drag ghost: height and its title's widest.
 const GHOST_H: f32 = 30.0;
 const GHOST_TEXT_W: f32 = 200.0;
-/// Soft drop shadow of the card, the ghost and the menus.
-const SHADOW_Y: f32 = 8.0;
-const SHADOW_BLUR: f32 = 22.0;
+/// Soft drop shadow of the card, the ghost and the menus. The blur is a
+/// deviation, seen for about two and a half of them: it ends inside [`PAD`],
+/// where the surface does.
+const SHADOW_Y: f32 = 6.0;
+const SHADOW_BLUR: f32 = 10.0;
 const SHADOW_SPREAD: f32 = -4.0;
 /// Count badge.
 const BADGE_H: f32 = 18.0;
