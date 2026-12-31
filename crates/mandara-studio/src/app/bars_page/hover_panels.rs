@@ -105,7 +105,7 @@ fn stepper(
     cx: &mut Context<StudioView>,
     (less, more): (Edit, Edit),
 ) -> Div {
-    let mut press = |suffix: &str, icon: &'static str, change: Edit| {
+    let press = |suffix: &str, icon: &'static str, change: Edit| {
         let id = id.to_string();
         key_target(button(format!("{key}-{suffix}"), icon, "", false, p), p)
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| edit(cx, id.clone(), change)))
