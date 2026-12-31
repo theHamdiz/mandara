@@ -79,6 +79,8 @@ struct Slot {
     on_secondary_click: Option<ClickHandler>,
     measured: Rc<Cell<f32>>,
     measured_cross: Rc<Cell<f32>>,
+    /// Shared with the host: the item's room across the bar.
+    across: Rc<Cell<f32>>,
     /// The most content length this frame's zone fitting leaves the slot
     /// along the bar ([`layout::fit_slots`]); `None` while it is left out of
     /// a full zone.
@@ -409,6 +411,8 @@ pub struct ChipHost {
     vertical: bool,
     /// The bar's `icon_scale`, so its icons follow the bar it sits on.
     icon_scale: f32,
+    /// The room the bar gives the item across it ([`crate::bar::across`]).
+    across: Rc<Cell<f32>>,
     shell: EntityId,
     /// The bar holding this chip is slid away.
     away: bool,
@@ -454,7 +458,7 @@ impl Render for ChipHost {
                     // Typography → Bar font.
                     .font_family(crate::fonts::fonts(cx).bar)
                     // The plugin draws its column form in a side bar.
-                    .child(crate::bar::oriented(vertical, self.view.clone()))
+                    .child(crate::bar::oriented(vertical, self.view.clone()).with_across(self.across.get()))
                     .child(
                         canvas(
                             move |bounds, window, _| {
@@ -1123,6 +1127,7 @@ impl ShellView {
         })?;
         let measured = Rc::new(Cell::new(0.0));
         let measured_cross = Rc::new(Cell::new(0.0));
+        let across = Rc::new(Cell::new(0.0));
         let shell_id = cx.entity_id();
         let host = instance.bar.map(|view| {
             cx.new(|_| ChipHost {
@@ -1131,6 +1136,7 @@ impl ShellView {
                 measured_cross: measured_cross.clone(),
                 vertical,
                 icon_scale,
+                across: across.clone(),
                 shell: shell_id,
                 away: false,
             })
@@ -1145,6 +1151,7 @@ impl ShellView {
             on_secondary_click: instance.on_secondary_click,
             measured,
             measured_cross,
+            across,
             limit: Cell::new(Some(f32::INFINITY)),
             vertical,
             icon_scale,
@@ -4657,6 +4664,13 @@ impl Render for ShellView {
                 let Some(host) = slot.host.clone() else {
                     continue;
                 };
+                if let Some(r) = rects[i] {
+                    let across = f32::from(if zone_vertical { r.size.width } else { r.size.height });
+                    if (slot.across.get() - across).abs() > MEASURE_EPSILON_PX {
+                        slot.across.set(across);
+                        gpui::App::notify(cx, host.entity_id());
+                    }
+                }
                 // The host spans the slot's fitted limit along the bar (the
                 // content is at most that long; see [`ChipHost`]), and clips
                 // content that can't shrink to it.

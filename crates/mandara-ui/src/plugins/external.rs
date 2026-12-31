@@ -691,11 +691,35 @@ pub(crate) fn draw_extension(d: &Discovered, plugin: &Shared, context: RenderCon
     }
 }
 
+/// What a plugin is told of where it draws: on a bar which way that runs,
+/// and the space there (0: sized by content).
+fn placed(which: Surface, window: &gpui::Window, cx: &App) -> (&'static str, f32, f32) {
+    match which {
+        Surface::Bar if crate::bar::vertical(cx) => (plugin_view::VERTICAL, crate::bar::across(), 0.0),
+        Surface::Bar => (plugin_view::HORIZONTAL, 0.0, crate::bar::across()),
+        Surface::Panel | Surface::Sidebar => {
+            let bounds = window.viewport_size();
+            ("", f32::from(bounds.width), f32::from(bounds.height))
+        }
+    }
+}
+
+/// The key of a newly placed view of plugin `id`, its own: an item can sit
+/// on several bars at once, and a slider or a field there holds its state
+/// (where its track is, what is being typed) under this key.
+fn placed_key(id: &str, which: Surface) -> SharedString {
+    thread_local! {
+        static PLACED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    let nth = PLACED.replace(PLACED.get().wrapping_add(1));
+    format!("plg-{id}-{}-{nth}", which.kind() as u8).into()
+}
+
 fn surface_view(d: &Discovered, which: Surface, views: ViewSet, window: &mut gpui::Window, cx: &mut App) -> gpui::AnyView {
     let id = d.id.clone();
     let declared = d.clone();
     let plugin_views = views_of(&d.id);
-    let key: SharedString = format!("plg-{id}-{}", which.kind() as u8).into();
+    let key = placed_key(&id, which);
     // A plugin's view is asked for again after its own events, replies and
     // setting changes (`views_of`) and at its `refresh-ms`: news of other
     // services never runs the plugin.
@@ -710,8 +734,8 @@ fn surface_view(d: &Discovered, which: Surface, views: ViewSet, window: &mut gpu
             let plugin = instance(&declared, cx);
             follow_refresh(&plugin, which.kind(), window, cx);
             follow_config(&declared, &plugin, cx);
-            let bounds = window.viewport_size();
-            let context = RenderContext { surface: which.kind(), outlet: String::new(), instance: String::new(), width: f32::from(bounds.width), height: f32::from(bounds.height), numerals: String::new(), calendar: String::new(), language: String::new() };
+            let (place, width, height) = placed(which, window, cx);
+            let context = RenderContext { surface: which.kind(), outlet: String::new(), instance: place.to_string(), width, height, numerals: String::new(), calendar: String::new(), language: String::new() };
             if let Some(el) = draw_extension(&declared, &plugin, context, key.clone(), palette, window, cx) {
                 return match which {
                     // A quiet line says whose panel it is, so a plugin's view
@@ -1395,6 +1419,14 @@ pub fn watch(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    /// The same item on two bars: a drag on one never moves by the track of
+    /// the other.
+    #[test]
+    fn every_placed_view_has_a_key_of_its_own() {
+        use super::{Surface, placed_key};
+        assert_ne!(placed_key("lamp", Surface::Bar), placed_key("lamp", Surface::Bar));
+    }
+
     /// Only an input handler makes a plugin command or launcher choice the
     /// person's gesture: anything else runs them as automatic, and the
     /// scope ends with its handler, even one that fails.

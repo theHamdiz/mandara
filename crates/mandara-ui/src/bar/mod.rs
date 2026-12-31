@@ -21,6 +21,8 @@ thread_local! {
     /// top bar holds the same plugins in their column form, so the config's
     /// bar position alone can't tell a plugin which form to draw.
     static AXIS: Cell<Option<bool>> = const { Cell::new(None) };
+    /// The room across the bar for the item being laid out, logical px.
+    static ACROSS: Cell<f32> = const { Cell::new(0.0) };
 }
 
 /// Whether the bar item or panel being drawn sits on a side bar: bar
@@ -38,11 +40,19 @@ pub fn vertical(cx: &App) -> bool {
     })
 }
 
-/// Runs `f` with [`vertical`] answering `axis`.
-fn with_axis<R>(axis: bool, f: impl FnOnce() -> R) -> R {
-    let before = AXIS.with(|a| a.replace(Some(axis)));
+/// The room the bar item being drawn has across its bar, logical px: its
+/// height on a top or bottom bar, its width on a side bar. 0 outside a bar
+/// item and until its first place is known.
+pub fn across() -> f32 {
+    ACROSS.get()
+}
+
+/// Runs `f` with [`vertical`] and [`fn@across`] answering these.
+fn with_axis<R>(axis: bool, across: f32, f: impl FnOnce() -> R) -> R {
+    let before = (AXIS.replace(Some(axis)), ACROSS.replace(across));
     let out = f();
-    AXIS.with(|a| a.set(before));
+    AXIS.set(before.0);
+    ACROSS.set(before.1);
     out
 }
 
@@ -71,6 +81,7 @@ pub(crate) fn bar_for_plugin<'a>(
 /// that answer. A transparent wrapper: the child keeps its own layout.
 pub struct Oriented {
     vertical: bool,
+    across: f32,
     child: AnyElement,
 }
 
@@ -78,7 +89,16 @@ pub struct Oriented {
 pub fn oriented(vertical: bool, child: impl IntoElement) -> Oriented {
     Oriented {
         vertical,
+        across: 0.0,
         child: child.into_any_element(),
+    }
+}
+
+impl Oriented {
+    /// The room it has across the bar ([`fn@across`]).
+    pub fn with_across(mut self, across: f32) -> Self {
+        self.across = across;
+        self
     }
 }
 
@@ -111,7 +131,7 @@ impl gpui::Element for Oriented {
     ) -> (LayoutId, ()) {
         // Uncached views render here.
         (
-            with_axis(self.vertical, || self.child.request_layout(window, cx)),
+            with_axis(self.vertical, self.across, || self.child.request_layout(window, cx)),
             (),
         )
     }
@@ -126,7 +146,7 @@ impl gpui::Element for Oriented {
         cx: &mut App,
     ) {
         // Cached views re-render here.
-        with_axis(self.vertical, || {
+        with_axis(self.vertical, self.across, || {
             self.child.prepaint(window, cx);
         });
     }
@@ -141,7 +161,7 @@ impl gpui::Element for Oriented {
         window: &mut Window,
         cx: &mut App,
     ) {
-        with_axis(self.vertical, || self.child.paint(window, cx));
+        with_axis(self.vertical, self.across, || self.child.paint(window, cx));
     }
 }
 
@@ -226,17 +246,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_axis_is_scoped_and_nests() {
-        assert_eq!(AXIS.with(Cell::get), None);
-        with_axis(true, || {
-            assert_eq!(AXIS.with(Cell::get), Some(true));
-            with_axis(false, || assert_eq!(AXIS.with(Cell::get), Some(false)));
-            assert_eq!(
-                AXIS.with(Cell::get),
-                Some(true),
-                "an inner item restores the outer axis"
-            );
+    fn the_axis_and_the_room_are_scoped_and_nest() {
+        let now = || (AXIS.get(), across());
+        assert_eq!(now(), (None, 0.0));
+        with_axis(true, 40.0, || {
+            assert_eq!(now(), (Some(true), 40.0));
+            with_axis(false, 28.0, || assert_eq!(now(), (Some(false), 28.0)));
+            assert_eq!(now(), (Some(true), 40.0), "an inner item restores the outer one's");
         });
-        assert_eq!(AXIS.with(Cell::get), None);
+        assert_eq!(now(), (None, 0.0));
     }
 }

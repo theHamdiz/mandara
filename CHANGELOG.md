@@ -6,13 +6,23 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Plugins can now control the night light, with your permission.
+Community plugins can now be real controls on any bar: sliders, scrolling and
+switches, for the night light too, with your permission.
 
 ### New
 
+- **Community plugins can put controls on any bar.** A plugin's bar item can now
+  hold a slider, upright on a side bar, and change a value as you scroll over
+  it. It knows which way its bar runs and how much room it has, so one plugin
+  fits the top bar, a side bar and the sidebar.
 - **Plugins can switch the night light and set its warmth**, if you grant them
   the night light setting, so a bar item for it is possible. Your place and the
   apps that pause it stay private.
+
+### Improved
+
+- **Long lists in community plugins show a scrollbar**, in their panels and
+  sidebar cards.
 
 ## 0.81.1 — 2026-12-31
 

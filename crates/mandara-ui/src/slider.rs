@@ -832,6 +832,42 @@ pub fn slider<R: IntoWrite>(id: ElementId, value: f32, size: Size, look: Look, p
     crate::slider_model::bind(el, id, size.track(), on_change)
 }
 
+/// The thin slider standing upright, `length` tall: value 0 at the bottom,
+/// 1 at the top, for a bar on a side edge.
+pub fn upright<R: IntoWrite>(id: ElementId, value: f32, length: f32, palette: &MandaraPalette, on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> Stateful<Div> {
+    let d = Size::Standard.dims();
+    let v = crate::slider_model::shown(&id, value).clamp(0.0, 1.0);
+    let Press { amount: press, moving, .. } = press_state(&id, crate::slider_model::dragging(&id), false, Instant::now());
+    let handle = crate::style::slider_handle();
+    // Clearance from the handle's centre to each track: none without one.
+    let side = if handle { d.handle_w / 2.0 + d.gap } else { 0.0 };
+    let track = || div().absolute().left(px((d.h - d.track_h) / 2.0)).w(px(d.track_h)).min_h(px(0.0)).rounded_full();
+    // The handle's travel: value 0 at its bottom, 1 at its top.
+    let rest = (v < 1.0).then(|| track().top(px(-d.end_inset)).bottom(gpui::relative(v)).mb(px(side)).bg(palette.surface_container_high.hsla()));
+    let active_end = if handle { side } else { -d.end_inset * v };
+    let active = track().bottom(px(-d.start_inset)).top(gpui::relative(1.0 - v)).mt(px(active_end)).bg(palette.primary.hsla());
+    let knob = handle.then(|| {
+        let thick = handle_width(&d, press);
+        div().absolute().left(px((d.h - d.handle_h) / 2.0)).w(px(d.handle_h)).h(px(thick)).bottom(gpui::relative(v)).mb(px(-thick / 2.0)).rounded_full().bg(palette.primary.hsla())
+    });
+    let stop = (handle && v < STOP_DOT_HIDE).then(|| div().absolute().left(px((d.h - d.stop_dot) / 2.0)).top(px((d.track_h - d.stop_dot) / 2.0)).size(px(d.stop_dot)).rounded_full().bg(palette.primary.hsla()));
+    let el = div()
+        .id(id.clone())
+        .relative()
+        .flex_none()
+        .w(px(d.h))
+        .h(px(length))
+        .cursor_pointer()
+        .child(div().absolute().left_0().right_0().top(px(d.end_inset)).bottom(px(d.start_inset)).children(rest).child(active).children(knob))
+        .children(stop)
+        .child(canvas(|_, _, _| {}, move |_, _, window, _| {
+            if moving {
+                window.request_animation_frame();
+            }
+        }));
+    crate::slider_model::bind_vertical(el, id, Size::Standard.track(), on_change)
+}
+
 /// How a track position slider looks ([`progress`]).
 #[derive(Copy, Clone)]
 pub struct Progress {

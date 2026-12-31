@@ -30,13 +30,14 @@ use gpui::{
     StyledImage as _, prelude::FluentBuilder as _, px, relative, uniform_list,
 };
 use mandara_core::ToGpui;
-use mandara_plugins::wasm::{Align, EventValue, KeyPress, Kind, Mark, Node, PluginEvent, RenderContext, Shape, Style, Tone, View};
+use mandara_plugins::wasm::{Align, EventValue, KeyPress, Kind, Mark, Node, PluginEvent, RenderContext, Shape, Style, SurfaceKind, Tone, View};
 use mandara_theme::{Color, MandaraPalette};
 
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{card, text, tokens};
 use crate::style::ClipRounded as _;
+use crate::scrollbar::{ScrollbarState, overlay_scrollbar};
 use crate::text_field::TextField;
 
 /// Deepest nesting drawn.
@@ -108,6 +109,15 @@ const CANVAS_H_PX: f32 = 120.0;
 const IMAGE_PX: f32 = 64.0;
 /// A canvas line's thickness.
 const LINE_PX: f32 = 2.0;
+/// How long a slider on a bar is unless the plugin says so (elsewhere it
+/// fills its parent, and a bar item has no width of its own to fill).
+const BAR_SLIDER_PX: f32 = 96.0;
+/// The corners of what lights up under the pointer on a bar, unless the
+/// plugin rounds it itself.
+const BAR_HOVER_RADIUS_PX: f32 = 6.0;
+/// What a bar item's context calls the way its bar runs.
+pub(crate) const HORIZONTAL: &str = "horizontal";
+pub(crate) const VERTICAL: &str = "vertical";
 /// Grid columns allowed.
 const MAX_GRID_COLUMNS: u32 = 12;
 
@@ -151,6 +161,15 @@ impl Frame {
 
     fn element_id(&self, node: &Node, at: usize) -> ElementId {
         if node.id.is_empty() { ElementId::Name(format!("{}#{at}", self.key).into()) } else { ElementId::Name(format!("{}/{}", self.key, node.id).into()) }
+    }
+
+    fn on_bar(&self) -> bool {
+        self.context.surface == SurfaceKind::Bar
+    }
+
+    /// Whether it draws on a bar that runs up a side of the screen.
+    fn on_side_bar(&self) -> bool {
+        self.on_bar() && self.context.instance == VERTICAL
     }
 
     fn state_key(&self, node: &Node, what: &str) -> SharedString {
@@ -319,7 +338,16 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
         }
         Kind::Scroll => {
             let h = if n.style.height > 0.0 { clamp(n.style.height, MAX_DIM_PX) } else { SCROLL_H_PX };
-            styled(div().id(id).flex().flex_col().gap(px(gap(n, 0.0))).overflow_y_scroll(), &n.style).h(px(h)).children(children(window, cx)).into_any_element()
+            let bar = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(id.clone()), "scrollbar".into()), cx, |_, _| (gpui::ScrollHandle::new(), ScrollbarState::new()));
+            let (handle, state) = bar.read(cx).clone();
+            // The padding scrolls with the rows; the bar stays at the edge.
+            let place = Style { padding: 0.0, radius: 0.0, ..n.style };
+            let rows = styled(div().id(id.clone()), &Style { padding: n.style.padding, radius: n.style.radius, ..bare_style() }).size_full().flex().flex_col().gap(px(gap(n, 0.0))).overflow_y_scroll().track_scroll(&handle).children(children(window, cx));
+            styled(div().id(ElementId::NamedChild(std::sync::Arc::new(id), "area".into())).relative(), &place)
+                .h(px(h))
+                .child(rows)
+                .child(overlay_scrollbar(&handle, &state, p))
+                .into_any_element()
         }
         Kind::List => list(view, n, i, depth, p, frame, window, cx),
         Kind::Text => {
@@ -426,7 +454,7 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
                 .child(crate::components::toggles::switch(on, crate::style::toggle_design(), p));
             control(pointer::listen(el, n, p, frame), n, EventValue::Checked(!on), p, frame, window, cx)
         }
-        Kind::Slider => slider(n, id, frame.element_id(n, at + MAX_DRAWN), p, frame),
+        Kind::Slider => pointer::listen_scroll(slider(n, id, frame.element_id(n, at + MAX_DRAWN), p, frame), n, frame).into_any_element(),
         Kind::Choice => choice(n, id, p, frame, window, cx),
         Kind::Image => image(n, id, p, frame, window, cx),
         Kind::Canvas => canvas_marks(n, id, p),
@@ -479,9 +507,9 @@ fn control(el: gpui::Stateful<gpui::Div>, n: &Node, click: EventValue, p: &Manda
     let (sink, f, template, value) = (frame.sink.clone(), frame.clone(), n.clone(), click.clone());
     let (ksink, kf, ktemplate) = (frame.sink.clone(), frame.clone(), n.clone());
     el.cursor_pointer()
-        .when(uses_generic_hover(n.kind), |el| el.hover(|s| s.bg(p.on_surface.with_alpha(HOVER_ALPHA).hsla())))
+        .when(uses_generic_hover(n.kind), |el| el.when(frame.on_bar() && n.style.radius <= 0.0, |el| el.rounded(px(crate::style::radius(BAR_HOVER_RADIUS_PX)))).hover(|s| s.bg(p.on_surface.with_alpha(HOVER_ALPHA).hsla())))
         .when_some(focus, |el, focus| {
-            el.track_focus(&focus).focus(|s| s.border(px(FOCUS_RING_PX)).border_color(p.primary.with_alpha(FOCUS_RING_ALPHA).hsla())).on_key_down(move |e: &KeyDownEvent, window, cx| {
+            el.track_focus(&focus).focus_visible(|s| s.border(px(FOCUS_RING_PX)).border_color(p.primary.with_alpha(FOCUS_RING_ALPHA).hsla())).on_key_down(move |e: &KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
                 cx.stop_propagation();
                 let value = match k.key.as_str() {
@@ -497,13 +525,28 @@ fn control(el: gpui::Stateful<gpui::Div>, n: &Node, click: EventValue, p: &Manda
         .into_any_element()
 }
 
-fn slider(n: &Node, id: ElementId, track: ElementId, p: &MandaraPalette, frame: &Frame) -> AnyElement {
+/// A style that asks for nothing.
+const fn bare_style() -> Style {
+    Style { width: 0.0, height: 0.0, min_width: 0.0, min_height: 0.0, padding: 0.0, gap: 0.0, radius: 0.0, size: 0.0, grow: false, bold: false, align: Align::Auto, tone: Tone::Normal }
+}
+
+/// The length of an upright slider, `None` for one lying down. It stands up
+/// on a side bar, and wherever the plugin makes it taller than it is wide.
+fn upright_length(s: &Style, side_bar: bool) -> Option<f32> {
+    let (w, h) = (clamp(s.width, MAX_DIM_PX), clamp(s.height, MAX_DIM_PX));
+    if w > 0.0 && h > w || side_bar && w <= h {
+        return Some(if h > 0.0 { h } else { BAR_SLIDER_PX });
+    }
+    None
+}
+
+fn slider(n: &Node, id: ElementId, track: ElementId, p: &MandaraPalette, frame: &Frame) -> gpui::Stateful<gpui::Div> {
     let (min, max) = if n.min.is_finite() && n.max.is_finite() && n.max > n.min { (n.min, n.max) } else { (0.0, 1.0) };
     let step = if n.step.is_finite() && n.step > 0.0 { n.step } else { 0.0 };
     let at = if n.value.is_finite() { ((n.value - min) / (max - min)).clamp(0.0, 1.0) } else { 0.0 };
     let (sink, f, template) = (frame.sink.clone(), frame.clone(), n.clone());
     let last = Rc::new(Cell::new(n.value));
-    let body = crate::kit::slider(track, at, p, move |v, window, cx| {
+    let change = move |v: f32, window: &mut Window, cx: &mut App| {
         if template.disabled {
             return;
         }
@@ -515,17 +558,22 @@ fn slider(n: &Node, id: ElementId, track: ElementId, p: &MandaraPalette, frame: 
         if last.replace(value) != value {
             sink(f.event(&template, EventValue::Number(value)), window, cx);
         }
-    });
-    styled(div().id(id), &n.style)
-        .when(n.style.width <= 0.0, |el| el.w_full())
-        .when(n.disabled, |el| el.opacity(DISABLED_ALPHA))
-        .child(body)
-        .into_any_element()
+    };
+    let el = match upright_length(&n.style, frame.on_side_bar()) {
+        Some(length) => styled(div().id(id), &Style { width: 0.0, height: 0.0, ..n.style }).flex_none().child(crate::slider::upright(track, at, length, p, change)),
+        None => styled(div().id(id), &n.style)
+            .when(n.style.width <= 0.0, |el| if frame.on_bar() { el.w(px(BAR_SLIDER_PX)).flex_none() } else { el.w_full() })
+            .child(crate::kit::slider(track, at, p, change)),
+    };
+    // Setting it is no click on the bar item, which would open its panel.
+    // (The slider hears the press before this does.)
+    el.when(frame.on_bar(), |el| el.on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())).when(n.disabled, |el| el.opacity(DISABLED_ALPHA))
 }
 
 fn choice(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mut Window, cx: &mut App) -> AnyElement {
+    let hugging = frame.on_bar() && n.style.width <= 0.0;
     let track = styled(div().id(id), &n.style)
-        .when(n.style.width <= 0.0, |el| el.w_full())
+        .when(n.style.width <= 0.0 && !hugging, |el| el.w_full())
         .row()
         .items_center()
         .h(px(SEGMENT_H_PX))
@@ -542,8 +590,8 @@ fn choice(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &m
         let chosen = at as u32 == n.index;
         let segment = div()
             .id(SharedString::from(format!("{}/{}/opt{at}", frame.key, n.id)))
-            .flex_1()
-            .min_w(px(0.0))
+            // A bar item is as wide as its options; elsewhere they share the width.
+            .when(!hugging, |el| el.flex_1().min_w(px(0.0)))
             .h_full()
             .px(px(SEGMENT_PAD_X_PX))
             .flex()
@@ -806,7 +854,10 @@ fn list(view: &Rc<View>, n: &Node, i: u32, depth: u32, p: &MandaraPalette, frame
     // is covered and never mistaken for the rows on screen.
     let probe = start.min(count.saturating_sub(1));
     let on_screen = ((h / row_h).ceil() as usize).clamp(1, count.max(1));
-    uniform_list(frame.element_id(n, i as usize), count, move |range: Range<usize>, window, cx| {
+    let bar = window.use_keyed_state(frame.state_key(n, "scrollbar"), cx, |_, _| (gpui::UniformListScrollHandle::new(), ScrollbarState::new()));
+    let (scroll, state) = bar.read(cx).clone();
+    let handle = scroll.0.borrow().base_handle.clone();
+    let rows = uniform_list(frame.element_id(n, i as usize), count, move |range: Range<usize>, window, cx| {
         if let Some(want) = range_request(&range, start, sent, probe, on_screen)
             && asked.get() != want
         {
@@ -828,9 +879,10 @@ fn list(view: &Rc<View>, n: &Node, i: u32, depth: u32, p: &MandaraPalette, frame
             .collect::<Vec<_>>()
     })
     .with_width_from_item(Some(probe))
+    .track_scroll(&scroll)
     .h(px(h))
-    .w_full()
-    .into_any_element()
+    .w_full();
+    crate::scrollbar::with_scrollbar(rows, &handle, &state, p).w_full().into_any_element()
 }
 
 /// The `range` a virtual list's row callback asks the plugin for, if any:
@@ -999,6 +1051,18 @@ mod tests {
         assert_eq!(range_request(&(10..11), 0, 8, 0, 1), Some((10, 1)));
         assert_eq!(range_request(&(0..1), 0, 0, 0, 1), Some((0, 1)));
         assert_eq!(range_request(&(3..4), 0, 8, 0, 4), None, "covered rows ask nothing");
+    }
+
+    #[test]
+    fn a_slider_stands_up_on_a_side_bar_or_where_it_is_taller_than_wide() {
+        let of = |width, height, side_bar| upright_length(&Style { width, height, ..bare_style() }, side_bar);
+        assert_eq!(of(0.0, 0.0, true), Some(BAR_SLIDER_PX));
+        assert_eq!(of(0.0, 140.0, true), Some(140.0));
+        assert_eq!(of(24.0, 0.0, true), None, "a width alone lies down");
+        assert_eq!(of(24.0, 120.0, false), Some(120.0));
+        for (width, height) in [(0.0, 0.0), (0.0, 40.0), (120.0, 0.0), (120.0, 24.0), (f32::NAN, 40.0)] {
+            assert_eq!(of(width, height, false), None, "{width} x {height}");
+        }
     }
 
     /// Issue #248: explicit meter width must not be overridden by `w_full()`.
