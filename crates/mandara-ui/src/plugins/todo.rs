@@ -954,10 +954,14 @@ fn mutation_command(
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, mandara_i18n::tk("To-do"), mandara_i18n::tk("Tasks grouped into lists, for the sidebar and bar"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
+        // The count the bar item was last drawn with.
+        let shown = Rc::new(Cell::new(None));
+        let drawn = shown.clone();
         let bar = model_view(
             None,
-            |palette, _, cx| {
+            move |palette, _, cx| {
                 let open = productivity(cx).read(cx).open_todos(bar_filter(cx));
+                drawn.set(Some(open));
                 div()
                     .flex()
                     .items_center()
@@ -972,10 +976,8 @@ pub fn register(r: &mut PluginRegistry) {
         // A running focus timer and typed notes notify this model too: only
         // another count changes the bar item.
         let model = productivity(cx);
-        let mut shown = model.read(cx).open_todos(bar_filter(cx));
         follow_with(&bar, &model, move |model, cx| {
-            let open = model.read(cx).open_todos(bar_filter(cx));
-            std::mem::replace(&mut shown, open) != open
+            shown.get() != Some(model.read(cx).open_todos(bar_filter(cx)))
         }, cx);
         let panel = surface("panel_rows", DEFAULT_PANEL_ROWS, &PANEL_IDS, false, Some(panel_cx.clone()), None, window, cx);
         let sidebar = surface("card_rows", DEFAULT_CARD_ROWS, &CARD_IDS, true, None, panel_cx.is_card().then(|| panel_cx.clone()), window, cx);

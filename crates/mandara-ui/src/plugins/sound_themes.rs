@@ -28,6 +28,7 @@
 // 7. Measure release builds before and after. Never give up speed for memory,
 //    never lose an update, and add no other memory allocator.
 
+use std::cell::Cell;
 use std::sync::Mutex;
 
 use gpui::App;
@@ -140,7 +141,22 @@ fn installed(result: Result<Value, String>, cx: &mut App) -> Result<Value, Strin
     result
 }
 
+thread_local! {
+    /// Counts the choices of a theme, so one that is still being checked
+    /// gives way to a later one.
+    static CHOICE: Cell<u64> = const { Cell::new(0) };
+}
+
+/// A new choice of theme.
+fn choose() -> u64 {
+    CHOICE.with(|c| {
+        c.set(c.get() + 1);
+        c.get()
+    })
+}
+
 fn apply(cx: &mut App, theme: Option<String>) -> Value {
+    choose();
     let next = theme.clone().unwrap_or_default();
     update_config(cx, move |c| c.sounds.theme = next);
     let cfg = config(cx).read(cx).get().sounds.clone();
@@ -205,12 +221,19 @@ pub fn register_commands(r: &mut PluginRegistry) {
                 return Ok(Output::Value(apply(cx, None)));
             }
             let name = theme_name(&spec);
+            let (choice, was) = (choose(), config(cx).read(cx).get().sounds.theme.clone());
             Ok(job(
                 cx,
                 move || {
                     if sound_themes::installed().iter().any(|i| i.name == name) { Ok(name) } else { Err(format!("{name} isn't installed (run `mandara msg sound install {spec}`)")) }
                 },
-                |name, cx| name.map(|name| apply(cx, Some(name))),
+                move |name, cx| {
+                    let name = name?;
+                    if CHOICE.with(Cell::get) != choice || config(cx).read(cx).get().sounds.theme != was {
+                        return Err("another sound theme was chosen meanwhile".into());
+                    }
+                    Ok(apply(cx, Some(name)))
+                },
             ))
         })
         .arg(ArgSpec::required("theme", ArgKind::String, tk("catalog id, theme name, or none")))

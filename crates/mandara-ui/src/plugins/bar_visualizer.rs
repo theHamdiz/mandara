@@ -113,6 +113,27 @@ fn listen(tap: Rc<RefCell<SpectrumTap>>, view: gpui::EntityId, cx: &mut App) -> 
     })
 }
 
+/// Draws `chip` again when the session locks, its screens go dark, or either
+/// ends: nothing listens meanwhile.
+fn follow_session(chip: &gpui::AnyView, cx: &mut App) {
+    if let Some(idle) = crate::powerctl::idle::manager(cx) {
+        let mut held = crate::backdrop::session_held(cx);
+        super::follow_with(chip, &idle, move |_, cx| {
+            let now = crate::backdrop::session_held(cx);
+            std::mem::replace(&mut held, now) != now
+        }, cx);
+    }
+    let locks = crate::lock::subscribe();
+    let chip = chip.downgrade();
+    cx.spawn(async move |cx| {
+        while locks.recv().await.is_ok() {
+            let Some(chip) = chip.upgrade() else { return };
+            cx.update(|cx| cx.notify(chip.entity_id()));
+        }
+    })
+    .detach();
+}
+
 /// The chip's hold on the sound.
 #[derive(Default)]
 struct Listener {
@@ -129,9 +150,10 @@ fn view(
 ) -> AnyElement {
     // Hidden bar chips stay mounted and shifted off-screen, so the view
     // still renders. Drop capture until the bar comes back, which draws the
-    // chip again.
+    // chip again, as the end of a lock or of dark screens does
+    // ([`follow_session`]).
     let view = window.current_view();
-    let away = crate::bar::autohide::chip_away(view);
+    let away = crate::bar::autohide::chip_away(view) || crate::backdrop::session_held(cx);
     let bands = SpectrumTap::bands(&listener.tap, !away, cx);
     let waits = !away && bands.is_none();
     let waiting = waits.then(|| listen(listener.tap.clone(), view, cx));
@@ -164,6 +186,7 @@ pub fn register(r: &mut PluginRegistry) {
                 window,
                 cx,
             );
+            follow_session(&bar, cx);
             PluginInstance {
                 bar: Some(bar),
                 ..PluginInstance::empty()

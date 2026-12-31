@@ -246,7 +246,7 @@ fn read_counters() -> (Option<String>, Option<(u64, u64)>) {
 
 impl Rates {
     /// Folds a read taken at `now` into the rates; whether they read
-    /// differently.
+    /// differently, or can be shown for the first time.
     fn apply(&mut self, (iface, counters): (Option<String>, Option<(u64, u64)>), now: Instant) -> bool {
         let before = (self.down as u64, self.up as u64);
         if iface != self.iface {
@@ -254,6 +254,7 @@ impl Rates {
             self.last = None;
         }
         let Some((rx, tx)) = counters else { return false };
+        let first = self.last.is_none();
         if let Some((prx, ptx, at)) = self.last {
             let dt = now.duration_since(at).as_secs_f64().max(RATE_MIN_DT_S);
             self.down = rx.saturating_sub(prx) as f64 / dt;
@@ -261,7 +262,7 @@ impl Rates {
         }
         self.last = Some((rx, tx, now));
         let now = (self.down as u64, self.up as u64);
-        before != now && (rate(&before.0) != rate(&now.0) || rate(&before.1) != rate(&now.1))
+        first || before != now && (rate(&before.0) != rate(&now.0) || rate(&before.1) != rate(&now.1))
     }
 }
 
@@ -800,7 +801,8 @@ mod tests {
         assert_eq!(band(&ap(5955)), "6 GHz");
         let mut r = Rates::default();
         let t0 = Instant::now();
-        r.apply((Some("wlan0".into()), Some((1000, 500))), t0);
+        assert!(!r.apply((Some("wlan0".into()), None), t0));
+        assert!(r.apply((Some("wlan0".into()), Some((1000, 500))), t0), "the first count brings the row");
         assert!(r.apply((Some("wlan0".into()), Some((3000, 1500))), t0 + Duration::from_secs(2)));
         assert_eq!((r.down, r.up), (1000.0, 500.0));
         assert!(!r.apply((Some("wlan0".into()), Some((5000, 2500))), t0 + Duration::from_secs(4)), "the same speed again draws nothing");

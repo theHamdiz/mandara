@@ -327,7 +327,9 @@ pub fn init(cx: &mut App) {
         };
         t.update(cx, |tr, cx| {
             if tr.idle != idle {
-                tr.flush(&cfg.screen_time);
+                if tr.flush(&cfg.screen_time) {
+                    cx.notify();
+                }
                 tr.idle = idle;
             }
             if let Some(app) = next {

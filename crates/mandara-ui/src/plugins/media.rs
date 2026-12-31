@@ -506,7 +506,8 @@ fn drop_images(window: &mut Window, images: impl IntoIterator<Item = Arc<RenderI
 
 /// Frees a view's panel-only state once it is off screen and hasn't
 /// rendered for [`RELEASE_AFTER`] (the panel or the sidebar closed). A single
-/// watchdog per view runs only while the view is on screen.
+/// watchdog per view runs only while the view is on screen, and ends with a
+/// view that was replaced.
 #[derive(Default)]
 struct IdleRelease {
     last: Cell<Option<Instant>>,
@@ -531,6 +532,10 @@ impl IdleRelease {
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(RELEASE_CHECK).await;
+                // Only the watchdog still holds it: the view is gone.
+                if Rc::strong_count(&this) == 1 {
+                    break;
+                }
                 if this.last.get().is_none_or(|t| t.elapsed() >= RELEASE_AFTER) && !cx.update(|cx| showing.now(cx)) {
                     break;
                 }
