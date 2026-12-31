@@ -22,6 +22,7 @@ mod launcher_agent;
 mod launcher_data;
 mod launcher_hint;
 mod launcher_looks;
+mod pin_drag;
 
 use crate::bidi::Bidi as _;
 use crate::launcher_icons::IconLedger;
@@ -2824,6 +2825,9 @@ pub struct LauncherView {
     grid_cols: usize,
     category: Option<GridFilter>,
     categories: Vec<GridFilter>,
+    /// No chip was picked yet: `category` is the page the grid opened on
+    /// (`grid_page`).
+    first_page: bool,
     reflow: SpringValue<f32>,
     reflow_from: std::collections::HashMap<String, usize>,
     /// The open spring as of this frame and where the launcher comes from
@@ -3123,8 +3127,7 @@ impl LauncherView {
                 && !Arc::ptr_eq(&catalog, &this.ctx.catalog)
             {
                 this.ctx.set_catalog(catalog, this.look.app_actions);
-                this.categories =
-                    launcher_looks::categories(&this.ctx.catalog.apps, &this.ctx.pinned);
+                this.offer_categories();
                 this.refilter_on_data("apps", cx);
             }
         })
@@ -3199,6 +3202,7 @@ impl LauncherView {
             grid_cols: 0,
             category: None,
             categories: Vec::new(),
+            first_page: true,
             reflow: SpringValue::new(1.0, launcher_looks::REFLOW_SPRING),
             reflow_from: Default::default(),
             cascade: (1.0, (0.0, -1.0)),
@@ -3236,7 +3240,7 @@ impl LauncherView {
                 this.wait_for_file_engine(file_engine::start(), cx);
             }
         }
-        this.categories = launcher_looks::categories(&this.ctx.catalog.apps, &this.ctx.pinned);
+        this.offer_categories();
         if this.look.remember_query {
             let q = launcher_ext::last_query();
             this.caret = q.chars().count();
@@ -3618,7 +3622,7 @@ impl LauncherView {
         if self.mode == Some(BeaconMode::Apps) {
             results.retain(|i| matches!(i, Item::App(_)));
         }
-        if self.grid_active() && let Some(f) = self.category {
+        if self.grid_active() && let Some(f) = self.page() {
             results.retain(|i| f.keeps(i, &self.ctx.pinned));
         }
         if self.grouped() {
@@ -3897,7 +3901,7 @@ impl LauncherView {
             if k.key == "tab" && self.look.grid_categories && !self.categories.is_empty() {
                 self.clear_preedit();
                 let next =
-                    launcher_looks::cycle(self.category, &self.categories, k.modifiers.shift);
+                    launcher_looks::cycle(self.page(), &self.categories, k.modifiers.shift);
                 self.set_category(next, cx);
                 return;
             }
@@ -4503,7 +4507,7 @@ impl LauncherView {
                 palette.on_surface_variant,
             )
         };
-        div()
+        let el = div()
             .id(("row", i))
             .h(px(row_h))
             .px(px(12.0))
@@ -4563,8 +4567,8 @@ impl LauncherView {
                     cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| this.app_menu_at(i, e.position, window, cx)),
                 )
             })
-            .children(self.app_menu_probe(i))
-            .into_any_element()
+            .children(self.app_menu_probe(i));
+        self.with_pin_drag(el, item, lead_px, palette, cx).into_any_element()
     }
 
     /// The prefix help every look's search field shows while empty, for
@@ -7329,6 +7333,7 @@ mod tests {
                 grid_cols: 0,
                 category: None,
                 categories: Vec::new(),
+                first_page: true,
                 reflow: SpringValue::new(1.0, launcher_looks::REFLOW_SPRING),
                 reflow_from: Default::default(),
                 cascade: (1.0, (0.0, -1.0)),
