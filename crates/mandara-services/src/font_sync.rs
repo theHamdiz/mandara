@@ -695,23 +695,32 @@ fn fontconfig_body(f: &Families) -> String {
         // Arabic characters under any locale still prefer the configured
         // Arabic family ahead of covering Latin faces like DejaVu Sans).
         // Explicit Arabic calligraphy/scripture fonts keep priority.
+        //
+        // Asked as "does taking the Arabic characters away change the set?",
+        // one flat expression. Never one check per character: Fontconfig
+        // evaluates nested expressions recursively, and browsers match fonts
+        // on threads with small stacks, so 1,186 nested `<or>` crashed Firefox.
         out.push_str(
             "  <match target=\"pattern\">\n\
              \x20   <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>Amiri</string></test>\n\
              \x20   <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>Amiri Quran</string></test>\n\
              \x20   <test name=\"family\" qual=\"all\" compare=\"not_eq\"><string>Scheherazade New</string></test>\n\
              \x20   <edit name=\"mandara_ar\" mode=\"assign\">\n\
-             \x20     <or>\n",
+             \x20     <not_eq>\n\
+             \x20       <minus>\n\
+             \x20         <name>charset</name>\n\
+             \x20         <charset>\n",
         );
         for range in ARABIC_SCRIPT_RANGES {
-            for cp in range.clone() {
-                let _ = writeln!(out, "        <contains><name>charset</name><charset><int>0x{cp:04x}</int></charset></contains>");
-            }
+            let _ = writeln!(out, "            <range><int>0x{:04x}</int><int>0x{:04x}</int></range>", range.start(), range.end());
         }
         let _ = writeln!(
             out,
             concat!(
-                "      </or>\n",
+                "          </charset>\n",
+                "        </minus>\n",
+                "        <name>charset</name>\n",
+                "      </not_eq>\n",
                 "    </edit>\n",
                 "  </match>\n",
                 "  <match target=\"pattern\">\n",
@@ -3533,6 +3542,57 @@ mod tests {
 
         restore(&env, &gs).unwrap();
         assert!(!fp_conf.exists(), "flatpak fontconfig drop-in cleanly removed on restore");
+    }
+
+    /// The rules as Mandara wrote them up to 0.78.0, one nested check per
+    /// Arabic character.
+    fn nested_fontconfig_body(f: &Families) -> String {
+        let body = fontconfig_body(f);
+        let (start, end) = (body.find("      <not_eq>").unwrap(), body.find("      </not_eq>\n").unwrap() + "      </not_eq>\n".len());
+        let checks: String = ARABIC_SCRIPT_RANGES
+            .iter()
+            .flat_map(|range| range.clone())
+            .map(|cp| format!("        <contains><name>charset</name><charset><int>0x{cp:04x}</int></charset></contains>\n"))
+            .collect();
+        format!("{}      <or>\n{checks}      </or>\n{}", &body[..start], &body[end..])
+    }
+
+    #[test]
+    fn the_fontconfig_rules_never_nest_deep_enough_to_crash_a_browser() {
+        // Fontconfig nests the operands of one operator inside each other,
+        // so their number is the depth it recurses to.
+        for f in [families(), Families { fallback: (0..40).map(|i| format!("Fallback {i}")).collect(), ..families() }] {
+            let body = fontconfig_body(&f);
+            for operator in ["or", "and", "plus", "minus", "times", "contains", "not_contains", "eq", "not_eq"] {
+                assert!(body.matches(&format!("<{operator}>")).count() <= 1, "{operator} is repeated");
+            }
+            assert!(body.contains("<range><int>0x0600</int><int>0x06ff</int></range>"));
+            assert!(body.len() < 16 * 1024, "{} bytes", body.len());
+        }
+        assert!(nested_fontconfig_body(&families()).matches("<contains>").count() > 1000);
+    }
+
+    #[test]
+    fn the_next_start_replaces_the_rules_that_crashed_browsers() {
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        let gs = FakeGs::default();
+        let f = families();
+        let targets = Targets { browsers: true, ..Targets::default() };
+        apply(&f, targets, &env, &gs).unwrap();
+
+        let old = nested_fontconfig_body(&f);
+        let path = env.config.join(FONTCONFIG_REL);
+        std::fs::write(&path, &old).unwrap();
+        let mut record = load(&env.record).unwrap().expect("record");
+        record.before.iter_mut().find(|b| b.target == FONTCONFIG_REL).unwrap().written = Some(Disk::Text(&old).tag());
+        save_record(&env, &record).unwrap();
+
+        let report = apply(&f, targets, &env, &gs).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), fontconfig_body(&f));
+        assert!(report.kept.is_empty(), "{report:?}");
+        restore(&env, &gs).unwrap();
+        assert!(!path.exists(), "still Mandara's to take away");
     }
 
     fn build_minimal_ttf(family: &str, ranges: &[(u16, u16)], fixed_pitch: bool) -> Vec<u8> {
