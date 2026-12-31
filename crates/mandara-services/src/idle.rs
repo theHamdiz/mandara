@@ -37,9 +37,10 @@ mod controllers;
 use controllers::{Controllers, Seen};
 
 /// How long controllers that only drift are left alone before they are read
-/// again: some send that many times a millisecond.
+/// again: a stick may send hundreds of events a second, and the kernel keeps
+/// 64, so a press among them isn't lost.
 #[cfg(target_os = "linux")]
-const DRIFT_REST: Duration = Duration::from_secs(1);
+const DRIFT_REST: Duration = Duration::from_millis(100);
 /// `ext_idle_notifier_v1` version with `get_input_idle_notification`.
 const INPUT_IDLE_VERSION: u32 = 2;
 /// Events buffered for the consumer.
