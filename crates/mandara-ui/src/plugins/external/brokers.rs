@@ -22,6 +22,8 @@
 //!   re-entrantly).
 //! * `settings:<pointer>`: the appearance settings granted, read now and
 //!   changed in one config update a tick ([`settings`]).
+//! * `shell.read:<area>` and `shell.control:<area>`: the shell's own
+//!   commands, one area at a time ([`shell`]).
 //! * `windows.*`, `workspaces.*`, `system.read`, `osd.show` and
 //!   `theme.control` through the shell's own documented commands (the same
 //!   JSON `mandara msg` returns), never a command line the plugin wrote.
@@ -54,6 +56,13 @@ mod files;
 mod queue;
 pub mod relay;
 pub mod settings;
+mod shell;
+pub(super) use shell::QUESTION_OPEN;
+
+/// A state a plugin may follow changed by itself ([`shell::changed_now`]).
+pub(crate) fn state_changed(command: &'static str, cx: &mut App) {
+    shell::changed_now(command, cx);
+}
 
 /// Most items one page of a listing returns.
 pub const MAX_PAGE: usize = 60;
@@ -289,7 +298,7 @@ fn run(plugin: &str, r: &Request, cx: &mut App) -> Option<Result<Value, String>>
     // Studio runs plugin tabs without the shell's services.
     let shell_only = matches!(
         r.capability,
-        Capability::MediaRead | Capability::MediaControl | Capability::Notify | Capability::Events | Capability::WindowsRead | Capability::WindowsControl | Capability::WorkspacesRead | Capability::WorkspacesControl | Capability::SystemRead | Capability::Osd | Capability::WallpaperLive
+        Capability::MediaRead | Capability::MediaControl | Capability::Notify | Capability::Events | Capability::WindowsRead | Capability::WindowsControl | Capability::WorkspacesRead | Capability::WorkspacesControl | Capability::SystemRead | Capability::Osd | Capability::WallpaperLive | Capability::ShellRead(_) | Capability::ShellControl(_)
     );
     if shell_only && crate::hub::try_hub(cx).is_none() {
         return Some(Err("this works in the shell, not in Studio".into()));
@@ -361,6 +370,7 @@ fn run(plugin: &str, r: &Request, cx: &mut App) -> Option<Result<Value, String>>
             }
         }
         (Capability::Settings(scope), _) => return settings::run(plugin, scope, r, cx),
+        (Capability::ShellRead(_) | Capability::ShellControl(_), _) => return shell::run(plugin, r, cx),
         (Capability::Call(callee), _) => {
             // Next tick: the callee may call back without re-entering.
             let (caller, callee, op, payload, id) = (plugin.to_string(), callee.clone(), op.to_string(), r.payload.clone(), r.id);
@@ -420,6 +430,8 @@ fn run(plugin: &str, r: &Request, cx: &mut App) -> Option<Result<Value, String>>
                 Err("only https:// addresses without a user name or password".into())
             }
         }
+        // On some screens it would lie over the shell's question.
+        (Capability::Osd, "show") if crate::plugin_question::is_open(cx) => Err(mandara_i18n::t(QUESTION_OPEN).into()),
         (Capability::Osd, "show") => {
             let title = clip(&text(&r.payload, "title"), MAX_OSD_TITLE);
             if title.trim().is_empty() {
@@ -996,6 +1008,7 @@ pub(super) fn stop(plugin: &str, ids: &[u64], cx: &mut App) {
     files::stop(plugin, Some(ids));
     relay::stop(plugin, Some(ids));
     settings::stop(plugin, Some(ids));
+    shell::stop(plugin, Some(ids), cx);
     MEDIA_SUBS.with(|s| {
         let mut s = s.borrow_mut();
         if let Some(list) = s.get_mut(plugin) {
@@ -1024,6 +1037,7 @@ pub(super) fn forget(plugin: &str, cx: &mut App) {
     files::stop(plugin, None);
     relay::stop(plugin, None);
     settings::stop(plugin, None);
+    shell::stop(plugin, None, cx);
     super::launcher_updates::all(cx);
     MEDIA_SUBS.with(|s| s.borrow_mut().remove(plugin));
     EVENT_SUBS.with(|s| s.borrow_mut().remove(plugin));

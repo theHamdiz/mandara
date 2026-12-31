@@ -68,6 +68,7 @@ jobs:
           workspaces: |
             tools/mandara-delta
             plugins/examples/moon-phase
+            plugins/examples/quick-controls
 
       - name: Update tool, tests
         working-directory: tools/mandara-delta
@@ -81,4 +82,9 @@ jobs:
       - name: Example plugin, Clippy
         if: ${{ !cancelled() }}
         working-directory: plugins/examples/moon-phase
+        run: cargo clippy --locked --target wasm32-wasip2 -- -D warnings
+
+      - name: Quick controls example, Clippy
+        if: ${{ !cancelled() }}
+        working-directory: plugins/examples/quick-controls
         run: cargo clippy --locked --target wasm32-wasip2 -- -D warnings

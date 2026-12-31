@@ -12,6 +12,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use crate::extension::{self, Access, Capability};
+use crate::shell_control;
 
 /// A request a plugin queued.
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +27,23 @@ pub struct Request {
 impl Request {
     pub fn subscription(&self) -> bool {
         self.capability.is_subscription(&self.operation)
+    }
+
+    /// Whether it used up the click or key press it was made in.
+    pub fn uses_gesture(&self) -> bool {
+        match self.capability {
+            Capability::ShellRead(_) | Capability::ShellControl(_) => shell_control::words(&self.payload).ok().and_then(|w| shell_control::rule(&w)).is_some_and(|r| r.level.needs_click()),
+            _ => self.capability.needs_activation(&self.operation),
+        }
+    }
+
+    /// The thing a shell command sets, when a newer value makes this
+    /// request pointless ([`shell_control::setter`]).
+    fn setter(&self) -> Option<Vec<String>> {
+        if self.operation != "run" || !matches!(self.capability, Capability::ShellControl(_)) {
+            return None;
+        }
+        shell_control::words(&self.payload).ok().and_then(|w| shell_control::setter(&w).map(<[String]>::to_vec))
     }
 }
 
@@ -98,6 +116,8 @@ struct Open {
     capability: Capability,
     /// A second capability it relies on (an `events` topic's read one).
     also: Option<Capability>,
+    /// What it sets ([`Request::setter`]).
+    setter: Option<Vec<String>>,
 }
 
 impl Open {
@@ -145,6 +165,9 @@ pub struct Broker {
 /// The answer a large waiting result gives up for newer ones when the
 /// plugin's replies outgrow [`extension::MAX_INBOX_BYTES`].
 pub const DROPPED_REPLY: &str = "reply dropped: too many large replies waiting";
+
+/// The answer of a value a newer one took the place of.
+pub const REPLACED_REPLY: &str = "{\"replaced\":true}";
 
 /// Bytes a waiting result holds.
 fn result_bytes(result: &Result<String, String>) -> usize {
@@ -254,6 +277,16 @@ impl Broker {
             Capability::Settings(scope) => {
                 crate::settings_scope::Request::parse(scope, &operation, &payload)?;
             }
+            // Which command it is, whether this area has it and whether it
+            // needs a click: checked again by the shell, which knows the
+            // command by its path.
+            Capability::ShellRead(area) | Capability::ShellControl(area) => {
+                let words = shell_control::words(&payload)?;
+                shell_control::check(shell_control::rule(&words), &words, *area, matches!(capability, Capability::ShellControl(_)), activated)?;
+                if operation == "subscribe" && !shell_control::WATCHED.contains(&words.join(" ").as_str()) {
+                    return Err(format!("`{}` can't be followed (these can: {})", words.join(" "), shell_control::WATCHED.join(", ")));
+                }
+            }
             Capability::NetImages if !payload.get("url").is_some_and(serde_json::Value::is_string) => return Err("`url` (an https:// address) is needed".into()),
             _ => {}
         }
@@ -266,14 +299,47 @@ impl Broker {
                 return Err(format!("the `{topic}` topic also needs `{needs}`"));
             }
         }
-        let subscription = capability.is_subscription(&operation);
+        let request = Request { id: 0, capability, operation, payload };
+        // A slider being dragged: the newest value stands for the ones
+        // still waiting, so it always has a place.
+        if let Some(target) = request.setter() {
+            self.supersede(&target);
+        }
+        let subscription = request.subscription();
         let (open, limit) = if subscription { (self.open(true), extension::MAX_SUBSCRIPTIONS) } else { (self.open(false), extension::MAX_PENDING_REQUESTS) };
         if open >= limit {
             return Err(format!("too many {} at once (at most {limit})", if subscription { "subscriptions" } else { "waiting requests" }));
         }
         let id = self.issue().ok_or("no request ids are left")?;
-        self.queued.push(Request { id, capability, operation, payload });
+        self.queued.push(Request { id, ..request });
         Ok(id)
+    }
+
+    /// Whether the newest queued request used up its click or key press.
+    pub fn newest_used_gesture(&self) -> bool {
+        self.queued.last().is_some_and(Request::uses_gesture)
+    }
+
+    /// Answers the waiting requests that set `target`: a newer value came.
+    fn supersede(&mut self, target: &[String]) {
+        let mut old: Vec<(u64, Capability)> = Vec::new();
+        self.queued.retain(|r| {
+            let same = r.setter().is_some_and(|t| t == target);
+            if same {
+                old.push((r.id, r.capability.clone()));
+            }
+            !same
+        });
+        self.outstanding.retain(|o| {
+            let same = o.setter.as_deref() == Some(target);
+            if same {
+                old.push((o.id, o.capability.clone()));
+            }
+            !same
+        });
+        for (id, capability) in old {
+            self.push_inbox(Waiting { id, result: Ok(REPLACED_REPLY.into()), capability, also: None, invalidated: false });
+        }
     }
 
     /// `broker.cancel`.
@@ -289,7 +355,7 @@ impl Broker {
     /// answered (subscriptions until cancelled).
     pub fn take_requests(&mut self) -> Vec<Request> {
         let taken = std::mem::take(&mut self.queued);
-        self.outstanding.extend(taken.iter().map(|r| Open { id: r.id, subscription: r.subscription(), capability: r.capability.clone(), also: topic_capability(r) }));
+        self.outstanding.extend(taken.iter().map(|r| Open { id: r.id, subscription: r.subscription(), capability: r.capability.clone(), also: topic_capability(r), setter: r.setter() }));
         taken
     }
 
@@ -462,6 +528,82 @@ mod tests {
         assert_eq!(broker.take_cancelled(), [listing]);
         assert!(broker.take_requests().is_empty());
         assert!(!broker.deliver(&access, listing, Ok("late bytes after regrant".into())));
+    }
+
+    fn command(words: &[&str]) -> String {
+        serde_json::json!({ "command": words }).to_string()
+    }
+
+    fn shell_access() -> Access {
+        let all: Vec<String> = ["shell.control:audio", "shell.read:network", "shell.control:session"].map(String::from).into();
+        Access::new(&all, &all)
+    }
+
+    #[test]
+    fn shell_commands_are_checked_when_they_are_asked_for() {
+        let access = shell_access();
+        let mut b = Broker::default();
+        let mut run = |cap: &str, words: &[&str], click: bool| b.submit(&access, click, cap, "run".into(), &command(words));
+        assert!(run("shell.control:audio", &["audio", "volume", "set", "40"], false).is_ok());
+        assert!(run("shell.read:network", &["network", "status"], false).is_ok());
+        for (cap, words, click, why) in [
+            ("shell.read:network", &["network", "wifi", "power", "off"][..], true, "shell.control:network"),
+            ("shell.control:audio", &["network", "status"], true, "shell.read:network"),
+            ("shell.control:session", &["session", "do", "shutdown"], false, "click"),
+            ("shell.control:session", &["config", "set", "/plugins", "{}"], true, "never"),
+            ("shell.control:session", &["no-such-thing"], true, "isn't a command"),
+            ("shell.control:network", &["network", "status"], true, "permissions"),
+        ] {
+            let e = run(cap, words, click).unwrap_err();
+            assert!(e.contains(why), "{e}");
+        }
+        assert!(b.submit(&access, true, "shell.control:audio", "run".into(), "{\"command\":\"audio mute\"}").is_err());
+    }
+
+    #[test]
+    fn a_risky_command_uses_up_the_click() {
+        let access = shell_access();
+        let mut b = Broker::default();
+        b.submit(&access, true, "shell.control:audio", "run".into(), &command(&["audio", "mute"])).unwrap();
+        assert!(!b.newest_used_gesture());
+        b.submit(&access, true, "shell.control:session", "run".into(), &command(&["session", "do", "reboot"])).unwrap();
+        assert!(b.newest_used_gesture());
+    }
+
+    #[test]
+    fn only_kept_states_can_be_followed() {
+        let access = shell_access();
+        let mut b = Broker::default();
+        let id = b.submit(&access, false, "shell.control:audio", "subscribe".into(), &command(&["audio", "status"])).unwrap();
+        assert!(b.take_requests()[0].subscription());
+        assert!(b.deliver(&access, id, Ok("1".into())) && b.is_open(id));
+        assert!(b.submit(&access, false, "shell.control:audio", "subscribe".into(), &command(&["audio", "volume", "up"])).is_err());
+        assert!(b.submit(&access, false, "shell.read:network", "subscribe".into(), &command(&["network", "wifi", "list"])).is_err());
+    }
+
+    /// A drag asks far more often than answers come back: the newest value
+    /// always gets through, and every older one is answered.
+    #[test]
+    fn a_dragged_slider_never_runs_out_of_requests() {
+        let access = shell_access();
+        let mut b = Broker::default();
+        let mut ids = Vec::new();
+        for v in 0..extension::MAX_PENDING_REQUESTS * 3 {
+            ids.push(b.submit(&access, false, "shell.control:audio", "run".into(), &command(&["audio", "volume", "set", &v.to_string()])).unwrap());
+            if v % 2 == 0 {
+                b.take_requests();
+            }
+        }
+        let last = ids.pop().unwrap();
+        assert_eq!(b.take_requests().iter().map(|r| r.id).collect::<Vec<_>>(), [last]);
+        assert!(!b.deliver(&access, ids[0], Ok("late".into())), "an older one's result is dropped");
+        let replies = b.take_replies();
+        assert_eq!(replies.iter().map(|(id, _)| *id).collect::<Vec<_>>(), ids);
+        assert!(replies.iter().all(|(_, r)| r.as_deref() == Ok(REPLACED_REPLY)));
+        // Another stream's volume isn't the same thing.
+        b.submit(&access, false, "shell.control:audio", "run".into(), &command(&["audio", "stream", "volume", "7", "40"])).unwrap();
+        b.submit(&access, false, "shell.control:audio", "run".into(), &command(&["audio", "stream", "volume", "8", "40"])).unwrap();
+        assert_eq!(b.take_requests().len(), 2);
     }
 
     #[test]

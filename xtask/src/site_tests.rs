@@ -87,7 +87,12 @@ fn language_models_get_every_guide_at_an_address_that_exists() {
     let index = read("llms.txt");
     for link in index.split(&format!("({SITE}/")).skip(1) {
         let path = link.split(')').next().unwrap();
-        assert!(known.contains(&format!("{SITE}/{path}")) || crate::root().join(path).is_file(), "{path}");
+        let (file, section) = path.split_once('#').map_or((path, None), |(file, section)| (file, Some(section)));
+        assert!(known.contains(&format!("{SITE}/{file}")) || crate::root().join(file).is_file(), "{path}");
+        if let Some(section) = section {
+            let guide = read(&file.replace(".html", ".md"));
+            assert!(crate::wiki::markdown::headings(&guide).iter().any(|h| h.slug == section), "{path}: no such section");
+        }
     }
     let full = read("llms-full.txt");
     for source in pages.iter().filter_map(|p| p.source.as_deref()) {
@@ -95,6 +100,16 @@ fn language_models_get_every_guide_at_an_address_that_exists() {
         if !["docs/README.md", "CHANGELOG.md"].contains(&source) {
             assert!(full.contains(&format!("{{% include_relative {source} %}}")), "llms-full.txt: {source}");
         }
+    }
+    // The site's builder reads these too, so none may hold its braces.
+    let example = "plugins/examples/quick-controls";
+    let mut code = vec!["crates/mandara-plugins/wit/plugin.wit".to_string(), format!("{example}/plugin.toml"), format!("{example}/Cargo.toml")];
+    let files = std::fs::read_dir(crate::root().join(example).join("src")).unwrap();
+    code.extend(files.map(|f| format!("{example}/src/{}", f.unwrap().file_name().to_string_lossy())));
+    for source in code {
+        assert!(full.contains(&format!("{{% include_relative {source} %}}")), "llms-full.txt: {source}");
+        let text = read(&source);
+        assert!(!text.contains("{{") && !text.contains("{%"), "{source}: braces the site's builder would read");
     }
 }
 

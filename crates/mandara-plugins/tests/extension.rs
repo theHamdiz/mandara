@@ -365,6 +365,55 @@ fn commands_reach_the_plugin_as_a_gesture() {
     assert!(log(&mut p).contains("command remind tonight"));
 }
 
+/// A plugin runs the shell's commands only inside the areas it was granted,
+/// with a click where one is needed, and never the ones kept from plugins.
+#[test]
+fn shell_commands_follow_their_area_level_and_grant() {
+    use_scratch_cache();
+    let declared: Vec<String> = ["shell.control:audio", "shell.read:network", "shell.control:session"].map(String::from).into();
+    let granted = &declared[..2];
+    let mut p = extension("ok", Access::new(&declared, granted)).unwrap();
+    let mut ask = |capability: &str, operation: &str, payload: &str, activation: Activation| {
+        let words = ["request", capability, operation, payload].map(String::from).to_vec();
+        p.on_event(&PluginEvent { context: context(), node: String::new(), action: "request".into(), value: EventValue::Command(words) }, activation);
+        let requests = p.take_requests();
+        (requests.first().map(|r| r.operation.clone()), log(&mut p))
+    };
+    let run = |words: &str| format!("{{\"command\":[{}]}}", words.split(' ').map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(","));
+
+    // A slider may set the volume on its own; both permissions may read.
+    assert!(ask("shell.control:audio", "run", &run("audio volume set 40"), Activation::Automatic).0.is_some());
+    assert!(ask("shell.read:network", "run", &run("network status"), Activation::Automatic).0.is_some());
+    assert!(ask("shell.control:audio", "subscribe", &run("audio status"), Activation::Automatic).0.is_some());
+    for (capability, operation, words, why) in [
+        ("shell.read:network", "run", "network wifi power off", "changes"),
+        ("shell.control:audio", "run", "network status", "another area"),
+        ("shell.control:session", "run", "session do reboot confirm", "declared, not granted"),
+        ("shell.control:apps", "run", "apps list", "not declared"),
+        ("shell.control:audio", "subscribe", "audio volume set 40", "not a state"),
+        ("shell.control:audio", "run", "polkit demo", "never"),
+        ("shell.control:audio", "run", "no such command", "unknown"),
+    ] {
+        let (request, seen) = ask(capability, operation, &run(words), Activation::User);
+        assert!(request.is_none(), "{why}: {words}");
+        assert!(seen.contains("Err("), "{why}: {seen}");
+    }
+
+    // Granting the session area isn't enough without a click.
+    assert!(p.set_access(Access::new(&declared, &declared)));
+    let restart = ["request", "shell.control:session", "run", &run("session do reboot confirm")].map(String::from).to_vec();
+    let event = PluginEvent { context: context(), node: String::new(), action: "request".into(), value: EventValue::Command(restart) };
+    p.on_event(&event, Activation::Automatic);
+    assert!(p.take_requests().is_empty(), "a timer can't ask for a restart");
+    p.on_event(&event, Activation::User);
+    let asked = p.take_requests();
+    assert_eq!(asked.len(), 1, "a click can");
+    // Taking the permission back closes it before the person answers.
+    assert!(p.set_access(Access::new(&declared, granted)));
+    assert!(p.take_cancelled().contains(&asked[0].id));
+    assert!(!p.deliver(asked[0].id, Ok("{}".into())));
+}
+
 #[test]
 fn project_handles_follow_the_folder_grant_and_are_never_pictures() {
     use_scratch_cache();

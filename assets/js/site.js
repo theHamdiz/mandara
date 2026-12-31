@@ -318,7 +318,7 @@
     const facts = document.querySelector(".facts");
     if (facts) observer.observe(facts);
     if (!reduceMotion.matches) {
-      for (const part of document.querySelectorAll(".section-head, .gallery .surface, .looks-picker, .bars-picker, .bento .piece, .studio-grid > *, .departure, .language-cloud, .arabic-shot, .shelf-group, .keys-panel, .install-grid > *, .question, .foot-cta")) {
+      for (const part of document.querySelectorAll(".section-head, .gallery .surface, .looks-picker, .bars-picker, .bento .piece, .studio-grid > *, .departure, .language-cloud, .arabic-shot, .shelf-group, .build-grid > *, .keys-panel, .install-grid > *, .question, .foot-cta")) {
         const siblings = [...part.parentElement.children];
         part.classList.add("reveal");
         part.style.setProperty("--i", String(Math.min(siblings.indexOf(part), 6)));

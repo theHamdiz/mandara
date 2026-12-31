@@ -6,7 +6,7 @@
 //! home page, the sidebar and the footer around them. A link that leads
 //! nowhere is an error, so the test below also guards the guides.
 
-mod markdown;
+pub(crate) mod markdown;
 #[cfg(test)]
 mod tests;
 

@@ -35,7 +35,7 @@ mod brokers;
 mod reload;
 pub(crate) mod launcher_updates;
 pub use reload::Reload as ReloadState;
-pub(crate) use brokers::live;
+pub(crate) use brokers::{live, state_changed};
 pub use brokers::relay::{ShellRelay, command as relay_live_wallpaper};
 pub use brokers::settings::{RelayError as SettingsRelayError, SettingsRelay, command as relay_settings};
 
@@ -551,6 +551,11 @@ pub fn tone_color(t: Tone, p: &MandaraPalette) -> Color {
 /// anything else would act outside the WebAssembly sandbox.
 fn run_commands(plugin: &str, lines: Vec<String>, cx: &mut App) {
     if lines.is_empty() {
+        return;
+    }
+    // Like the shell commands: nothing covers the question or takes its keys.
+    if crate::plugin_question::is_open(cx) {
+        tracing::warn!(target: "mandara::plugin", "plugin `{plugin}`: {}", brokers::QUESTION_OPEN);
         return;
     }
     // Extension plugins also need the capability a command stands for: the

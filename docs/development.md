@@ -67,7 +67,8 @@ places, and `cargo test -p xtask site` checks that they agree:
 - `index.html` carries the homepage's own tags, and its structured data
   repeats the page's description and questions word for word.
 - `sitemap.xml`, `robots.txt`, `llms.txt` (a summary for language models) and
-  `llms-full.txt` (every guide in one file) sit at the top of the site.
+  `llms-full.txt` (every guide in one file, with the plugin interface and an
+  example plugin's source) sit at the top of the site.
 
 A new guide needs an entry in `_config.yml`, a card, and a line in
 `sitemap.xml` and `llms-full.txt`. An example with double braces needs

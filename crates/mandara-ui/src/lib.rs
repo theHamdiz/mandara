@@ -66,6 +66,7 @@ pub mod opener;
 pub mod peek;
 pub mod overlays;
 pub mod overview_typing;
+mod plugin_question;
 pub mod polkit;
 pub mod powerctl;
 pub mod plugin_art;

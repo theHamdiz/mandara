@@ -317,6 +317,7 @@ A pill per item
 A pill with a label that sends its action
 A plain header, boxed settings and restrained controls.
 A plugin is a folder with a manifest and a WebAssembly component. This example contains every field and every setting type.
+A plugin you installed asked for this. Mandara asks every time, and nothing happens unless you allow it.
 A popup under the pointer doesn't time out
 A post and its comments as JSON
 A process using this much CPU (percent of one core) is highlighted
@@ -401,6 +402,7 @@ A “Mandara” color scheme in ~/.config/wezterm/colors
 A “Mandara” editor theme
 AI Shell Agent
 AI agent companion
+AI chat, models and translation
 AI rendering of the meaning
 AI usage
 AM
@@ -660,6 +662,7 @@ Allow reading Claude Code's local logs to see your tokens
 Allow this connection?
 Allow this device?
 Allow your user once:
+Allow {plugin} to do this?
 Along a side
 Already bound in your compositor config: {chords}
 Already gone
@@ -779,6 +782,7 @@ Another program is using the package manager. Wait for it to finish (or close it
 Another translation in your language, by its identifier (`mandara msg quran editions` lists them); empty uses the default. Arabic shows no translation
 Another variation
 Another wallpaper was chosen first
+Answer Mandara's question about a plugin first
 Answer a few questions or set the style yourself; the rest is a surprise. There is always another one, and nothing is saved until you press Save.
 Answer a notification that offers an inline reply
 Answered in {ms} ms
@@ -882,6 +886,7 @@ Apps with a camera open
 Apps with an urgent window or a critical notification animate; pick the style on the Motion page
 Apps you trust, e.g. a voice assistant that always listens. Case-insensitive regular expressions.
 Apps you used lately, after the running ones
+Apps, launcher and tray
 Apps, settings, commands
 Apps, settings, commands, “/” slash commands and skills, “=” calculator; off disables the keybind, edge and menu entry
 Aqua
@@ -1107,6 +1112,7 @@ Bare icons
 Bare icons, every item on its own pill, or each group on one island
 Bars
 Bars that move with the sound in the now-playing card
+Bars, dock, panels and desktop
 Base currency
 Bass boost
 Batt.
@@ -1122,6 +1128,7 @@ Battery health, cycles, rate and time estimates (JSON)
 Battery level
 Battery low
 Battery warning at
+Battery, power profile and keep awake
 Bauhaus
 Be easy in your dealings
 Be just with those in your care
@@ -2458,6 +2465,7 @@ Display manager
 Display name
 Display settings…
 Displays
+Displays, brightness and night light
 Dissolve: the old image burns away along a glowing edge
 Distance from the edge
 Distance from the middle to the items; it grows on its own when many items need room
@@ -2494,6 +2502,7 @@ Dog
 Dokkodo
 Don Quixote I.46
 Don Quixote II.10
+Don't allow
 Don't install Mandara's icon set, Colloid (Studio → Maintenance can install it later).
 Don't install Playhead, Mandara's Music app (Studio → About can install it later).
 Don't install skwir, Mandara's Files app (Studio → About can install it later).
@@ -2611,6 +2620,7 @@ Drive
 Drive {n}
 Drives
 Drives and their volumes: filesystem, mount points, usage, encryption (JSON)
+Drives, shared files, shelves and backups
 Drizzle
 Drop an app here, or choose a file
 Drop an app on the dock or here to install it.
@@ -4749,6 +4759,7 @@ Lock the screen (--demo previews it without locking; --stop-demo closes the prev
 Lock the screen before sleeping
 Lock when the lid closes
 Lock, log out, sleep, hibernate, restart or shut down
+Lock, sleep, log out and shut down
 Locked
 Locked {device}
 Locked · {size}
@@ -5336,6 +5347,7 @@ Music & visualizers
 Music app
 Music or video playing over MPRIS holds back screen-off and sleep, never the lock
 Music player
+Music, radio and soundscapes
 Music, screenshots, color and ambient sound
 Muslim
 Mute
@@ -5923,6 +5935,7 @@ Notes
 Notes (every topic, or one), most recently edited first
 Notes folder
 Notes on the Analytical Engine
+Notes, tasks, calendar and timers
 Nothing
 Nothing coming up
 Nothing copied yet
@@ -5985,6 +5998,7 @@ Notification count
 Notification history, newest first
 Notification server
 Notifications
+Notifications and progress
 Notifications from your apps land here
 Notifications in their own tab after yours, instead of a card
 Notifications is a built-in tab after yours. Turn it on or off in Settings.
@@ -6527,6 +6541,7 @@ Pharos Night
 Phase offset between neighbouring cells; spread of the ripple
 Phone
 Phone Connect
+Phone and smart home
 Phonebook access
 Phones and laptops can join this network; they use this computer's connection.
 Photo
@@ -6759,6 +6774,7 @@ Practice is the best of all instructors.
 Pray on time
 Prayer times
 Prayer times list
+Prayer times, Quran and hadith
 Preamp
 Prebuilt releases require Linux on an x86_64 or aarch64 CPU, or FreeBSD on x86_64.
 Precision
@@ -6838,6 +6854,7 @@ Problem
 Procedural wallpapers and seamless video loops, made on your machine in any size
 Process hunter
 Processes
+Processes, services and system details
 Processor
 Productive
 Productivity
@@ -7718,6 +7735,7 @@ Screenshot of a window
 Screenshot of the screen
 Screenshot taken
 Screenshots
+Screenshots, recording and color picker
 Scripts
 Scripts and plugins
 Scripts report here: mandara msg progress start build
@@ -8298,6 +8316,7 @@ Softness
 Software
 Software cursor
 Software dimming
+Software updates
 Solid
 Solid color
 Solid pill
@@ -9509,6 +9528,7 @@ Themes
 Themes & looks…
 Themes → Boot
 Themes, session actions, plugins, Studio pages, commands and skills
+Themes, wallpapers, icons and fonts
 Then {collection}
 There are no fonts in this archive
 There are too many sources; remove one first
@@ -10387,6 +10407,7 @@ Volume sliders
 Volume step
 Volume up
 Volume, brightness and the other pop-up indicators
+Volume, sound devices and equalizer
 W
 WASM plugins
 WEP key
@@ -10483,6 +10504,7 @@ Weather request failed: {error}
 Weather ribbon
 Weather sentence
 Weather unavailable
+Weather, feeds and online services
 Weather, prayer times, world clocks and more at a glance
 Web & shortcuts
 Web addresses as colourful tiles
@@ -10557,6 +10579,7 @@ What you do not want done to yourself, do not do to others.
 What's in {version}
 What's new
 Whatever has happened, sincere repentance opens the way again.
+Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes software, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach.
 When
 When Bluetooth turns on, at login and after sleep
 When I walk along with two others, they may serve me as my teachers.
@@ -10638,6 +10661,7 @@ Wi-Fi is off
 Wi-Fi password
 Wi-Fi, Bluetooth, do not disturb and more; shapes that change when on
 Wi-Fi, VPN, hotspot and Bluetooth devices
+Wi-Fi, network and VPN
 Widest name
 Widget kinds come from plugins: switch them on or off in Studio → Plugins (Desktop widgets).
 Widget sidebar
@@ -10696,6 +10720,7 @@ Windows in plain searches
 Windows prefix
 Windows tile around a dock that never hides
 Windows tracked
+Windows, workspaces and compositor
 Wipe
 Wipe along the strokes
 Wipes the clipboard if it still holds the code (0 = never)
@@ -10880,6 +10905,7 @@ Your khatm as a ring, with the surah you're reading and a click to continue
 Your latest changes are not saved yet ({error}).
 Your local repositories at a glance: branch, uncommitted changes, unpushed commits
 Your location
+Your location and time zone
 Your logo or picture at boot
 Your looks
 Your machine at a glance, screen time, the next prayer, a search field, your GitHub year, exchange rates, AI usage and your games
@@ -11647,6 +11673,8 @@ your default
 {app}, Mandara's Music app
 {app}, a terminal you can add
 {app}: daily limit reached
+{area}: see and control
+{area}: see only
 {author}, {work}
 {binary} answered with more than expected
 {binary} failed ({status})

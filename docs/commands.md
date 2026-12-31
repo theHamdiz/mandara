@@ -11,6 +11,11 @@ mandara msg <command> [args]          # run one against the running shell
 mandara msg --json <command> [args]   # reply as JSON ({"ok": …, "data": …})
 ```
 
+Third-party plugins can run most of these too. In the JSON catalog,
+`plugin.permission` is what the plugin has to ask for and `plugin.level` how
+careful Mandara is with the command (see
+[Controlling the shell](../PLUGINS.md#controlling-the-shell)).
+
 The lists below are a guided tour, grouped by area. Words after `#` are the
 command's siblings and arguments.
 

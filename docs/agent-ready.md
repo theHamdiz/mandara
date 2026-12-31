@@ -41,5 +41,11 @@ Mandara is a platform as much as a shell:
 - **Theme everything, if you want.** One palette drives the shell and, for each app you switch on, your terminal,
   editors, GTK and Qt apps, browsers and compositor borders.
 - **Extend it safely.** Sandboxed plugins can add bar items, panels and
-  sidebar cards, and reach users through the marketplace the day you tag a
-  release.
+  sidebar cards, and control anything the shell has a command for, one
+  permission for each part of it. In `mandara commands --json`,
+  `plugin.permission` is what a plugin asks for and `plugin.level` says when it
+  needs a click or a yes. [Controlling the shell](../PLUGINS.md#controlling-the-shell)
+  has the rules, and
+  [`quick-controls`](https://github.com/theHamdiz/mandara/tree/main/plugins/examples/quick-controls)
+  is an example to copy. Plugins reach users through the marketplace the day
+  you tag a release.

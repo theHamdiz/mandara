@@ -319,7 +319,7 @@ fn run() -> Result<()> {
         Some(Cmd::Commands { json }) => {
             let registry = build_registry();
             if json {
-                println!("{}", serde_json::to_string_pretty(&registry.commands.catalog_json())?);
+                println!("{}", serde_json::to_string_pretty(&registry.commands.catalog_with_access_json())?);
             } else {
                 use std::io::Write as _;
                 // Write through a locked handle and stop quietly on a closed
@@ -702,7 +702,7 @@ fn run_shell() -> Result<()> {
                 }
                 let output = cx.update(|cx| {
                     if args.first().map(String::as_str) == Some("commands") {
-                        return Ok(mandara_plugins::Output::Value(cx.global::<PluginRegistry>().commands.catalog_json()));
+                        return Ok(mandara_plugins::Output::Value(cx.global::<PluginRegistry>().commands.catalog_with_access_json()));
                     }
                     let registry = cx.global::<PluginRegistry>().commands.clone();
                     asker.asking(|| mandara_ui::dismiss::with_origin(mandara_ui::dismiss::Origin::External, cx, |cx| registry.execute(&args, cx)))

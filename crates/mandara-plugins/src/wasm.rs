@@ -250,10 +250,9 @@ impl mandara::plugin::storage::Host for HostState {
 
 impl mandara::plugin::broker::Host for HostState {
     fn submit(&mut self, request: mandara::plugin::broker::Request) -> Result<u64, String> {
-        let needs_gesture = extension::Capability::parse(&request.capability).is_ok_and(|c| c.needs_activation(&request.operation));
         let id = self.broker.submit(&self.access, self.activated, &request.capability, request.operation, &request.payload)?;
         // One sensitive action per gesture: a click can't authorise a burst.
-        if needs_gesture {
+        if self.broker.newest_used_gesture() {
             self.activated = false;
         }
         Ok(id)
