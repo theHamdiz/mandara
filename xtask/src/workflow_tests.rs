@@ -589,6 +589,25 @@ fn companions_ship_with_every_release_build_and_ci_checks_them() {
     }
 }
 
+/// xtask shares crates with the shell, but runs in jobs without `nasm` (the
+/// version bump, signing, the plugin builds): the video codecs' assembly is
+/// only asked for by the programs that play video.
+#[test]
+fn xtask_builds_without_an_assembler() {
+    let tree = std::process::Command::new(env!("CARGO"))
+        .args(["tree", "--locked", "--offline", "-p", "xtask", "-e", "normal,build", "--prefix", "none", "-f", "{p} {f}"])
+        .current_dir(crate::root())
+        .output()
+        .unwrap();
+    assert!(tree.status.success(), "{}", String::from_utf8_lossy(&tree.stderr));
+    let tree = String::from_utf8(tree.stdout).unwrap();
+    assert!(tree.lines().any(|line| line.starts_with("mandara-config ")), "the tree lists xtask's crates");
+    for line in tree.lines() {
+        let codec = line.starts_with("rav1d ") || line.starts_with("rav1e ");
+        assert!(!(codec && line.contains("asm")), "xtask would need nasm: {line}");
+    }
+}
+
 /// `@NAME@` placeholders in `text` (release-time substitutions).
 fn placeholders(text: &str) -> Vec<&str> {
     let mut found = Vec::new();
