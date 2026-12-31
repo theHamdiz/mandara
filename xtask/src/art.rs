@@ -68,7 +68,11 @@ const MAX_DITHER_ERROR: f32 = 8.0;
 const INK: [u8; 3] = [0xFF, 0xF3, 0xDB];
 /// The floating layers' drop shadow.
 const SHADOW_COLOR: [u8; 3] = [0x03, 0x0B, 0x18];
-const SHADOW_ALPHA: f32 = 100.0 / 255.0;
+const SHADOW_ALPHA: f32 = 0.0;
+/// Covers are flat: a dark shade of the icon's own colour, nothing tilted.
+const FLAT_BASE: [u8; 3] = [14, 22, 32];
+const FLAT_ICON_SHARE: f32 = 0.38;
+const COVER_TILT: f32 = 0.0;
 const SHADOW_OFFSET: (i64, i64) = (2, 27);
 const SHADOW_BLUR_SIGMA: f32 = 24.0;
 /// Trims float noise (cos 90° ≠ 0) before rounding a rotated size up.
@@ -641,6 +645,13 @@ pub fn compose(record: &Record, font: &FontRef) -> Result<RgbaImage> {
         over(&mut canvas, &motif, 0, 0);
     }
     let has_panel = record.panel.is_some();
+    let tile = load_rgba(&assets().join("plugins").join(&record.id).join("icon.png"))?;
+    // Inside the tile and clear of the glyph.
+    let own = *tile.get_pixel(tile.width() / 2, tile.height() / 12);
+    let flat: [u8; 3] = std::array::from_fn(|i| (f32::from(FLAT_BASE[i]) * (1.0 - FLAT_ICON_SHARE) + f32::from(own[i]) * FLAT_ICON_SHARE).round() as u8);
+    for pixel in canvas.pixels_mut() {
+        *pixel = image::Rgba([flat[0], flat[1], flat[2], u8::MAX]);
+    }
     let icon_size = if has_panel { ICON_WITH_PANEL } else { ICON_ALONE };
     let svg_path = assets().join("plugins").join(&record.id).join("icon.svg");
     let svg = std::fs::read(&svg_path).map_err(|e| format!("{}: {e}", svg_path.display()))?;
@@ -649,9 +660,9 @@ pub fn compose(record: &Record, font: &FontRef) -> Result<RgbaImage> {
         let y = if title_lines(&record.name).len() == 2 { ICON_PANEL_Y_TWO_LINES } else { ICON_PANEL_Y_ONE_LINE };
         float_layer(&mut canvas, &icon, (ICON_PANEL_X, y), 0.0);
         let panel = contain(&panel_image(record)?, PANEL_BOX);
-        float_layer(&mut canvas, &panel, PANEL_CENTER, record.angle);
+        float_layer(&mut canvas, &panel, PANEL_CENTER, record.angle * COVER_TILT);
     } else {
-        float_layer(&mut canvas, &icon, ICON_ALONE_CENTER, record.angle);
+        float_layer(&mut canvas, &icon, ICON_ALONE_CENTER, record.angle * COVER_TILT);
     }
     draw_title(&mut canvas, &record.name, has_panel, font);
     Ok(canvas)

@@ -10,6 +10,8 @@ Mandara looks flat and solid now, and liquid glass is yours to switch on.
 
 ### Improved
 
+- Plugin thumbnails are flat: the icon on a plain colour, without the glowing
+  backgrounds, tilt or shadows.
 - Make the main menu's Apps & tools grid yours: reorder or switch off tiles,
   add panels and your own commands, and pick 3 to 5 columns (Studio → Bars).
 - Each widget on a bar can have its own icon size, capsule colour or no capsule
