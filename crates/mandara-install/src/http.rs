@@ -19,7 +19,7 @@ pub fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
 }
 
 /// Settings for a new agent, with `ring` as its encryption. Use this in place
-/// of `crate::http::config_builder()`.
+/// of `ureq::Agent::config_builder()`.
 pub fn config_builder() -> ConfigBuilder<AgentScope> {
     let tls = TlsConfig::builder().unversioned_rustls_crypto_provider(crypto()).build();
     Config::builder().tls_config(tls)
