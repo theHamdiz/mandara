@@ -3,7 +3,7 @@
 //! turns a tilted region upright.
 //!
 //! Mandara patch 3. Taken from `imageproc` 0.27 (MIT, Copyright (c) 2015
-//! PistonDevelopers), reduced to the pixel types and options the engine uses,
+//! PistonDevelopers; its license is in LICENSE-MIT-imageproc), reduced to the pixel types and options the engine uses,
 //! so `imageproc` with its linear algebra, random numbers and drawing is not
 //! linked. The projection's 8 × 8 system is solved by elimination instead of
 //! a singular value decomposition.
