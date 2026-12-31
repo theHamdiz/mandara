@@ -57,7 +57,7 @@ changes; an empty collection starts no painter or weather service.
 
 - **Mandara Login** is a complete login manager: a
   [greetd](https://sr.ht/~kennylevinsen/greetd/) greeter in the same binary.
-  Backgrounds are AV1 video clips decoded in pure Rust (no ffmpeg or
+  Backgrounds are AV1 video clips it decodes itself (no ffmpeg or
   GStreamer), a slow-zoom slideshow or a generated OKLCH aurora. It has a
   rolling clock, springy entrances, a breathing avatar ring, typing ripples,
   a shake on a wrong password and a cinematic zoom into your session.

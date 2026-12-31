@@ -48,6 +48,21 @@ border and its parallel row processing.
 Keep Git installed when building from a checkout. Cargo uses the Git client
 to fetch pinned GitHub dependencies, including the first build on Nix runners.
 
+## Processor code
+
+The AV1 decoder and encoder carry hand-written code for AVX2, AVX-512 (assembled
+by [nasm](https://nasm.us), needed to build on x86-64) and NEON, and pick what
+the processor has while running. So every build is fast at video, also the plain
+x86-64 one. Measured on a Ryzen 9 9950X with a 1080p clip, against the same
+build without that code: decoding took 58 ms instead of 319 ms, encoding 2.1 s
+instead of 10.7 s. `cargo test -p mandara-media --test processor_code` checks
+that both decode to the same pictures.
+
+The rest of Mandara gets faster with the x86-64-v3 build
+(`RUSTFLAGS="-C target-cpu=x86-64-v3"`): shrinking a 4K picture took 48% less
+time, reading a wallpaper's colours 20%, writing WebP 17%. A build for AVX-512
+(`x86-64-v4`) gained at most a few percent more, so none is released.
+
 ## Build options: memory allocator
 
 Mandara uses the system's malloc. The default feature `alloc-system-tuned` of

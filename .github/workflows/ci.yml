@@ -43,7 +43,7 @@ jobs:
           # Ubuntu's mirrors sometimes stop resolving for a few minutes: retry
           # the whole update + install with growing pauses (up to ~5 min).
           for attempt in 1 2 3 4 5 6; do
-            sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends build-essential pkg-config cmake libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev && break
+            sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends build-essential nasm pkg-config cmake libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev && break
             [ "$attempt" = 6 ] && exit 1
             echo "apt-get failed (attempt $attempt); retrying in $((attempt * 20)) s"
             sleep $((attempt * 20))
@@ -108,7 +108,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/src" -w /src -e RUSTFLAGS="-C target-feature=-crt-static" \
             public.ecr.aws/docker/library/rust:1-alpine sh -euc '
-              apk add --no-cache build-base pkgconf cmake perl git \
+              apk add --no-cache build-base nasm pkgconf cmake perl git \
                 wayland-dev libxkbcommon-dev vulkan-loader-dev fontconfig-dev freetype-dev linux-pam-dev
               git config --global --add safe.directory /src
               cargo build --locked -p mandara-app -p mandara-agent -p mandara-wallgen -p mandara-boot-look
@@ -137,7 +137,7 @@ jobs:
           # Ubuntu's mirrors sometimes stop resolving for a few minutes: retry
           # the whole update + install with growing pauses (up to ~5 min).
           for attempt in 1 2 3 4 5 6; do
-            sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends pkg-config libfontconfig-dev libfreetype-dev && break
+            sudo apt-get -o Acquire::Retries=3 update -qq && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends nasm pkg-config libfontconfig-dev libfreetype-dev && break
             [ "$attempt" = 6 ] && exit 1
             echo "apt-get failed (attempt $attempt); retrying in $((attempt * 20)) s"
             sleep $((attempt * 20))

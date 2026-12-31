@@ -2,7 +2,7 @@
 
 Mandara Login is a [greetd](https://sr.ht/~kennylevinsen/greetd/) greeter
 written in pure Rust on GPUI: a full-screen, spring-animated login screen
-with AV1 video backgrounds decoded in pure Rust (no ffmpeg, GStreamer or C
+with AV1 video backgrounds it decodes itself (no ffmpeg, GStreamer or C
 libraries), a Ken Burns slideshow or a generated OKLCH aurora when there are
 no videos, and a complete visual editor in Mandara Studio.
 
@@ -767,8 +767,8 @@ ffmpeg -i in.mp4 -vf "scale=-2:1440,fps=30" -c:v libsvtav1 -crf 35 -preset 6 -an
 4K plays where the CPU allows; clips at least twice the screen size are
 converted at half resolution automatically.
 
-How playback works: a decode thread (pure-Rust `rav1d`, the Rust port of
-dav1d, built without assembly) feeds a conversion thread (BT.709 / BT.601 /
+How playback works: a decode thread (`rav1d`, the Rust port of dav1d,
+with its AVX2, AVX-512 and NEON code) feeds a conversion thread (BT.709 / BT.601 /
 BT.2020, limited or full range → BGRA) through a small queue; the UI shows
 the newest frame that is due and drops late ones, so it never waits on the
 decoder. If decoding falls behind for a sustained period the clock pauses
@@ -791,7 +791,7 @@ Real footage is heavier than the synthetic clips; on 4-core machines prefer
 cargo run --release -p mandara-media --example decode_bench -- clip.webm
 ```
 
-Make a synthetic test clip (pure Rust, rav1e):
+Make a synthetic test clip (rav1e):
 
 ```sh
 cargo run -p mandara-media --example make_test_clip -- test.webm 1920x1080 120 24

@@ -64,7 +64,7 @@ Zed's GPU-accelerated UI framework.
 | `crates/mandara-ui` | The shell's views: bar, panels, sidebar, launcher, OSDs, lock screen, desktop and backdrop, the UI kit and every first-party plugin (`src/plugins/`). |
 | `crates/mandara-studio` | Mandara Studio: pages, the declarative settings registry, design tokens and the plugin store. |
 | `crates/mandara-greeter` | Mandara Login, the greetd greeter (see [docs/login-manager.md](docs/login-manager.md)). |
-| `crates/mandara-media` | The pure-Rust video pipeline: WebM / IVF demuxing, AV1 decoding (rav1d), YUV conversion straight into caller buffers, the greeter's player, the desktop's frame stream and first / representative frames. No GUI types. |
+| `crates/mandara-media` | The built-in video pipeline: WebM / IVF demuxing, AV1 decoding (rav1d), YUV conversion straight into caller buffers, the greeter's player, the desktop's frame stream and first / representative frames. No GUI types. |
 | `crates/mandara-wallgen` | The procedural wallpaper engine: thirteen resolution-independent styles with generic parameter specs, OKLab palettes, recipes (TOML sidecars), deterministic row-parallel rendering, lossless WebP output through `mandara-webp` and seamless AV1 video loops through the recorder's `VideoSink`. No GUI types. The `wallpaper-generator` plugin (`crates/mandara-ui/src/plugins/wallpaper_generator.rs` and its folder: jobs, schedule, CLI) and Studio's generator (`crates/mandara-studio/src/app/wallgen_page.rs`) build on it. |
 | `crates/mandara-webp` | A pure-Rust lossless WebP (VP8L) encoder with no dependencies: generated wallpapers (searching their dither period for back references) and the plugin icons embedded in the shell. |
 | `crates/mandara-i18n` | Localization: English-keyed catalogs for twenty-one languages (`locales/*.toml`), compiled into language packs (`.mlang`, `src/pack.rs`) that ship beside the binary and download on demand (`src/packs.rs`), and the coverage tests. |
@@ -85,9 +85,9 @@ Zed's GPU-accelerated UI framework.
 
 ## Build, test and check
 
-Mandara builds with stable Rust on Linux. Besides a C toolchain and
-`pkg-config`, it needs the development files for xkbcommon, Wayland,
-Vulkan, fontconfig and freetype (CI installs `build-essential pkg-config
+Mandara builds with stable Rust on Linux. Besides a C toolchain,
+`nasm` (the video codecs' AVX2 and AVX-512 code) and `pkg-config`, it needs the development files for xkbcommon, Wayland,
+Vulkan, fontconfig and freetype (CI installs `build-essential nasm pkg-config
 cmake libxkbcommon-dev libwayland-dev libvulkan-dev libfontconfig-dev
 libfreetype-dev`).
 

@@ -8,7 +8,7 @@ arch=('x86_64' 'aarch64')
 url="https://github.com/theHamdiz/mandara"
 license=('GPL-3.0-or-later')
 depends=('fontconfig' 'freetype2' 'gcc-libs' 'glibc' 'libxkbcommon' 'pam' 'vulkan-icd-loader' 'wayland')
-makedepends=('cargo' 'git' 'pkgconf')
+makedepends=('cargo' 'git' 'nasm' 'pkgconf')
 optdepends=('xdg-desktop-portal: open links and follow the system appearance'
             'pipewire-pulse: sound controls, per-app volume and the visualizer'
             'pipewire-audio: the equalizer plugin (filter-chain)'

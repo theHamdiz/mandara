@@ -38,10 +38,24 @@ source_aarch64=("$url/releases/download/v$pkgver/mandara-$pkgver-aarch64-linux-g
                 "$url/releases/download/v$pkgver/mandara-wallgen-$pkgver-aarch64-linux-gnu.tar.zst"
                 "$url/releases/download/v$pkgver/mandara-boot-look-$pkgver-aarch64-linux-gnu.tar.zst")
 sha256sums_x86_64=('@SHA_X86_64@' '@SHA_AGENT_X86_64@' '@SHA_WALLGEN_X86_64@' '@SHA_BOOT_LOOK_X86_64@')
+# With `-march=x86-64-v3` or newer in makepkg.conf, or `-march=native` on such
+# a processor, the build made for AVX2 is packaged. A package made for every
+# x86_64 processor (Arch's own default) gets the plain one.
+_tuned=
+if [[ $CARCH == x86_64 ]]; then
+  case " $CFLAGS " in
+    *' -march=x86-64-v'[34]' '*) _tuned=-x86-64-v3 ;;
+    *' -march=native '*) if /lib/ld-linux-x86-64.so.2 --help 2>/dev/null | grep -q 'x86-64-v3 (supported'; then _tuned=-x86-64-v3; fi ;;
+  esac
+fi
+if [[ -n $_tuned ]]; then
+  source_x86_64=("${source_x86_64[@]/%.tar.zst/$_tuned.tar.zst}")
+  sha256sums_x86_64=('@SHA_X86_64_V3@' '@SHA_AGENT_X86_64_V3@' '@SHA_WALLGEN_X86_64_V3@' '@SHA_BOOT_LOOK_X86_64_V3@')
+fi
 sha256sums_aarch64=('@SHA_AARCH64@' '@SHA_AGENT_AARCH64@' '@SHA_WALLGEN_AARCH64@' '@SHA_BOOT_LOOK_AARCH64@')
 
 package() {
-  cd "mandara-$pkgver-$CARCH-linux-gnu"
+  cd "mandara-$pkgver-$CARCH-linux-gnu$_tuned"
   install -Dm755 bin/mandara "$pkgdir/usr/bin/mandara"
   install -Dm644 share/applications/org.mandara.studio.desktop -t "$pkgdir/usr/share/applications/"
   install -Dm644 share/icons/hicolor/scalable/apps/org.mandara.studio.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
@@ -51,9 +65,9 @@ package() {
   cp -r --no-preserve=ownership share/mandara/locales "$pkgdir/usr/share/mandara/"
   install -Dm644 README.md PLUGINS.md -t "$pkgdir/usr/share/doc/$pkgname/"
   install -Dm644 LICENSE.md COPYRIGHT.md -t "$pkgdir/usr/share/licenses/$pkgname/"
-  cd "$srcdir/mandara-agent-$pkgver-$CARCH-linux-gnu"
+  cd "$srcdir/mandara-agent-$pkgver-$CARCH-linux-gnu$_tuned"
   install -Dm755 bin/mandara-agent "$pkgdir/usr/bin/mandara-agent"
   install -Dm644 licenses/gemma.LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
-  install -Dm755 "$srcdir/mandara-wallgen-$pkgver-$CARCH-linux-gnu/bin/mandara-wallgen" "$pkgdir/usr/bin/mandara-wallgen"
-  install -Dm755 "$srcdir/mandara-boot-look-$pkgver-$CARCH-linux-gnu/bin/mandara-boot-look" "$pkgdir/usr/bin/mandara-boot-look"
+  install -Dm755 "$srcdir/mandara-wallgen-$pkgver-$CARCH-linux-gnu$_tuned/bin/mandara-wallgen" "$pkgdir/usr/bin/mandara-wallgen"
+  install -Dm755 "$srcdir/mandara-boot-look-$pkgver-$CARCH-linux-gnu$_tuned/bin/mandara-boot-look" "$pkgdir/usr/bin/mandara-boot-look"
 }

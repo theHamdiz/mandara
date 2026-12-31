@@ -237,7 +237,7 @@ runs under a Wayland compositor such as Sway. GPUI draws through Vulkan:
 the GPU's Mesa driver, or lavapipe (`mesa-dri`) in a VM without one.
 
 ```sh
-pkg install rust pkgconf cmake-core gmake wayland wayland-protocols libxkbcommon \
+pkg install rust pkgconf cmake-core gmake nasm wayland wayland-protocols libxkbcommon \
   fontconfig freetype2 vulkan-loader mesa-dri mesa-libs
 cargo build --locked --release -p mandara-app
 ```

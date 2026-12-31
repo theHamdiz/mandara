@@ -7,6 +7,7 @@
   rustPlatform,
   pkg-config,
   cmake,
+  nasm,
   makeWrapper,
   wayland,
   libxkbcommon,
@@ -49,6 +50,7 @@ rustPlatform.buildRustPackage {
   nativeBuildInputs = [
     pkg-config
     cmake
+    nasm
     makeWrapper
   ];
 

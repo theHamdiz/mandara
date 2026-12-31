@@ -557,7 +557,7 @@ fn companions_ship_with_every_release_build_and_ci_checks_them() {
         // same recipe, so it gains the companion with the release that
         // ships it.
         let id = c.id.to_ascii_uppercase().replace('-', "_");
-        for arch in ["X86_64", "AARCH64"] {
+        for arch in ["X86_64", "X86_64_V3", "AARCH64"] {
             assert!(publish.contains(&format!("s/@SHA_{id}_{arch}@/$(sha {} ", c.binary)), "the Arch recipe must carry {}'s {arch} checksum", c.binary);
         }
         assert!(publish.contains("dist/PKGBUILD > packaging/aur/mandara-shell-bin/PKGBUILD"), "the AUR -bin recipe must be the release's own");
@@ -635,6 +635,43 @@ fn committed_aur_recipes_are_complete() {
         recipes += 1;
     }
     assert_eq!(recipes, 3);
+}
+
+/// The binary recipe packages the build for the processor makepkg builds for,
+/// and never an AVX2 build in a package for every x86_64 computer.
+#[test]
+#[cfg(target_os = "linux")]
+fn the_arch_recipe_follows_makepkgs_processor() {
+    let recipe = crate::root().join("packaging/arch/PKGBUILD.in");
+    let packaged = |arch: &str, cflags: &str| {
+        let script = r#"source "$1"; echo "$_tuned|${source_x86_64[*]##*/}|${sha256sums_x86_64[*]}""#;
+        let out = std::process::Command::new("bash").args(["-euc", script, "bash"]).arg(&recipe).env("CARCH", arch).env("CFLAGS", cflags).output().expect("bash");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8(out.stdout).unwrap();
+        let [tuned, sources, sums]: [String; 3] = text.trim_end().split('|').map(str::to_string).collect::<Vec<_>>().try_into().unwrap();
+        for part in [&sources, &sums] {
+            assert_eq!(part.split_whitespace().count(), 1 + mandara_version::companions::ALL.len(), "{part}");
+        }
+        assert!(sources.split_whitespace().all(|s| s.ends_with(&format!("-x86_64-linux-gnu{tuned}.tar.zst"))), "{sources}");
+        assert!(sums.split_whitespace().all(|s| s.ends_with("_V3@") != tuned.is_empty()), "{sums}");
+        tuned
+    };
+    let tuned = "-x86-64-v3";
+    for (arch, cflags, want) in [
+        ("x86_64", "", ""),
+        ("x86_64", "-march=x86-64 -mtune=generic -O2", ""),
+        ("x86_64", "-march=x86-64-v2 -O2", ""),
+        ("x86_64", "-O3 -march=x86-64-v3", tuned),
+        ("x86_64", "-march=x86-64-v4 -O2", tuned),
+        ("aarch64", "-march=armv8-a", ""),
+    ] {
+        assert_eq!(packaged(arch, cflags), want, "{arch} {cflags}");
+    }
+    let native = packaged("x86_64", "-march=native -O3");
+    #[cfg(target_arch = "x86_64")]
+    assert!(native.is_empty() || std::arch::is_x86_feature_detected!("avx2"), "an AVX2 build for a processor without it");
+    #[cfg(not(target_arch = "x86_64"))]
+    assert!(native.is_empty());
 }
 
 /// Only the step that publishes the wiki may write, after everything is built.
