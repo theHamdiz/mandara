@@ -729,6 +729,15 @@ the whole buffer, lives until the buffer grows, and each allocation starts on
 a multiple of its instance size; the draws pass the first instance, as the
 WebGL texture path always did.
 
+## 34. One upload per frame (`wgpu_renderer.rs`)
+
+Each `write_buffer` makes a Vulkan staging buffer with its own memory, which
+lives until the frame has been submitted. A frame made up to nine of them: six
+kinds of instances and three parts of the globals. The instances now share one
+upload, written straight into its mapped memory, and the globals are uploaded
+only when they differ from what the buffer holds. Paths, which are written
+while the frame is recorded, keep their own uploads.
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid
@@ -747,7 +756,7 @@ WebGL texture path always did.
   transition tests, that path texture changes keep the transition resources
   (patch 21) and that `release_idle_resources` frees them without a frame
   (patch 20).
-* All crate tests pass (97 with patch 32), including naga validation of every shader variant
+* All crate tests pass (97 with patch 34), including naga validation of every shader variant
   and the updated WebGL record strides and fixed quad decoder.
   The cosmic-text tests `include_bytes!` Zed's `assets/`, so run them from a
   copy laid out like Zed's tree:

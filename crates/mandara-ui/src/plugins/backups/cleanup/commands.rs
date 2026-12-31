@@ -1,5 +1,7 @@
 //! Cleanup commands retain one concrete manifest and return its paths in bounded pages.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::path::PathBuf;
 use gpui::App;
 use mandara_i18n::{t, tk};

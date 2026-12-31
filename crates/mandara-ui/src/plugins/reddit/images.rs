@@ -2,6 +2,8 @@
 //! plugin's worker, kept within a byte budget and dropped when the panel
 //! closes. A result that arrives after the cache was cleared is discarded.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;

@@ -14,6 +14,8 @@
 //! switches and Dock settings. The launcher button's own menu opens the
 //! launcher, adds apps or removes the button.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -475,16 +477,13 @@ impl DockMenu {
             MenuAction::EmptyTrash => {
                 // Two clicks: the first arms (the row turns into the
                 // confirmation), the second empties.
-                match super::stacks::empty_trash_confirmed(false, cx) {
-                    Ok(None) => {
-                        self.facts.trash_items = super::stacks::trash_count(cx);
-                        self.confirming = true;
-                        cx.notify();
-                        return;
-                    }
-                    Ok(Some(n)) => tracing::info!("dock: emptied the Trash ({n} items)"),
-                    Err(err) => tracing::warn!("dock: {err}"),
+                if !super::stacks::confirm_empty_trash(cx) {
+                    self.facts.trash_items = super::stacks::trash_count(cx);
+                    self.confirming = true;
+                    cx.notify();
+                    return;
                 }
+                super::stacks::empty_trash(cx);
             }
             MenuAction::Restore(id) => {
                 windows.read(cx).send(ToplevelCommand::SetMinimized(id, false));

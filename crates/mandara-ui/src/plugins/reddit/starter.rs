@@ -1,6 +1,8 @@
 //! A curated starter list: well-known, safe-for-work communities by topic,
 //! shown in Discover so a new reader has somewhere to begin.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use mandara_i18n::tk;
 
 pub(super) struct Category {

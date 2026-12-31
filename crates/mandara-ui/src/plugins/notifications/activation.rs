@@ -1,5 +1,7 @@
 //! Opens a notification's application without inventing sender actions.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::App;
 use mandara_services::{Notification, NotificationCommand};
 use mandara_services::toplevels::Toplevel;

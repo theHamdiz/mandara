@@ -2,6 +2,8 @@
 //! timeline over them and the filtered list on screen, cached by every
 //! input it depends on. Nothing here touches the disk or the network.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::rc::Rc;
 use std::sync::Arc;
 

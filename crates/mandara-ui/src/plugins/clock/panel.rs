@@ -21,6 +21,8 @@
 //! it moves; the panel ticks once a second while it is open and not at all
 //! when it is closed.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};

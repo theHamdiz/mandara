@@ -1,5 +1,7 @@
 //! One file scan in flight; a newer request supersedes its result.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::{App, Global};
 
 #[derive(Default)]

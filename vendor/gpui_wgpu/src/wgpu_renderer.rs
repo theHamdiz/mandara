@@ -252,6 +252,8 @@ struct WgpuResources {
     /// Mandara patch 33: binds all of `instance_data`; made on first use and
     /// again after it grew.
     instance_bind_group: Option<wgpu::BindGroup>,
+    /// Mandara patch 34: what `globals_buffer` holds, edge fades aside.
+    globals_written: Option<(GlobalParams, GlobalParams, GammaParams)>,
     path_intermediate_texture: Option<wgpu::Texture>,
     path_intermediate_view: Option<wgpu::TextureView>,
     path_msaa_texture: Option<wgpu::Texture>,
@@ -1631,6 +1633,7 @@ impl WgpuRendererCore {
                 path_globals_bind_group,
                 instance_data,
                 instance_bind_group: None,
+                globals_written: None,
                 path_intermediate_texture: None,
                 path_intermediate_view: None,
                 path_msaa_texture: None,
@@ -1807,21 +1810,30 @@ impl WgpuRendererCore {
             premultiplied_alpha: 0,
             ..globals
         };
-        self.resources.queue.write_buffer(
-            &self.resources.globals_buffer,
-            0,
-            bytemuck::bytes_of(&globals),
-        );
-        self.resources.queue.write_buffer(
-            &self.resources.globals_buffer,
-            self.path_globals_offset,
-            bytemuck::bytes_of(&path_globals),
-        );
-        self.resources.queue.write_buffer(
-            &self.resources.globals_buffer,
-            self.gamma_offset,
-            bytemuck::bytes_of(&gamma_params),
-        );
+        // Mandara patch 34: they rarely change from one frame to the next.
+        let written = (globals, path_globals, gamma_params);
+        if self.resources.globals_written.as_ref().is_none_or(|last| {
+            bytemuck::bytes_of(&last.0) != bytemuck::bytes_of(&written.0)
+                || bytemuck::bytes_of(&last.1) != bytemuck::bytes_of(&written.1)
+                || bytemuck::bytes_of(&last.2) != bytemuck::bytes_of(&written.2)
+        }) {
+            self.resources.queue.write_buffer(
+                &self.resources.globals_buffer,
+                0,
+                bytemuck::bytes_of(&globals),
+            );
+            self.resources.queue.write_buffer(
+                &self.resources.globals_buffer,
+                self.path_globals_offset,
+                bytemuck::bytes_of(&path_globals),
+            );
+            self.resources.queue.write_buffer(
+                &self.resources.globals_buffer,
+                self.gamma_offset,
+                bytemuck::bytes_of(&gamma_params),
+            );
+            self.resources.globals_written = Some(written);
+        }
         // Mandara patch: upload the per-frame scroll edge-fade table only when fades are active.
         let edge_fades = scene.edge_fades();
         if !edge_fades.is_empty() {
@@ -1994,11 +2006,87 @@ impl WgpuRendererCore {
         Ok(submission)
     }
 
+    /// Mandara patch 34: one upload for all of a frame's instances. Every
+    /// upload makes a staging buffer of its own, freed again after the frame;
+    /// this one is written straight into, without a copy in between. `None`
+    /// (each kind is then written on its own) for an instance texture and
+    /// for more than one buffer can hold.
+    fn write_instances_at_once(
+        &mut self,
+        scene: &Scene,
+        instance_offset: &mut u64,
+    ) -> Result<Option<InstanceBindings>> {
+        fn part<T>(instances: &[T]) -> (&[u8], u64) {
+            // SAFETY: as for `instance_bytes`' other callers, the scene's
+            // primitives are plain `repr(C)` data.
+            let data = unsafe { WgpuRendererCore::instance_bytes(instances) };
+            (data, (std::mem::size_of::<T>() as u64).max(1))
+        }
+        if self.uses_webgl_instance_data {
+            return Ok(None);
+        }
+        let parts = [
+            part(&scene.quads),
+            part(&scene.shadows),
+            part(&scene.underlines),
+            part(&scene.monochrome_sprites),
+            part(&scene.subpixel_sprites),
+            part(&scene.polychrome_sprites),
+        ];
+        let start = *instance_offset;
+        let mut end = start;
+        let mut offsets = [0u64; 6];
+        for (offset, (data, stride)) in offsets.iter_mut().zip(&parts) {
+            *offset = end.next_multiple_of(least_common_multiple(self.instance_data_alignment, *stride));
+            end = *offset + data.len() as u64;
+        }
+        if end > self.max_instance_data_size {
+            return Ok(None);
+        }
+        if end > self.instance_data_capacity {
+            self.grow_instance_data(end)?;
+        }
+        if let Some(size) = wgpu::BufferSize::new(end - start) {
+            let resources = self.resources();
+            let InstanceData::Storage(buffer) = &resources.instance_data else {
+                return Ok(None);
+            };
+            let Some(mut upload) = resources.queue.write_buffer_with(buffer, start, size) else {
+                return Ok(None);
+            };
+            let mut written = start;
+            for (offset, (data, _)) in offsets.iter().zip(&parts) {
+                // What lies between two kinds is never read; no old memory
+                // is sent along all the same.
+                upload.slice((written - start) as usize..(offset - start) as usize).fill(0);
+                written = offset + data.len() as u64;
+                upload.slice((offset - start) as usize..(written - start) as usize).copy_from_slice(data);
+            }
+        }
+        *instance_offset = end;
+        let mut next = offsets.iter().zip(&parts).map(|(offset, (_, stride))| offset / stride);
+        let mut binding = || {
+            let first_instance = u32::try_from(next.next().unwrap_or_default()).context("instance index exceeds u32 range")?;
+            anyhow::Ok(InstanceBinding { bind_group: self.instance_bind_group(), first_instance })
+        };
+        Ok(Some(InstanceBindings {
+            quads: binding()?,
+            shadows: binding()?,
+            underlines: binding()?,
+            monochrome_sprites: binding()?,
+            subpixel_sprites: binding()?,
+            polychrome_sprites: binding()?,
+        }))
+    }
+
     fn write_instances(
         &mut self,
         scene: &Scene,
         instance_offset: &mut u64,
     ) -> Result<InstanceBindings> {
+        if let Some(bindings) = self.write_instances_at_once(scene, instance_offset)? {
+            return Ok(bindings);
+        }
         Ok(InstanceBindings {
             quads: self.write_instance_binding(instance_offset, &scene.quads)?,
             shadows: self.write_instance_binding(instance_offset, &scene.shadows)?,
@@ -2306,7 +2394,7 @@ impl WgpuRendererCore {
         paths: &[Path<ScaledPixels>],
         instance_offset: &mut u64,
     ) -> Result<bool> {
-        let mut vertices = Vec::new();
+        let mut vertices = Vec::with_capacity(paths.iter().map(|path| path.vertices.len()).sum());
         for path in paths {
             let bounds = path.clipped_bounds();
             // Mandara patch: stamp the path's scroll edge-fade id into Background's pad slot.
@@ -2406,7 +2494,15 @@ impl WgpuRendererCore {
                 }
             }
         }
-        let bind_group = resources.instance_bind_group.get_or_insert_with(|| {
+        Ok(InstanceBinding {
+            bind_group: self.instance_bind_group(),
+            first_instance,
+        })
+    }
+
+    fn instance_bind_group(&mut self) -> wgpu::BindGroup {
+        let resources = self.resources_mut();
+        resources.instance_bind_group.get_or_insert_with(|| {
             resources
                 .device
                 .create_bind_group(&wgpu::BindGroupDescriptor {
@@ -2422,11 +2518,7 @@ impl WgpuRendererCore {
                         },
                     }],
                 })
-        });
-        Ok(InstanceBinding {
-            bind_group: bind_group.clone(),
-            first_instance,
-        })
+        }).clone()
     }
 
     fn write_instance_texture(resources: &WgpuResources, offset: u64, data: &[u8]) {

@@ -1,5 +1,7 @@
 //! Small resolved settings shared by views of one plugin.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 

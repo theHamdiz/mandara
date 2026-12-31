@@ -1,5 +1,7 @@
 //! Shared surface and ornament treatment for Home cards and action tiles.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::{InteractiveElement as _, ParentElement as _, StatefulInteractiveElement as _, Styled as _, prelude::FluentBuilder as _};
 use mandara_core::ToGpui as _;
 use mandara_theme::{Color, MandaraPalette};

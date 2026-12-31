@@ -9,6 +9,8 @@
 //! rows (text, direction, length) so a frame never clones the lyrics; the
 //! rows are freed again when the panel closes ([`LyricsPane::release`]).
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};

@@ -5,6 +5,8 @@
 //! QR codes). A `demo` eyedropper previews the overlay without taking the
 //! keyboard or the pointer and closes itself after a few seconds.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -406,6 +408,9 @@ impl Render for PickView {
                 this.nudge = (0, 0);
                 if let Some(start) = this.drag_start {
                     this.selection = Some(Rect::from_points(start, p));
+                } else if matches!(this.purpose, Purpose::Region(_)) {
+                    // Nothing is drawn at the pointer before the drag starts.
+                    return;
                 }
                 cx.notify();
             }))

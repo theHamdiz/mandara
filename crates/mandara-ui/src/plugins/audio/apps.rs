@@ -11,6 +11,8 @@
 //! ([`AppsTap::muted`]), so the echo of an older command never makes a
 //! control jump back.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use crate::plugins::panel_fx::visibility::Showing;
 use std::cell::RefCell;
 use std::collections::HashMap;

@@ -1,5 +1,7 @@
 //! Chat presentation: a compact toolbar, reading space and one composer.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use super::{Shared, State, WIDTH, clear, following_tail, load_catalog, model, notify, submit};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;

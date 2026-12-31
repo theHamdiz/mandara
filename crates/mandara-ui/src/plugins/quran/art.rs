@@ -3,6 +3,8 @@
 //! juz's number, an outlined khatam with a ring inside, drawn as a
 //! monochrome SVG mask (`art/quran-star.svg`) and tinted like an icon.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 

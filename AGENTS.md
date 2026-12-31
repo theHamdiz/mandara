@@ -386,7 +386,11 @@ Things that cost real debugging time:
    Use `.opt_in()` for niche or faith-specific plugins.
 2. Call it from `register_builtin` in `crates/mandara-ui/src/plugins/mod.rs`.
    Registration must stay cheap (the startup budget test): load data when
-   the plugin is first shown.
+   the plugin is first shown. Follow the
+   [rules for plugin code](docs/performance.md#rules-for-plugin-code): each
+   plugin file starts with them, and
+   `MANDARA_PLUGIN_RULES_WRITE=1 cargo test -p mandara-ui --test plugin_rules`
+   adds them to a new one.
 3. Put it in a store category (`PLUGIN_CATEGORIES` in
    `crates/mandara-studio/src/app/store_page.rs`).
 4. Add its art in `assets/plugins/<id>/` (`icon.svg`, a 256 × 256

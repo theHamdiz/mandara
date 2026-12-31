@@ -11,6 +11,8 @@
 //! The icon look follows no samples at all: they are still recorded for the
 //! panel's history, but the bar item doesn't redraw.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;

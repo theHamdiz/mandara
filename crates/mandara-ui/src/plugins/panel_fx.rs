@@ -6,6 +6,8 @@
 //! coalesced per-view redraw timer that only runs while a panel is on
 //! screen, and the design tokens every built-in plugin shares.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 mod redraw;
 pub use redraw::{BEAT, redraw_in, redraw_on_beat};
 pub(super) mod controls;

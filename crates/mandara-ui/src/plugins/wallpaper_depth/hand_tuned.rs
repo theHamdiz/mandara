@@ -8,6 +8,8 @@
 //! confidence checks rejects anything doubtful; a rejected wallpaper simply
 //! gets no depth effect instead of a botched cut-out.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::sync::OnceLock;
 
 use image::{DynamicImage, GrayImage, RgbImage};

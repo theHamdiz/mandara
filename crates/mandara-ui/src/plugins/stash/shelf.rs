@@ -11,6 +11,8 @@
 //! menu (open, reveal, copy, quick look, fetch, remove). Space shows a big
 //! preview; holding the pointer still on a tile does too.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -951,8 +953,9 @@ impl ShelfWindow {
             .into_any_element()
     }
 
-    /// Tile data for items `range` of the shelf, with their pictures.
-    fn tiles(id: u64, range: std::ops::Range<usize>, edge: u32, cx: &mut App) -> Vec<TileData> {
+    /// Tile data for items `range` of the shelf, with their pictures, and
+    /// the line under their names where it is shown (`detail`).
+    fn tiles(id: u64, range: std::ops::Range<usize>, edge: u32, detail: bool, cx: &mut App) -> Vec<TileData> {
         let now = Instant::now();
         let e = entity(cx);
         let tiles = e.update(cx, |s, _| {
@@ -987,7 +990,7 @@ impl ShelfWindow {
                     id: item.id,
                     index,
                     title: item.title().into(),
-                    subtitle: subtitle(item),
+                    subtitle: if detail { subtitle(item) } else { SharedString::default() },
                     look,
                     selected: ui.is_some_and(|u| u.selected.contains(&item.id)),
                     landing,
@@ -1014,7 +1017,7 @@ impl ShelfWindow {
             let scroll_y = f32::from(scroll.0.borrow().base_handle.offset().y);
             range
                 .map(|row| {
-                    let tiles = ShelfWindow::tiles(id, row * cols..((row + 1) * cols).min(count), edge, cx);
+                    let tiles = ShelfWindow::tiles(id, row * cols..((row + 1) * cols).min(count), edge, false, cx);
                     div()
                         .h(px(TILE_H + TILE_GAP))
                         .px(px(BODY_PAD))
@@ -1044,7 +1047,7 @@ impl ShelfWindow {
         let p = p.clone();
         let this = cx.entity().downgrade();
         uniform_list("stash-list", count, move |range, window, cx| {
-            ShelfWindow::tiles(id, range, edge, cx).into_iter().map(|t| list_row(id, t, &p, this.clone(), window)).collect::<Vec<_>>()
+            ShelfWindow::tiles(id, range, edge, true, cx).into_iter().map(|t| list_row(id, t, &p, this.clone(), window)).collect::<Vec<_>>()
         })
         .track_scroll(&self.scroll)
         .px(px(BODY_PAD / 2.0))
@@ -1059,7 +1062,7 @@ impl ShelfWindow {
         let shown = count.min(4);
         let card = (w * 0.5).clamp(110.0, 170.0);
         let edge = (card * scale).round() as u32;
-        let tiles = ShelfWindow::tiles(id, count - shown..count, edge, cx);
+        let tiles = ShelfWindow::tiles(id, count - shown..count, edge, false, cx);
         let all: Rc<[u64]> = entity(cx).read(cx).state.shelf(id).map(|s| s.items.iter().map(|i| i.id).collect()).unwrap_or_else(|| Rc::from(Vec::new()));
         let title: SharedString = tf("{count} items", &[("count", &count)]).into();
         let (cx0, cy0) = ((w - card) / 2.0, (body_h - card) / 2.0 - 10.0);

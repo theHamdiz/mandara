@@ -11,6 +11,8 @@
 //! texts and whatever is beside it are neither laid out nor painted. A
 //! lightning flash draws paths, so for its half second the card is drawn.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::Cell;
 use std::f32::consts::TAU;
 use std::rc::Rc;

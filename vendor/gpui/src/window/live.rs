@@ -566,6 +566,43 @@ mod tests {
             .unwrap();
     }
 
+    /// An icon that breathes changes its colour in place, and only that.
+    #[crate::test]
+    fn live_icons_change_colour_without_drawing_their_view(cx: &mut TestAppContext) {
+        const DOT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8"/></svg>"#;
+        thread_local! {
+            static DRAWS: Cell<usize> = const { Cell::new(0) };
+            static ALPHA: Cell<f32> = const { Cell::new(1.0) };
+        }
+        struct Bolt;
+        impl Render for Bolt {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                DRAWS.set(DRAWS.get() + 1);
+                let icon = |ink: fn() -> f32| {
+                    move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+                        let ink = red().opacity(ink());
+                        window.paint_svg(bounds, "dot.svg".into(), Some(DOT), crate::TransformationMatrix::unit(), ink, cx).is_ok()
+                    }
+                };
+                let still = canvas(|_, _, _| {}, move |bounds, _, window, cx| assert!(icon(|| 0.5)(bounds, window, cx)));
+                let live = canvas(|_, _, _| {}, move |bounds, _, window, cx| window.paint_live(bounds, Duration::ZERO, Rc::new(icon(|| ALPHA.get())), cx));
+                div().flex().child(still.size(px(8.0))).child(live.size(px(8.0)))
+            }
+        }
+        let window: AnyWindowHandle = cx.add_window(|_, _| Bolt).into();
+        window.update(cx, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+        DRAWS.set(0);
+        let alphas = |window: &Window| window.rendered_frame.scene.monochrome_sprites.iter().map(|icon| icon.color.a).collect::<Vec<_>>();
+        assert_eq!(window.update(cx, |_, window, _| alphas(window)).unwrap(), [0.5, 1.0]);
+        for alpha in [0.75, 0.25] {
+            ALPHA.set(alpha);
+            window.update(cx, |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+            cx.run_until_parked();
+            assert_eq!(window.update(cx, |_, window, _| alphas(window)).unwrap(), [0.5, alpha]);
+        }
+        assert_eq!(DRAWS.get(), 0, "the view around it is not drawn");
+    }
+
     /// The window is drawn for something else: the meter's view is reused,
     /// moves on in the new scene, and still asks for one frame at a time.
     #[crate::test]

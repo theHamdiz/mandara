@@ -15,6 +15,26 @@
 //! Settings (`[plugins.settings.crashes]`): `notify`. Commands:
 //! `crashes list`, `crashes info <pid>`, `crashes seen`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
@@ -32,7 +52,7 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::extras::{Flash, toast};
-use super::model_view as fn_view;
+use super::model_view;
 use super::panel_fx::{HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, pill_button, readable, rim, scroll_list};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
@@ -753,10 +773,10 @@ pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Crash reports"), tk("Apps that crashed this week, from systemd-coredump, with reports and a debugger a click away"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
         let m = model();
         let bar_model = m.clone();
-        let bar = fn_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
+        let bar = model_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + EMPTY_H))));
         let view = View { p: panel_cx.clone(), m, size_cell: size_cell.clone() };
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }
     });
     r.command(

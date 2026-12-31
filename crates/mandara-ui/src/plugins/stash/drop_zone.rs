@@ -1,5 +1,7 @@
 //! An empty gesture target has one visible drop zone; opened shelves keep their chrome.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::{Bounds, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels, Styled, div, point, px, prelude::FluentBuilder as _};
 use mandara_core::ToGpui as _;
 use mandara_i18n::t;

@@ -5,6 +5,26 @@
 //! do-not-disturb pill and clear-all. Popups (toasts) are drawn by the
 //! shell host from the same state with [`notification_card`].
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -867,7 +887,7 @@ fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&Panel
 }
 
 /// The "Show more" row under a paged list.
-fn show_more(shown: Rc<Cell<usize>>, palette: &MandaraPalette) -> AnyElement {
+fn show_more(shown: Rc<Cell<usize>>, view: gpui::EntityId, palette: &MandaraPalette) -> AnyElement {
     let accent = readable(palette.primary, palette);
     div()
         .h(px(MORE_H))
@@ -888,9 +908,9 @@ fn show_more(shown: Rc<Cell<usize>>, palette: &MandaraPalette) -> AnyElement {
                 .text_color(accent.hsla())
                 .hover(move |s| s.bg(accent.with_alpha(LINK_HOVER_ALPHA).hsla()))
                 .child(t("Show more"))
-                .on_click(move |_, window, _| {
+                .on_click(move |_, _, cx| {
                     shown.set(shown.get() + PAGE_SIZE);
-                    window.refresh();
+                    cx.notify(view);
                 }),
         )
         .into_any_element()
@@ -1053,6 +1073,7 @@ pub fn register(r: &mut PluginRegistry) {
                 {
                     redraw_in(delay, window, cx);
                 }
+                let view = window.current_view();
                 let r = PanelShape::of(cx).inner(PAD);
                 if p.progress() < CLOSED_PROGRESS {
                     end_reply();
@@ -1073,7 +1094,7 @@ pub fn register(r: &mut PluginRegistry) {
                     .p(px(PAD))
                     .when_some(composer, |el, c| el.child(div().pb(px(tokens::MD)).child(c)))
                     .child(body)
-                    .when(more, |el| el.child(show_more(page.clone(), palette)));
+                    .when(more, |el| el.child(show_more(page.clone(), view, palette)));
                 crate::scrollbar::with_scrollbar(list, &scroll, &scroll_bar, palette).size_full().children(frame.listeners()).into_any_element()
             },
             window,

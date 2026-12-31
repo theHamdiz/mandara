@@ -1,5 +1,7 @@
 //! One transient gesture per notification list, released when the surface changes.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use gpui::{
     AnyElement, App, AppContext as _, Context, DispatchPhase, Entity, InteractiveElement as _, IntoElement as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement as _, Styled as _, WeakEntity, Window, canvas, div, px,

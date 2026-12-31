@@ -44,7 +44,7 @@ use mandara_i18n::{t, tf, tk, tr};
 use mandara_services::SessionAction;
 use mandara_theme::{Color, MandaraPalette, catalog};
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
-use nucleo_matcher::{Config as MatcherConfig, Matcher};
+use nucleo_matcher::{Config as MatcherConfig, Matcher, Utf32Str};
 
 use crate::apps::{self, App as DesktopApp};
 use crate::first_frame::{self, FirstFrame};
@@ -912,6 +912,9 @@ const OFFER_WHEN_OFF: &[&str] = &[
     crate::plugins::minesweeper::ID,
     crate::plugins::equalizer::ID,
 ];
+
+/// The drawer has come to rest by then.
+const INDEX_AFTER: Duration = Duration::from_millis(400);
 
 fn build_index(cx: &App) -> Vec<Item> {
     let cfg = config(cx).read(cx).snapshot();
@@ -2076,19 +2079,17 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
             .collect()
     } else if let Some(rest) = actions_prefix {
         // `>`: actions, plugins, commands, Studio and skills (no apps).
-        let all: Vec<Item> = index
+        let all = index
             .iter()
-            .filter(|i| matches!(i, Item::Entry(e) if !matches!(e.run, Run::Slash { .. })))
-            .cloned()
-            .collect();
+            .filter(|i| matches!(i, Item::Entry(e) if !matches!(e.run, Run::Slash { .. })));
         let rest = rest.trim();
         if rest.is_empty() {
-            return all;
+            return all.cloned().collect();
         }
         // A command line with arguments (`>audio volume set 40`) leads.
         let lines = command_matches(rest, index, false);
         let names: Vec<String> = lines.iter().map(|i| item_names(i).0).collect();
-        let fuzzy = rank(fuzzy(all, rest, haystack), rest)
+        let fuzzy = rank(fuzzy(all.map(Candidate::Item), rest), rest)
             .into_iter()
             .filter(|i| !names.contains(&item_names(i).0));
         lines.into_iter().chain(fuzzy).collect()
@@ -2107,27 +2108,22 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
             .filter(|i| {
                 actions_global && !matches!(i, Item::Entry(e) if matches!(e.run, Run::Slash { .. }))
             })
-            .cloned();
-        let hits = launcher_ext::globals(&ctx.providers)
+            .map(Candidate::Item);
+        let hits: Vec<Item> = launcher_ext::globals(&ctx.providers)
             .filter(|id| *id != "actions")
             .flat_map(|id| ctx.provider_hits(id, q, launcher_ext::global_limit()))
             .chain(ctx.app_actions.iter().cloned())
             .chain(ctx.plugin_hits.iter().cloned())
-            .map(Item::Hit);
-        let pool: Vec<Item> = apps
-            .iter()
-            .cloned()
-            .map(Item::App)
-            .chain(entries)
-            .chain(hits)
+            .map(Item::Hit)
             .collect();
+        let pool = apps.iter().map(Candidate::App).chain(entries).chain(hits.iter().map(Candidate::Item));
         let lines = if actions_global {
             command_matches(q, index, false)
         } else {
             Vec::new()
         };
         let names: Vec<String> = lines.iter().map(|i| item_names(i).0).collect();
-        let fuzzy = rank_with(fuzzy(pool, q, haystack), q, &ctx.usage)
+        let fuzzy = rank_with(fuzzy(pool, q), q, &ctx.usage)
             .into_iter()
             .filter(|i| !names.contains(&item_names(i).0));
         let mut found: Vec<Item> = lines.into_iter().chain(fuzzy).collect();
@@ -2768,7 +2764,9 @@ pub struct LauncherView {
     catalog_key: CatalogRequest,
     wallpapers_key: String,
     /// Actions, plugins, commands, settings, slash commands and skills.
-    index: Vec<Item>,
+    /// Actions, plugins, commands and the rest: made once the drawer is out,
+    /// or for the first letter typed before that.
+    index: Option<Vec<Item>>,
     /// The plugin switches `index` was built for: switching a plugin on,
     /// off or removing it while the launcher is open rebuilds the index.
     index_switches: IndexSwitches,
@@ -2967,7 +2965,7 @@ impl LauncherView {
                 // Plugins reloaded while it closed: what they declare may
                 // have changed, so the index is built again first.
                 if std::mem::take(&mut this.index_stale) {
-                    this.index = build_index(cx);
+                    this.index_again(cx);
                 }
                 if let Some(seed) = cx.default_global::<LauncherSeed>().0.take() {
                     this.take_seed(seed, cx);
@@ -3058,7 +3056,7 @@ impl LauncherView {
             let switches_changed = !this.index_switches.matches(config.read(cx).get());
             if switches_changed {
                 this.index_switches = IndexSwitches::of(config.read(cx).get());
-                this.index = build_index(cx);
+                this.index_again(cx);
             }
             if look_changed
                 || agent_changed
@@ -3084,7 +3082,7 @@ impl LauncherView {
             let affects = change.affects(&this.ctx.plugin_sources);
             match plugin_update(change.rebuilds_index(), affects, this.closing || this.released) {
                 PluginUpdate::Rebuild => {
-                    this.index = build_index(cx);
+                    this.index_again(cx);
                     this.refilter_preserving_selection(cx);
                 }
                 PluginUpdate::Refilter => this.refilter_preserving_selection(cx),
@@ -3172,7 +3170,7 @@ impl LauncherView {
             blink_task: None,
             catalog_key,
             wallpapers_key: config(cx).read(cx).get().wallpaper.directory.clone(),
-            index: build_index(cx),
+            index: None,
             index_switches: IndexSwitches::of(config(cx).read(cx).get()),
             ctx: search,
             clipboard_spilled_seq: 0,
@@ -3255,6 +3253,7 @@ impl LauncherView {
             this.universe_retained = true;
             this.ctx.universe = crate::universe_search::snapshot(cx);
         }
+        this.index_again(cx);
         this.refilter(cx);
         // Opening is the drawer's animation; tiles don't also reflow in.
         this.reflow.snap_to(1.0);
@@ -3567,6 +3566,7 @@ impl LauncherView {
             Default::default()
         };
         let query = self.effective_query();
+        self.ready_index(&query, cx);
         self.ctx.ask_plugins(&query, cx);
         self.schedule_spilled_clipboard(&query, cx);
         self.schedule_file_search(&query, cx);
@@ -3589,9 +3589,32 @@ impl LauncherView {
         self.keep_app_menu();
     }
 
+    /// Makes the index if `query` needs one (browsing shows only apps).
+    fn ready_index(&mut self, query: &str, cx: &App) {
+        if self.index.is_none() && !query.trim().is_empty() {
+            self.index = Some(build_index(cx));
+        }
+    }
+
+    /// Forgets the index, and makes it once the drawer is at rest: ready for
+    /// the first letter, and out of the way of the opening.
+    fn index_again(&mut self, cx: &mut Context<Self>) {
+        self.index = None;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(INDEX_AFTER).await;
+            this.update(cx, |this, cx| {
+                if this.index.is_none() && !this.closing && !this.released {
+                    this.index = Some(build_index(cx));
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// The results for `query` as the list shows them, with their headings.
     fn ranked_results(&self, query: &str) -> launcher_looks::Listed {
-        let mut results = search_with(query, &self.ctx.catalog.apps, &self.index, &self.ctx);
+        let mut results = search_with(query, &self.ctx.catalog.apps, self.index.as_deref().unwrap_or_default(), &self.ctx);
         if self.mode == Some(BeaconMode::Apps) {
             results.retain(|i| matches!(i, Item::App(_)));
         }
@@ -4266,31 +4289,42 @@ impl gpui::EntityInputHandler for LauncherView {
     }
 }
 
-fn fuzzy(items: Vec<Item>, needle: &str, text: impl Fn(&Item) -> String) -> Vec<Item> {
-    let mut matcher = Matcher::new(MatcherConfig::DEFAULT);
-    let pattern = Pattern::parse(needle, CaseMatching::Ignore, Normalization::Smart);
-    let texts: Vec<(usize, String)> = items
-        .iter()
-        .enumerate()
-        .map(|(i, it)| (i, text(it)))
-        .collect();
-    let mut scored: Vec<(usize, u32)> = pattern
-        .match_list(
-            texts.iter().map(|(i, t)| IndexedText(*i, t.as_str())),
-            &mut matcher,
-        )
-        .into_iter()
-        .map(|(t, score)| (t.0, score))
-        .collect();
-    scored.sort_by_key(|a| std::cmp::Reverse(a.1));
-    scored.into_iter().map(|(i, _)| items[i].clone()).collect()
+/// A result that may be shown: copied only if it matches what was typed.
+#[derive(Clone, Copy)]
+enum Candidate<'a> {
+    App(&'a DesktopApp),
+    Item(&'a Item),
 }
 
-struct IndexedText<'a>(usize, &'a str);
-impl AsRef<str> for IndexedText<'_> {
-    fn as_ref(&self) -> &str {
-        self.1
+impl Candidate<'_> {
+    fn haystack(&self) -> String {
+        match self {
+            Self::App(app) => app.haystack(),
+            Self::Item(item) => haystack(item),
+        }
     }
+
+    fn into_item(self) -> Item {
+        match self {
+            Self::App(app) => Item::App(app.clone()),
+            Self::Item(item) => item.clone(),
+        }
+    }
+}
+
+/// The items matching `needle`, best first (equal ones in their own order).
+fn fuzzy<'a>(items: impl Iterator<Item = Candidate<'a>>, needle: &str) -> Vec<Item> {
+    let mut matcher = Matcher::new(MatcherConfig::DEFAULT);
+    let pattern = Pattern::parse(needle, CaseMatching::Ignore, Normalization::Smart);
+    let mut chars = Vec::new();
+    let mut scored: Vec<(u32, Candidate<'a>)> = items
+        .filter_map(|item| {
+            let score = pattern.score(Utf32Str::new(&item.haystack(), &mut chars), &mut matcher)?;
+            Some((score, item))
+        })
+        .collect();
+    scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    scored.into_iter().map(|(_, item)| item.into_item()).collect()
 }
 
 fn format_number(v: f64) -> String {
@@ -7266,7 +7300,7 @@ mod tests {
                 blink_task: None,
                 catalog_key: CatalogRequest::new(&cfg, &[]),
                 wallpapers_key: String::new(),
-                index: Vec::new(),
+                index: Some(Vec::new()),
                 index_switches: IndexSwitches::of(&cfg),
                 ctx: SearchCtx::default(),
                 results: Vec::new(),

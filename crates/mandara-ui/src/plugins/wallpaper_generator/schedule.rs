@@ -10,6 +10,8 @@
 //!   (Generate runs one now). Right after the shell starts, a due run waits
 //!   [`STARTUP_GRACE`] so it never slows the session coming up.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 

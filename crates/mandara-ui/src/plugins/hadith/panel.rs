@@ -12,6 +12,8 @@
 //! * Search runs off the UI thread over the downloaded collections, with
 //!   collection and grade chips; Bookmarks lists what you kept.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -31,7 +33,7 @@ use mandara_services::hadith::{Grade, GradeClass, Library, refs};
 use mandara_theme::MandaraPalette;
 
 use super::super::extras::{CONTROL_H, Flash, Segment, caption, search_box, segmented, toast};
-use super::super::fn_view;
+use super::super::model_view;
 use super::super::jannah::gold;
 use super::super::reading;
 use super::super::plugin_lang::{caps, digits};
@@ -183,7 +185,7 @@ pub(super) fn build(p: PanelCx, window: &mut Window, cx: &mut App) -> PanelSpec 
         chips: Default::default(),
     }));
     let view = View { p, field, ui, size: size_cell.clone() };
-    PanelSpec { view: fn_view(None, super::plugin_lang::in_language(super::own_lang, move |palette, window, cx| view.render(palette, window, cx)), window, cx), size: size_cell }
+    PanelSpec { view: model_view(None, super::plugin_lang::in_language(super::own_lang, move |palette, window, cx| view.render(palette, window, cx)), window, cx), size: size_cell }
 }
 
 /// Re-renders every Hadith view (the panel among them).
@@ -216,6 +218,11 @@ impl View {
         shared.borrow().views.track(window);
         super::ensure_timer(&shared, cx);
         super::ensure_today(&shared, cx);
+        // An armed "Remove?" turns back into its trash button by itself.
+        let armed = self.ui.borrow().armed.and_then(|(_, at)| ARM_FOR.checked_sub(at.elapsed()));
+        if let Some(left) = armed {
+            super::super::panel_fx::redraw_in(left + super::super::panel_fx::EXPIRY_MARGIN, window, cx);
+        }
         let s = settings(cx);
         self.take_open_request(&shared, cx);
         let f = fonts(cx);
@@ -686,10 +693,9 @@ fn collection_card(c: &Ctx, col: Collection) -> AnyElement {
             })
             .into_any_element()
         } else {
-            icon_button(SharedString::from(format!("hadith-rm-{}", col.id())), "trash", TRASH_BTN, ink, None, move |window, cx| {
+            icon_button(SharedString::from(format!("hadith-rm-{}", col.id())), "trash", TRASH_BTN, ink, None, move |_, cx| {
                 cx.stop_propagation();
                 ui.borrow_mut().armed = Some((col, Instant::now()));
-                super::super::panel_fx::redraw_in(ARM_FOR, window, cx);
                 refresh(&shared, cx);
             })
             .into_any_element()
@@ -903,6 +909,8 @@ fn hadith_list(c: &Ctx, id: &'static str, items: Rc<[(Collection, u32)]>, height
         }
     }
     let (palette, shared, ui, font) = (c.palette.clone(), c.shared.clone(), c.ui.clone(), c.hadith_font.clone());
+    // One list for every row: the reader walks it from the one that opens it.
+    let walk: Option<Rc<[u32]>> = (!labelled).then(|| items.iter().map(|(_, index)| *index).collect());
     let show_meaning = c.show_meaning;
     let lang = mandara_i18n::language();
     uniform_list(id, items.len(), move |range, _, _| {
@@ -911,9 +919,9 @@ fn hadith_list(c: &Ctx, id: &'static str, items: Rc<[(Collection, u32)]>, height
         range
             .filter_map(|i| items.get(i).copied().map(|x| (i, x)))
             .map(|(i, (col, index))| {
-                let Some(lib) = libs.iter().find(|(x, _)| *x == col).map(|(_, l)| &l.library) else { return div().h(px(ROW_H)).into_any_element() };
+                let Some((_, loaded)) = libs.iter().find(|(x, _)| *x == col) else { return div().h(px(ROW_H)).into_any_element() };
                 let read = m.state.is_read(col, index);
-                hadith_row((id, i), lib, index, read, labelled, show_meaning, &palette, &font, &shared, &ui, &items, i)
+                hadith_row((id, i), loaded, index, read, show_meaning, &palette, &font, &shared, &ui, walk.as_ref(), i)
             })
             .collect::<Vec<_>>()
     })
@@ -923,27 +931,29 @@ fn hadith_list(c: &Ctx, id: &'static str, items: Rc<[(Collection, u32)]>, height
 }
 
 /// One hadith: one line of its words, right-aligned; its reference, grade
-/// dot and meaning below.
+/// dot and meaning below. In a single book a click opens the reader on
+/// `walk` (the list) at `at`; elsewhere (search, bookmarks: no `walk`) on
+/// the hadith's own book, and the row names its collection.
 #[expect(clippy::too_many_arguments, reason = "a row needs the library, the theme, the font and where it opens; bundling them would only rename the list")]
 fn hadith_row(
     id: impl Into<gpui::ElementId>,
-    lib: &Library,
+    loaded: &Arc<Loaded>,
     index: u32,
     read: bool,
-    labelled: bool,
     show_meaning: bool,
     palette: &MandaraPalette,
     font: &SharedString,
     shared: &Shared,
     ui: &Rc<RefCell<Ui>>,
-    items: &Rc<[(Collection, u32)]>,
+    walk: Option<&Rc<[u32]>>,
     at: usize,
 ) -> AnyElement {
+    let lib = &loaded.library;
     let Some(h) = lib.get(index) else { return div().h(px(ROW_H)).into_any_element() };
     let col = lib.collection;
     let g = gold(palette);
     let hover = wash(ROW_HOVER, palette);
-    let reference = if labelled {
+    let reference = if walk.is_none() {
         short_ref(col, &h.reference)
     } else if arabic_ui() {
         mandara_services::hadith::refs::arabic_reference(&h.reference)
@@ -952,10 +962,7 @@ fn hadith_row(
     };
     let meaning = h.meaning_body().filter(|_| show_meaning).map(|m| m.chars().take(160).collect::<String>());
     let class = h.class(col);
-    // From a single book: the reader walks the list; from search or
-    // bookmarks: the hadith's own book.
-    let list: Rc<[u32]> = if labelled { lib.books.get(h.book as usize).map(|b| b.hadith.clone().into()).unwrap_or_else(|| Rc::from([index])) } else { items.iter().map(|(_, i)| *i).collect() };
-    let pos = if labelled { list.iter().position(|i| *i == index).unwrap_or_default() } else { at };
+    let (walk, book, loaded) = (walk.cloned(), h.book, loaded.clone());
     let (ui, shared) = (ui.clone(), shared.clone());
     div()
         .id(id)
@@ -983,9 +990,17 @@ fn hadith_row(
                 .when_some(meaning, |el, mm| el.child(div().flex_1().min_w(px(0.0)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(mm))),
         )
         .on_click(move |_, _, cx| {
+            let (list, at) = match &walk {
+                Some(list) => (list.clone(), at),
+                None => {
+                    let list: Rc<[u32]> = loaded.library.books.get(book as usize).map_or_else(|| Rc::from([index]), |b| Rc::from(b.hadith.as_slice()));
+                    let at = list.iter().position(|i| *i == index).unwrap_or_default();
+                    (list, at)
+                }
+            };
             let mut u = ui.borrow_mut();
             u.show_chain = None;
-            u.stack.push(Page::Reader { c: col, list: list.clone(), at: pos });
+            u.stack.push(Page::Reader { c: col, list, at });
             drop(u);
             refresh(&shared, cx);
         })

@@ -2,6 +2,8 @@
 //! reads pipes and files and writes the stash's own files): run them on a
 //! background thread. Reads are bounded ([`model::MAX_DROP_BYTES`]).
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
