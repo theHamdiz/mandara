@@ -1,6 +1,8 @@
 //! Stash on disk. Every function here blocks: call them on a background
 //! thread, never on the UI thread.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

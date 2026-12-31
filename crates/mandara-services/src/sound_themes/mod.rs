@@ -74,6 +74,7 @@ pub fn coverage(roots: &[PathBuf], theme: &str, events: &[SoundEvent]) -> Vec<Op
 /// Sets `theme` for apps (`None`: back to what they had before), recording
 /// the earlier values in the install manifest.
 pub fn apply_desktop(theme: Option<&str>, env: &install::Env) -> Result<desktop::Applied, String> {
+    let _held = install::Manifest::lock(&env.manifest)?;
     let mut manifest = install::Manifest::load(&env.manifest);
     let before = manifest.desktop.clone();
     let result = desktop::apply(theme, &desktop::DesktopEnv::current(), &desktop::Gsettings, &mut manifest.desktop);

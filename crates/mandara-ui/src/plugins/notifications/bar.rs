@@ -7,6 +7,8 @@
 //! its text is re-made only when the latest notification's app or summary
 //! does.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::sync::Arc;
 

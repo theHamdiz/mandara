@@ -1,5 +1,7 @@
 //! One active job and one latest request for a view.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 

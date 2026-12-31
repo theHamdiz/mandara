@@ -141,6 +141,8 @@ pub fn keep_listening(audible: bool, silent_since: &mut Option<Instant>, now: In
 }
 
 pub struct VisualizerView {
+    /// Nobody can see it: it listens to nothing and stands still.
+    held: bool,
     widget: String,
     kind: Kind,
     spectrum: Option<Spectrum>,
@@ -181,7 +183,28 @@ impl VisualizerView {
         })
         .detach();
         cx.observe(&crate::state::config(cx), |_, _, cx| cx.notify()).detach();
+        // A locked session, or one whose screens are off, shows none of it.
+        let held = crate::backdrop::session_held(cx);
+        let hold = |this: &mut Self, cx: &mut Context<Self>| {
+            let held = crate::backdrop::session_held(cx);
+            if held != std::mem::replace(&mut this.held, held) {
+                cx.notify();
+            }
+        };
+        if let Some(idle) = crate::powerctl::idle::manager(cx) {
+            cx.observe(&idle, move |this, _, cx| hold(this, cx)).detach();
+        }
+        let locks = crate::lock::subscribe();
+        cx.spawn(async move |this, cx| {
+            while locks.recv().await.is_ok() {
+                if this.update(cx, hold).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         Self {
+            held,
             widget,
             kind,
             spectrum: None,
@@ -354,7 +377,7 @@ impl Render for VisualizerView {
         let widget = cfg.desktop.widgets.get(&self.widget).cloned();
         let card = widget.as_ref().and_then(dc::as_card).cloned().unwrap_or_default();
         let now = Instant::now();
-        let playing = MediaPresence::of(cx).audio_playing();
+        let playing = !self.held && MediaPresence::of(cx).audio_playing();
         if self.kind == Kind::Framed {
             let bars = dc::options::<dc::FramedBarsOptions>(&card).bars() as usize;
             if self.peaks.len() != bars {
@@ -397,23 +420,29 @@ impl Render for VisualizerView {
         let peaks = self.peaks.clone();
         let kind = self.kind;
         let opacity = widget.as_ref().map_or(1.0, |w| w.place.opacity());
-        let (wave, mirrored, framed) = (dc::options::<dc::WaveOptions>(&card), dc::options::<dc::MirroredBarsOptions>(&card), dc::options::<dc::FramedBarsOptions>(&card));
         let on_top = widget.as_ref().is_some_and(|w| dc::strip_on_top(w.place.anchor));
         let p = palette.clone();
-        let framed_alpha = framed.opacity() * opacity;
-        let paint = canvas(
-            |_, _, _| {},
-            move |b, _, window, _| match kind {
-                Kind::Wave => paint_wave(b, &levels, on_top, wave.glow, &p, wave.opacity() * opacity, window),
-                Kind::Mirrored => paint_mirrored(b, &levels, mirrored.bars() as usize, &p, mirrored.opacity() * opacity, window),
-                Kind::Framed => paint_framed(b, &levels, &peaks, &p, framed_alpha, window),
-            },
-        )
+        // Only its own kind's options are read.
+        let draw: Box<dyn FnOnce(Bounds<Pixels>, &mut Window)> = match kind {
+            Kind::Wave => {
+                let o = dc::options::<dc::WaveOptions>(&card);
+                Box::new(move |b, window| paint_wave(b, &levels, on_top, o.glow, &p, o.opacity() * opacity, window))
+            }
+            Kind::Mirrored => {
+                let o = dc::options::<dc::MirroredBarsOptions>(&card);
+                Box::new(move |b, window| paint_mirrored(b, &levels, o.bars() as usize, &p, o.opacity() * opacity, window))
+            }
+            Kind::Framed => {
+                let alpha = dc::options::<dc::FramedBarsOptions>(&card).opacity() * opacity;
+                Box::new(move |b, window| paint_framed(b, &levels, &peaks, &p, alpha, window))
+            }
+        };
+        let paint = canvas(|_, _, _| {}, move |b, _, window, _| draw(b, window))
         .size_full();
         match kind {
             Kind::Framed => {
                 let k = widget.as_ref().map_or(1.0, |w| w.place.scale());
-                let (w, h) = framed.size();
+                let (w, h) = dc::options::<dc::FramedBarsOptions>(&card).size();
                 div().size_full().p(px(SHADOW_PAD_PX)).child(
                     super::now_playing::glass(&palette, crate::style::radius(BOX_RADIUS_PX) * k, opacity)
                         .w(px(w * k))
@@ -434,6 +463,7 @@ mod tests {
 
     fn bare(kind: Kind) -> VisualizerView {
         VisualizerView {
+            held: false,
             widget: String::new(),
             kind,
             spectrum: None,

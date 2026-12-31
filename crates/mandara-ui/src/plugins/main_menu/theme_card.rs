@@ -1,5 +1,7 @@
 //! Theme choices use their actual surface and accent tokens, with no raster assets.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -170,8 +172,9 @@ impl Catalog {
         Some(self.revision)
     }
 
-    /// Built-ins appear immediately; user TOML and palette expansion run off-thread.
-    pub fn choices(cache: &Rc<RefCell<Self>>, dark: bool, cx: &mut App) -> Rc<Vec<Choice>> {
+    /// Built-ins appear immediately; user TOML and palette expansion run
+    /// off-thread, and `view` is drawn again once they are in.
+    pub fn choices(cache: &Rc<RefCell<Self>>, dark: bool, view: gpui::EntityId, cx: &mut App) -> Rc<Vec<Choice>> {
         if crate::state::shell(cx).read(cx).panel.as_deref() != Some(super::ID) {
             return cache.borrow().entries.clone();
         }
@@ -195,7 +198,7 @@ impl Catalog {
                         .upgrade()
                         .is_some_and(|cache| cache.borrow_mut().complete(revision, dark, choices))
                     {
-                        cx.refresh_windows();
+                        cx.notify(view);
                     }
                 });
             })

@@ -178,6 +178,25 @@ pub struct ClientInfo {
     pub special_shown: bool,
 }
 
+impl ClientInfo {
+    /// Whether `other` is the same window in the same state, whatever its
+    /// title says now.
+    pub fn same_but_title(&self, other: &Self) -> bool {
+        let Self { id, title: _, app_id, monitor, tags, focused, floating, fullscreen, minimized, geometry, on_special, special_shown } = self;
+        *id == other.id
+            && *app_id == other.app_id
+            && *monitor == other.monitor
+            && *tags == other.tags
+            && *focused == other.focused
+            && *floating == other.floating
+            && *fullscreen == other.fullscreen
+            && *minimized == other.minimized
+            && *geometry == other.geometry
+            && *on_special == other.on_special
+            && *special_shown == other.special_shown
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MonitorInfo {
     pub name: String,

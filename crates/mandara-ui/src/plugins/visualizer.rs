@@ -6,15 +6,19 @@
 //! Every shape is drawn with rounded quads (SDF edges), never tessellated
 //! paths. Silence draws a resting baseline — no fake motion.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::{Arc, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, App, ImageSource, IntoElement, ParentElement, Styled, StyledImage as _, div, img, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, App, Bounds, BoxShadow, Canvas, Corners, ImageSource, IntoElement, ParentElement, Styled, StyledImage as _, canvas, div, img, point, prelude::FluentBuilder as _, px, size};
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui;
 use mandara_theme::{Color, MandaraPalette};
+use smallvec::SmallVec;
 
 use super::panel_fx::{WASH_IDLE_BAR, wash};
 use crate::icons::icon;
@@ -70,6 +74,8 @@ const RING_ALPHA: (f32, f32) = (0.5, 0.5);
 const RING_SIDE_H_FRAC: f32 = 0.8;
 const RING_SIDE_GAP_PX: f32 = 2.0;
 const RING_SIDE_MIN_BARS: usize = 4;
+/// Half of the most bars the setting allows.
+const RING_SIDE_MAX_BARS: usize = 32;
 const RING_ROW_GAP_PX: f32 = 8.0;
 const RING_PLACEHOLDER_ALPHA: f32 = 0.3;
 const RING_PLACEHOLDER_ICON_FRAC: f32 = 0.5;
@@ -158,12 +164,15 @@ pub fn resample_into(bands: &[f32], n: usize, out: &mut Vec<f32>) {
         out.resize(n, bands[0]);
         return;
     }
-    out.extend((0..n).map(|i| {
-        let x = i as f32 / (n - 1).max(1) as f32 * (bands.len() - 1) as f32;
-        let (a, t) = (x.floor() as usize, x.fract());
-        let b = (a + 1).min(bands.len() - 1);
-        bands[a] * (1.0 - t) + bands[b] * t
-    }));
+    out.extend((0..n).map(|i| level_at(bands, n, i)));
+}
+
+/// Value `i` of `bands` (never empty) resampled to `n` values.
+fn level_at(bands: &[f32], n: usize, i: usize) -> f32 {
+    let x = i as f32 / (n - 1).max(1) as f32 * (bands.len() - 1) as f32;
+    let (a, t) = (x.floor() as usize, x.fract());
+    let b = (a + 1).min(bands.len() - 1);
+    bands[a] * (1.0 - t) + bands[b] * t
 }
 
 /// One smoothing step: rises follow the signal quickly, falls decay by
@@ -204,6 +213,34 @@ pub(crate) fn spline(values: &[f32], x: f32) -> f32 {
     v.clamp(0.0, 1.0)
 }
 
+/// A shadow behind a round button `d` wide that follows the sound, painted
+/// again `every` so often without drawing its view. `shadow` tells the one to
+/// draw now, `None` once it ended or the view shows something else by now:
+/// its view is then drawn again. Put it under the button, at the same corner
+/// of a relative box; it reaches `reach` past the button on every side.
+pub fn live_glow(d: f32, reach: f32, every: Duration, shadow: impl Fn() -> Option<BoxShadow> + 'static) -> Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            window.paint_live(
+                bounds,
+                every,
+                Rc::new(move |bounds, window, _| {
+                    let Some(shadow) = shadow() else { return false };
+                    let button = Bounds::new(point(bounds.origin.x + px(reach), bounds.origin.y + px(reach)), size(px(d), px(d)));
+                    window.paint_drop_shadows(button, Corners::all(px(d / 2.0)), &[shadow]);
+                    true
+                }),
+                cx,
+            );
+        },
+    )
+    .absolute()
+    .top(px(-reach))
+    .left(px(-reach))
+    .size(px(d + reach * 2.0))
+}
+
 /// The media panel's live levels between frames.
 struct Live {
     /// Smoothed levels (empty while silent).
@@ -219,8 +256,8 @@ thread_local! {
 
 /// Base tint of each of `n` bars along `from → to`. OKLab mixes are
 /// recomputed only when the art theme or bar count changes, not per frame.
-fn tints(from: Color, to: Color, n: usize) -> std::rc::Rc<[Color]> {
-    type Tints = Option<(Color, Color, std::rc::Rc<[Color]>)>;
+fn tints(from: Color, to: Color, n: usize) -> Rc<[Color]> {
+    type Tints = Option<(Color, Color, Rc<[Color]>)>;
     thread_local! {
         static CACHE: RefCell<Tints> = const { RefCell::new(None) };
     }
@@ -233,7 +270,7 @@ fn tints(from: Color, to: Color, n: usize) -> std::rc::Rc<[Color]> {
         {
             return v.clone();
         }
-        let v: std::rc::Rc<[Color]> = (0..n).map(|i| from.mix(to, i as f32 / (n - 1).max(1) as f32)).collect();
+        let v: Rc<[Color]> = (0..n).map(|i| from.mix(to, i as f32 / (n - 1).max(1) as f32)).collect();
         *c = Some((from, to, v.clone()));
         v
     })
@@ -241,6 +278,12 @@ fn tints(from: Color, to: Color, n: usize) -> std::rc::Rc<[Color]> {
 
 fn rest_color(palette: &MandaraPalette) -> Color {
     wash(WASH_IDLE_BAR, palette)
+}
+
+/// How tall a bar at level `v` is in a row `height` tall, and its alpha.
+pub(super) fn bar_look(v: f32, height: f32) -> (f32, f32) {
+    let v = v.clamp(0.0, 1.0).powf(BAR_GAMMA);
+    ((v * height).max(BAR_MIN_H_PX), BAR_ALPHA.0 + BAR_ALPHA.1 * v)
 }
 
 /// Mirrored bars for `levels` (empty = resting baseline of `n` bars).
@@ -254,8 +297,8 @@ fn bars(levels: &[f32], n: usize, from: Color, to: Color, palette: &MandaraPalet
         let k = if mirror { n - 1 - i } else { i };
         let (h, c) = match levels.get(k) {
             Some(v) => {
-                let v = v.clamp(0.0, 1.0).powf(BAR_GAMMA);
-                ((v * height).max(BAR_MIN_H_PX), tints[k].with_alpha(BAR_ALPHA.0 + BAR_ALPHA.1 * v))
+                let (h, alpha) = bar_look(*v, height);
+                (h, tints[k].with_alpha(alpha))
             }
             None => (BAR_MIN_H_PX, rest),
         };
@@ -298,7 +341,6 @@ fn ring(levels: &[f32], n: usize, from: Color, to: Color, palette: &MandaraPalet
     let d = height;
     let art_d = (d * RING_ART_FRAC).round();
     let dots = n.min(RING_MAX_DOTS);
-    let ring_levels = resample(levels, dots);
     let (c0, r0) = (d / 2.0, art_d / 2.0 + RING_ART_GAP_PX);
     let rest = rest_color(palette);
     let mut core = div().relative().size(px(d)).flex_none().flex().items_center().justify_center();
@@ -316,7 +358,7 @@ fn ring(levels: &[f32], n: usize, from: Color, to: Color, palette: &MandaraPalet
     });
     for i in 0..dots {
         let a = i as f32 / dots as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-        let (v, color) = match ring_levels.get(i) {
+        let (v, color) = match (!levels.is_empty()).then(|| level_at(levels, dots, i)) {
             Some(v) => {
                 let v = v.clamp(0.0, 1.0);
                 (v, from.mix(to, (a.sin() + 1.0) / 2.0).with_alpha(RING_ALPHA.0 + RING_ALPHA.1 * v))
@@ -329,7 +371,7 @@ fn ring(levels: &[f32], n: usize, from: Color, to: Color, palette: &MandaraPalet
     }
     // Low frequencies sit next to the ring on both sides.
     let side = (n / 2).max(RING_SIDE_MIN_BARS);
-    let wing = resample(levels, side);
+    let wing: SmallVec<[f32; RING_SIDE_MAX_BARS]> = if levels.is_empty() { SmallVec::new() } else { (0..side).map(|i| level_at(levels, side, i)).collect() };
     div()
         .h(px(height))
         .w_full()
@@ -400,6 +442,8 @@ mod tests {
         assert!((r[1] - 0.5).abs() < 1e-6);
         assert!(resample(&[], 8).is_empty());
         assert_eq!(resample(&[0.4], 3), vec![0.4; 3]);
+        assert_eq!(level_at(&[0.4], 3, 2), 0.4, "one band fills every place");
+        assert!((0..5).all(|i| level_at(&b, 5, i) == r[i]), "one value at a time gives the same");
     }
 
     #[test]

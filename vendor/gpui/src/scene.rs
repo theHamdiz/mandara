@@ -88,8 +88,9 @@ pub struct Scene {
     /// scroll fades are active in the frame).
     edge_fades: Vec<EdgeFadeEntry>,
     sort_keys: Vec<(u64, u32)>,
-    /// Mandara patch 25: quads outside their mask are kept too, so that the
-    /// places of live quads don't depend on how far they reach just now.
+    /// Mandara patch 25: quads, shadows and pictures outside their mask are
+    /// kept too, so that the places of live ones don't depend on how far they
+    /// reach just now.
     pub(crate) keep_clipped: bool,
     animations: Vec<SpriteAnimation>,
 }
@@ -311,7 +312,7 @@ impl Scene {
         };
         let clipped_bounds = bounds.intersect(&primitive.content_mask().bounds);
 
-        if clipped_bounds.is_empty() && !(self.keep_clipped && matches!(primitive, Primitive::Quad(_))) {
+        if clipped_bounds.is_empty() && !(self.keep_clipped && matches!(primitive, Primitive::Quad(_) | Primitive::Shadow(_) | Primitive::MonochromeSprite(_) | Primitive::PolychromeSprite(_))) {
             return false;
         }
 

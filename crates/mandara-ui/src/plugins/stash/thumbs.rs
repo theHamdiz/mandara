@@ -3,6 +3,8 @@
 //! LRU bounded by bytes. A shelf that is minimized or closed releases its
 //! pictures (CPU and GPU) and the cache gives its room back.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

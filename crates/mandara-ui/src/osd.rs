@@ -645,7 +645,22 @@ pub fn init(hub: &Entity<Hub>, cx: &mut App) {
     cx.set_global(GlobalOsd(entity));
     follow(hub, cx);
     let hub = hub.clone();
-    cx.observe(&config(cx), move |_, cx| follow(&hub, cx)).detach();
+    let watched = hub.clone();
+    cx.observe(&config(cx), move |_, cx| follow(&watched, cx)).detach();
+    // Dark screens show no pill: the keyboard's lights are left alone. (The
+    // idle manager starts after this.)
+    cx.defer(move |cx| {
+        if let Some(idle) = crate::powerctl::idle::manager(cx) {
+            let mut dark = idle.read(cx).screens_off();
+            cx.observe(&idle, move |idle, cx| {
+                let now = idle.read(cx).screens_off();
+                if now != std::mem::replace(&mut dark, now) {
+                    follow(&hub, cx);
+                }
+            })
+            .detach();
+        }
+    });
 
     read_backlight();
     // The laptop's own screen went off or came back: the slider and the keys
@@ -751,6 +766,7 @@ fn follow(hub: &Entity<Hub>, cx: &mut App) {
         let c = config(cx).read(cx).get();
         (active(c), wants_leds(c), active(c) && c.osd.hide_plasma)
     };
+    let leds = leds && !crate::powerctl::idle::manager(cx).is_some_and(|idle| idle.read(cx).screens_off());
     follow_plasma(alone, cx);
     if !on {
         stop(cx);

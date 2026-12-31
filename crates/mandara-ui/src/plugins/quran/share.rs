@@ -1,5 +1,7 @@
 //! Export the selected ayah from the same immutable book the panel draws.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use super::panel::Ctx;
 use crate::backdrop::paint::FontNames;
 use crate::plugins::design_share::{self, Block, Document, Family, Ornament};

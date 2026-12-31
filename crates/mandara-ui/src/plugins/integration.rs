@@ -1,6 +1,8 @@
 //! On-demand integration data. A response belongs to the configuration
 //! that requested it; an older request cannot repaint a different server.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;

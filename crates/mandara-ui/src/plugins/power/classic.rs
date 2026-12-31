@@ -10,6 +10,8 @@
 //! was restored from, it names no CPU scaling driver (`intel_pstate` …): no
 //! header chip, no driver line on the cards.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 

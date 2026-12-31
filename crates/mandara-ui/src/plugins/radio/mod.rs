@@ -11,6 +11,26 @@
 //! on), the settings (`[plugins.settings.radio]`) and the commands.
 //! Switching the plugin off stops playback and drops the model.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -23,7 +43,9 @@ use serde_json::{Value, json};
 
 use super::panel_fx::ViewSet;
 use super::settings_cache::{ConfigSettings, SettingsCache};
-use super::{fn_view, fn_view_observing};
+use super::{domain_view_observing, model_view};
+use crate::hub::Domains;
+use crate::slider_visualizer::{Kind, follow_output};
 use crate::state::config;
 
 pub(crate) mod art;
@@ -40,6 +62,9 @@ const SAVE_DELAY: Duration = Duration::from_millis(800);
 const DIRECTORY_TTL: Duration = Duration::from_secs(600);
 /// Player requests (MPRIS next / previous / raise) queued for the UI.
 const REQUESTS: usize = 4;
+/// How often a playing station is asked whether its buffer ran dry, the one
+/// change the player doesn't report. Views are drawn only when it did.
+const BUFFER_CHECK: Duration = Duration::from_millis(500);
 const PERCENT: f64 = 100.0;
 const SECS_PER_MIN: u64 = 60;
 /// Sleep timer choices offered (minutes).
@@ -151,6 +176,14 @@ thread_local! {
     static SETTINGS: RefCell<SettingsCache<Settings>> = const { RefCell::new(SettingsCache::new()) };
     /// "Resume on login" ran (once per shell, not per bar).
     static RESUMED: Cell<bool> = const { Cell::new(false) };
+    /// Every view of the radio, also those drawn before there is a model:
+    /// they hear when something makes it.
+    static VIEWS: ViewSet = ViewSet::default();
+}
+
+/// The views showing the radio.
+fn views() -> ViewSet {
+    VIEWS.with(ViewSet::clone)
 }
 
 pub(crate) fn settings(cx: &App) -> Rc<Settings> {
@@ -202,8 +235,9 @@ pub(crate) struct Model {
     lib_loaded: bool,
     /// Changes asked for before the library was read.
     pending: Vec<Box<dyn FnOnce(&mut Library, &Player, &mut App)>>,
-    pub views: ViewSet,
     save_timer: Option<Task<()>>,
+    /// Looks at the buffer while a station plays ([`watch_buffer`]).
+    buffer_watch: Option<Task<()>>,
     pub tab: Tab,
     pub category: Option<Category>,
     pub manage: bool,
@@ -249,8 +283,8 @@ pub(crate) fn model(cx: &mut App) -> Shared {
         lib: None,
         lib_loaded: false,
         pending: Vec::new(),
-        views: ViewSet::default(),
         save_timer: None,
+        buffer_watch: None,
         tab: Tab::default(),
         category: None,
         manage: false,
@@ -308,7 +342,7 @@ fn loaded(shared: &Shared, mut lib: Library, cx: &mut App) {
     if dirty {
         schedule_save(shared, cx);
     }
-    changed(shared, cx);
+    changed(cx);
 }
 
 /// Runs `f` with the library now, or once it has been read (or, when
@@ -334,13 +368,12 @@ fn with_lib(cx: &mut App, f: impl FnOnce(&mut Library, &Player, &mut App) + 'sta
     f(&mut lib, &player, cx);
     shared.borrow_mut().lib = Some(lib);
     schedule_save(&shared, cx);
-    changed(&shared, cx);
+    changed(cx);
 }
 
 /// Every view showing the radio redraws.
-pub(crate) fn changed(shared: &Shared, cx: &mut App) {
-    let views = shared.borrow().views.clone();
-    views.notify(cx);
+pub(crate) fn changed(cx: &mut App) {
+    views().notify(cx);
 }
 
 /// Save generations, process-wide like [`WRITTEN`]: a model made after
@@ -381,6 +414,23 @@ fn schedule_save(shared: &Shared, cx: &mut App) {
         cx.background_spawn(async move { write_library(&lib, generation, &Library::path()) }).detach();
     });
     shared.borrow_mut().save_timer = Some(timer);
+}
+
+/// Draws the views again when a playing station's buffer runs dry or has
+/// filled up again. The caller drops the task once it stops playing.
+fn watch_buffer(shared: &Shared, cx: &mut App) -> Task<()> {
+    let mut shown = shared.borrow().player.buffering();
+    let weak = Rc::downgrade(shared);
+    cx.spawn(async move |cx| {
+        loop {
+            cx.background_executor().timer(BUFFER_CHECK).await;
+            let Some(shared) = weak.upgrade() else { return };
+            let now = shared.borrow().player.buffering();
+            if std::mem::replace(&mut shown, now) != now {
+                cx.update(changed);
+            }
+        }
+    })
 }
 
 fn on_player(shared: &Shared, cx: &mut App) {
@@ -425,6 +475,12 @@ fn on_player(shared: &Shared, cx: &mut App) {
     if status == Status::Stopped {
         shared.borrow_mut().recorded = None;
     }
+    if status != Status::Playing {
+        shared.borrow_mut().buffer_watch = None;
+    } else if shared.borrow().buffer_watch.is_none() {
+        let watch = watch_buffer(shared, cx);
+        shared.borrow_mut().buffer_watch = Some(watch);
+    }
     // A now-playing notification for each new title (when asked for).
     if s.notify && status == Status::Playing && title.is_some() && shared.borrow().announced != title {
         shared.borrow_mut().announced = title.clone();
@@ -433,7 +489,7 @@ fn on_player(shared: &Shared, cx: &mut App) {
             super::notifications::send(cx, mandara_services::notifications::NotificationCommand::Post { app: t("Radio").into(), icon: "radio".into(), summary: title, body: station });
         }
     }
-    changed(shared, cx);
+    changed(cx);
 }
 
 fn on_request(shared: &Shared, r: Request, cx: &mut App) {
@@ -624,7 +680,7 @@ pub(crate) fn test_and_save(name: String, url: String, category: Category, editi
         m.editor.result = None;
         m.editor.generation
     };
-    changed(&shared, cx);
+    changed(cx);
     let weak = Rc::downgrade(&shared);
     cx.spawn(async move |cx| {
         let probe_url = url.clone();
@@ -672,7 +728,7 @@ pub(crate) fn test_and_save(name: String, url: String, category: Category, editi
                 m.editor.result = Some(reply.clone());
             }
             let _ = tx.try_send(reply);
-            changed(&shared, cx);
+            changed(cx);
         });
     })
     .detach();
@@ -716,7 +772,7 @@ pub(crate) fn search_directory(query: &str, cx: &mut App) {
         d.expiry = None;
         d.generation
     };
-    changed(&shared, cx);
+    changed(cx);
     if query.is_empty() {
         return;
     }
@@ -749,11 +805,11 @@ pub(crate) fn search_directory(query: &str, cx: &mut App) {
                         m.directory = Directory::default();
                     }
                     drop(m);
-                    changed(&shared, cx);
+                    changed(cx);
                 });
             });
             shared.borrow_mut().directory.expiry = Some(expiry);
-            changed(&shared, cx);
+            changed(cx);
         });
     })
     .detach();
@@ -769,6 +825,7 @@ pub fn stop(cx: &mut App) {
         let GlobalRadio(shared) = cx.remove_global::<GlobalRadio>();
         let mut m = shared.borrow_mut();
         m.player.stop();
+        m.buffer_watch = None;
         // A change still waiting for its delayed save is written now.
         if m.save_timer.take().is_some()
             && let Some(lib) = m.lib.clone()
@@ -894,17 +951,29 @@ fn lib_command(cx: &mut App, f: impl FnOnce(&mut Library, &Player, &mut App) -> 
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Radio"), tk("Internet radio: curated stations by genre, your own stations and favourites, with live now-playing"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
-        let sidebar = fn_view(None, panel::sidebar, window, cx);
+        // The views read the player, which reports for itself, and of the
+        // hub only what a slider shown as a visualizer follows.
+        let sidebar = domain_view_observing(Domains::NONE, None, |cx| follow_output(Kind::Volume, cx), panel::sidebar, window, cx);
         // A card is built only when its tab first shows, which is no time to
         // start playing: a sidebar Radio resumes at startup instead.
         if panel_cx.is_card() {
             return PluginInstance { sidebar: Some(sidebar), ..PluginInstance::empty() };
         }
         resume_on_login(cx);
-        let bar = fn_view(None, bar::render, window, cx);
+        let bar = model_view(None, bar::render, window, cx);
         let (view, size_cell) = panel::View::new(panel_cx.clone());
         let opening = size_cell.clone();
-        let panel = fn_view_observing(None, move |cx| super::on_panel_open(ID, cx, move |_| panel::View::set_height(&opening, panel::opening_height())), move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let panel = domain_view_observing(
+            Domains::NONE,
+            None,
+            move |cx| {
+                let opens = super::on_panel_open(ID, cx, move |_| panel::View::set_height(&opening, panel::opening_height()));
+                opens.into_iter().chain(follow_output(Kind::Volume, cx)).reduce(gpui::Subscription::join)
+            },
+            move |palette, window, cx| view.render(palette, window, cx),
+            window,
+            cx,
+        );
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), sidebar: Some(sidebar), on_click: None, on_secondary_click: Some(Rc::new(|_, cx| toggle(cx))) }
     });
     // The card reads the player only if something already made it (playing,

@@ -1,6 +1,26 @@
 //! A native home favourites panel. Names, values and availability come
 //! from the configured server; actions always wait for its response.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,7 +35,7 @@ use mandara_services::credentials::{Access, Key, Keyring, Provider, Secret, Stor
 use mandara_services::home_assistant::{self as ha, Backend as _, Entity};
 use mandara_theme::MandaraPalette;
 
-use super::model_view as fn_view;
+use super::model_view;
 use super::settings_cache::{ConfigSettings, SettingsCache};
 use super::integration::{self, Data};
 use super::panel_fx::{EXPIRY_MARGIN, glass_card, header, pill_button, readable, redraw_in};
@@ -190,9 +210,9 @@ fn panel(context: &PanelCx, p: &MandaraPalette, window: &mut Window, cx: &mut Ap
 /// Register lazy views and explicit commands without contacting a home server.
 pub fn register(registry: &mut PluginRegistry) {
     registry.register(PluginManifest::builtin(ID, tk("Home Assistant"), tk("Your home favourites, sensors and scenes"), Some(Zone::Right)).opt_in(), |window, cx, context| {
-        let bar = fn_view(None, |p, _, _| icon("home", crate::style::bar_icon(BAR_ICON_PX), readable(p.primary, p)).into_any_element(), window, cx);
+        let bar = model_view(None, |p, _, _| icon("home", crate::style::bar_icon(BAR_ICON_PX), readable(p.primary, p)).into_any_element(), window, cx);
         let context = context.clone();
-        let view = fn_view(None, move |p, window, cx| panel(&context, p, window, cx), window, cx);
+        let view = model_view(None, move |p, window, cx| panel(&context, p, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view, size: Rc::new(Cell::new(size(px(PANEL_W), px(PANEL_H)))) }), ..PluginInstance::empty() }
     });
     registry.command(ID, CommandSpec::new_output("home states", tk("Read the configured Home Assistant favourites"), |_, cx| {

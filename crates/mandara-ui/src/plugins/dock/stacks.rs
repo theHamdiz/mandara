@@ -3,7 +3,9 @@
 //!
 //! A stack's files are read lazily — the first time its icon or popover
 //! needs them — and cached until `notify` reports a change in the folder,
-//! so an idle dock never touches the disk. Clicking a stack opens its
+//! so an idle dock never touches the disk. After a change the dock tile keeps
+//! its last picture while the folder is read again off the UI thread, and the
+//! docks redraw only when the newest file is another one. Clicking a stack opens its
 //! popover (its own overlay surface) as
 //! * a **fan** (macOS): the newest files on a gentle arc ([`fan_point`]),
 //!   each with its name in a pill beside it, popping up out of the stack
@@ -24,6 +26,8 @@
 //! The Trash follows the freedesktop.org Trash spec: files dropped on it
 //! move to `$XDG_DATA_HOME/Trash` (via `app_uninstall::trash`, which never
 //! deletes); emptying asks for confirmation first.
+
+// AI agents: follow the rules for plugin code in docs/performance.md.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -120,6 +124,9 @@ const FAN_CLOSE_S: f32 = 0.16;
 const FAN_START_SCALE: f32 = 0.6;
 const FAN_LABEL_FROM: f32 = 0.3;
 const FAN_FADE_GAIN: f32 = 2.5;
+/// Least time between two background readings of a changing folder (a
+/// download writes many times a second).
+const REREAD_EVERY: Duration = Duration::from_millis(300);
 /// Time a trash confirmation stays armed.
 const CONFIRM_FOR: Duration = Duration::from_secs(6);
 
@@ -239,37 +246,208 @@ pub fn stack_name(s: &DockStack) -> String {
 
 // ── Cache + watcher ──────────────────────────────────────────────────────
 
-/// Listed folders, invalidated by the watcher.
+/// One folder as last read, in one order.
+struct Listing {
+    dir: PathBuf,
+    sort: StackSort,
+    files: Rc<Vec<StackEntry>>,
+    /// The folder changed since: good enough for the dock tile until it is
+    /// read again, not for the popover.
+    stale: bool,
+}
+
+/// Listed folders, kept up to date by the watcher.
 #[derive(Default)]
 struct Cache {
-    lists: HashMap<(PathBuf, u8), Vec<StackEntry>>,
+    lists: Vec<Listing>,
     watched: Vec<PathBuf>,
     watcher: Option<notify::RecommendedWatcher>,
+    /// Changes the watcher reported that nobody looked at yet.
+    changes: Option<async_channel::Receiver<PathBuf>>,
+    /// Tells this cache's watcher loop from one of an earlier cache.
+    run: Rc<()>,
+    /// Items in the Trash when it was last counted.
     trash: Option<usize>,
+    trash_stale: bool,
     /// Dock tile previews by folder: the newest file and its thumbnail.
     tiles: HashMap<PathBuf, (PathBuf, Option<Arc<RenderImage>>)>,
 }
 impl Global for Cache {}
 
-fn sort_key(s: StackSort) -> u8 {
-    s as u8
+/// What to read again after a change, and what was found.
+#[derive(Default)]
+struct Reread {
+    lists: Vec<(PathBuf, StackSort, Vec<StackEntry>)>,
+    trash: Option<(PathBuf, usize)>,
 }
 
-/// The newest files of stack `s` (cached; read on first use).
-pub fn entries(s: &DockStack, limit: usize, cx: &mut App) -> Vec<StackEntry> {
-    let dir = stack_dir(s);
-    let key = (dir.clone(), sort_key(s.sort));
-    if let Some(list) = cx.try_global::<Cache>().and_then(|c| c.lists.get(&key)) {
-        return list.iter().take(limit.max(1)).cloned().collect();
+impl Reread {
+    fn is_empty(&self) -> bool {
+        self.lists.is_empty() && self.trash.is_none()
     }
-    // Cache as many as any stack can show, whoever asks first.
-    let list = list(&dir, s.sort, mandara_config::dock::ranges::STACK_ITEMS.max as usize);
-    watch(&dir, cx);
-    cx.default_global::<Cache>().lists.insert(key, list.clone());
-    list.into_iter().take(limit.max(1)).collect()
+
+    /// Reads the folders (off the UI thread).
+    fn read(mut self) -> Self {
+        for (dir, sort, files) in &mut self.lists {
+            *files = list(dir, *sort, max_items());
+        }
+        if let Some((dir, n)) = &mut self.trash {
+            *n = count_files(dir);
+        }
+        self
+    }
 }
 
-/// Watches `dir` (once) and drops its cached listings when it changes.
+impl Cache {
+    fn listing(&self, dir: &Path, sort: StackSort) -> Option<&Listing> {
+        self.lists.iter().find(|l| l.sort == sort && l.dir == dir)
+    }
+
+    /// Whether what is cached about `dir` is certain to be up to date.
+    fn follows(&self, dir: &Path) -> bool {
+        self.watched.iter().any(|d| d == dir) && self.changes.as_ref().is_some_and(|c| c.is_empty())
+    }
+
+    /// Stores a fresh listing. Returns whether the dock tile changes with it.
+    fn store(&mut self, dir: &Path, sort: StackSort, files: Vec<StackEntry>) -> bool {
+        match self.lists.iter_mut().find(|l| l.sort == sort && l.dir == dir) {
+            Some(l) => {
+                let changed = !same_tile(l.files.first(), files.first());
+                l.files = Rc::new(files);
+                l.stale = false;
+                changed
+            }
+            None => {
+                self.lists.push(Listing { dir: dir.to_path_buf(), sort, files: Rc::new(files), stale: false });
+                false
+            }
+        }
+    }
+
+    /// Stores a fresh count of the Trash. Returns whether it became empty or
+    /// stopped being so (all its icon shows).
+    fn store_trash(&mut self, n: usize) -> bool {
+        self.trash_stale = false;
+        self.trash.replace(n).is_some_and(|was| (was > 0) != (n > 0))
+    }
+
+    /// Marks what `changed` makes out of date and returns what the docks need
+    /// read again. `tiles` are the folders whose newest file a dock shows;
+    /// any other listing is dropped, to be read when it is next opened.
+    fn mark(&mut self, changed: &[PathBuf], tiles: &[(PathBuf, StackSort)], trash: &Path) -> Reread {
+        let mut again = Reread::default();
+        self.lists.retain_mut(|l| {
+            if !changed.iter().any(|p| touches(&l.dir, p)) {
+                return true;
+            }
+            if !tiles.iter().any(|(dir, sort)| *sort == l.sort && *dir == l.dir) {
+                return false;
+            }
+            l.stale = true;
+            again.lists.push((l.dir.clone(), l.sort, Vec::new()));
+            true
+        });
+        if self.trash.is_some() && changed.iter().any(|p| p.starts_with(trash)) {
+            self.trash_stale = true;
+            again.trash = Some((trash.to_path_buf(), 0));
+        }
+        again
+    }
+
+    /// Takes in what was read. A listing somebody read again meanwhile is
+    /// newer and stays. Returns whether the docks look different.
+    fn settle(&mut self, found: Reread) -> bool {
+        let mut changed = false;
+        for (dir, sort, files) in found.lists {
+            if self.listing(&dir, sort).is_some_and(|l| l.stale) {
+                changed |= self.store(&dir, sort, files);
+            }
+        }
+        if let Some((_, n)) = found.trash
+            && self.trash_stale
+        {
+            changed |= self.store_trash(n);
+        }
+        changed
+    }
+}
+
+/// As many files as any stack can show.
+fn max_items() -> usize {
+    mandara_config::dock::ranges::STACK_ITEMS.max as usize
+}
+
+/// Whether a change at `path` can change the listing of `dir`: the folder
+/// itself, or a file in it that a stack shows.
+fn touches(dir: &Path, path: &Path) -> bool {
+    path == dir || (path.parent() == Some(dir) && shown_name(path))
+}
+
+fn shown_name(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| visible_name(&n.to_string_lossy()))
+}
+
+/// Whether two newest files give the same dock tile.
+fn same_tile(a: Option<&StackEntry>, b: Option<&StackEntry>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.path == b.path && a.dir == b.dir && has_thumb(a) == has_thumb(b),
+        _ => false,
+    }
+}
+
+fn has_thumb(e: &StackEntry) -> bool {
+    is_image(e) && e.bytes <= PREVIEW_MAX_BYTES
+}
+
+/// The newest files of stack `s`, as the folder is now (read only when it
+/// changed since the last time).
+pub fn entries(s: &DockStack, limit: usize, cx: &mut App) -> Vec<StackEntry> {
+    let files = current(&stack_dir(s), s.sort, cx);
+    files.iter().take(limit.max(1)).cloned().collect()
+}
+
+fn current(dir: &Path, sort: StackSort, cx: &mut App) -> Rc<Vec<StackEntry>> {
+    if let Some(cache) = cx.try_global::<Cache>()
+        && cache.follows(dir)
+        && let Some(l) = cache.listing(dir, sort).filter(|l| !l.stale)
+    {
+        return l.files.clone();
+    }
+    // Watched first: a file that arrives while the folder is read is
+    // reported, not missed.
+    watch(dir, cx);
+    let files = list(dir, sort, max_items());
+    let cache = cx.default_global::<Cache>();
+    let changed = cache.store(dir, sort, files);
+    let files = cache.listing(dir, sort).map(|l| l.files.clone()).unwrap_or_default();
+    if changed {
+        cx.defer(super::refresh_all);
+    }
+    files
+}
+
+/// The files of `dir` as last read, for the dock tile: the docks are told
+/// when a newer reading shows another newest file.
+fn last_read(dir: &Path, sort: StackSort, cx: &mut App) -> Rc<Vec<StackEntry>> {
+    if let Some(l) = cx.try_global::<Cache>().and_then(|c| c.listing(dir, sort)) {
+        return l.files.clone();
+    }
+    current(dir, sort, cx)
+}
+
+/// Forgets the folders, their previews and the watcher: no dock is left.
+pub(super) fn release(cx: &mut App) {
+    if !cx.has_global::<Cache>() {
+        return;
+    }
+    let cache = cx.remove_global::<Cache>();
+    for image in cache.tiles.into_values().filter_map(|(_, image)| image) {
+        cx.drop_image(image, None);
+    }
+}
+
+/// Watches `dir` (once), so that its cached listings follow it.
 fn watch(dir: &Path, cx: &mut App) {
     use notify::Watcher as _;
     if cx.default_global::<Cache>().watched.iter().any(|d| d == dir) {
@@ -277,37 +455,55 @@ fn watch(dir: &Path, cx: &mut App) {
     }
     if cx.global::<Cache>().watcher.is_none() {
         let (tx, rx) = async_channel::unbounded::<PathBuf>();
+        let trash = trash_files_dir();
         let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            if let Ok(e) = res
-                && !matches!(e.kind, notify::EventKind::Access(_))
-            {
-                for p in e.paths {
+            use notify::event::{EventKind, ModifyKind};
+            let Ok(e) = res else { return };
+            if matches!(e.kind, EventKind::Access(_)) {
+                return;
+            }
+            // A browser writing its partial file is no news to anybody.
+            let written = matches!(e.kind, EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_)));
+            for p in e.paths {
+                if !written || shown_name(&p) || p.starts_with(&trash) {
                     let _ = tx.try_send(p);
                 }
             }
         });
         match watcher {
-            Ok(w) => cx.global_mut::<Cache>().watcher = Some(w),
+            Ok(w) => {
+                let cache = cx.global_mut::<Cache>();
+                cache.watcher = Some(w);
+                cache.changes = Some(rx.clone());
+            }
             Err(err) => {
                 tracing::warn!("dock stacks: not watching folders: {err}");
                 return;
             }
         }
+        let run = cx.global::<Cache>().run.clone();
         cx.spawn(async move |cx| {
+            // Ends with the watcher, which holds the only sender.
             while let Ok(first) = rx.recv().await {
                 let mut changed = vec![first];
                 while let Ok(p) = rx.try_recv() {
                     changed.push(p);
                 }
-                cx.update(|cx| {
-                    let trash = trash_files_dir();
-                    let cache = cx.default_global::<Cache>();
-                    cache.lists.retain(|(d, _), _| !changed.iter().any(|p| p.parent() == Some(d.as_path()) || p == d));
-                    if changed.iter().any(|p| p.starts_with(&trash)) {
-                        cache.trash = None;
-                    }
-                    super::refresh_all(cx);
+                let again = cx.update(|cx| {
+                    let tiles = tile_folders(cx);
+                    own_cache(&run, cx).map(|cache| cache.mark(&changed, &tiles, &trash_files_dir()))
                 });
+                let Some(again) = again else { return };
+                if again.is_empty() {
+                    continue;
+                }
+                let found = cx.background_executor().spawn(async move { again.read() }).await;
+                cx.update(|cx| {
+                    if own_cache(&run, cx).is_some_and(|cache| cache.settle(found)) {
+                        super::refresh_all(cx);
+                    }
+                });
+                cx.background_executor().timer(REREAD_EVERY).await;
             }
         })
         .detach();
@@ -321,6 +517,21 @@ fn watch(dir: &Path, cx: &mut App) {
     }
 }
 
+/// The cache that `run` belongs to, unless it was dropped since.
+fn own_cache<'a>(run: &Rc<()>, cx: &'a mut App) -> Option<&'a mut Cache> {
+    if !cx.try_global::<Cache>().is_some_and(|c| Rc::ptr_eq(&c.run, run)) {
+        return None;
+    }
+    Some(cx.global_mut::<Cache>())
+}
+
+/// The folders whose newest file the docks show, with their order.
+fn tile_folders(cx: &App) -> Vec<(PathBuf, StackSort)> {
+    use mandara_config::workflow::StackDisplay;
+    let cfg = config(cx).read(cx).get().dock_sanitized();
+    cfg.stacks.iter().filter(|s| s.display != StackDisplay::Folder).map(|s| (stack_dir(s), s.sort)).collect()
+}
+
 // ── Trash ────────────────────────────────────────────────────────────────
 
 pub fn trash_dir() -> PathBuf {
@@ -331,18 +542,37 @@ fn trash_files_dir() -> PathBuf {
     trash_dir().join("files")
 }
 
-/// Items in the Trash (cached until the folder changes).
+fn count_files(dir: &Path) -> usize {
+    std::fs::read_dir(dir).map(|r| r.count()).unwrap_or(0)
+}
+
+/// Items in the Trash now (counted only when the folder changed).
 pub fn trash_count(cx: &mut App) -> usize {
-    if let Some(n) = cx.try_global::<Cache>().and_then(|c| c.trash) {
+    let dir = trash_files_dir();
+    if let Some(cache) = cx.try_global::<Cache>()
+        && !cache.trash_stale
+        && cache.follows(&dir)
+        && let Some(n) = cache.trash
+    {
         return n;
     }
-    let dir = trash_files_dir();
-    let n = std::fs::read_dir(&dir).map(|r| r.count()).unwrap_or(0);
     if dir.is_dir() {
         watch(&dir, cx);
     }
-    cx.default_global::<Cache>().trash = Some(n);
+    let n = count_files(&dir);
+    if cx.default_global::<Cache>().store_trash(n) {
+        cx.defer(super::refresh_all);
+    }
     n
+}
+
+/// Whether the Trash icon is the full one. As last counted: the docks are
+/// told when that changes.
+pub(super) fn trash_full(cx: &mut App) -> bool {
+    match cx.try_global::<Cache>().and_then(|c| c.trash) {
+        Some(n) => n > 0,
+        None => trash_count(cx) > 0,
+    }
 }
 
 /// Moves `paths` to the Trash. Returns how many moved.
@@ -382,21 +612,43 @@ pub fn empty_trash_in(trash: &Path) -> Result<usize, String> {
 pub struct TrashConfirm(pub Option<Instant>);
 impl Global for TrashConfirm {}
 
-/// "Empty Trash…": the first call arms a confirmation, a second one
-/// within [`CONFIRM_FOR`] empties. Returns `Some(count)` once emptied.
-pub fn empty_trash_confirmed(confirmed: bool, cx: &mut App) -> Result<Option<usize>, String> {
+/// "Empty Trash…": the first call arms a confirmation and answers false, a
+/// second one within [`CONFIRM_FOR`] answers true (go ahead).
+pub fn confirm_empty_trash(cx: &mut App) -> bool {
     let armed = cx.try_global::<TrashConfirm>().and_then(|c| c.0).is_some_and(|t| t.elapsed() < CONFIRM_FOR);
-    if !(armed || confirmed) {
-        cx.set_global(TrashConfirm(Some(Instant::now())));
-        return Ok(None);
-    }
+    cx.set_global(TrashConfirm((!armed).then(Instant::now)));
+    armed
+}
+
+/// Empties the Trash off the UI thread (it can hold whole projects). Only
+/// called after the user confirmed. Answers how many items went.
+pub fn empty_trash(cx: &mut App) -> async_channel::Receiver<Result<usize, String>> {
+    let (tx, rx) = async_channel::bounded(1);
     cx.set_global(TrashConfirm(None));
-    let n = empty_trash_in(&trash_dir())?;
-    cx.default_global::<Cache>().trash = Some(0);
-    if n > 0 {
-        crate::alerts::play_sound(mandara_services::sounds::SoundEvent::TrashEmpty, cx);
-    }
-    Ok(Some(n))
+    let task = cx.background_executor().spawn(async move { empty_trash_in(&trash_dir()) });
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        cx.update(|cx| {
+            if let Some(n) = cx.try_global::<Cache>().and_then(|c| c.trash)
+                && n > 0
+            {
+                cx.global_mut::<Cache>().trash_stale = true;
+                trash_count(cx);
+            }
+            match &result {
+                Ok(n) => {
+                    tracing::info!("dock: emptied the Trash ({n} items)");
+                    if *n > 0 {
+                        crate::alerts::play_sound(mandara_services::sounds::SoundEvent::TrashEmpty, cx);
+                    }
+                }
+                Err(err) => tracing::warn!("dock: {err}"),
+            }
+        });
+        let _ = tx.try_send(result);
+    })
+    .detach();
+    rx
 }
 
 // ── Fan geometry and choreography ────────────────────────────────────────
@@ -974,7 +1226,7 @@ pub fn toggle_popover(index: usize, monitor: &str, anchor: (f32, f32, f32, f32),
 pub fn open_popover(index: usize, monitor: &str, anchor: (f32, f32, f32, f32), cx: &mut App) {
     let cfg = config(cx).read(cx).get().dock_sanitized();
     let Some(stack) = cfg.stacks.get(index).cloned() else { return };
-    let all = entries(&stack, mandara_config::dock::ranges::STACK_ITEMS.max as usize, cx);
+    let all = entries(&stack, max_items(), cx);
     let total = folder_len(&stack, all.len());
     let view = effective_view(stack.view);
     let shown = if view == StackView::Fan { cfg.fan_items as usize } else { cfg.stack_items as usize };
@@ -1005,7 +1257,7 @@ pub fn open_popover(index: usize, monitor: &str, anchor: (f32, f32, f32, f32), c
 /// How many files stack `s` holds (a cached listing is capped; count the
 /// folder only when the cap was reached).
 fn folder_len(s: &DockStack, listed: usize) -> usize {
-    if listed < mandara_config::dock::ranges::STACK_ITEMS.max as usize {
+    if listed < max_items() {
         return listed;
     }
     std::fs::read_dir(stack_dir(s)).map(|r| r.flatten().filter(|e| visible_name(&e.file_name().to_string_lossy())).count()).unwrap_or(listed)
@@ -1016,19 +1268,20 @@ fn folder_len(s: &DockStack, listed: usize) -> usize {
 pub fn stack_tile(stack: &DockStack, size: f32, palette: &MandaraPalette, cx: &mut App) -> AnyElement {
     use mandara_config::workflow::StackDisplay;
     let base = div().size(px(size)).relative().flex().items_center().justify_center();
-    let is_downloads = stack_dir(stack).file_name().is_some_and(|n| n == "Downloads");
+    let dir = stack_dir(stack);
+    let is_downloads = dir.file_name().is_some_and(|n| n == "Downloads");
     let names: &[&str] = if is_downloads { &["folder-download", "folder-downloads", "folder"] } else { &["folder"] };
     let folder_icon = super::themed(names, if is_downloads { "download" } else { "folder" }, size, palette, palette.primary);
     if stack.display == StackDisplay::Folder {
         return base.child(folder_icon).into_any_element();
     }
-    let top = entries(stack, 1, cx).into_iter().next();
-    match top {
+    let files = last_read(&dir, stack.sort, cx);
+    match files.first() {
         Some(e) => {
             let inner = size * super::STACK_TOP_FRAC;
-            let preview: AnyElement = match tile_thumb(&stack_dir(stack), &e, cx) {
+            let preview: AnyElement = match tile_thumb(&dir, e, cx) {
                 Some(thumb) => div().size(px(inner)).rounded(px(crate::style::radius(inner * super::TILE_RADIUS_FRAC))).overflow_hidden().child(img(ImageSource::Render(thumb)).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
-                None => super::themed(file_icon_names(&e), "note", inner, palette, palette.on_surface),
+                None => super::themed(file_icon_names(e), "note", inner, palette, palette.on_surface),
             };
             base.child(div().absolute().inset_0().opacity(super::STACK_FOLDER_ALPHA).child(folder_icon)).child(preview).into_any_element()
         }
@@ -1039,15 +1292,20 @@ pub fn stack_tile(stack: &DockStack, size: f32, palette: &MandaraPalette, cx: &m
 /// A small preview of the newest file for the dock tile (decoded once at
 /// tile size, replaced when the folder changes; never the full image).
 fn tile_thumb(dir: &Path, e: &StackEntry, cx: &mut App) -> Option<Arc<RenderImage>> {
-    if !is_image(e) || e.bytes > PREVIEW_MAX_BYTES {
+    let kept = cx.try_global::<Cache>().and_then(|c| c.tiles.get(dir));
+    if !has_thumb(e) {
+        // The preview of an older file isn't needed any more.
+        if kept.is_some()
+            && let Some((_, Some(old))) = cx.global_mut::<Cache>().tiles.remove(dir)
+        {
+            cx.drop_image(old, None);
+        }
         return None;
     }
-    let cache = cx.default_global::<Cache>();
-    match cache.tiles.get(dir) {
-        Some((p, img)) if *p == e.path => return img.clone(),
-        _ => {}
+    if let Some((_, image)) = kept.filter(|(p, _)| *p == e.path) {
+        return image.clone();
     }
-    if let Some((_, Some(old))) = cache.tiles.insert(dir.to_path_buf(), (e.path.clone(), None)) {
+    if let Some((_, Some(old))) = cx.default_global::<Cache>().tiles.insert(dir.to_path_buf(), (e.path.clone(), None)) {
         cx.drop_image(old, None);
     }
     let (path, key) = (e.path.clone(), dir.to_path_buf());
@@ -1130,6 +1388,65 @@ mod tests {
         assert_eq!(list(&dir, StackSort::Name, 2).len(), 2, "limited");
         assert!(list(&dir.join("missing"), StackSort::Name, 0).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_shown_files_make_a_listing_out_of_date() {
+        let dir = Path::new("/home/me/Downloads");
+        assert!(touches(dir, &dir.join("a.pdf")));
+        assert!(touches(dir, dir), "the folder itself moved or went");
+        assert!(!touches(dir, &dir.join("film.mkv.part")), "a download being written");
+        assert!(!touches(dir, &dir.join(".hidden")));
+        assert!(!touches(dir, &dir.join("sub/a.pdf")));
+    }
+
+    #[test]
+    fn a_change_keeps_the_tile_until_the_folder_was_read_again() {
+        let (dir, trash) = (PathBuf::from("/d"), Path::new("/trash/files"));
+        let tiles = [(dir.clone(), StackSort::DateAdded)];
+        let mut cache = Cache::default();
+        cache.store(&dir, StackSort::DateAdded, vec![entry("/d/a.txt", 1, 1, false)]);
+        cache.store(&dir, StackSort::Name, vec![entry("/d/a.txt", 1, 1, false)]);
+
+        assert!(cache.mark(&[dir.join("b.part")], &tiles, trash).is_empty());
+        let mut again = cache.mark(&[dir.join("b.txt")], &tiles, trash);
+        assert_eq!(again.lists.len(), 1);
+        assert!(cache.listing(&dir, StackSort::Name).is_none(), "no dock shows it: read when it is opened");
+        assert!(cache.listing(&dir, StackSort::DateAdded).is_some_and(|l| l.stale && l.files.len() == 1));
+
+        again.lists[0].2 = vec![entry("/d/b.txt", 2, 2, false), entry("/d/a.txt", 1, 1, false)];
+        assert!(cache.settle(again), "another newest file");
+        assert!(cache.listing(&dir, StackSort::DateAdded).is_some_and(|l| !l.stale && l.files.len() == 2));
+    }
+
+    #[test]
+    fn an_older_reading_never_replaces_a_newer_one() {
+        let dir = PathBuf::from("/d");
+        let tiles = [(dir.clone(), StackSort::DateAdded)];
+        let mut cache = Cache::default();
+        cache.store(&dir, StackSort::DateAdded, Vec::new());
+        let slow = cache.mark(&[dir.join("a.txt")], &tiles, Path::new("/trash/files"));
+        assert!(cache.store(&dir, StackSort::DateAdded, vec![entry("/d/a.txt", 1, 1, false)]), "the popover read it first");
+        assert!(!cache.settle(slow));
+        assert_eq!(cache.listing(&dir, StackSort::DateAdded).map(|l| l.files.len()), Some(1));
+    }
+
+    #[test]
+    fn the_docks_redraw_only_when_the_newest_file_or_the_trash_icon_changes() {
+        let mut cache = Cache::default();
+        let dir = Path::new("/d");
+        assert!(!cache.store(dir, StackSort::DateAdded, vec![entry("/d/a.iso", 1, 1, false)]), "the first reading is drawn at once");
+        let mut grown = entry("/d/a.iso", 2, 2, false);
+        grown.bytes = 9;
+        assert!(!cache.store(dir, StackSort::DateAdded, vec![grown]), "still the same tile");
+        assert!(cache.store(dir, StackSort::DateAdded, Vec::new()));
+
+        assert!(!cache.store_trash(2));
+        assert!(!cache.store_trash(3));
+        assert!(cache.store_trash(0));
+        assert!(cache.store_trash(1));
+        let again = cache.mark(&[PathBuf::from("/trash/files/.x")], &[], Path::new("/trash/files"));
+        assert!(again.trash.is_some() && cache.trash_stale, "hidden files count in the Trash");
     }
 
     #[test]

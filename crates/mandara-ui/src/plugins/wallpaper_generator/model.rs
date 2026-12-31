@@ -3,6 +3,8 @@
 //! fresh seeds and the library of generated files in the output folder.
 //! No GUI types; everything here is unit-tested.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 

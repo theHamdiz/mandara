@@ -10,6 +10,8 @@
 //! if no further frame arrives — a closed popover must never linger as an
 //! invisible full-screen surface that swallows the dock's reveal strip.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

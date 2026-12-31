@@ -11,6 +11,9 @@
 //! ([`AppsTap::muted`]), so the echo of an older command never makes a
 //! control jump back.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
+use crate::plugins::panel_fx::visibility::Showing;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -38,13 +41,10 @@ const VOLUME_STEPS: f32 = 100.0;
 /// the server to echo it, short enough that a change made elsewhere shows
 /// soon after.
 const ECHO_HOLD: Duration = Duration::from_millis(700);
-/// How often the watchdog checks whether a view still shows the list.
-const WATCHDOG: Duration = Duration::from_millis(700);
-/// No view rendered the list for this long: stop following the server.
-const IDLE: Duration = Duration::from_millis(1600);
-/// Re-render a view this often while it shows the list (keeps the watchdog
-/// fed and lets expired holds fall back to the server value).
-pub(super) const KEEPALIVE: Duration = Duration::from_millis(500);
+/// How often the tap checks whether a view still shows the list. Following
+/// ends at the second check that finds none, so one that closes and opens
+/// again finds its list.
+const WATCHDOG: Duration = Duration::from_millis(800);
 
 /// Row enter / leave spring (critically damped: rows never bounce past
 /// their height), and when it counts as settled.
@@ -198,13 +198,14 @@ pub(super) fn next_output<'a>(outputs: &[&'a Device], current: u32) -> Option<&'
 }
 
 /// Follows the server's app streams while a view shows them: started by
-/// [`Self::snapshot`] from a render, stopped by a watchdog once no view has
-/// rendered for [`IDLE`] (the panel / sidebar closed).
+/// [`Self::snapshot`] from a render, stopped by a watchdog once the panel and
+/// the sidebar showing it are closed.
 #[derive(Default)]
 pub(super) struct AppsTap {
     snapshot: Rc<Snapshot>,
     alive: Option<Arc<AtomicBool>>,
-    last_render: Option<Instant>,
+    /// The views showing the list, each with how to tell that it still does.
+    shown: Vec<(gpui::EntityId, Showing)>,
     views: ViewSet,
     held_mute: HashMap<String, (bool, Instant)>,
 }
@@ -219,12 +220,21 @@ impl AppsTap {
         TAP.with(Rc::clone)
     }
 
-    /// The latest list; registers the rendering view and starts following
-    /// the server when nothing does yet.
-    pub fn snapshot(this: &Rc<RefCell<Self>>, window: &Window, cx: &mut App) -> Rc<Snapshot> {
+    /// The latest list; registers the rendering view, which shows it while
+    /// `showing` says so, and starts following the server when nothing does
+    /// yet.
+    pub fn snapshot(this: &Rc<RefCell<Self>>, showing: &Showing, window: &mut Window, cx: &mut App) -> Rc<Snapshot> {
         let mut s = this.borrow_mut();
         s.views.track(window);
-        s.last_render = Some(Instant::now());
+        let view = window.current_view();
+        if !s.shown.iter().any(|(id, _)| *id == view) {
+            s.shown.push((view, showing.clone()));
+        }
+        // A mute the server never confirmed falls back to its own.
+        let now = Instant::now();
+        if let Some(left) = s.held_mute.values().filter_map(|(_, at)| ECHO_HOLD.checked_sub(now.saturating_duration_since(*at))).min() {
+            crate::plugins::panel_fx::redraw_in(left + crate::plugins::panel_fx::EXPIRY_MARGIN, window, cx);
+        }
         if s.alive.is_none() {
             s.start(this.clone(), cx);
         }
@@ -271,10 +281,13 @@ impl AppsTap {
         })
         .detach();
         cx.spawn(async move |cx| {
+            let mut missed = false;
             loop {
                 cx.background_executor().timer(WATCHDOG).await;
                 let mut s = this.borrow_mut();
-                if s.last_render.is_none_or(|t| t.elapsed() > IDLE) {
+                cx.update(|cx| s.shown.retain(|(view, showing)| cx.entity_alive(*view) && showing.now(cx)));
+                let gone = s.shown.is_empty();
+                if std::mem::replace(&mut missed, gone) && gone {
                     alive.store(false, Ordering::Relaxed);
                     s.alive = None;
                     POKE.with(|p| *p.borrow_mut() = None);

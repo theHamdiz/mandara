@@ -1,8 +1,10 @@
 //! The grid layout: image-first tiles, two or three to a row.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::rc::Rc;
 
-use gpui::{AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, list, px};
+use gpui::{AnyElement, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, list, px};
 use mandara_core::ToGpui;
 use mandara_i18n::t;
 use mandara_services::reddit::{Kind, Post};
@@ -83,7 +85,7 @@ fn tile_element(m: &mut Model, post: &Post, settings: &Settings, revealed: bool,
     let id = post.id.clone();
     let hover = p.primary.with_alpha(alpha::HOVER).hsla();
     let focus = p.primary.with_alpha(alpha::SELECTED).hsla();
-    glass_card(p).id(SharedString::from(format!("reddit-tile-{index}"))).focusable().tab_index(0).cursor_pointer()
+    glass_card(p).id(("reddit-tile", index)).focusable().tab_index(0).cursor_pointer()
         .w(px(width)).flex_none().flex().flex_col().gap(px(tokens::XS)).pb(px(tokens::SM))
         .hover(move |s| s.bg(hover)).focus_visible(move |s| s.bg(focus))
         .child(div().relative().child(shown).child(marks))

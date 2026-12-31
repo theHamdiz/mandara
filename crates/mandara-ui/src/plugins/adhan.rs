@@ -16,6 +16,8 @@
 //! own stream at the system volume; the panel, the notification and
 //! `prayer adhan stop` stop it.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -130,12 +132,20 @@ pub fn ensure(window: Option<&gpui::Window>, cx: &mut App) {
     if shared.borrow().fetch == Fetch::Unknown {
         shared.borrow_mut().fetch = if adhan::downloaded().is_some() { Fetch::Ready } else { Fetch::Missing };
     }
-    let fetch = shared.borrow().fetch.clone();
-    match fetch {
-        Fetch::Missing => download(&shared, cx),
-        Fetch::Ready if shared.borrow().timer.is_none() => look(&shared, cx),
-        _ => {}
+    let (missing, idle) = {
+        let m = shared.borrow();
+        (m.fetch == Fetch::Missing, m.fetch == Fetch::Ready && m.timer.is_none())
+    };
+    if missing {
+        download(&shared, cx);
+    } else if idle {
+        look(&shared, cx);
     }
+}
+
+/// How much of the recording is here, in the whole percents that are shown.
+fn percent(done: u64, total: u64) -> u32 {
+    (done as f64 / total.max(1) as f64 * 100.0).round() as u32
 }
 
 /// Downloads the recording off the UI thread, progress as it comes.
@@ -156,8 +166,12 @@ fn download(shared: &Shared, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Ok((done, total)) = rx.recv().await {
             cx.update(|cx| {
-                shared.borrow_mut().fetch = Fetch::Downloading { done, total };
-                changed(&shared, cx);
+                let next = Fetch::Downloading { done, total };
+                let before = std::mem::replace(&mut shared.borrow_mut().fetch, next);
+                // It arrives in many small pieces.
+                if !matches!(before, Fetch::Downloading { done: d, total: t } if percent(d, t) == percent(done, total)) {
+                    changed(&shared, cx);
+                }
             });
         }
         let result = task.await;
@@ -264,8 +278,10 @@ fn player(shared: &Shared, cx: &mut App) -> Player {
                     tracing::warn!("prayer: adhan: {e}");
                 }
                 let status = shared.borrow().player.as_ref().map(|p| p.snapshot().status).unwrap_or_default();
-                shared.borrow_mut().status = status;
-                changed(&shared, cx);
+                // (The recording's own steps show nothing.)
+                if std::mem::replace(&mut shared.borrow_mut().status, status) != status {
+                    changed(&shared, cx);
+                }
             });
         }
     })
@@ -346,8 +362,7 @@ pub fn row(palette: &MandaraPalette, cx: &mut App) -> Option<AnyElement> {
     }
     match fetch {
         Fetch::Downloading { done, total } => {
-            let pct = (done as f64 / total.max(1) as f64 * 100.0).round() as u32;
-            Some(line("download", tf("Downloading the adhan… {percent}%", &[("percent", &pct)])).into_any_element())
+            Some(line("download", tf("Downloading the adhan… {percent}%", &[("percent", &percent(done, total))])).into_any_element())
         }
         Fetch::Failed(why) => Some(
             div()
@@ -457,6 +472,15 @@ fn update_off(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_download_is_told_in_whole_percents() {
+        assert_eq!(percent(0, 1_000_000), 0);
+        assert_eq!(percent(500_000, 1_000_000), percent(501_000, 1_000_000));
+        assert_ne!(percent(500_000, 1_000_000), percent(510_000, 1_000_000));
+        assert_eq!(percent(7, 0), 700, "an unknown size never divides by zero");
+        assert_eq!(percent(1_000_000, 1_000_000), 100);
+    }
 
     #[test]
     fn only_a_prayer_just_come_is_due() {

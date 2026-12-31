@@ -4,12 +4,15 @@
 //! bar is drawn (a hidden bar schedules no frames); reduced motion keeps
 //! it still. Its text is measured once per title, font and size.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, App, IntoElement, ParentElement, SharedString, Styled, Window, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, App, Bounds, IntoElement, ParentElement, Pixels, SharedString, Styled, Window, canvas, div, prelude::FluentBuilder as _, px};
 use mandara_core::ToGpui;
-use mandara_services::radio::Status;
+use mandara_services::radio::{Player, Status};
 use mandara_theme::{Color, MandaraPalette};
 
 use super::{BarStyle, existing, settings};
@@ -30,11 +33,37 @@ const MARQUEE_FRAME: Duration = Duration::from_millis(33);
 const MARQUEE_GAP_PX: f32 = 36.0;
 /// Hold the start of the title this long before it scrolls.
 const MARQUEE_HOLD_S: f32 = 1.5;
-/// Dot cadence while buffering or reconnecting without a marquee.
+/// Drawn this long after the hold ends, so that the scroll has started.
+const HOLD_MARGIN: Duration = Duration::from_millis(5);
+/// Dot cadence while connecting, buffering or reconnecting.
 const DOT_FRAME: Duration = Duration::from_millis(80);
+
+/// The station and the title as last drawn, kept as shared text: a scrolling
+/// marquee is drawn many times for each of them.
+#[derive(Default)]
+struct Names {
+    id: SharedString,
+    name: SharedString,
+    title: Option<SharedString>,
+}
+
+impl Names {
+    /// Takes over what changed; whatever stays the same is not copied again.
+    fn keep(&mut self, id: &str, name: &str, title: Option<&str>) {
+        for (kept, now) in [(&mut self.id, id), (&mut self.name, name)] {
+            if kept.as_ref() != now {
+                *kept = now.to_string().into();
+            }
+        }
+        if self.title.as_deref() != title {
+            self.title = title.map(|title| title.to_string().into());
+        }
+    }
+}
 
 #[derive(Default)]
 struct Marquee {
+    names: Names,
     /// `(text, font, size bits)` measured, and its width.
     key: Option<(SharedString, SharedString, u32)>,
     width: f32,
@@ -46,14 +75,20 @@ struct Marquee {
 }
 
 impl Marquee {
-    /// Seconds the dot has been breathing (`0` and reset when it isn't).
-    fn breath_age(&mut self, breathing: bool, now: Instant) -> f32 {
+    /// When the dot started breathing (`None` and reset when it doesn't).
+    fn breathes_since(&mut self, breathing: bool, now: Instant) -> Option<Instant> {
         if !breathing {
             self.waiting_since = None;
-            return 0.0;
+            return None;
         }
-        now.saturating_duration_since(*self.waiting_since.get_or_insert(now)).as_secs_f32()
+        Some(*self.waiting_since.get_or_insert(now))
     }
+}
+
+/// The dot's alpha `age` seconds after it started breathing.
+fn breath(age: f32) -> f32 {
+    let t = age / DOT_PERIOD_S * std::f32::consts::TAU;
+    DOT_ALPHA.0 + (DOT_ALPHA.1 - DOT_ALPHA.0) * (0.5 + 0.5 * t.cos())
 }
 
 thread_local! {
@@ -89,25 +124,52 @@ fn title_age() -> f32 {
     MARQUEE.with(|m| m.borrow().since.map_or(0.0, |s| s.elapsed().as_secs_f32()))
 }
 
+/// When a marquee `past_hold` seconds past its hold (negative during it) next
+/// looks different.
+fn next_step(past_hold: f32) -> Duration {
+    if past_hold < 0.0 { Duration::from_secs_f32(-past_hold) + HOLD_MARGIN } else { MARQUEE_FRAME }
+}
+
 /// Frees the measured title (the plugin went off, or the station stopped).
 pub(super) fn clear() {
     MARQUEE.with(|m| *m.borrow_mut() = Marquee::default());
 }
 
+/// The live dot. While the stream waits it breathes on its own, until the
+/// player no longer is as drawn: the item is then drawn again.
+fn dot(player: Player, status: Status, buffering: bool, since: Option<Instant>, palette: &MandaraPalette) -> AnyElement {
+    let color = dot_color(status, buffering, palette);
+    let Some(since) = since else {
+        return div().size(px(DOT_PX)).flex_none().rounded_full().bg(color.with_alpha(DOT_ALPHA.1).hsla()).into_any_element();
+    };
+    let paint = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+        window.paint_quad(gpui::fill(bounds, color.with_alpha(breath(since.elapsed().as_secs_f32())).hsla()).corner_radii(px(DOT_PX / 2.0)));
+        player.status() == status && player.buffering() == buffering
+    };
+    canvas(|_, _, _| {}, move |bounds, _, window, cx| window.paint_live(bounds, DOT_FRAME, Rc::new(paint), cx)).size(px(DOT_PX)).flex_none().into_any_element()
+}
+
 pub(super) fn render(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
     let glyph = || icon("radio", crate::style::bar_icon(ICON_PX), palette.on_surface).into_any_element();
+    super::views().track(window);
     let Some(shared) = existing(cx) else { return glyph() };
     let s = settings(cx);
-    let m = shared.borrow();
-    m.views.track(window);
-    let player = m.player.clone();
+    let player = shared.borrow().player.clone();
     let buffering = player.buffering();
-    let (status, tune, title) = player.with(|snap| (snap.status, snap.tune.as_ref().map(|t| (t.id.clone(), t.name.clone())), snap.title.clone()));
-    drop(m);
-    let Some((id, name)) = tune.filter(|_| status != Status::Stopped) else {
+    let (status, chosen) = player.with(|snap| {
+        if let Some(tune) = &snap.tune {
+            MARQUEE.with(|m| m.borrow_mut().names.keep(&tune.id, &tune.name, snap.title.as_deref()));
+        }
+        (snap.status, snap.tune.is_some())
+    });
+    if !chosen || status == Status::Stopped {
         clear();
         return glyph();
-    };
+    }
+    let (id, name, title) = MARQUEE.with(|m| {
+        let names = &m.borrow().names;
+        (names.id.clone(), names.name.clone(), names.title.clone())
+    });
     if s.bar_style == BarStyle::Icon {
         return div().row().items_center().gap(px(GAP_PX)).child(glyph()).when(status.active(), |el| el.child(div().size(px(DOT_PX)).rounded_full().bg(dot_color(status, buffering, palette).hsla()))).into_any_element();
     }
@@ -117,19 +179,11 @@ pub(super) fn render(palette: &MandaraPalette, window: &mut Window, cx: &mut App
     // The dot breathes only while it waits (connecting, buffering,
     // reconnecting): playing costs no frames unless the marquee scrolls.
     let breathing = status.active() && !live && !reduced;
-    let breath = MARQUEE.with(|m| m.borrow_mut().breath_age(breathing, Instant::now()));
-    let dot_alpha = if breathing {
-        let t = breath / DOT_PERIOD_S * std::f32::consts::TAU;
-        DOT_ALPHA.0 + (DOT_ALPHA.1 - DOT_ALPHA.0) * (0.5 + 0.5 * t.cos())
-    } else {
-        DOT_ALPHA.1
-    };
-    let dot = div().size(px(DOT_PX)).flex_none().rounded_full().bg(dot_color(status, buffering, palette).with_alpha(dot_alpha).hsla());
+    let since = MARQUEE.with(|m| m.borrow_mut().breathes_since(breathing, Instant::now()));
     let art = super::art::tile(&id, &name, category, s.art, crate::style::bar_icon(ART_PX), crate::style::radius(ART_RADIUS_PX), palette);
-    let mut row = div().row().items_center().gap(px(GAP_PX)).child(art).child(dot);
-    let mut animating = false;
+    let mut row = div().row().items_center().gap(px(GAP_PX)).child(art).child(dot(player, status, buffering, since, palette));
     if s.bar_style == BarStyle::Full {
-        let text: SharedString = title.unwrap_or(name).into();
+        let text = title.unwrap_or(name);
         let cfg = crate::state::config(cx).read(cx).snapshot();
         let size = crate::shell::bar_text_px(&cfg);
         let font = crate::fonts::fonts(cx).bar;
@@ -137,9 +191,10 @@ pub(super) fn render(palette: &MandaraPalette, window: &mut Window, cx: &mut App
         let room = s.bar_width;
         let scroll = width > room && live && s.marquee_px_s > 0.0 && !reduced;
         let label = if scroll {
-            animating = true;
             let travel = width + MARQUEE_GAP_PX;
-            let offset = ((title_age() - MARQUEE_HOLD_S).max(0.0) * s.marquee_px_s) % travel;
+            let past_hold = title_age() - MARQUEE_HOLD_S;
+            let offset = (past_hold.max(0.0) * s.marquee_px_s) % travel;
+            redraw_in(next_step(past_hold), window, cx);
             // Two copies, so the text wraps around without a jump; the
             // marquee runs toward the reading direction's start.
             let sign = if crate::bidi::rtl() { 1.0 } else { -1.0 };
@@ -155,11 +210,6 @@ pub(super) fn render(palette: &MandaraPalette, window: &mut Window, cx: &mut App
             div().max_w(px(room)).truncate().whitespace_nowrap().text_color(palette.on_surface_variant.hsla()).child(text).into_any_element()
         };
         row = row.child(label);
-    }
-    if animating {
-        redraw_in(MARQUEE_FRAME, window, cx);
-    } else if breathing {
-        redraw_in(DOT_FRAME, window, cx);
     }
     row.into_any_element()
 }
@@ -178,11 +228,30 @@ mod tests {
     fn the_dot_breathes_on_its_own_clock() {
         let mut m = Marquee::default();
         let start = Instant::now();
-        assert_eq!(m.breath_age(true, start), 0.0);
-        let later = m.breath_age(true, start + Duration::from_millis(400));
-        assert!((later - 0.4).abs() < 1e-3, "{later}");
+        let later = start + Duration::from_millis(400);
+        assert_eq!(m.breathes_since(true, start), Some(start));
+        assert_eq!(m.breathes_since(true, later), Some(start));
         assert!(m.since.is_none(), "independent of the title's clock");
-        assert_eq!(m.breath_age(false, start + Duration::from_secs(1)), 0.0);
-        assert_eq!(m.breath_age(true, start + Duration::from_secs(2)), 0.0, "a new wait starts from the bright end");
+        assert_eq!(m.breathes_since(false, later), None);
+        assert_eq!(m.breathes_since(true, later), Some(later), "a new wait starts from the bright end");
+        assert_eq!(breath(0.0), DOT_ALPHA.1);
+        assert!((breath(DOT_PERIOD_S / 2.0) - DOT_ALPHA.0).abs() < 1e-3);
+    }
+
+    /// Held still, the marquee is drawn once when the hold ends.
+    #[test]
+    fn a_held_marquee_waits_for_its_start() {
+        assert_eq!(next_step(-MARQUEE_HOLD_S), Duration::from_secs_f32(MARQUEE_HOLD_S) + HOLD_MARGIN);
+        assert_eq!(next_step(0.0), MARQUEE_FRAME);
+        assert_eq!(next_step(9.0), MARQUEE_FRAME);
+    }
+
+    #[test]
+    fn names_follow_the_station_and_its_title() {
+        let mut n = Names::default();
+        n.keep("a", "Station A", Some("One"));
+        assert_eq!((n.id.as_ref(), n.name.as_ref(), n.title.as_deref()), ("a", "Station A", Some("One")));
+        n.keep("b", "Station B", None);
+        assert_eq!((n.id.as_ref(), n.name.as_ref(), n.title.as_deref()), ("b", "Station B", None));
     }
 }

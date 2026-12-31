@@ -1,5 +1,7 @@
 //! Reserve a retained image handle before allocating temporary decode buffers.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::sync::Arc;
 
 use gpui::RenderImage;

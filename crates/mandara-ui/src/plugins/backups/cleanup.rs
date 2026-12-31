@@ -1,5 +1,7 @@
 //! Reviewed cleanup keeps its manifest only while the user inspects that selection.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 mod commands;
 pub(super) use commands::register;
 
