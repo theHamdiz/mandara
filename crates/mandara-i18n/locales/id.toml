@@ -5386,6 +5386,7 @@
 "The link stops working after this long" = "Link berhenti berfungsi setelah selama ini"
 "The link stops working once your phone has downloaded the item" = "Link berhenti berfungsi setelah ponsel Anda mengunduh item tersebut"
 "The list is full — remove a widget to add another" = "Daftar penuh — keluarkan sebuah widget untuk menambah yang lain"
+"The list of installed apps can't be read, so it was left alone: {error}" = "Daftar aplikasi yang terpasang tidak bisa dibaca, jadi dibiarkan apa adanya: {error}"
 "The lock screen's text" = "Teks layar kunci"
 "The main menu is see-through glass with solid cards on it" = "Menu utama berupa kaca tembus pandang dengan kartu padat di atasnya"
 "The name is empty" = "Nama kosong"

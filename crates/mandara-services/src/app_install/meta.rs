@@ -382,8 +382,15 @@ pub fn rewrite_desktop(text: &str, program: &Path, icon: Option<&str>, markers: 
     out
 }
 
+/// `text` as the value of a desktop entry's key: a line break in it would
+/// start a key of its own.
+pub(super) fn one_line(text: &str) -> String {
+    text.replace(char::is_control, " ")
+}
+
 /// A desktop entry for an app that came without one.
 pub fn synthesize_desktop(name: &str, program: &Path, icon: Option<&str>, comment: &str, markers: &[(&str, &str)]) -> String {
+    let (name, comment) = (one_line(name), one_line(comment));
     let mut out = format!("{DESKTOP_GROUP}\nType=Application\nName={name}\nExec={}\n", quote_exec_arg(&program.to_string_lossy()));
     if !comment.is_empty() {
         out.push_str(&format!("Comment={comment}\n"));

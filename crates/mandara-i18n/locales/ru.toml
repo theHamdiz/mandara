@@ -5277,6 +5277,7 @@
 "The day" = "День"
 "The hour" = "Час"
 "The list is full — remove a widget to add another" = "Список полон — удалите виджет, чтобы добавить другой"
+"The list of installed apps can't be read, so it was left alone: {error}" = "Список установленных приложений не читается, поэтому он не тронут: {error}"
 "Title (optional)" = "Заголовок (необязательно)"
 "Vertical poem" = "Вертикальное стихотворение"
 "Wave" = "Волна"

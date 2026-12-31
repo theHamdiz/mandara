@@ -5227,6 +5227,7 @@
 "The day" = "రోజు"
 "The hour" = "గంట"
 "The list is full — remove a widget to add another" = "జాబితా నిండింది — మరొకటి జోడించడానికి విడ్జెట్ తీసివేయండి"
+"The list of installed apps can't be read, so it was left alone: {error}" = "ఇన్‌స్టాల్ చేసిన యాప్‌ల జాబితా చదవలేకపోయాం, కాబట్టి దాన్ని మార్చలేదు: {error}"
 "Title (optional)" = "శీర్షిక (ఐచ్ఛికం)"
 "Vertical poem" = "నిలువు కవిత"
 "Wave" = "అల"

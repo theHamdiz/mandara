@@ -5387,6 +5387,7 @@
 "The link stops working after this long" = "이 시간이 지나면 링크가 만료됩니다"
 "The link stops working once your phone has downloaded the item" = "휴대폰에서 항목을 다운로드하면 링크가 만료됩니다"
 "The list is full — remove a widget to add another" = "목록이 가득 찼습니다 — 다른 위젯을 추가하려면 위젯을 하나 제거하세요"
+"The list of installed apps can't be read, so it was left alone: {error}" = "설치된 앱 목록을 읽을 수 없어 그대로 두었습니다: {error}"
 "The lock screen's text" = "잠금 화면의 텍스트"
 "The main menu is see-through glass with solid cards on it" = "기본 메뉴가 불투명한 카드를 올린 투명 글래스로 표시됩니다"
 "The name is empty" = "이름이 비어 있습니다"

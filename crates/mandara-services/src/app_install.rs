@@ -950,6 +950,8 @@ pub fn execute(plan: &Plan, choices: &Choices, env: &InstallEnv, runner: &dyn Ru
         return Err(b.clone());
     }
     let dry_run = choices.dry_run || env.force_dry_run;
+    // Nothing is installed that couldn't be recorded afterwards.
+    registry::read(&env.data_home)?;
     let i = &plan.inspection;
     let mut outcome = Outcome { dry_run, id: i.id.clone(), name: i.name.clone(), desktop_id: plan.desktop_id.clone(), command: plan.command.clone(), steps: plan.steps.clone(), warnings: plan.warnings.clone(), ..Default::default() };
     if dry_run {
@@ -1156,6 +1158,7 @@ fn backup_existing(path: &Path, undo: &mut Undo) -> Result<(), String> {
 
 /// Replaces `Name=` in the main group.
 fn set_name(entry: &str, name: &str) -> String {
+    let name = meta::one_line(name);
     let mut in_main = false;
     entry
         .lines()
@@ -1357,7 +1360,7 @@ mod tests {
         assert_eq!(reg[0].sha256.len(), 64);
         assert_eq!(reg[0].paths.len(), 4, "dir, icon, entry, shim: {:?}", reg[0].paths);
         // No stray staging folders.
-        assert!(std::fs::read_dir(&env.apps_dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with('.') || e.file_name() == "registry.toml"));
+        assert!(std::fs::read_dir(&env.apps_dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with('.') || e.file_name() == registry::LOCK_FILE));
     }
 
     #[test]
@@ -1655,6 +1658,7 @@ Categories=Utility;
 
     #[test]
     fn helpers() {
+        assert_eq!(set_name("[Desktop Entry]\nName=App\n", "App\nNoDisplay=true"), "[Desktop Entry]\nName=App NoDisplay=true\n");
         assert_eq!(version_from_name("Obsidian-1.6.7.AppImage").as_deref(), Some("1.6.7"));
         assert_eq!(version_from_name("tool.zip"), None);
         assert_eq!(human_bytes(1_500_000), "1.5 MB");

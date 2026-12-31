@@ -5268,6 +5268,7 @@
 "The day" = "1日"
 "The hour" = "1時間"
 "The list is full — remove a widget to add another" = "リストがいっぱいです — 追加するには1つ削除してください"
+"The list of installed apps can't be read, so it was left alone: {error}" = "インストール済みアプリの一覧を読み取れないため、変更しませんでした: {error}"
 "Title (optional)" = "タイトル(任意)"
 "Vertical poem" = "縦書きの詩"
 "Wave" = "波形"

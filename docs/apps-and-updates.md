@@ -47,6 +47,10 @@ plugin, so you can switch it off or remove it like any other.
 - **Clean removal:** Mandara records every file it installs, so dragging the
   app off the dock or choosing **Uninstall…** removes exactly those files,
   with the same optional leftover cleanup as the uninstaller below.
+- **One list with Skwir:** the Files app installs apps into the same place and
+  the same list (`~/.local/share/mandara/apps/registry.toml`), so each shows and
+  removes what the other installed. Apps it installed before there was a Mandara
+  are read from its own list and carry a *Skwir* badge.
 - **Safe by design:** a dropped file is never run during installation,
   installs are staged and rolled back if anything fails, and a package built
   for another distribution gets a clear explanation instead of a workaround.

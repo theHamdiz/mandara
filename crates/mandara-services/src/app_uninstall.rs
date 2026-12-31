@@ -27,6 +27,8 @@ use std::time::{Duration, Instant};
 use mandara_i18n::{t, tf};
 use serde::{Deserialize, Serialize};
 
+use crate::app_install::registry;
+
 /// Forces dry runs in every process that reads it (Studio, the shell, CLI).
 pub const DRY_RUN_ENV: &str = "MANDARA_UNINSTALL_DRY_RUN";
 /// Owner queries and previews are quick; give up after this.
@@ -340,6 +342,8 @@ pub enum Source {
     AppImage,
     /// Installed by Mandara's app installer (recorded in its registry).
     Mandara,
+    /// Installed by Skwir, the Files app, in a record of its own.
+    Skwir,
     Local,
     Unknown,
 }
@@ -363,6 +367,7 @@ impl Source {
             Source::Snap => "Snap",
             Source::AppImage => "AppImage",
             Source::Mandara => "Mandara",
+            Source::Skwir => "Skwir",
             Source::Local => t("Local"),
             Source::Unknown => t("Unknown"),
         }
@@ -395,8 +400,8 @@ fn rpm_frontend(runner: &dyn Runner) -> (Source, &'static str) {
 /// enough for a badge on every app. System entries get `system`.
 pub fn quick_source(app: &AppRef, env: &Env, system: Option<Source>) -> Source {
     let path = app.path.to_string_lossy();
-    if mandara_installed(app, env).is_some() {
-        Source::Mandara
+    if let Some(entry) = recorded(app, env) {
+        source_of(&entry)
     } else if app.flatpak.is_some() || path.contains("/flatpak/exports/") {
         Source::Flatpak
     } else if app.snap.is_some() || path.starts_with(SNAP_DESKTOP_DIR) {
@@ -467,18 +472,25 @@ impl Owner {
     }
 }
 
-/// The app installer's record of `app`, for apps it installed as files
-/// (AppImage / portable).
-fn mandara_installed(app: &AppRef, env: &Env) -> Option<crate::app_install::registry::Entry> {
-    crate::app_install::registry::by_desktop(&env.data_home, &app.path).filter(|e| e.family.is_some_and(|f| f.is_rootless_files()))
+/// The app installer's record of `app` (Mandara's or Skwir's), for apps
+/// installed as files (AppImage / portable).
+fn recorded(app: &AppRef, env: &Env) -> Option<registry::Entry> {
+    registry::by_desktop(&env.data_home, &app.path).filter(|e| e.family.is_some_and(|f| f.is_rootless_files()))
+}
+
+fn source_of(entry: &registry::Entry) -> Source {
+    match entry.installer {
+        registry::Installer::Mandara => Source::Mandara,
+        registry::Installer::Skwir => Source::Skwir,
+    }
 }
 
 /// Finds who installed `app`. Apps from Mandara's installer remove
 /// exactly the files it recorded; a Flatpak it installed also loses its
-/// PATH shim.
+/// PATH shims.
 pub fn detect_owner(app: &AppRef, env: &Env, runner: &dyn Runner) -> Owner {
-    if let Some(entry) = mandara_installed(app, env) {
-        let mut owner = Owner::new(Source::Mandara, entry.id, true);
+    if let Some(entry) = recorded(app, env) {
+        let mut owner = Owner::new(source_of(&entry), entry.id, true);
         owner.files = entry.paths.into_iter().filter(|p| p.starts_with(&env.home) && p.symlink_metadata().is_ok()).collect();
         if !owner.files.contains(&app.path) {
             owner.files.push(app.path.clone());
@@ -486,11 +498,9 @@ pub fn detect_owner(app: &AppRef, env: &Env, runner: &dyn Runner) -> Owner {
         return owner;
     }
     let mut owner = detect_owner_by_path(app, env, runner);
-    if owner.source == Source::Flatpak
-        && let Some(shim) = crate::app_install::registry::by_flatpak(&env.data_home, &owner.package).and_then(|e| e.shim)
-        && shim.symlink_metadata().is_ok()
-    {
-        owner.files.push(shim);
+    if owner.source == Source::Flatpak {
+        let shims = registry::flatpak_shims(&env.data_home, &owner.package, owner.user);
+        owner.files.extend(shims.into_iter().filter(|s| s.symlink_metadata().is_ok()));
     }
     owner
 }
@@ -661,7 +671,7 @@ fn remove_argv(owner: &Owner, runner: &dyn Runner) -> Option<Vec<String>> {
             let name = nix_pname(Path::new(pkg));
             argv(&["nix-env", "-e", &name])
         }
-        Source::AppImage | Source::Mandara | Source::Local | Source::Unknown => return None,
+        Source::AppImage | Source::Mandara | Source::Skwir | Source::Local | Source::Unknown => return None,
     })
 }
 
@@ -1118,7 +1128,7 @@ pub fn execute(plan: &Plan, choices: &Choices, env: &Env, runner: &dyn Runner) -
         }
     }
     // Forget what the app installer recorded (no-op for other apps).
-    if let Err(e) = crate::app_install::registry::forget(&env.data_home, &plan.app.path, &plan.owner.package) {
+    if let Err(e) = registry::forget(&env.data_home, &plan.app.path, &plan.owner.package, plan.owner.user) {
         outcome.errors.push(e);
     }
     Ok(outcome)
