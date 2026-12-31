@@ -462,7 +462,11 @@ impl LockScreen {
     pub(super) fn finger_key(&mut self, key: &KeyInput, now: Instant) -> bool {
         let tab = key.keysym == keys::TAB && !key.ctrl && !key.alt;
         if !self.finger_shown() {
-            return tab && self.show_finger(now);
+            if tab && self.show_finger(now) {
+                return true;
+            }
+            self.finger_poke(now);
+            return false;
         }
         if tab {
             self.show_password();
@@ -474,6 +478,7 @@ impl LockScreen {
             keys::RETURN | keys::KP_ENTER if self.demo => self.demo_touch(now),
             _ if typed => {
                 self.show_password();
+                self.finger_poke(now);
                 return false;
             }
             _ => self.finger_poke(now),

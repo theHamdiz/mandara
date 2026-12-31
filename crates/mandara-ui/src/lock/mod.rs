@@ -3584,6 +3584,42 @@ mod tests {
     }
 
     #[test]
+    fn typing_wakes_a_reader_that_rests_in_either_view() {
+        for behind in [false, true] {
+            let (mut s, touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, false);
+            let mut now = Instant::now();
+            scans_reach(&mut s, &scans, 1, now);
+            if behind {
+                press(&mut s, keys::TAB);
+            }
+            // Quiet scans until the reader rests.
+            let mut ended = 0;
+            loop {
+                now += Duration::from_secs(30);
+                ended += 1;
+                assert!(ended < 100, "it never rests");
+                touch.send(Touch::End).unwrap();
+                let start = Instant::now();
+                let rests = |s: &LockScreen| s.finger.as_ref().is_some_and(|f| !f.scanning());
+                while !rests(&s) && scans.load(Ordering::Acquire) == ended {
+                    assert!(start.elapsed() < Duration::from_secs(5), "scan {ended} doesn't end");
+                    s.update(now);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                if rests(&s) {
+                    break;
+                }
+                scans_reach(&mut s, &scans, ended + 1, now);
+            }
+            assert!(ended > 5, "it rested after {ended} scans");
+            type_text(&mut s, "a");
+            assert!(s.finger.as_ref().is_some_and(|f| f.scanning()), "behind the password: {behind}");
+            assert!(!s.finger_shown());
+            assert_eq!(s.password.chars().count(), 1);
+        }
+    }
+
+    #[test]
     fn a_reader_that_says_nothing_is_given_up_on() {
         struct Mute(Arc<Mutex<std::sync::mpsc::Receiver<()>>>);
         impl Authenticator for Mute {
