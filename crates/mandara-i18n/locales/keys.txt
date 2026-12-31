@@ -52,6 +52,8 @@
 1 = top (default: bottom)
 1 app
 1 app crashed
+1 app theme file exported
+1 app theme template applied
 1 area
 1 ayah
 1 book
@@ -86,6 +88,7 @@
 1 star
 1 style
 1 surah
+1 theme file in {folder}
 1 thing to look at
 1 unread
 1 unread notification
@@ -5571,6 +5574,7 @@ No address for this file
 No app matches “{query}”
 No app opens {type} files — choose one in Studio → Applications → Defaults
 No apps are playing sound
+No apps are set to follow Mandara's palette yet
 No apps here
 No apps in the tray
 No apps match “{query}”
@@ -8869,6 +8873,7 @@ The AUR answered with an error: {error}
 The AUR couldn't be reached: {error}
 The Analytical Engine weaves algebraical patterns just as the Jacquard-loom weaves flowers and leaves.
 The App Installer plugin is off: turn it on in Studio → Plugins
+The App templates plugin is off, so Mandara writes no app themes
 The Applications folder is off (Studio → Dock → Applications folder)
 The Applications folder: open or close its grid of apps
 The Arabic and the meanings are shown exactly as the dataset gives them, with its grades and graders. Where your language has no translation of a collection, the English one is shown and labelled.
@@ -11880,6 +11885,8 @@ your default
 {name}: {reason}
 {network} needs a password to connect.
 {n} accounts · {backend}
+{n} app theme files exported
+{n} app theme templates applied
 {n} apps
 {n} ayahs
 {n} ayahs · showing the first {shown}
