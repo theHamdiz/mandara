@@ -463,9 +463,13 @@ pub enum LockAvatarShape {
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LockBiometricTrigger {
+    /// Show the fingerprint first and scan while the displays are on, where
+    /// the `mandara-lock-fingerprint` PAM service is installed; elsewhere the
+    /// same as `Off`.
+    #[default]
+    Auto,
     /// Never start a passwordless check; pressing Enter on an empty field
     /// does nothing and never calls PAM.
-    #[default]
     Off,
     /// Start a passwordless check when pressing Enter on an empty password
     /// field.
@@ -477,7 +481,8 @@ pub enum LockBiometricTrigger {
 }
 
 impl LockBiometricTrigger {
-    /// Whether pressing Enter on an empty field starts a passwordless check.
+    /// Whether pressing Enter on an empty field starts a passwordless check
+    /// of the password's own PAM service.
     pub const fn allows_enter(self) -> bool {
         matches!(self, Self::OnEnter | Self::OnWake)
     }
@@ -542,7 +547,8 @@ pub struct LockConfig {
     /// `shapes-to-dots` mode, ms.
     pub password_shape_ms: u32,
     /// When the lock screen starts a passwordless PAM check (fingerprint,
-    /// face, security key). Defaults to `off` so existing users see no change.
+    /// face, security key). Defaults to `auto`, which does nothing until the
+    /// fingerprint service is installed.
     pub biometric_trigger: LockBiometricTrigger,
 }
 
@@ -602,7 +608,7 @@ impl Default for LockConfig {
             low_battery_percent: defaults::LOCK_LOW_BATTERY_PERCENT,
             password_symbols: PasswordSymbols::ShapesToDots,
             password_shape_ms: defaults::LOCK_SHAPE_HOLD_MS,
-            biometric_trigger: LockBiometricTrigger::Off,
+            biometric_trigger: LockBiometricTrigger::Auto,
         }
     }
 }
@@ -1997,17 +2003,18 @@ mod tests {
     }
 
     #[test]
-    fn lock_biometric_trigger_defaults_to_off_and_round_trips() {
+    fn lock_biometric_trigger_defaults_to_auto_and_round_trips() {
         let def = LockConfig::default();
-        assert_eq!(def.biometric_trigger, LockBiometricTrigger::Off);
+        assert_eq!(def.biometric_trigger, LockBiometricTrigger::Auto);
         assert!(!def.biometric_trigger.allows_enter());
         assert!(!def.biometric_trigger.allows_wake());
 
-        // Existing `[lock]` configs without `biometric_trigger` keep `Off`.
+        // Existing `[lock]` configs without `biometric_trigger` get `Auto`.
         let legacy: LockConfig = toml::from_str("blur = 8.0\n").unwrap();
-        assert_eq!(legacy.biometric_trigger, LockBiometricTrigger::Off);
+        assert_eq!(legacy.biometric_trigger, LockBiometricTrigger::Auto);
 
         for (raw, expected, enter, wake) in [
+            ("auto", LockBiometricTrigger::Auto, false, false),
             ("off", LockBiometricTrigger::Off, false, false),
             ("on-enter", LockBiometricTrigger::OnEnter, true, false),
             ("on-wake", LockBiometricTrigger::OnWake, true, true),

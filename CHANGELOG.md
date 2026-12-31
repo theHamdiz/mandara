@@ -6,9 +6,19 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Your displays come back the way you set them up on labwc and other compositors
-that don't remember them, the lock screen shows your picture again, and panels
-stay tidy in the looks you generate.
+The lock screen can open with your fingerprint, on a reader checked next to the
+password instead of before it, and shows your picture again. Your displays come
+back the way you set them up on labwc and other compositors that don't remember
+them, and panels stay tidy in the looks you generate.
+
+### New
+
+- **Unlock with your fingerprint.** The lock screen can show a fingerprint first:
+  its glass lines fill with your accent colours, like liquid, when it knows your
+  finger, and with red when it doesn't. A button under it switches to the
+  password and back, and a typed password no longer waits for the reader. NixOS
+  sets it up when fprintd is on; elsewhere it takes one small PAM file,
+  described in the lock screen guide. Thanks to @joskiiiiki.
 
 ### Improved
 

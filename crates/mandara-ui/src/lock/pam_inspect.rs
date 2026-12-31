@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 
 /// Dedicated PAM service name for Mandara Lock.
 pub const LOCK_SERVICE: &str = "mandara-lock";
+/// The fingerprint reader's own PAM service: a scan there never keeps a typed
+/// password waiting. Without the file there is no fingerprint view.
+pub const FINGERPRINT_SERVICE: &str = "mandara-lock-fingerprint";
 /// Fallback PAM service used when `mandara-lock` is not installed.
 pub const FALLBACK_SERVICE: &str = "login";
 
@@ -108,6 +111,8 @@ pub struct LockPamReport {
     pub file: Option<String>,
     /// `true` when `mandara-lock` was not found and Mandara Lock falls back to `login`.
     pub using_fallback: bool,
+    /// System path of the [`FINGERPRINT_SERVICE`] file, if installed.
+    pub fingerprint: Option<String>,
     /// Outcome of scanning the `auth` stack.
     pub state: LockPamState,
 }
@@ -119,6 +124,7 @@ pub fn inspect_system() -> LockPamReport {
 
 /// Inspects the lock PAM configuration rooted at `root` (read-only).
 pub fn inspect_in(root: &Path) -> LockPamReport {
+    let fingerprint = resolve_service(root, FINGERPRINT_SERVICE);
     let (service, using_fallback, resolved) = match resolve_service(root, LOCK_SERVICE) {
         Some(path) => (LOCK_SERVICE, false, Some(path)),
         None => match resolve_service(root, FALLBACK_SERVICE) {
@@ -132,7 +138,7 @@ pub fn inspect_in(root: &Path) -> LockPamReport {
             Some(_) => LockPamState::Unreadable { error: Error::from(ErrorKind::PermissionDenied).to_string() },
             None => LockPamState::Missing,
         };
-        return LockPamReport { service, file: denied, using_fallback, state };
+        return LockPamReport { service, file: denied, using_fallback, fingerprint, state };
     };
     let host_path = join_under_root(root, &sys_path);
     let text = match read_pam_file(&host_path) {
@@ -142,6 +148,7 @@ pub fn inspect_in(root: &Path) -> LockPamReport {
                 service,
                 file: Some(sys_path),
                 using_fallback,
+                fingerprint,
                 state: LockPamState::Unreadable { error: err.to_string() },
             };
         }
@@ -155,7 +162,7 @@ pub fn inspect_in(root: &Path) -> LockPamReport {
     } else {
         LockPamState::PasswordOnly
     };
-    LockPamReport { service, file: Some(sys_path), using_fallback, state }
+    LockPamReport { service, file: Some(sys_path), using_fallback, fingerprint, state }
 }
 
 /// Joins an absolute system path like `"/etc/pam.d/login"` under `root`.
@@ -392,6 +399,18 @@ mod tests {
                 }],
             }
         );
+    }
+
+    #[test]
+    fn the_fingerprint_service_is_reported_beside_the_password_one() {
+        let dir = tempfile::tempdir().unwrap();
+        write_pam(dir.path(), "/etc/pam.d/mandara-lock", "auth required pam_unix.so\n");
+        assert_eq!(inspect_in(dir.path()).fingerprint, None);
+        write_pam(dir.path(), "/etc/pam.d/mandara-lock-fingerprint", "auth required pam_fprintd.so\n");
+        let report = inspect_in(dir.path());
+        assert_eq!(report.service, LOCK_SERVICE);
+        assert_eq!(report.fingerprint.as_deref(), Some("/etc/pam.d/mandara-lock-fingerprint"));
+        assert_eq!(report.state, LockPamState::PasswordOnly);
     }
 
     #[test]

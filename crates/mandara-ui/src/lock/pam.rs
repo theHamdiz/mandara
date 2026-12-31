@@ -16,18 +16,26 @@
 //! `packaging/pam/mandara-lock`), else `login`, which every distribution
 //! ships and which runs the normal `pam_unix` (+ `pam_faillock`) auth stack.
 //!
+//! PAM runs a service's modules one after the other, so a fingerprint module
+//! in that service keeps a typed password waiting for the reader. Fingerprints
+//! therefore have a service of their own, `mandara-lock-fingerprint` (see
+//! `packaging/pam/mandara-lock-fingerprint` and [`super::fingerprint`]), whose
+//! worker runs beside the password's.
+//!
 //! Authentication runs on a worker thread ([`AuthWorker`]) so a slow PAM
 //! module (fingerprint, LDAP, the deliberate `pam_unix` failure delay) never
 //! stalls the lock screen's frames.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::sync::mpsc::{Receiver, SendError, Sender, TryRecvError, channel};
 use std::time::Duration;
 
 use mandara_i18n::{t, tf};
 use zeroize::{Zeroize, Zeroizing};
+
+use super::wake::WakeFd;
 
 /// Upper bound on PAM messages per attempt, stopping a buggy or looping PAM
 /// module from running forever.
@@ -156,17 +164,50 @@ enum PromptReply {
     Cancel,
 }
 
+/// A worker's way to the lock screen: every event, and the worker's end, also
+/// wakes a screen that sleeps between frames.
+#[derive(Clone)]
+struct Events {
+    tx: Sender<(u64, AuthEvent)>,
+    wake: Option<Arc<WakeFd>>,
+}
+
+impl Events {
+    fn send(&self, event: (u64, AuthEvent)) -> Result<(), SendError<(u64, AuthEvent)>> {
+        self.tx.send(event)?;
+        self.wake();
+        Ok(())
+    }
+
+    fn wake(&self) {
+        if let Some(wake) = &self.wake {
+            wake.wake();
+        }
+    }
+}
+
+/// Wakes the screen when a worker's thread ends, also when it panics.
+struct EndWake(Option<Arc<WakeFd>>);
+
+impl Drop for EndWake {
+    fn drop(&mut self) {
+        if let Some(wake) = &self.0 {
+            wake.wake();
+        }
+    }
+}
+
 struct InteractiveConversation {
     attempt: u64,
     initial_secret: Option<Secret>,
-    events: Sender<(u64, AuthEvent)>,
+    events: Events,
     replies: Receiver<PromptReply>,
     messages: Vec<(String, bool)>,
     seen_messages: usize,
 }
 
 impl InteractiveConversation {
-    fn new(attempt: u64, initial_secret: Option<Secret>, events: Sender<(u64, AuthEvent)>, replies: Receiver<PromptReply>) -> Self {
+    fn new(attempt: u64, initial_secret: Option<Secret>, events: Events, replies: Receiver<PromptReply>) -> Self {
         Self { attempt, initial_secret, events, replies, messages: Vec::new(), seen_messages: 0 }
     }
 
@@ -398,6 +439,14 @@ pub fn pam_service(exists: impl Fn(&Path) -> bool) -> &'static str {
     }
 }
 
+/// Whether the fingerprint service is installed. It has no fallback: `login`
+/// may ask for a password first, which would leave the reader waiting.
+pub fn fingerprint_service(exists: impl Fn(&Path) -> bool) -> bool {
+    super::pam_inspect::PAM_DIRS
+        .iter()
+        .any(|dir| exists(&Path::new(dir).join(super::pam_inspect::FINGERPRINT_SERVICE)))
+}
+
 // ─────────────────────────── authenticators ───────────────────────────
 
 /// Result of one attempt.
@@ -425,6 +474,11 @@ pub struct PamAuthenticator {
 impl PamAuthenticator {
     pub fn system() -> Self {
         Self { service: pam_service(|p| p.exists()).to_string(), confdir: None }
+    }
+
+    /// The fingerprint reader's own service (see [`fingerprint_service`]).
+    pub fn fingerprint() -> Self {
+        Self { service: super::pam_inspect::FINGERPRINT_SERVICE.to_string(), confdir: None }
     }
 }
 
@@ -553,19 +607,31 @@ pub struct AuthWorker {
     make: MakeAuthenticator,
     link: Option<Link>,
     next_attempt: u64,
+    wake: Option<Arc<WakeFd>>,
 }
 
 impl AuthWorker {
     /// A worker that runs the authenticators `make` builds.
     pub fn new(make: impl Fn() -> Box<dyn Authenticator> + Send + Sync + 'static) -> Self {
-        Self { make: Box::new(make), link: None, next_attempt: 1 }
+        Self { make: Box::new(make), link: None, next_attempt: 1, wake: None }
+    }
+
+    /// Signals `wake` with every event, for a screen that doesn't poll.
+    pub(super) fn waking(mut self, wake: Option<Arc<WakeFd>>) -> Self {
+        self.wake = wake;
+        self
     }
 
     fn spawn_link(&self) -> std::io::Result<Link> {
         let (jobs, job_rx) = channel::<AuthJob>();
-        let (event_tx, events) = channel::<(u64, AuthEvent)>();
+        let (tx, events) = channel::<(u64, AuthEvent)>();
+        let event_tx = Events { tx, wake: self.wake.clone() };
         let mut auth = (self.make)();
         std::thread::Builder::new().name("mandara-lock-auth".into()).spawn(move || {
+            // Dropped last, once the channel is closed: the screen it wakes
+            // must find the worker gone.
+            let _end = EndWake(event_tx.wake.clone());
+            let event_tx = event_tx;
             while let Ok(job) = job_rx.recv() {
                 let mut conv = InteractiveConversation::new(job.attempt, job.initial_secret, event_tx.clone(), job.replies);
                 let mut result = auth.authenticate(&job.user, &mut conv);
@@ -695,7 +761,6 @@ impl Drop for AuthWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Instant;
 
@@ -792,6 +857,16 @@ mod tests {
         assert_eq!(pam_service(|p| p == etc), "mandara-lock");
         assert_eq!(pam_service(|p| p == vendor), "mandara-lock");
         assert_eq!(pam_service(|_| false), "login");
+    }
+
+    #[test]
+    fn the_fingerprint_service_has_no_fallback() {
+        let dirs = crate::lock::pam_inspect::PAM_DIRS;
+        for dir in dirs {
+            let file = Path::new(dir).join("mandara-lock-fingerprint");
+            assert!(fingerprint_service(|p| p == file));
+        }
+        assert!(!fingerprint_service(|p| p.ends_with("login") || p.ends_with("mandara-lock")));
     }
 
     #[test]
