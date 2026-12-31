@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.82.0 — 2026-12-31
+
 The lock screen can open with your fingerprint, and community plugins can be
 real controls on any bar: sliders, scrolling and switches, for the night light
 too, with your permission. Your displays come back the way you set them up on
