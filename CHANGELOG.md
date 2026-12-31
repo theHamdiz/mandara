@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.80.0 — 2026-12-31
+
 The desktop's shelves and the shelf in Skwir, Mandara's Files app, are one.
 
 ### New
