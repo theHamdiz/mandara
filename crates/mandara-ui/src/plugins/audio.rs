@@ -670,24 +670,29 @@ pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Audio"), tk("Volume and microphone"), Some(Zone::Right)), |window, cx, panel_cx| {
         let bar = domain_view(Domains::AUDIO,
             None,
-            |palette, _, cx| {
+            |palette, window, cx| {
                 let s = &hub(cx).read(cx).audio;
                 if !s.available {
                     return div().into_any_element();
                 }
                 // `[plugins.settings.audio] bar_level`: the volume beside the icon.
                 let level = crate::state::config(cx).read(cx).get().plugins.setting(ID, "bar_level", true);
+                let vertical = crate::bar::vertical(cx);
                 let s = &hub(cx).read(cx).audio;
                 div()
                     .id("audio-bar")
                     .row()
                     // A side bar: the icon over the value.
-                    .when(crate::bar::vertical(cx), |el| el.flex_col().text_size(px(text::LABEL)))
+                    .when(vertical, |el| el.flex_col())
                     .items_center()
                     .gap(px(BAR_GAP_PX))
                     .font_features(tabular_nums())
                     .child(icon(audio_icon(s), crate::style::bar_icon(BAR_ICON_PX), if s.all_muted { readable(palette.urgent_coral, palette) } else { palette.on_surface }))
-                    .when(level, |el| el.child(div().text_color(palette.on_surface_variant.hsla()).when(s.all_muted, |el| el.opacity(UNAVAILABLE_OPACITY)).child(volume_text(s.output.volume))))
+                    .when(level, |el| {
+                        let text = volume_text(s.output.volume);
+                        let figure = if vertical { crate::bar::column_figure(text, text::LABEL, window) } else { div().child(text) };
+                        el.child(figure.text_color(palette.on_surface_variant.hsla()).when(s.all_muted, |el| el.opacity(UNAVAILABLE_OPACITY)))
+                    })
                     .on_mouse_down(MouseButton::Middle, |_: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         send(cx, AudioCommand::ToggleMuteAll);

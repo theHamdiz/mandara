@@ -659,7 +659,7 @@ fn apply(configs: &[OutputConfig], first: &mut dyn FnMut(&[Head]) -> Result<(), 
     let deadline = std::time::Instant::now() + io::QUERY_TIMEOUT;
     while s.state.verdict.is_none() {
         // No answer isn't a no: it may be on its way still.
-        io::dispatch(&mut s.queue, &mut s.state, Some(deadline), None).map_err(|error| Unapplied { error, in_doubt: true })?;
+        io::dispatch(&mut s.queue, &mut s.state, Some(deadline), None).map_err(|error| Unapplied { error, in_doubt: true, outdated: false })?;
     }
     config.destroy();
     s.manager.stop();
@@ -667,8 +667,8 @@ fn apply(configs: &[OutputConfig], first: &mut dyn FnMut(&[Head]) -> Result<(), 
     match s.state.verdict {
         Some(Verdict::Succeeded) => Ok(before),
         Some(Verdict::Failed) => Err(mandara_i18n::t("The compositor rejected this display configuration").to_string().into()),
-        Some(Verdict::Cancelled) => Err(mandara_i18n::t("The displays changed meanwhile; try again").to_string().into()),
-        None => Err(Unapplied { error: mandara_i18n::t("The compositor did not answer").into(), in_doubt: true }),
+        Some(Verdict::Cancelled) => Err(Unapplied { error: mandara_i18n::t("The displays changed meanwhile; try again").into(), in_doubt: false, outdated: true }),
+        None => Err(Unapplied { error: mandara_i18n::t("The compositor did not answer").into(), in_doubt: true, outdated: false }),
     }
 }
 

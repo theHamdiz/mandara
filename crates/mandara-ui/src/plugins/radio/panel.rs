@@ -990,12 +990,13 @@ thread_local! {
     static PENDING_FILL: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
 }
 
-fn field_box(field: &Entity<TextField>, palette: &MandaraPalette) -> AnyElement {
-    div()
+/// A station field in one frame, of the input design picked under Themes →
+/// Components.
+fn field_box(field: &Entity<TextField>, palette: &MandaraPalette, cx: &mut App) -> AnyElement {
+    let focused = crate::components::inputs::embed(field, cx);
+    crate::components::inputs::search_frame(div(), FIELD_RADIUS_PX, focused, palette)
         .h(px(FIELD_H_PX))
         .px(px(FIELD_PAD_X_PX))
-        .rounded(px(crate::style::radius(FIELD_RADIUS_PX)))
-        .bg(palette.surface_container_high.hsla())
         .flex()
         .items_center()
         .child(div().flex_1().min_w(px(0.0)).child(field.clone()))
@@ -1071,8 +1072,8 @@ fn editor(shared: &Shared, name: &Entity<TextField>, url: &Entity<TextField>, pa
         .flex_col()
         .gap(px(tokens::SM))
         .child(caption(if editing.is_some() { t("Change your station") } else { t("Add a station by its stream address; Mandara listens for a moment to check it plays") }, palette))
-        .child(field_box(url, palette))
-        .child(field_box(name, palette))
+        .child(field_box(url, palette, cx))
+        .child(field_box(name, palette, cx))
         .child(caption(t("Shelf"), palette))
         .child(shelves)
         .when_some(status, |el, s| el.child(s))

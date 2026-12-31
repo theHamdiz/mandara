@@ -27,6 +27,8 @@ struct Desk {
     heads: Mutex<Vec<Head>>,
     /// Arrangements still to refuse.
     refuse: AtomicUsize,
+    /// Arrangements still to come too late, as the monitors changed.
+    outdated: AtomicUsize,
     /// How often no monitor is still seen.
     unseen: AtomicUsize,
     /// Whether the monitors can't be followed.
@@ -61,6 +63,7 @@ impl Default for Desk {
         Self {
             heads: Mutex::default(),
             refuse: AtomicUsize::new(0),
+            outdated: AtomicUsize::new(0),
             unseen: AtomicUsize::new(0),
             unwatchable: AtomicBool::new(false),
             lid_closed: AtomicBool::new(false),
@@ -158,6 +161,9 @@ impl Screens for Arc<Process> {
         let before = self.heads.lock().clone();
         let planned = plan(&before, configs)?;
         first(&before)?;
+        if take_one(&self.outdated) {
+            return Err(Unapplied { error: "changed meanwhile".into(), in_doubt: false, outdated: true });
+        }
         let refused = take_one(&self.refuse);
         self.tries.lock().push((self.now(), !refused));
         if refused {
@@ -179,7 +185,7 @@ impl Screens for Arc<Process> {
         }
         if take_one(&self.unanswered) {
             *self.landing.lock() = Some(heads);
-            return Err(Unapplied { error: "no answer".into(), in_doubt: true });
+            return Err(Unapplied { error: "no answer".into(), in_doubt: true, outdated: false });
         }
         // A compositor does one thing after the other: with this answered,
         // nothing older is still to come.
@@ -326,11 +332,12 @@ impl Rig {
         let process = Process::start(desk);
         let trials: &'static Trials<Arc<Process>> = Box::leak(Box::new(Trials::new(process.clone())));
         let (tx, rx) = async_channel::bounded(1);
-        let displays = DisplaysConfig { profiles: profiles.clone(), ..Default::default() };
+        let displays = DisplaysConfig { profiles: profiles.iter().filter(|p| !p.is_saved_arrangement()).cloned().collect(), ..Default::default() };
         let stop = Arc::new(AtomicBool::new(false));
         let (done, applied) = async_channel::unbounded();
+        let saved = profiles.iter().find(|p| p.is_saved_arrangement()).cloned();
         let matching = move |connected: &BTreeSet<String>| {
-            let profile = displays.matching_profile(connected).cloned();
+            let profile = displays.matching_profile(connected).cloned().or_else(|| saved.clone());
             profile.inspect(|p| found(trials, &p.name))
         };
         follow(trials, rx, stop.clone(), matching, move |profile, _| {
@@ -1377,6 +1384,33 @@ fn a_monitor_docked_during_the_countdown_gets_its_profile_once_that_ends() {
         assert!(if keep { rig.keep() } else { rig.revert().unwrap() });
         assert_eq!((rig.profiles(), rig.on()), (vec!["Docked".to_string()], is_on("DP-1", 1.75)), "kept: {keep}");
     }
+}
+
+#[test]
+fn the_saved_arrangement_returns_with_its_monitors_and_never_leaves_all_dark() {
+    let tv_off = OutputConfig { enabled: false, ..off("HDMI-A-1").to_config() };
+    let rig = Rig::new(vec![head("DP-1"), off("HDMI-A-1")], vec![DisplayProfile::saved_arrangement(vec![scaled("DP-1", 1.25), tv_off])]);
+    rig.plug(vec![off("HDMI-A-1")]);
+    assert_eq!(rig.on().len(), 1, "the screen left comes on");
+    // Both wake up as the compositor likes them.
+    rig.plug(vec![head("DP-1"), head("HDMI-A-1")]);
+    assert_eq!(rig.on(), is_on("DP-1", 1.25));
+    let tries = rig.desk.tries.lock().len();
+    rig.plug(vec![Head { scale: 1.25, ..head("DP-1") }, off("HDMI-A-1"), off("DP-3")]);
+    assert_eq!(rig.desk.tries.lock().len(), tries, "nothing to do where it already shows");
+}
+
+#[test]
+fn monitors_that_are_still_settling_get_the_saved_arrangement_all_the_same() {
+    let rig = Rig::new(vec![head("DP-1")], Vec::new());
+    rig.desk.outdated.store(SETTLING_ATTEMPTS - 1, Ordering::SeqCst);
+    restore(rig.trials, vec![scaled("DP-1", 1.25)]);
+    rig.quiet();
+    assert_eq!(rig.on(), is_on("DP-1", 1.25));
+    // Not for ever.
+    rig.desk.outdated.store(usize::MAX, Ordering::SeqCst);
+    assert!(rig.apply(&[scaled("DP-1", 2.0)]).is_err());
+    assert_eq!(usize::MAX - rig.desk.outdated.load(Ordering::SeqCst), SETTLING_ATTEMPTS);
 }
 
 #[test]

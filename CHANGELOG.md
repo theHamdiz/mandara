@@ -6,6 +6,42 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Your displays come back the way you set them up on labwc and other compositors
+that don't remember them, the lock screen shows your picture again, and panels
+stay tidy in the looks you generate.
+
+### Improved
+
+- **The Network panel on a low screen** shortens the list of networks first, down
+  to three rows, before everything scrolls. Rows use their whole width again, and
+  make room for a scrollbar only while there is one.
+
+### Fixed
+
+- **Your display settings return with the monitor** on labwc, River, dwl and the
+  other compositors that keep none themselves: after waking from suspend, or when
+  you plug a monitor in again, it gets the mode, place and scale you saved in
+  Studio, and one you switched off goes off again. Unplug the only one that's on
+  and another comes on.
+- **The Volume panel no longer goes blank at 100%** on a slim side bar. "100%"
+  was a little too wide for the bar, which hid the item and emptied the panel
+  hanging from it. Figures on a side bar now fit it, and an open panel stays as
+  it is whatever happens to its item.
+- **The main menu's switches line up with the cards beside them** in every theme
+  and look. Larger corners, outlines and some fonts made the cards taller than
+  the switches.
+- **The clipboard's search field** and the radio's station fields draw one frame
+  in every text field design, with the icon and the text inside it.
+- **The System panel fits its cards** with every font: the processor's speed and
+  temperature sit beside the load instead of running into the edge, narrow graphs
+  end inside their box, and *All processes* lines up with the rest.
+- **The battery level shows on side bars**, under the battery instead of beside
+  it.
+- **Saved displays are put back at login even while the monitors are still
+  starting up.** Mandara tried once and gave up if they changed meanwhile.
+- **The lock screen shows your profile picture** when it's a `~/.face` file, as
+  the menu already did. Thanks to @ZeLzzzz.
+
 ## 0.81.0 — 2026-12-31
 
 The dock's glass can blur what's behind it, like the bar's, and the launcher's
