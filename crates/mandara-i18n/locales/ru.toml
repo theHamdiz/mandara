@@ -4611,7 +4611,7 @@
 "plugin with bar chips" = "плагин с чипами на панели"
 "{n} devices" = "Устройств: {n}"
 
-"Other Wi-Fi networks listed in the panel" = "Другие сети Wi-Fi в панели"
+"Nearby Wi-Fi rows visible at once; scroll for the rest" = "Видимых сразу строк рядом Wi-Fi; остальные — прокруткой"
 "Saved VPNs listed in the panel" = "Сохранённые VPN, перечисленные в панели"
 "Sensors listed before the list folds" = "Датчики до сворачивания списка"
 "Tasks in the panel" = "Задачи в панели"
