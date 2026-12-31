@@ -6,6 +6,18 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.81.1 — 2026-12-31
+
+The changes in this release, taken from its commit history.
+
+### Changes
+
+- Keep row controls clear of both scrollbar lanes.
+- Separate nested scrollbar lanes and drop the fixed panel cap.
+- Use is_multiple_of in veil test for clippy.
+- Virtualize nearby network rows with uniform_list.
+- Scroll all nearby networks under a fixed panel header.
+
 ## 0.81.0 — 2026-12-31
 
 The dock's glass can blur what's behind it, like the bar's, and the launcher's
