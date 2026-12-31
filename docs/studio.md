@@ -493,7 +493,10 @@ and verifies models, and provides a dry-run test bench. See
   display on. If the old arrangement can't be restored right away, **Revert**
   (or `mandara msg display revert`) stays until it is, also after Studio
   closes or Mandara restarts; **Dismiss** (`mandara msg display dismiss`)
-  settles for what is on the screens. Closing Studio, quitting or restarting
+  settles for what is on the screens. MangoWM, Niri, Hyprland, Umbriel, Sway,
+  Scroll, KDE Plasma and COSMIC give a monitor that comes back its settings
+  themselves; on the other compositors Mandara puts your saved arrangement back,
+  also after a suspend. Closing Studio, quitting or restarting
   Mandara undoes a change nobody kept, and a monitor unplugged during its own
   test gets its old settings when it is back. Saved profiles switch automatically when the
   same monitors are plugged in (matched by EDID make / model / serial), after a countdown if

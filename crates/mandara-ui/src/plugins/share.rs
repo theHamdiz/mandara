@@ -200,7 +200,7 @@ fn prepare(source: Source, ttl: Duration, once: bool) -> Result<(Share, Option<Q
     let side = (THUMB_PX * THUMB_DECODE_SCALE) as u32;
     let thumb = match (item.kind, item.image_data(), &item.path) {
         (Kind::Image, Some(bytes), _) => image::load_from_memory(&bytes).ok().map(|i| thumbnail(i, side)),
-        (Kind::Image, None, Some(path)) => image::open(path).ok().map(|i| thumbnail(i, side)),
+        (Kind::Image, None, Some(path)) => mandara_media::picture::open_image(path).ok().map(|i| thumbnail(i, side)),
         _ => None,
     };
     let share = sh::start(item, ttl, once)?;

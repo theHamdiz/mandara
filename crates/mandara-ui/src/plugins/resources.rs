@@ -1097,23 +1097,39 @@ fn tile(
                 .items_center()
                 .gap(px(ROW_GAP_PX))
                 .child(icon(icon_name, TILE_ICON_PX, from))
-                .child(div().flex_1().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(label))
-                .when_some(corner, |el, c| {
-                    el.child(div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(c)))
-                }),
+                .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(label)),
         )
         .child(
             div()
                 .mt(px(TILE_VALUE_TOP_PX))
-                // The number, then its unit, in every language.
-                .ltr_row()
-                .when(crate::bidi::rtl(), |el| el.justify_end())
+                .row()
                 .items_end()
-                .gap(px(UNIT_GAP_PX))
-                .font_family(display)
-                .font_features(tabular_nums())
-                .child(div().text_size(px(TILE_VALUE_PX)).line_height(px(TILE_VALUE_LINE_PX)).font_weight(FontWeight::MEDIUM).child(percent_number(value)))
-                .child(div().pb(px(TILE_UNIT_NUDGE_PX)).text_size(px(TILE_UNIT_PX)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child("%")),
+                .gap(px(ROW_GAP_PX))
+                .child(
+                    div()
+                        .flex_none()
+                        // The number, then its unit, in every language.
+                        .ltr_row()
+                        .items_end()
+                        .gap(px(UNIT_GAP_PX))
+                        .font_family(display)
+                        .font_features(tabular_nums())
+                        .child(div().text_size(px(TILE_VALUE_PX)).line_height(px(TILE_VALUE_LINE_PX)).font_weight(FontWeight::MEDIUM).child(percent_number(value)))
+                        .child(div().pb(px(TILE_UNIT_NUDGE_PX)).text_size(px(TILE_UNIT_PX)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child("%")),
+                )
+                // Beside the number, where a wide font or a long language
+                // has the room its title line lacks.
+                .when_some(corner, |el, c| {
+                    el.child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .pb(px(TILE_UNIT_NUDGE_PX))
+                            .row()
+                            .justify_end()
+                            .child(div().min_w(px(0.0)).truncate().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(c))),
+                    )
+                }),
         )
         .child(div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).truncate().child(crate::bidi::paragraph(detail)))
         .child(div().flex_1())
@@ -1276,7 +1292,9 @@ fn temperatures(temps: &[ComponentTemp], labels: &[TempLabels], shown: usize, pa
     }))
 }
 
-/// A small text link pill (`+3 more`, `All processes`).
+/// A small text link pill (`+3 more`, `All processes`) at the end of a
+/// section's header. Its text ends where the section does; only the hover
+/// fill reaches past it.
 fn link(id: &'static str, palette: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
     let fg = readable(palette.primary, palette);
     let hover = fg.with_alpha(LINK_HOVER_ALPHA);
@@ -1284,6 +1302,7 @@ fn link(id: &'static str, palette: &MandaraPalette) -> gpui::Stateful<gpui::Div>
         .id(id)
         .h(px(LINK_H_PX))
         .px(px(LINK_PAD_X_PX))
+        .map(|el| if crate::bidi::rtl() { el.ml(px(-LINK_PAD_X_PX)) } else { el.mr(px(-LINK_PAD_X_PX)) })
         .rounded_full()
         .row()
         .items_center()

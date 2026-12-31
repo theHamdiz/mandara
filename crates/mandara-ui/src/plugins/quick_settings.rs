@@ -160,14 +160,18 @@ pub(super) fn follow_tiles(view: &gpui::AnyView, cx: &mut App) {
 /// and the main menu's home page.
 /// `output` is the display they are on, which the brightness slider changes.
 pub fn tiles(palette: &MandaraPalette, output: &str, cx: &mut App) -> gpui::AnyElement {
-    tiles_with(palette, output, cx, |tile, _, _| tile)
+    tiles_with(palette, output, false, cx, |tile, _, _| tile)
 }
 
 /// Reuse the same controls with the containing surface's card decoration.
 /// Sidebar callers retain the ordinary quick-toggle appearance.
+///
+/// `grow`: the rows share the height they are given, level with what stands
+/// beside them; `decorate` then lets the tiles grow with their rows.
 pub(super) fn tiles_with(
     palette: &MandaraPalette,
     output: &str,
+    grow: bool,
     cx: &mut App,
     decorate: impl Fn(gpui::Stateful<gpui::Div>, &'static str, bool) -> gpui::Stateful<gpui::Div>,
 ) -> gpui::AnyElement {
@@ -358,7 +362,8 @@ pub(super) fn tiles_with(
                         .children(zone.map(|z| div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(format!("{} 0–{}%", mandara_i18n::t("Software dimming"), (z * PERCENT).round()))))
                         .when(soft, |el| el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Below the hardware floor, dimming is software-based"))))
                 }));
-                div().flex().flex_col().gap(px(tokens::SM)).child(row1).child(row2).child(row3).children(row4).children(brightness).into_any_element()
+                let rows = [Some(row1), Some(row2), Some(row3), row4].into_iter().flatten().map(|row| row.when(grow, |row| row.flex_grow(1.0)));
+                div().when(grow, |el| el.flex_grow(1.0)).flex().flex_col().gap(px(tokens::SM)).children(rows).children(brightness).into_any_element()
 }
 
 /// The line over a brightness slider: its name, how much of the dimming is
