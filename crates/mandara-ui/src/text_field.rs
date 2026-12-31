@@ -134,6 +134,19 @@ impl TextField {
         self.shown_focus
     }
 
+    /// The hint that floats into the outlined design's edge once the field
+    /// is focused or holds text (single-line fields with a hint): the box
+    /// around an embedded field draws it.
+    pub fn floating_label(&self) -> Option<gpui::SharedString> {
+        let design = self.design.unwrap_or_else(crate::style::input_design);
+        self.label_in(design, self.shown_focus)
+    }
+
+    fn label_in(&self, design: crate::components::InputDesign, focused: bool) -> Option<gpui::SharedString> {
+        (design == crate::components::InputDesign::Outlined && !self.multiline && !self.placeholder.is_empty() && (focused || !self.value.is_empty()))
+            .then(|| gpui::SharedString::from(mandara_i18n::tr(&self.placeholder)))
+    }
+
     /// The field sits inside a search box ([`crate::plugins::extras::search_box`]):
     /// the box draws the field's shape and its focus edge, and the field
     /// itself draws only its text.
@@ -1086,14 +1099,8 @@ impl Render for TextField {
         let design = self.design.unwrap_or_else(crate::style::input_design);
         let classic = design == crate::components::InputDesign::Classic;
         let bare = self.bare || self.embedded;
-        // The outlined design's hint floats into its edge once the field is
-        // focused or holds text (single-line fields with a hint).
-        let label = (design == crate::components::InputDesign::Outlined
-            && !bare
-            && !multiline
-            && !self.placeholder.is_empty()
-            && (focused || !empty))
-            .then(|| gpui::SharedString::from(mandara_i18n::tr(&self.placeholder)));
+        // An embedded field's label is its box's to draw.
+        let label = if bare { None } else { self.label_in(design, focused) };
         let el = div()
             .id("text-field")
             .track_focus(&self.focus)

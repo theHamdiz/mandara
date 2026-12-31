@@ -894,7 +894,8 @@ fn home(
             window.request_animation_frame();
         }
     }
-    // The cards at the start share the toggles' height.
+    // The cards at the start and the toggles share one height, whichever
+    // of the two needs more: larger corners, outlines and fonts change both.
     let left = div()
         .flex_1()
         .min_w(px(0.0))
@@ -912,13 +913,16 @@ fn home(
     let toggles = div()
         .w(px(TOGGLES_W))
         .flex_none()
+        .flex()
+        .flex_col()
         .child(super::quick_settings::tiles_with(
             palette,
             p.monitor(),
+            true,
             cx,
             |tile, key, active| {
                 card_decoration::toggle(
-                    tile,
+                    tile.h_auto().min_h(px(crate::kit::metrics::TILE_H)),
                     key,
                     home_toggle_ornament(key),
                     palette,

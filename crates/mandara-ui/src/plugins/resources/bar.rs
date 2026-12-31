@@ -210,7 +210,7 @@ pub(super) fn render(chip: &RefCell<Chip>, palette: &MandaraPalette, window: &mu
                     .flex_col()
                     .items_center()
                     .child(div().text_size(px(text::CAPTION)).text_color(palette.on_surface_variant.hsla()).child(label))
-                    .child(div().text_color(ink.hsla()).child(percent_text(value)))
+                    .child(crate::bar::column_figure(percent_text(value), text::LABEL, window).text_color(ink.hsla()))
             };
             div()
                 .flex()

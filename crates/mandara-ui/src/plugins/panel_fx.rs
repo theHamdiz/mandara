@@ -859,7 +859,7 @@ pub fn sparkline(
         |_, _, _| {},
         move |bounds: Bounds<Pixels>, _, window, _| {
             let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            let col = spark_column(w, cap);
+            let (col, gap) = spark_column(w, cap);
             // Slots before the first sample stay empty.
             let first = cap - samples.len();
             window.paint_layer(bounds, |window| {
@@ -868,7 +868,7 @@ pub fn sparkline(
                     let tall = (v * h).max(SPARK_COL_MIN_PX);
                     let age = 1.0 - slot / cap as f32; // 1 = oldest
                     let ink = from.mix(to, v).with_alpha(1.0 - age * SPARK_AGE_FADE);
-                    let at = bounds.origin + point(px(slot * (col + SPARK_GAP_PX)), px(h - tall));
+                    let at = bounds.origin + point(px(slot * (col + gap)), px(h - tall));
                     window.paint_quad(fill(Bounds::new(at, size(px(col), px(tall))), ink.hsla()).corner_radii(radius));
                 }
             });
@@ -883,9 +883,16 @@ pub fn sparkline(
         .child(columns.size_full())
 }
 
-/// How wide each of `cap` columns is in a graph `w` px wide.
-fn spark_column(w: f32, cap: usize) -> f32 {
-    ((w - SPARK_GAP_PX * (cap - 1) as f32) / cap as f32).max(1.0)
+/// How wide each of `cap` columns is in a graph `w` px wide, and the gap
+/// after it. A narrow graph shares its width between both, so the columns
+/// always end inside its well.
+fn spark_column(w: f32, cap: usize) -> (f32, f32) {
+    let col = (w - SPARK_GAP_PX * (cap - 1) as f32) / cap as f32;
+    if col >= 1.0 {
+        return (col, SPARK_GAP_PX);
+    }
+    let even = w.max(0.0) / (2 * cap - 1) as f32;
+    (even, even)
 }
 
 /// A horizontal meter: rounded track plus an OKLab gradient fill, in the
@@ -1542,6 +1549,17 @@ mod tests {
     /// The empty state fits the short spaces panels give it (#61): the
     /// rings and the text together never overflow, and tall spaces keep the
     /// full-size rings.
+    #[test]
+    fn a_narrow_graph_ends_inside_its_well() {
+        for w in [30.0, 60.0, 90.0, 150.0, 400.0] {
+            for cap in [1, 24, 40, 60] {
+                let (col, gap) = spark_column(w, cap);
+                let end = cap as f32 * (col + gap) - gap;
+                assert!(col > 0.0 && (end - w).abs() < 0.01, "{cap} columns end at {end} of {w}");
+            }
+        }
+    }
+
     #[test]
     fn empty_state_rings_fit_short_panels() {
         let actual_lines: f32 = [text::BODY, text::BODY_S]
