@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.83.0 — 2026-12-31
+
 Community plugins can now control anything the shell can do with a command, and
 you decide, one part of the shell at a time, which of them may.
 
