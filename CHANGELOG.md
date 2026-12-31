@@ -9,7 +9,7 @@ About → What's new shows it too.
 Every built-in plugin was gone through, line by line, to do less work: the bar,
 its panels, the sidebar and the desktop now draw only what changed. Video
 wallpapers and screen recordings use what your processor is best at, and updates
-bring the build that fits it. And Firefox opens again with Mandara's fonts.
+bring the build that fits it.
 
 ### Improved
 
@@ -44,17 +44,24 @@ bring the build that fits it. And Firefox opens again with Mandara's fonts.
 - **The presentation timer counts from its first second** instead of standing
   still for a minute.
 - **Copying a link in Feeds says so.**
-- **Firefox opens again with Mandara's fonts.** With *Fontconfig* or *Web
-  browsers* switched on under Studio → Typography → System fonts, Firefox could
-  crash before its window appeared. Mandara now writes a much smaller font rule,
-  which also makes each font lookup quicker, and it replaces the old one by
-  itself the next time the shell starts. Then open Firefox again.
 
 ### Under the hood
 
 - Every file that registers a plugin starts with the rules this review came
   down to, and a test checks that they stay. They are explained in
   [Rules for plugin code](docs/performance.md#rules-for-plugin-code).
+
+## 0.78.1 — 2026-12-31
+
+A quick fix for everyone who uses Mandara's fonts in their other apps.
+
+### Fixed
+
+- **Firefox opens again with Mandara's fonts.** With *Fontconfig* or *Web
+  browsers* switched on under Studio → Typography → System fonts, Firefox could
+  crash before its window appeared. Mandara now writes a much smaller font rule,
+  which also makes each font lookup quicker, and it replaces the old one by
+  itself the next time the shell starts. Then open Firefox again.
 
 ## 0.78.0 — 2026-12-30
 
