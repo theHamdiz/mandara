@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.78.0 — 2026-12-30
+
 Studio's Bars page gets a bar builder, and the System pages, Applications,
 Plugins and Compositor are tidied into tabs. Mandara runs on Zoolander, the
 sixteenth compositor it supports natively, window rules can decide how a window
