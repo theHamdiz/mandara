@@ -53,7 +53,6 @@ anyhow.workspace = true
 tracing.workspace = true
 parking_lot.workspace = true
 chrono.workspace = true
-cssparser.workspace = true
 dirs.workspace = true
 wayland-client.workspace = true
 # `staging`: ext-idle-notify-v1 (idle.rs).
@@ -152,6 +151,10 @@ zip = { version = "9.4", default-features = false, features = ["deflate-flate2"]
 # Cursor themes (cursors/): Phinger ships its release as .tar.bz2; bzip2
 # 0.6 decodes with the pure-Rust libbz2-rs-sys by default.
 bzip2 = "0.6"
+
+# Firefox's theme reads its CSS on Linux only.
+[target.'cfg(target_os = "linux")'.dependencies]
+cssparser.workspace = true
 
 [dev-dependencies]
 zbus = { workspace = true, features = ["p2p"] }
