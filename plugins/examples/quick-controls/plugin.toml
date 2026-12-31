@@ -1,0 +1,24 @@
+id = "quick-controls"
+name = "Quick controls"
+description = "Volume on any bar, with night light, do not disturb and restart in its panel"
+author = "Mandara examples"
+version = "0.1.0"
+zone = "right"
+entry = "plugin.wasm"
+# One permission for each part of the shell it controls. The person grants
+# them one by one in Studio, so it works with any of them missing.
+permissions = ["shell.control:audio", "shell.control:display", "shell.control:notifications", "shell.control:session"]
+repository = "https://github.com/theHamdiz/mandara"
+support = "https://github.com/theHamdiz/mandara/issues"
+
+[i18n.ar]
+name = "تحكم سريع"
+description = "مستوى الصوت على أي شريط، مع الإضاءة الليلية وعدم الإزعاج وإعادة التشغيل في لوحته"
+
+[i18n.es]
+name = "Controles rápidos"
+description = "El volumen en cualquier barra, con luz nocturna, no molestar y reinicio en su panel"
+
+[panel]
+width = 340
+height = 290

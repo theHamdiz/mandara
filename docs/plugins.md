@@ -165,6 +165,16 @@ plugin on; switching a plugin off hides its card, which stays on its tab
 and comes back when you switch the plugin on again. Switching a plugin on
 by itself doesn't add its card to a tab, so you choose where it goes.
 
+Community plugins can control the shell itself: volume, displays, Wi-Fi,
+bars, looks, power and everything else `mandara msg` can do. Each part of the
+shell is its own permission, off until you switch it on under *Studio → Plugins
+→ the plugin → Permissions*, and you can switch it off again at any time.
+Before a plugin turns off or restarts the computer, installs or removes
+something, runs a program or opens files, Mandara shows you the exact command
+and asks. Passwords, permissions, other
+plugins and Mandara's settings file are never open to them
+([how plugin authors use it](../PLUGINS.md#controlling-the-shell)).
+
 Every Mandara plugin can be **switched off**, which stops everything it
 runs (bar item, sidebar card, launcher entries and any background polling),
 or **removed**: taken out of the bar and sidebar and parked under

@@ -9,7 +9,9 @@
 //!   Folders for `files.folders` are chosen with the desktop's own picker.
 //!   A `settings:<pointer>` permission is named by Studio's own label for
 //!   that setting where it has one (its raw path otherwise), with a line on
-//!   what such a permission can never reach.
+//!   what such a permission can never reach. `shell.read:<area>` and
+//!   `shell.control:<area>` are named by their part of the shell, with a line
+//!   on what the shell always asks about first.
 //! * **Links:** "Source code" and "Report an issue" open the plugin's
 //!   repository and tracker (from plugin.toml's `repository` / `support`,
 //!   its GitHub homepage, or the marketplace repository it came from).
@@ -64,6 +66,7 @@ impl StudioView {
             return None;
         }
         let granted = cfg.plugins.granted(&m.id);
+        let asks_for_commands = asks.iter().any(|c| matches!(c, Capability::ShellRead(_) | Capability::ShellControl(_)));
         let mut list = div().row().flex_col().gap(px(SPACE_8_PX)).child(
             div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("It asks for these. Each stays off until you switch it on, and you can switch it off again at any time."))),
         );
@@ -72,6 +75,7 @@ impl StudioView {
             let on = granted.contains(&name);
             let what: SharedString = match (&c, c.target()) {
                 (Capability::Settings(pointer), _) => tf(c.describe(), &[("setting", &setting_label(pointer))]).into(),
+                (Capability::ShellRead(area) | Capability::ShellControl(area), _) => tf(c.describe(), &[("area", &tr(area.label()))]).into(),
                 (_, Some((key, value))) => tf(c.describe(), &[(key, &value)]).into(),
                 (_, None) => tr(c.describe()).into(),
             };
@@ -125,11 +129,19 @@ impl StudioView {
                     .child(mandara_ui::bidi::paragraph(t("Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin."))),
             );
         }
+        // The same for the shell's commands.
+        if asks_for_commands {
+            list = list.child(
+                div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla())
+                    .child(mandara_ui::bidi::paragraph(t("Whatever you allow here, Mandara still asks you each time before a plugin turns off or restarts this computer, installs or removes something, runs a program or opens files. Passwords, permissions, other plugins and Mandara's settings file stay out of reach."))),
+            );
+        }
         // Grants add up: what it may read, it could send where it connects.
         let has = |c: &Capability| granted.iter().any(|g| Capability::parse(g).is_ok_and(|g| g == *c));
         let reads = [Capability::MediaRead, Capability::ClipboardRead, Capability::WindowsRead, Capability::Folders, Capability::FilesRead, Capability::WallpaperRead, Capability::SystemRead, Capability::LauncherGlobal];
         let online = granted.iter().any(|g| matches!(Capability::parse(g), Ok(Capability::Net(_) | Capability::NetImages)));
-        if online && reads.iter().any(has) {
+        let sees_shell = granted.iter().any(|g| matches!(Capability::parse(g), Ok(Capability::ShellRead(_) | Capability::ShellControl(_))));
+        if online && (sees_shell || reads.iter().any(has)) {
             list = list.child(
                 div()
                     .row()
@@ -179,6 +191,19 @@ mod permission_tests {
         manifest.permissions = vec!["settings:/style".into(), "net.images".into()];
         let config = ShellConfig::default();
         assert!(needs_permissions(&manifest, &config), "settings and public pictures need the person's yes");
+    }
+
+    #[test]
+    fn commands_of_the_shell_need_the_persons_yes_area_by_area() {
+        let mut manifest = PluginManifest::builtin("mixer", "Mixer", "", None);
+        let mut config = ShellConfig::default();
+        manifest.permissions = vec!["shell.control:audio".into(), "shell.read:network".into()];
+        config.plugins.set_granted("mixer", "shell.control:audio", true);
+        assert!(needs_permissions(&manifest, &config), "one area says nothing about another");
+        config.plugins.set_granted("mixer", "shell.control:network", true);
+        assert!(needs_permissions(&manifest, &config), "only what it asks for counts");
+        config.plugins.set_granted("mixer", "shell.read:network", true);
+        assert!(!needs_permissions(&manifest, &config));
     }
 
     #[test]

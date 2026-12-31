@@ -179,9 +179,8 @@ fn unchanged_scaffold(m: &ManifestFile, repo: Option<&str>) -> Result<(), Findin
     if m.id.eq_ignore_ascii_case(TEMPLATE_NAME) || m.name.trim().eq_ignore_ascii_case(TEMPLATE_NAME) {
         return Err(Finding::new(Class::Placeholder, tf("It's the unchanged plugin template (still named {name})", &[("name", &TEMPLATE_NAME)])));
     }
-    let example = crate::authoring::example_manifest();
-    let copy = m.description.trim() == example.description && (m.id == example.id || m.name.trim() == example.name);
-    if copy && repo != Some(official_repo()) {
+    let copied = crate::authoring::EXAMPLES.iter().find(|e| m.description.trim() == e.description && (m.id == e.id || m.name.trim() == e.name));
+    if let Some(example) = copied.filter(|_| repo != Some(official_repo())) {
         return Err(Finding::new(Class::Placeholder, tf("It's Mandara's {example} example, republished unchanged", &[("example", &example.id)])));
     }
     Ok(())
@@ -232,10 +231,11 @@ mod tests {
         assert!(impersonation(&parse("id = \"sky\"\nname = \"Media Player\""), &reserved).is_err());
         assert!(impersonation(&parse("id = \"weather-pro\"\nname = \"Weather Pro\""), &reserved).is_ok());
         assert_eq!(unchanged_scaffold(&parse("id = \"my-plugin\"\nname = \"x\""), None).unwrap_err().class, Class::Placeholder);
-        let example = crate::authoring::example_manifest();
-        let copy = parse(&format!("id = \"lunar\"\nname = \"{}\"\ndescription = \"{}\"", example.name, example.description));
-        assert!(unchanged_scaffold(&copy, Some("someone/mandara-moon")).is_err());
-        assert!(unchanged_scaffold(&copy, Some(official_repo())).is_ok(), "the original isn't a copy");
+        for example in crate::authoring::EXAMPLES {
+            let copy = parse(&format!("id = \"renamed\"\nname = \"{}\"\ndescription = \"{}\"", example.name, example.description));
+            assert!(unchanged_scaffold(&copy, Some("someone/mandara-copy")).is_err(), "{}", example.id);
+            assert!(unchanged_scaffold(&copy, Some(official_repo())).is_ok(), "the original isn't a copy");
+        }
         assert!(official_repo().contains('/'), "owner/repo from the crate's repository URL");
     }
 }

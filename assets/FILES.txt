@@ -343,6 +343,9 @@ assets/plugins/profiles/icon.svg
 assets/plugins/progress/cover.png
 assets/plugins/progress/icon.png
 assets/plugins/progress/icon.svg
+assets/plugins/quick-controls/cover.png
+assets/plugins/quick-controls/icon.png
+assets/plugins/quick-controls/icon.svg
 assets/plugins/quick-settings/cover.png
 assets/plugins/quick-settings/icon.png
 assets/plugins/quick-settings/icon.svg

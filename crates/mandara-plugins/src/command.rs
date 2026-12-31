@@ -334,6 +334,26 @@ impl CommandRegistry {
     pub fn catalog_json(&self) -> Value {
         serde_json::to_value(self.commands.as_slice()).unwrap_or(Value::Null)
     }
+
+    /// The catalog with what a plugin needs for each command
+    /// (`mandara commands --json`): `plugin.permission`, and
+    /// `plugin.level` ([`crate::shell_control::Level`]).
+    pub fn catalog_with_access_json(&self) -> Value {
+        let mut catalog = self.catalog_json();
+        for (entry, spec) in catalog.as_array_mut().into_iter().flatten().zip(self.commands.iter()) {
+            let access = match crate::shell_control::rule_for(spec.path, &[]) {
+                Some(r) if r.level != crate::shell_control::Level::Never => {
+                    let kind = if r.level.reads() { "read" } else { "control" };
+                    serde_json::json!({ "permission": format!("shell.{kind}:{}", r.area.id()), "level": r.level.id() })
+                }
+                _ => serde_json::json!({ "permission": null, "level": "never" }),
+            };
+            if let Some(entry) = entry.as_object_mut() {
+                entry.insert("plugin".into(), access);
+            }
+        }
+        catalog
+    }
 }
 
 #[cfg(test)]

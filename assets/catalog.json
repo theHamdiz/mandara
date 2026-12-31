@@ -960,5 +960,13 @@
     "motif": "peers",
     "angle": 5,
     "panel": null
+  },
+  {
+    "id": "quick-controls",
+    "name": "Quick controls",
+    "palette": "corniche",
+    "motif": "keys",
+    "angle": -5,
+    "panel": null
   }
 ]

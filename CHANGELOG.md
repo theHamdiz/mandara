@@ -6,6 +6,25 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Community plugins can now control anything the shell can do with a command, and
+you decide, one part of the shell at a time, which of them may.
+
+### New
+
+- **Community plugins can control the whole shell.** Anything Mandara can do with
+  a command is now open to plugin makers: volume, displays, Wi-Fi, Bluetooth,
+  bars, looks, windows, apps, power, notes and more. You stay in charge: each
+  part of the shell is its own permission in Studio, off until you switch it on.
+  Before a plugin turns off the computer, installs or removes something, runs a
+  program or opens files, Mandara shows you the exact command and asks, every
+  time. Passwords, permissions, other plugins and Mandara's settings file stay
+  out of reach.
+- **Plugin makers can see what each command needs.** `mandara commands --json`
+  names the permission and how careful Mandara is with it, and live states such
+  as the volume or the open windows arrive as they change. The new Quick
+  controls example, a volume slider with switches for a bar or a side bar, shows
+  how it all fits together.
+
 ## 0.82.0 — 2026-12-31
 
 The lock screen can open with your fingerprint, and community plugins can be

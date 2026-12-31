@@ -1,0 +1,9 @@
+# Quick controls — Arabic. Keys are the plugin's English strings.
+"Volume" = "مستوى الصوت"
+"Mute or unmute" = "كتم الصوت أو تشغيله"
+"Night light" = "الإضاءة الليلية"
+"Do not disturb" = "عدم الإزعاج"
+"Restart this computer" = "إعادة تشغيل هذا الحاسوب"
+"Restart…" = "إعادة التشغيل…"
+"Nothing to control yet" = "لا شيء للتحكم به بعد"
+"Allow it in Studio → Plugins → Quick controls → Permissions." = "اسمح بذلك في الاستوديو ← الإضافات ← تحكم سريع ← الأذونات."
