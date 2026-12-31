@@ -79,6 +79,9 @@ pub const PLANE_BASE: usize = super::video::FILL_PLANE + 1;
 /// Slack after a second / minute boundary before redrawing, so the new
 /// value is current.
 const TICK_SLACK: Duration = Duration::from_millis(15);
+/// A moving widget's next frame may come this much early, no more: a fast
+/// screen would draw it far more often than it asks for.
+const FRAME_SLACK: Duration = Duration::from_millis(2);
 const MS_PER_SECOND: i64 = 1000;
 const MS_PER_MINUTE: i64 = 60_000;
 /// Share of a widget the subject may cover before the widget is drawn in
@@ -2851,7 +2854,7 @@ pub fn step_live(
                 let period = Duration::from_secs_f32(1.0 / v.fps() as f32);
                 if st
                     .frame_at
-                    .is_some_and(|t| at.saturating_duration_since(t) + TICK_SLACK < period)
+                    .is_some_and(|t| at.saturating_duration_since(t) + FRAME_SLACK < period)
                     || !host.frame_ready(o.id)
                 {
                     continue;

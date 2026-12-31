@@ -6,10 +6,11 @@
 //! Bakes never run on the UI thread: [`peek_or_queue`] only returns a ready
 //! tile, and schedules a background bake on miss.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use sha2::{Digest, Sha256};
@@ -67,14 +68,6 @@ static PENDING: LazyLock<Mutex<HashSet<CacheKey>>> = LazyLock::new(|| Mutex::new
 static WAKERS: LazyLock<Mutex<Vec<async_channel::Sender<()>>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 /// Optional cache root (tests); production uses the XDG cache.
 static CACHE_ROOT: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| Mutex::new(None));
-
-/// Bumped when a background bake finishes so the dock can redraw.
-static GENERATION: AtomicU64 = AtomicU64::new(0);
-
-/// Current bake generation (dock compares against its last seen value).
-pub fn generation() -> u64 {
-    GENERATION.load(Ordering::Relaxed)
-}
 
 /// Stream of bake completions — idle docks await this then `cx.notify()`.
 pub fn subscribe() -> async_channel::Receiver<()> {
@@ -192,7 +185,6 @@ pub fn peek_or_queue(path: &Arc<Path>, edge: u32, shape: Shape) -> Option<Arc<Pa
             if let Ok(mut pending) = PENDING.lock() {
                 pending.remove(&bake_key);
             }
-            GENERATION.fetch_add(1, Ordering::Relaxed);
             announce();
         });
     if spawned.is_err()

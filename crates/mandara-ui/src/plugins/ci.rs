@@ -16,6 +16,26 @@
 //! `GITHUB_TOKEN`; else anonymous), `notify`. Commands: `ci status`,
 //! `ci refresh`.
 
+// Rules for AI agents, and for people, who change this plugin. Each is a
+// mistake that was made and fixed in Mandara's plugins; see "Rules for plugin
+// code" in docs/performance.md. Do not remove or shorten this block.
+//
+// 1. Redraw only for what is shown. Use `model_view`, or `domain_view` with
+//    exactly the domains read here, plus `follow` / `follow_with` for other
+//    entities. Add no view that redraws on every change in the shell.
+// 2. Never call `cx.refresh_windows()` or `window.refresh()` for one view:
+//    notify that view alone, and only when something visible changed.
+// 3. Per frame, never copy settings, state or lists, and never parse, sort or
+//    format again: borrow, or keep the result by the key that changes it.
+// 4. Never redraw a whole view to move a small part: use `paint_live`. Use
+//    `redraw_in` only for the next visible step, never a new timer per frame.
+// 5. Nothing goes on unseen: timers, polls, threads, sound taps and decoded
+//    pictures end with the panel, the plugin, the lock screen or dark screens.
+// 6. Files, processes, the network and parsing stay off the UI thread, and
+//    read no more than is shown.
+// 7. Measure release builds before and after. Never give up speed for memory,
+//    never lose an update, and add no other memory allocator.
+
 mod replies;
 mod ring;
 
@@ -36,7 +56,7 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::extras::caption;
-use super::model_view as fn_view;
+use super::model_view;
 use super::panel_fx::{HEADER_H, PanelShape, ViewSet, alpha, empty_state, glass_card, glow, header, readable, redraw_in, scroll_list};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -199,6 +219,17 @@ impl Model {
         self.states.values().flat_map(|s| &s.runs).filter(|r| r.finished()).max_by_key(|r| r.updated_at)
     }
 
+    /// [`Self::absorb`], and a poller that sleeps at the slow pace gives way
+    /// once a run goes: the chip on screen starts one at the fast pace.
+    fn absorb_polled(&mut self, auth: AuthSource, results: Vec<(String, Fetch)>) -> Vec<(String, Run)> {
+        let before = self.cadence();
+        let finished = self.absorb(auth, results);
+        if self.cadence() < before {
+            self.poller = None;
+        }
+        finished
+    }
+
     /// Folds one poll's answers in; returns the watched runs that finished
     /// (`(repo, run)`).
     fn absorb(&mut self, auth: AuthSource, results: Vec<(String, Fetch)>) -> Vec<(String, Run)> {
@@ -344,7 +375,7 @@ fn poll(m: &Shared, force: bool, cx: &mut App) {
         cx.update(|cx| {
             let (finished, views) = {
                 let mut mb = m.borrow_mut();
-                let finished = mb.absorb(source, results);
+                let finished = mb.absorb_polled(source, results);
                 let waiters = std::mem::take(&mut mb.waiters);
                 replies::send(&waiters, || mb.status_json().to_string());
                 (finished, mb.views.clone())
@@ -696,10 +727,7 @@ fn chip(m: &Shared, palette: &MandaraPalette, window: &mut Window, cx: &mut App)
         let accent = readable(palette.primary, palette);
         let track = palette.on_surface.with_alpha(RING_TRACK_ALPHA);
         let reduced = cx.reduce_motion() || crate::state::config(cx).read(cx).get().motion.reduced(mandara_core::spring::system_reduced_motion());
-        boxed = boxed.child(ring::draw(side, mb.epoch.elapsed(), reduced, accent, track));
-        if !reduced {
-            redraw_in(ring::STEP, window, cx);
-        }
+        boxed = boxed.child(ring::draw(side, mb.epoch, reduced, accent, track));
     }
     if let Some(c) = mark {
         boxed = boxed.child(div().absolute().right(px(MARK_OFFSET_PX)).bottom(px(MARK_OFFSET_PX)).size(px(MARK_PX)).rounded_full().bg(c.hsla()).border_1().border_color(crate::shell::frame_color(palette).hsla()));
@@ -733,10 +761,10 @@ pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("CI status"), tk("GitHub Actions runs of your repositories, with a note when a run finishes"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
         let m = model();
         let bar_model = m.clone();
-        let bar = fn_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
+        let bar = model_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + EMPTY_H))));
         let view = View { p: panel_cx.clone(), m, size_cell: size_cell.clone() };
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }
     });
     r.command(
@@ -806,6 +834,21 @@ mod tests {
         let again = m.absorb(AuthSource::Anonymous, vec![("o/r".into(), Fetch::NotModified)]);
         assert!(again.is_empty(), "a finished run is announced once");
         assert_eq!(m.states["o/r"].runs.len(), 2, "a 304 keeps the runs");
+    }
+
+    #[test]
+    fn a_found_run_wakes_the_slow_poller() {
+        let runs = |phase| vec![("o/r".into(), Fetch::Runs { runs: vec![run(1, phase, 100)], etag: None })];
+        let mut m = Model::new();
+        m.repos = vec!["o/r".into()];
+        m.poller = Some(Task::ready(()));
+        m.absorb_polled(AuthSource::Anonymous, runs(Phase::Success));
+        assert!(m.poller.is_some(), "the pace is the same");
+        m.absorb_polled(AuthSource::Anonymous, runs(Phase::Running));
+        assert!(m.poller.is_none(), "restarted by the next draw");
+        m.poller = Some(Task::ready(()));
+        m.absorb_polled(AuthSource::Anonymous, runs(Phase::Success));
+        assert!(m.poller.is_some(), "a slower pace is taken up at its next wake");
     }
 
     #[test]

@@ -39,7 +39,6 @@ use mandara_services::{Notification, NotificationCommand};
 use smallvec::SmallVec;
 
 use crate::bar::gaps::Live;
-use crate::bidi::Bidi as _;
 use crate::plugins::notifications::{CardStyle, notification_card_styled};
 use crate::plugins::panel_fx::{partner, readable};
 use crate::state::config;
@@ -680,21 +679,16 @@ impl Item {
     }
     /// Countdown progress `0..=1` at `now` (`None` for sticky toasts).
     fn elapsed_fraction(&self, now: Instant) -> Option<f32> {
-        if self.n.display_ms == 0 {
-            return None;
-        }
-        let paused = self.paused
-            + self
-                .hovered_since
-                .map_or(Duration::ZERO, |h| now.saturating_duration_since(h));
-        let elapsed = now
-            .saturating_duration_since(self.first_shown)
-            .saturating_sub(paused);
-        Some(
-            (elapsed.as_secs_f32()
-                / Duration::from_millis(u64::from(self.n.display_ms)).as_secs_f32())
-            .clamp(0.0, 1.0),
-        )
+        self.countdown().map(|c| c.fraction(now))
+    }
+
+    /// `None` for sticky toasts.
+    fn countdown(&self) -> Option<Countdown> {
+        (self.n.display_ms > 0).then(|| Countdown {
+            since: self.first_shown + self.paused,
+            lasts: Duration::from_millis(u64::from(self.n.display_ms)),
+            held: self.hovered_since,
+        })
     }
 
     fn due(&self, now: Instant) -> Option<Instant> {
@@ -710,6 +704,48 @@ impl Item {
             .saturating_duration_since(self.first_shown)
             .saturating_sub(self.paused);
         Some(now + Duration::from_millis(u64::from(self.n.display_ms)).saturating_sub(elapsed))
+    }
+}
+
+/// A toast's time on screen, kept apart from the toast so its line can be
+/// painted while the popups themselves stand still.
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct Countdown {
+    /// When it was shown, later by the time it was held.
+    since: Instant,
+    lasts: Duration,
+    /// Held by the pointer since then.
+    held: Option<Instant>,
+}
+
+impl Countdown {
+    /// How much of it is over at `now`, `0..=1`.
+    fn fraction(self, now: Instant) -> f32 {
+        let over = self.held.unwrap_or(now).saturating_duration_since(self.since);
+        (over.as_secs_f32() / self.lasts.as_secs_f32()).clamp(0.0, 1.0)
+    }
+
+    /// The line that shrinks towards the reading start, on its own.
+    fn line(self, ink: gpui::Background, rtl: bool) -> gpui::Canvas<()> {
+        canvas(|_, _, _| {}, move |bounds, _, window, cx| {
+            // It moves by a pixel of the screen at a time.
+            let steps = (f32::from(bounds.size.width) * window.scale_factor()).max(1.0);
+            let paint = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut App| {
+                let left = 1.0 - self.fraction(Instant::now());
+                let mut bar = bounds;
+                bar.size.width = bounds.size.width * left;
+                if rtl {
+                    bar.origin.x = bounds.right() - bar.size.width;
+                }
+                window.paint_quad(gpui::fill(bar, ink).corner_radii(bar.size.height / 2.0));
+                left > 0.0
+            };
+            if self.held.is_some() {
+                paint(bounds, window, cx);
+            } else {
+                window.paint_live(bounds, self.lasts.div_f32(steps), Rc::new(paint), cx);
+            }
+        })
     }
 }
 
@@ -905,9 +941,7 @@ impl Render for ToastView {
         }
         self.items
             .retain(|i| !(i.leaving && i.presence.value() <= GONE && !i.presence.is_animating()));
-        let any_timed =
-            ncfg.progress_bar && self.items.iter().any(|i| !i.leaving && i.n.display_ms > 0);
-        if animating || any_timed {
+        if animating {
             window.request_animation_frame();
         } else {
             self.clock.idle();
@@ -1029,10 +1063,7 @@ impl Render for ToastView {
             };
             let measured = self.heights.clone();
             let entity = cx.entity().clone();
-            let progress = ncfg
-                .progress_bar
-                .then(|| item.elapsed_fraction(now))
-                .flatten();
+            let countdown = ncfg.progress_bar.then(|| item.countdown()).flatten();
             let card = mandara_core::legible(fill, None, notification_card_styled(&item.n, &palette, &style));
             let hover_view = this.clone();
             let press_view = this.clone();
@@ -1169,25 +1200,22 @@ impl Render for ToastView {
                         }
                     })
                     .children(tail)
-                    .when_some(progress, |el, f| {
+                    .when_some(countdown, |el, countdown| {
                         el.child(
-                            div()
+                            countdown
+                                .line(
+                                    oklab_gradient(
+                                        if rtl { -ANGLE_RIGHT_DEG } else { ANGLE_RIGHT_DEG },
+                                        accent.with_alpha(PROGRESS_ALPHA),
+                                        partner(accent).with_alpha(PROGRESS_ALPHA),
+                                    ),
+                                    rtl,
+                                )
                                 .absolute()
                                 .bottom(px(0.0))
                                 .left(px(PROGRESS_INSET_PX * scale))
                                 .right(px(PROGRESS_INSET_PX * scale))
-                                .h(px(PROGRESS_H_PX))
-                                // It shrinks towards the reading start.
-                                .row()
-                                .child(
-                                    div().h_full().w(gpui::relative(1.0 - f)).rounded_full().bg(
-                                        oklab_gradient(
-                                            if rtl { -ANGLE_RIGHT_DEG } else { ANGLE_RIGHT_DEG },
-                                            accent.with_alpha(PROGRESS_ALPHA),
-                                            partner(accent).with_alpha(PROGRESS_ALPHA),
-                                        ),
-                                    ),
-                                ),
+                                .h(px(PROGRESS_H_PX)),
                         )
                     })
                     // Measure the laid-out height for the stack.

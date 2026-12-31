@@ -3,6 +3,7 @@
 //! [`mandara_services::toplevels`] (most-recently-used order), plus
 //! activate / close helpers.
 
+use crate::hub::Domains;
 use gpui::{App, AppContext as _, AsyncApp, Entity, Global};
 use mandara_services::toplevels::{Toplevel, ToplevelCommand, ToplevelService, ToplevelsState, spawn_toplevel_service};
 
@@ -20,6 +21,8 @@ pub struct Windows {
     /// The focused window by the compositor's IPC, when it matches one.
     hub_focus: Option<u64>,
     service: Option<ToplevelService>,
+    /// Counts the changes other than a new title in an open window.
+    arrangement: u64,
 }
 
 /// The window a compositor client (`app_id`, `title`) is, if listed.
@@ -53,9 +56,14 @@ impl Windows {
             t.activated = Some(t.id) == focused;
         }
         let next = ToplevelsState { available: self.raw.available, can_minimize: self.raw.can_minimize, toplevels: list, idle: self.raw.idle };
-        let changed = next != self.state;
+        if next == self.state {
+            return false;
+        }
+        if !same_but_titles(&self.state, &next) {
+            self.arrangement += 1;
+        }
         self.state = next;
-        changed
+        true
     }
 
     /// Follows the compositor's focus (`None`: nothing / a shell surface).
@@ -80,6 +88,14 @@ impl Windows {
     /// Windows in most-recently-used order.
     pub fn list(&self) -> &[Toplevel] {
         &self.state.toplevels
+    }
+
+    /// Moves on with every change of the list but a new title: programs
+    /// rename their windows all day (pages, songs, spinners), and most of
+    /// what follows the list shows no titles. A minimized window's title
+    /// counts, the dock names it.
+    pub fn arrangement(&self) -> u64 {
+        self.arrangement
     }
 
     pub fn available(&self) -> bool {
@@ -146,7 +162,14 @@ pub fn init(cx: &mut App) -> Entity<Windows> {
     // The compositor's own focus events fill in where the protocol's
     // `activated` state is missing.
     let follow = entity.clone();
-    cx.observe(&crate::hub::hub(cx), move |hub, cx| {
+    let hub = crate::hub::hub(cx);
+    let sources = Domains::FOCUS.union(Domains::TITLES);
+    let mut seen = None;
+    cx.observe(&hub, move |hub, cx| {
+        let now = Some(hub.read(cx).revision(sources));
+        if now == std::mem::replace(&mut seen, now) {
+            return;
+        }
         let focused = hub.read(cx).focused.as_ref().map(|c| (c.app_id.clone(), c.title.clone()));
         follow.update(cx, |w, cx| {
             if w.set_hub_focus(focused.as_ref().map(|(a, t)| (a.as_str(), t.as_str()))) {
@@ -156,6 +179,32 @@ pub fn init(cx: &mut App) -> Entity<Windows> {
     })
     .detach();
     entity
+}
+
+/// Runs `f` when the list changed in more than its titles
+/// ([`Windows::arrangement`]).
+pub fn observe_arrangement<V: 'static>(windows: &Entity<Windows>, cx: &mut gpui::Context<V>, mut f: impl FnMut(&mut V, &mut gpui::Context<V>) + 'static) -> gpui::Subscription {
+    let mut seen = windows.read(cx).arrangement();
+    cx.observe(windows, move |view, windows, cx| {
+        let now = windows.read(cx).arrangement();
+        if now != std::mem::replace(&mut seen, now) {
+            f(view, cx);
+        }
+    })
+}
+
+/// Whether two lists differ in the titles of open windows at most.
+fn same_but_titles(old: &ToplevelsState, new: &ToplevelsState) -> bool {
+    let ToplevelsState { available, can_minimize, toplevels, idle } = old;
+    (*available, *can_minimize, *idle) == (new.available, new.can_minimize, new.idle)
+        && toplevels.len() == new.toplevels.len()
+        && toplevels.iter().zip(&new.toplevels).all(|(old, new)| {
+            let Toplevel { id, app_id, title, activated, minimized, maximized, fullscreen, outputs, parent } = old;
+            (*id, *activated, *minimized, *maximized, *fullscreen, *parent) == (new.id, new.activated, new.minimized, new.maximized, new.fullscreen, new.parent)
+                && *app_id == new.app_id
+                && *outputs == new.outputs
+                && (!minimized || *title == new.title)
+        })
 }
 
 /// The window list, when started.
@@ -268,6 +317,24 @@ pub fn register(r: &mut mandara_plugins::PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_followers_show_counts_as_a_rearrangement() {
+        let window = |id: u64, title: &str| Toplevel { id, app_id: "org.demo.editor".into(), title: title.into(), ..Default::default() };
+        let mut windows = Windows::default();
+        let report = |windows: &mut Windows, toplevels: Vec<Toplevel>| {
+            windows.raw = ToplevelsState { available: true, toplevels, ..Default::default() };
+            (windows.merge(), windows.arrangement())
+        };
+        assert_eq!(report(&mut windows, vec![window(1, "One")]), (true, 1));
+        assert_eq!(report(&mut windows, vec![window(1, "One")]), (false, 1));
+        assert_eq!(report(&mut windows, vec![window(1, "Two")]), (true, 1), "a new title is told, but moves nothing");
+        assert_eq!(windows.list()[0].title, "Two");
+        assert_eq!(report(&mut windows, vec![window(1, "Two"), window(2, "")]), (true, 2));
+        let minimized = |title: &str| Toplevel { minimized: true, ..window(2, title) };
+        assert_eq!(report(&mut windows, vec![window(1, "Two"), minimized("A")]), (true, 3));
+        assert_eq!(report(&mut windows, vec![window(1, "Two"), minimized("B")]), (true, 4), "the dock names a minimized window");
+    }
 
     #[test]
     fn read_only_window_lists_refuse_minimize_without_claiming_success() {

@@ -7,6 +7,8 @@
 //! the popover closes); where the compositor does not provide a picture, each
 //! card falls back to the app's icon and window title.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 use std::time::Duration;
 
 use gpui::{
@@ -16,7 +18,7 @@ use gpui::{
 };
 use mandara_config::dock::{DockConfig, DockPosition};
 use mandara_core::SpringConfig;
-use mandara_services::toplevels::ToplevelCommand;
+use mandara_services::toplevels::{Toplevel, ToplevelCommand};
 
 use super::super::taskbar::previews::{
     GAP_PX, PAD_PX, PreviewCard, PreviewIds, preview_card, preview_card_h, window_caption,
@@ -52,7 +54,7 @@ pub(super) struct Target {
 
 /// Cached per-card fields rebuilt only when `target` or `Windows` changes, so
 /// `render()` never clones `Toplevel` values or allocates captions.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct CardData {
     id: u64,
     app_id: String,
@@ -313,8 +315,10 @@ pub(super) fn show(target: Target, cx: &mut App) {
         cx.new(|cx| {
             cx.observe(&windows, |this: &mut PreviewPopover, _, cx| {
                 this.prune_closed(cx);
-                this.rebuild_cards(cx);
-                cx.notify();
+                // Other apps' windows change all day.
+                if this.rebuild_cards(cx) {
+                    cx.notify();
+                }
             })
             .detach();
             // Poll hover state only while this popover is alive so leaving the
@@ -388,6 +392,20 @@ fn activate_window(id: u64, minimized: bool, window: &mut Window, cx: &mut App) 
     close_here(window, cx);
 }
 
+/// The cards for windows `ids`, in the order of the window list.
+fn cards_for(ids: &[u64], list: &[Toplevel]) -> Vec<CardData> {
+    list.iter()
+        .filter(|w| ids.contains(&w.id))
+        .map(|w| CardData {
+            id: w.id,
+            app_id: w.app_id.clone(),
+            caption: window_caption(w),
+            activated: w.activated,
+            minimized: w.minimized,
+        })
+        .collect()
+}
+
 struct PreviewPopover {
     target: Target,
     windows: Entity<Windows>,
@@ -399,28 +417,24 @@ struct PreviewPopover {
 }
 
 impl PreviewPopover {
-    fn rebuild_cards(&mut self, cx: &App) {
+    /// Reads the cards again. Returns whether any of them changed.
+    fn rebuild_cards(&mut self, cx: &App) -> bool {
         let list = self.windows.read(cx).list();
-        self.cards.clear();
-        for w in list {
-            if !self.target.window_ids.contains(&w.id) {
-                continue;
-            }
-            self.cards.push(CardData {
-                id: w.id,
-                app_id: w.app_id.clone(),
-                caption: window_caption(w),
-                activated: w.activated,
-                minimized: w.minimized,
-            });
-        }
+        let cards = cards_for(&self.target.window_ids, list);
+        let changed = cards != self.cards;
+        self.cards = cards;
+        changed
     }
 
     fn prune_closed(&mut self, cx: &mut Context<Self>) {
         let alive = self.windows.read(cx).list();
+        let before = self.target.window_ids.len();
         self.target
             .window_ids
             .retain(|id| alive.iter().any(|w| w.id == *id));
+        if self.target.window_ids.len() == before {
+            return;
+        }
         if let Some(st) = cx.try_global::<State>()
             && st.active_monitor.as_deref() == Some(self.target.monitor.as_str())
             && st.active_key.as_deref() == Some(self.target.key.as_str())
@@ -591,6 +605,15 @@ mod tests {
         // Right dock places to the left of the anchor crest.
         let (rrx, _) = popover_origin(DockPosition::Right, output, (1790.0, 500.0, 120.0, 60.0), panel, 10.0, 8.0);
         assert!((rrx - (1790.0 - 10.0 - 450.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn cards_change_only_with_the_windows_they_show() {
+        let win = |id: u64, title: &str| Toplevel { id, app_id: "foot".into(), title: title.into(), ..Default::default() };
+        let before = cards_for(&[1, 2], &[win(1, "a"), win(2, "b"), win(3, "c")]);
+        assert_eq!(before.iter().map(|c| c.id).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(before, cards_for(&[1, 2], &[win(1, "a"), win(2, "b"), win(3, "another page")]));
+        assert_ne!(before, cards_for(&[1, 2], &[win(1, "a"), win(2, "renamed"), win(3, "c")]));
     }
 
     #[test]

@@ -29,6 +29,8 @@
 //! the renderer is stopped with `SIGSTOP` and continued after. Nothing runs
 //! and nothing is observed while no scene does.
 
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
 mod pending;
 mod preparation;
 
@@ -695,12 +697,12 @@ fn settle(cx: &mut App) {
     changed(cx);
 }
 
-/// The desktop redraws (wallpaper back or left out) and subscribers hear.
+/// The desktop surfaces are told (wallpaper back or left out) and
+/// subscribers hear. No other view draws a scene's state.
 fn changed(cx: &mut App) {
     crate::wallpaper::live_changed(cx);
     crate::wallpaper_playback::refresh(cx);
     crate::backdrop::refresh(cx);
-    cx.refresh_windows();
     super::events_soon(cx);
 }
 

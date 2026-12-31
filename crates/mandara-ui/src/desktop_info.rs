@@ -122,6 +122,12 @@ fn read_machine() -> Machine {
 }
 
 /// Memory used and total, bytes.
+/// An uptime as the cards write it, without its seconds: the desktop is
+/// painted again only for what reads differently.
+pub(crate) fn whole_minutes(secs: u64) -> u64 {
+    secs - secs % 60
+}
+
 #[cfg(target_os = "freebsd")]
 fn memory() -> (u64, u64) {
     mandara_services::freebsd::host::memory().map(|m| (m.used(), m.total)).unwrap_or_default()
@@ -199,7 +205,7 @@ pub fn fetch(cx: &mut App) -> Option<FetchInfo> {
         cpu: machine.cpu,
         gpu: machine.gpu,
         memory: memory(),
-        uptime_s: crate::plugins::main_menu::uptime_secs().unwrap_or(0),
+        uptime_s: whole_minutes(crate::plugins::main_menu::uptime_secs().unwrap_or(0)),
         shell: machine.shell,
         screen,
         screen_full,

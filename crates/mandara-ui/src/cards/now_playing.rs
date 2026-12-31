@@ -8,6 +8,7 @@
 //! lyrics scroll animate. The art is decoded once per track at the card's
 //! pixel size and released with the surface.
 
+use crate::hub::Domains;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -88,7 +89,15 @@ pub struct NowPlayingView {
 
 impl NowPlayingView {
     pub fn new(widget: String, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&crate::hub::hub(cx), |_, _, cx| cx.notify()).detach();
+        let hub = crate::hub::hub(cx);
+        let mut seen = hub.read(cx).revision(Domains::MEDIA);
+        cx.observe(&hub, move |_, hub, cx| {
+            let now = hub.read(cx).revision(Domains::MEDIA);
+            if now != std::mem::replace(&mut seen, now) {
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe(&crate::state::config(cx), |_, _, cx| cx.notify()).detach();
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()).detach();
         let mut fade = SpringValue::new(0.0, FADE);
@@ -209,8 +218,12 @@ impl Render for NowPlayingView {
         let lyrics = (rows > 0).then(|| {
             self.lyrics.borrow_mut().set_rows(rows);
             LyricsPane::sync(&self.lyrics, &state, true, window, cx);
-            let (el, moving) = self.lyrics.borrow_mut().element(&state, (m.a, m.b), &palette, &fonts.ui, &fonts.arabic, w - s(PAD_PX) * 2.0);
-            animating |= moving;
+            let (el, moves_in) = self.lyrics.borrow_mut().element(&state, (m.a, m.b), &palette, &fonts.ui, &fonts.arabic, w - s(PAD_PX) * 2.0, window.scale_factor());
+            match moves_in {
+                Some(Duration::ZERO) => animating = true,
+                Some(wait) => crate::plugins::panel_fx::redraw_in(wait, window, cx),
+                None => {}
+            }
             el
         });
         let live = state.is_live();
