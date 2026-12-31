@@ -359,6 +359,7 @@ controls and progress bars work there too (feature `ui.bar`).
 
 A night light item, for instance, needs the permission `settings:/night_light`:
 
+<!-- {% raw %} -->
 ```rust
 fn bar_item(tree: &mut Tree, context: &Context, on: bool, kelvin: f32) -> u32 {
     let lamp = tree.add(Kind::Icon, "moon");
@@ -390,6 +391,7 @@ fn on_event(event: Event) {
     let _ = broker::submit(&broker::Request { capability: "settings:/night_light".into(), operation: "set".into(), payload });
 }
 ```
+<!-- {% endraw %} -->
 
 (`Tree` is the small builder in the moon-phase example, `option` makes an
 `OptionItem`, and `toggle`, `kelvin` and `set_kelvin` keep the plugin's own
