@@ -369,7 +369,8 @@ is there while Stash is off. Another desktop may serve the same interface.
   files* is on. Shelf `0` is the newest open one, left minimized if it is; where
   none is open, one opens at the side of the screen. A file already on a shelf,
   one that isn't there, and one past the 5,000 files shelves share are left
-  out, and the answer names the shelf they're on (`0`: none).
+  out. The answer names the shelf the new files are on, or where none is new
+  the one that has them already (`0`: none has).
 - `Remove` takes items off by id, whatever shelf they're on, and ignores ids
   that aren't there. The files themselves are never touched.
 - `Moved` puts each item of a moved file at its new place, all at once, closed
@@ -377,11 +378,22 @@ is there while Stash is off. Another desktop may serve the same interface.
   folder that moved, name the items inside it one by one.
 - A call takes at most 500 files to add and 5,000 to remove or move
   (`LimitsExceeded` past that), and only absolute `file://` URIs of this
-  computer, without `.` or `..`; one that isn't fails the whole call
+  computer, without `.` or `..` and never `/` itself; one that isn't fails the
+  whole call
   (`InvalidArgs`), and so does a shelf that isn't open.
-- Once a call answers, `List` shows what it did. Where an answer was lost, ask
-  for the list before telling anything again: a second `Moved` could follow
-  another file that has the old name by now.
+- Calls are done in the order they come, each before the next begins, `List`
+  among them: a list shows everything asked before it, and nothing asked before
+  it happens after it. Where an answer was lost, ask for the list before telling
+  anything again: a second `Moved` could follow another file that has the old
+  name by now.
+- A call that fails isn't done, then or later. Files are looked at for three
+  seconds at most: on a drive that doesn't answer, `Add` and `Moved` then fail
+  (`Failed`), and so does each later one, at once, until the drive answers.
+  `List` and `Remove` wait those three seconds at most, and the rest of Mandara
+  doesn't wait at all.
+- The same `Add` or `Moved` again, while the first still waits and nothing else
+  was to change since, is that one. Up to 16 calls wait; more are refused
+  (`LimitsExceeded`).
 - `Changed` comes once for changes made close together. Revisions grow as long
   as one program owns the name, and mean nothing across two. Item ids are never
   given to another item.

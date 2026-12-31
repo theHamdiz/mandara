@@ -6,7 +6,18 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara and Skwir, its Files app, keep one list of the apps you install.
+Mandara and Skwir, its Files app, share more: one shelf for the files you
+gather, and one list of the apps you install.
+
+### New
+
+- **One shelf for the desktop and Files.** With Stash on, its floating shelves
+  and the shelf in skwir, Mandara's Files app, hold the same files: drop a file
+  on either and it's on both, take it off either and it's gone from both, and a
+  file you rename in Files stays on the shelf. It works from skwir's next
+  version on; *Open in Files* in a shelf's menu shows it there. Other file
+  managers can join in:
+  [The shelf on the bus](docs/plugins.md#the-shelf-on-the-bus).
 
 ### Improved
 
@@ -14,9 +25,15 @@ Mandara and Skwir, its Files app, keep one list of the apps you install.
   the list of apps installed from files, so whichever one you install an app
   with, the other shows it and removes exactly its files. Apps Skwir installed
   before you had Mandara are listed as well, with a Skwir badge.
+- **Show in folder on a shelf selects the file** instead of only opening its
+  folder.
 
 ### Fixed
 
+- **A file with an unusual name no longer keeps Stash from saving.** One shelved
+  file whose name isn't valid text could lose every shelf at the next start.
+- **A shelf's shadow fades out** on light windows instead of ending in a faint
+  square.
 - **A damaged list of installed apps is never replaced.** When Mandara can't
   read the list, it now says so and leaves the file alone. Nothing in it is
   lost, and nothing is installed that Mandara couldn't remove again later.
@@ -29,16 +46,6 @@ Every built-in plugin was gone through, line by line, to do less work: the bar,
 its panels, the sidebar and the desktop now draw only what changed. Video
 wallpapers and screen recordings use what your processor is best at, and updates
 bring the build that fits it.
-
-### New
-
-- **One shelf for the desktop and Files.** With Stash on, its floating shelves
-  and the shelf in skwir, Mandara's Files app, hold the same files: drop a file
-  on either and it's on both, take it off either and it's gone from both, and a
-  file you rename in Files stays on the shelf. It works from skwir's next
-  version on; *Open in Files* in a shelf's menu shows it there. Other file
-  managers can join in:
-  [The shelf on the bus](docs/plugins.md#the-shelf-on-the-bus).
 
 ### Improved
 
@@ -63,8 +70,6 @@ bring the build that fits it.
   `-march` in your `makepkg.conf`.
 - **Plugins rest when you can't see them.** Panels you closed or replaced stop
   their timers and lookups at once, and pictures they loaded are let go.
-- **Show in folder on a shelf selects the file** instead of only opening its
-  folder.
 - **Downloads leave the dock alone.** A file on its way no longer makes the dock
   read its folders again and again.
 
