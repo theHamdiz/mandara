@@ -64,6 +64,15 @@ Niri, Hyprland, Umbriel, Sway, scroll, KWin, Aqueous, labwc, COSMIC and Jay it s
 config dialect, including Hyprland 0.57's Lua config.
 [Install → compositors](install.md#compositors)
 
+## Can I install Mandara on GNOME, Xfce or without Wayland?
+
+Mandara needs one of the compositors above to run on. You can keep GNOME,
+Xfce or any other desktop and add a compositor next to it; you pick between
+them on your login screen. The installer checks this before it changes
+anything: if you have no supported compositor, it offers to install one, and
+if you'd rather not, it stops and tells you what to do.
+[Install → No compositor yet](install.md#no-compositor-yet)
+
 ## Does Mandara change my compositor config?
 
 Only by one line, and on KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, dwl, Zoolander or River not at all. River's `init` is a program

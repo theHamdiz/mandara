@@ -335,6 +335,7 @@ A random effect plays each time
 A random style
 A reader for RSS, Atom and JSON feeds
 A reader for RSS, Atom and JSON feeds: one timeline, folders, saved articles, search and a clean reader view
+A real run stops here.
 A regular sidebar holds this edge now; choose Widget sidebar for an edge under Bars → Sidebars to use it
 A regular sidebar runs along this edge
 A ring of icons around the pointer, or the classic list
@@ -3883,6 +3884,7 @@ How the shell's controls look. Pick a preset to set them all at once, or a desig
 How the volume, brightness and mixer sliders look; thin sliders keep the classic look
 How the warning appears
 How thick the outline's strokes are
+How to get each one: {address}
 How to publish a plugin
 How visible the grain is; it always stays subtle
 How well said the aged farmer to his son, O light of my eyes, thou wilt not reap save that which thou hast sown.
@@ -4066,6 +4068,8 @@ Install KDE Connect on your computer and phone, then pair them here.
 Install a cursor theme from an archive or a folder on this computer, or from a link. Every theme found in it is checked (an index.theme and readable cursor files); nothing in it is run.
 Install a folder…
 Install a sound theme from a folder, an archive, or an https:// link (links aren't verified: add --unverified)
+Install a supported compositor, then choose it on your login screen to use Mandara.
+Install a supported compositor, then run the same command again.
 Install all
 Install an archive…
 Install an icon theme from an archive or a folder on this computer, or from a link. Every theme found in it is checked (a valid index.theme and its icons); scripts in it are never run or kept.
@@ -4078,6 +4082,7 @@ Install apps by dropping AppImages, Flatpaks, archives or packages on the dock o
 Install apps from files (AppImage, Flatpak, .tar.gz/.zip, .deb/.rpm/…): shows the confirmation on screen unless --yes; --dry-run prints the plan
 Install app…
 Install cursor themes from an archive or folder, or from an https:// link (no checksum exists for those: pass --unverified)
+Install even when no supported compositor is installed (you add one later).
 Install ffmpeg (with SVT-AV1 or libaom) and Mandara converts it for you, or convert it yourself: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm
 Install font families from the library, or fonts and zip archives from your own files, for you only; every download is checked
 Install fonts from files
@@ -4943,6 +4948,7 @@ Mandara asks for Wi-Fi, VPN and mobile passwords NetworkManager needs (restart t
 Mandara asks for your administrator password, backs up greetd's PAM file and changes only its own marked lines.
 Mandara asks for your keyring password when an app needs a saved secret (gnome-keyring / Secret Service). Skipped while another prompter, such as GNOME Shell, is running
 Mandara asks for your password when an app needs administrator rights (polkit). Skipped if another agent is already running
+Mandara can install one for you:
 Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again.
 Mandara can't add shortcuts on {target_name}. Add them in its own settings, and let them run a Mandara command such as “mandara msg launcher toggle”.
 Mandara can't ask Jay to reload its settings. Edit this binding in ~/.config/jay/config.toml.
@@ -4972,6 +4978,7 @@ Mandara icons
 Mandara installs .ttf, .otf and .ttc fonts, and .zip archives with them
 Mandara installs native packages only with your system's own package manager: it never converts them or runs them in a container.
 Mandara is free and always will be. If it makes your desktop a little nicer and you'd like to say thanks, you can chip in toward the AI credits and developer time behind it. Completely optional: using it, sharing it and reporting bugs help just as much.
+Mandara is installed already, so this goes on.
 Mandara is installed.
 Mandara isn't drawing the wallpaper (Fit & effects)
 Mandara isn't installed in your home folder, so it leaves {app} to you
@@ -4989,6 +4996,7 @@ Mandara provides these
 Mandara reads {compositor}'s checker from its documented output; tell us on GitHub if a problem shows up wrong.
 Mandara replaces this tool: retire the line in Maintenance to take the key over
 Mandara restores this arrangement when the shell starts.
+Mandara runs on a Wayland compositor, and none it supports is ready here. It works with {compositors}.
 Mandara sends River its settings on every change, and your init starts Mandara.
 Mandara sends River its settings, but your init doesn't start Mandara yet. Add this line to it: {line}
 Mandara shows up to {count} bars
@@ -4999,6 +5007,7 @@ Mandara stopped waiting after {minutes} minutes, before the change was approved,
 Mandara updates
 Mandara uses native Plasma protocols; KWin’s configuration stays unchanged
 Mandara uses the {app} already installed ({path}) and doesn't install a second copy
+Mandara wasn't installed, and nothing was changed.
 Mandara writes for
 Mandara writes these to its own drop-in for {target_name} (never your config) and reloads it. Chords your own config already uses are skipped and marked “taken”. Click a shortcut, then press the keys; Esc cancels.
 Mandara wrote “{key}”, which {compositor} {version} doesn't support. Regenerating stops Mandara from writing it for this version.
@@ -5826,7 +5835,6 @@ No such topic (use its name or id; see `notes topics`)
 No such unit
 No supported compositor detected
 No supported compositor detected ({compositors})
-No supported compositor is installed ({compositors}).
 No supported compositor is running
 No supported compositor is running.
 No supported filesystems found
@@ -5869,6 +5877,7 @@ Node fields
 None
 None of those collections is downloaded
 None yet
+None: stop here, I'll install one myself
 Nord
 Normal
 Normal and critical
@@ -6339,6 +6348,7 @@ Optional: clean up leftovers
 Options
 Options as pills on one soft track
 Opus streams aren't supported yet
+Or install it yourself, then run the same command again: {command}
 Or right-click the desktop and choose Edit desktop
 Or type a site's address in the launcher and choose Subscribe in Feeds.
 Orange
@@ -7475,6 +7485,7 @@ River has no such setting
 River has no window animations
 River runs {file} as a program, but it isn't executable, so River starts without it (chmod +x makes it run).
 River was started with a configuration command. Its computed shortcuts must be edited in that command's source.
+River {version} is installed, but Mandara needs River Classic ({classic}).
 River {version} runs window management in a separate program and no longer has the river-control and river-status protocols, so Mandara can't show or switch its tags, send its binds or follow its windows. Mandara works with River's classic line (0.3, packaged as river-classic).
 River's config is your init program, which Mandara never edits: Mandara sends River its colours, rules, input settings and keys when the shell starts and on every change. To start Mandara with River, add this line to your init: {line}
 River's init controls startup; add or remove Mandara there
@@ -9270,6 +9281,7 @@ The next prayer and time remaining
 The number puzzle with notes, hints and undo, in the bar and on the desktop
 The old pond: a frog jumps in — the sound of the water.
 The oldest go first
+The others you can name there: {compositors}
 The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge
 The package manager asks for a restart
 The package manager is busy
@@ -9786,6 +9798,8 @@ Titles on group tabs
 To beautify life is to give it an object.
 To err is human, to forgive divine.
 To get
+To have it installed for you, run the same command again with this at the end: {option}
+To install Mandara now and add a compositor later, use {option}.
 To live is so startling, it leaves but little room for other occupations.
 To start Mandara with Aqueous, add {command} to Aqueous's own startup settings.
 To start Mandara with COSMIC, add {command} in COSMIC Settings → Applications → Startup applications.
@@ -10833,6 +10847,8 @@ You're all caught up
 You're logged out
 You're offline
 You're presenting
+You're using {desktop} now, where Mandara can't run. Log out and choose {session} on your login screen.
+You're using {desktop}, which Mandara can't run on. A compositor becomes another choice on your login screen.
 Your GitHub user name
 Your Home Assistant address, including a reverse proxy path if needed
 Your LibreTranslate server, including a reverse proxy path if needed
@@ -11703,10 +11719,13 @@ your default
 {compositor} ({package}) arrives with the next boot; pick it on your login screen then.
 {compositor} can't do this. The coloured letters are the compositors that can.
 {compositor} can't read this line: something in its syntax is broken (a missing bracket, quote or “=”), so it may skip everything after it.
+{compositor} couldn't be installed, so Mandara wasn't installed either.
 {compositor} doesn't know “{key}”. It may be misspelled, or it was renamed or removed in a newer version.
 {compositor} gave no answer. Close this sheet and open it again to try once more.
 {compositor} has no config file here yet.
 {compositor} isn't installed here, so its config can't be checked.
+{compositor} isn't installed.
+{compositor} isn't installed. Install it now ({package}, from your distribution's repositories)?
 {compositor} keeps its own settings
 {compositor} knows “{key}”, but not the value it is given here.
 {compositor} reported a problem here.
@@ -12112,6 +12131,7 @@ your default
 {system} is image-based: Mandara goes into your home folder, and only the system packages it lacks are added with {tool}, for the next boot.
 {system} keeps its system image read-only, and the next system update removes packages added to it, so Mandara installs only into your home folder. Not available here: {packages}
 {system} replaces its system files with every update, so the admin helper and Mandara Login are skipped; Studio's administrator actions stay unavailable.
+{system}'s own repositories don't have {compositor}.
 {taken} taken
 {target} has no valid host
 {target} has no valid port

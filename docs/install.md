@@ -110,11 +110,13 @@ with its PAM module, AccountsService (Users), GeoClue (location), UDisks2
 (drives), UPower and power-profiles-daemon (battery, profiles), i2c-tools
 (DDC/CI monitor brightness) and the freedesktop sound theme (event sounds).
 
-Before installing anything it checks that your package databases can be
-used, and brings them up to date when they can't (see
+Mandara runs on top of a Wayland compositor, so the first thing it checks,
+before it changes anything, is that you have one it supports. When there is
+none it offers to install one, and stops with clear instructions if you'd
+rather not (see [No compositor yet](#no-compositor-yet)).
+
+It also checks that your package databases can be used, and brings them up to date when they can't (see
 [Package databases missing or out of date](#package-databases-missing-or-out-of-date)).
-When no compositor Mandara runs on is installed yet, it offers to install
-one (see [No compositor yet](#no-compositor-yet)).
 
 | Option | Meaning |
 |---|---|
@@ -130,6 +132,7 @@ one (see [No compositor yet](#no-compositor-yet)).
 | `--con` | Also install [con](#terminal-app-con), a terminal |
 | `--no-icons` | Don't install [Colloid](#icons-colloid), Mandara's icon set |
 | `--compositor mango\|niri\|hyprland\|umbriel\|sway\|river\|kwin\|aqueous\|labwc\|cosmic\|driftwm\|jay\|pinnacle\|scroll\|dwl\|zoolander` | Pick the compositor to integrate with. Missing compositors can be installed from your distribution's repositories after asking (`--yes` accepts); KWin requires an existing Plasma installation. |
+| `--without-compositor` | Install even when no supported compositor is installed; you add one later |
 | `--repo OWNER/NAME` | Releases and sources from another repository |
 | `--dry-run` | Show everything that would happen, change nothing |
 | `--yes` | Don't ask; take every default |
@@ -386,50 +389,89 @@ languages you use.
 
 ## No compositor yet
 
-The setup screen's *Compositor* row covers this in a terminal: leave it on
-*detect automatically* and, when nothing is installed, the installer falls
-back to this numbered list. It still needs an interactive terminal for your
-answer, but it does not need arrow keys or the setup screen.
+Mandara is a shell for Wayland compositors: it draws the bar, the panels and
+the wallpaper, and the compositor draws your windows. Without a compositor it
+knows, it can't start. GNOME, Cinnamon, Xfce and other X11 desktops can't run
+it, but you can keep them: a compositor becomes one more choice on your login
+screen.
 
-When none of MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl or Zoolander is
-installed, the installer
-lists the ones your distribution's own repositories carry and asks which
-to install, with the first one as the recommended default:
+So `mandara install` settles this before it changes anything. It goes on when
+
+- you are in a session of a supported compositor now, or
+- one is installed: MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel,
+  KWin with Plasma's Wayland session, Aqueous, labwc, COSMIC, DriftWM, Jay,
+  Pinnacle, scroll, dwl or Zoolander.
+
+KWin without Plasma's login session, and River 0.4 or newer, are installed but
+can't be used, and the installer says so.
+
+Otherwise, in a terminal, it lists the ones your distribution's own
+repositories carry and asks which to install:
 
 ```text
-==> Installing a compositor
-    No supported compositor is installed (KWin (Plasma), MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl, Zoolander).
+==> Compositor
+  ! Mandara runs on a Wayland compositor, and none it supports is ready here. It works with KWin (Plasma), MangoWM, Niri, Hyprland, …
+    You're using GNOME, which Mandara can't run on. A compositor becomes another choice on your login screen.
+    Mandara can install one for you:
       1) MangoWM (recommended) · mangowm
       2) Niri · niri
       3) Hyprland · hyprland
-      0) None: I'll install one myself
+      0) None: stop here, I'll install one myself
     Install which one? [1]
 ```
 
 It installs your pick with its desktop portal (screen sharing), then hooks
-Mandara into it as usual. Choose it on your login screen to start it. To
-skip the question, name one: `mandara install --compositor niri` installs
-Niri when it is missing (after asking; with `--yes` without asking). With
-`--yes` alone, or without a terminal to answer on, nothing is installed:
-the installer only says how.
+Mandara into it as usual. Log out and choose it on your login screen to start
+it. If the compositor can't be installed, Mandara isn't installed either.
 
-Only official repositories are used; the installer never adds one. Where
-a compositor comes only from a third-party source (the AUR, Copr, a PPA,
-Gentoo's GURU), install it yourself and run `mandara setup`.
+Answer 0, and the installer stops with nothing changed and tells you what to
+run. The same happens where it can't ask: without a terminal, with `--yes`, or
+with `--no-deps`.
 
-| | MangoWM | Niri | Hyprland |
-|---|---|---|---|
-| Arch and derivatives | `mangowm` | `niri` | `hyprland` |
-| Debian, Ubuntu | | | `hyprland` (Debian unstable, Ubuntu 26.04; not Debian 13) |
-| Fedora | | `niri` | |
-| openSUSE Tumbleweed | | `niri` | `hyprland` |
-| Void | | `niri` | |
-| Alpine | `mangowm` | `niri` | `hyprland` |
+### Ways to go on
 
-Before offering one it also asks the package manager whether your release
-has it (pacman, apt, xbps and apk can say so quickly), so Debian stable,
-which has no Hyprland package, isn't offered one. Umbriel isn't packaged
-by any distribution yet.
+- **Let the installer add one.** Name it at the end of the command you used:
+
+  ```sh
+  sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://mandara.sh/install.sh -o "$f" && sh "$f" "$@"' sh --compositor niri
+  ```
+
+  or `mandara install --compositor niri`. It asks before installing it (with
+  `--yes` it doesn't).
+- **Install one yourself**, from the tables below, and run the same command
+  again.
+- **Install Mandara first.** `mandara install --without-compositor` skips the
+  check. After you add a compositor, run `mandara setup`.
+
+An installed Mandara is never refused: running the installer again only warns.
+
+Only official repositories are used; the installer never adds one.
+
+| | MangoWM | Niri | Hyprland | Sway | River Classic | labwc |
+|---|---|---|---|---|---|---|
+| Arch and derivatives | `mangowm` | `niri` | `hyprland` | `sway` | `river-classic` | `labwc` |
+| Debian, Ubuntu | | | `hyprland` (Debian unstable, Ubuntu 26.04; not Debian 13) | `sway` | | `labwc` |
+| Fedora | | `niri` | | `sway` | | `labwc` |
+| openSUSE Tumbleweed | | `niri` | `hyprland` | `sway` | | `labwc` |
+| Void | | `niri` | | `sway` | | `labwc` |
+| Alpine | `mangowm` | `niri` | `hyprland` | `sway` | | `labwc` |
+| FreeBSD | | `niri` | `hyprland` | `sway` | `river-classic` | `labwc` |
+
+Before offering one it also asks the package manager whether your release has
+it (pacman, apt, xbps and apk can say so quickly), so Debian stable, which has
+no Hyprland package, isn't offered one.
+
+The others come from their own projects or a third-party source (the AUR,
+Copr, a PPA, Gentoo's GURU):
+[KWin with Plasma](https://kde.org/plasma-desktop/), Umbriel,
+[Aqueous](https://github.com/Seafoam-Labs/Aqueous),
+[COSMIC](https://github.com/pop-os/cosmic-epoch),
+[DriftWM](https://github.com/malbiruk/driftwm),
+[Jay](https://github.com/mahkoh/jay),
+[Pinnacle](https://github.com/pinnacle-comp/pinnacle),
+[scroll](https://github.com/dawsers/scroll),
+[dwl](https://codeberg.org/dwl/dwl) (with its [`ipc` patch](#dwl)) and
+[Zoolander](https://docs.otter-shell.org/zoolander/).
 
 ## Package databases missing or out of date
 

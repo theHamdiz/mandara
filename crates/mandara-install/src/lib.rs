@@ -17,7 +17,8 @@
 //! * [`index`] — package databases: missing ones found before installing,
 //!   and how each manager brings them up to date;
 //! * [`compositors`] — the compositors Mandara runs on and their packages,
-//!   offered when none is installed;
+//!   offered when none is installed; without one the installer stops before
+//!   it changes anything;
 //! * [`plasma`] — Plasma's login session, which KWin's own package lacks;
 //! * [`image`] — image-based (immutable) systems: detection, and the
 //!   tool that adds packages to the next image;
@@ -50,17 +51,18 @@ pub use pkg::{PackageManager, Privilege};
 
 use host::SystemHost;
 
-/// `mandara install`.
-pub fn install(args: InstallArgs, probe: &dyn LoginProbe) -> Result<(), String> {
+/// `mandara install`. `running` names the supported compositor of this
+/// session, if it is one.
+pub fn install(args: InstallArgs, probe: &dyn LoginProbe, running: Option<&str>) -> Result<(), String> {
     let mut host = SystemHost::new();
-    let facts = Facts::detect(&host, args.repo.as_deref());
+    let facts = Facts::detect(&host, args.repo.as_deref(), running);
     Installer::new(&mut host, probe, facts, args).install()
 }
 
 /// `mandara uninstall`.
 pub fn uninstall(args: UninstallArgs, probe: &dyn LoginProbe) -> Result<(), String> {
     let mut host = SystemHost::new();
-    let facts = Facts::detect(&host, None);
+    let facts = Facts::detect(&host, None, None);
     let args = InstallArgs { prefix: args.prefix, dry_run: args.dry_run, uninstall: true, ..Default::default() };
     Installer::new(&mut host, probe, facts, args).uninstall()
 }
