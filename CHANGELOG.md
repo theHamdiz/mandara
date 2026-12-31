@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.79.0 — 2026-12-31
+
 Mandara and Skwir, its Files app, keep one list of the apps you install.
 
 ### Improved
