@@ -1158,6 +1158,7 @@ fn backup_existing(path: &Path, undo: &mut Undo) -> Result<(), String> {
 
 /// Replaces `Name=` in the main group.
 fn set_name(entry: &str, name: &str) -> String {
+    let name = meta::one_line(name);
     let mut in_main = false;
     entry
         .lines()
@@ -1657,6 +1658,7 @@ Categories=Utility;
 
     #[test]
     fn helpers() {
+        assert_eq!(set_name("[Desktop Entry]\nName=App\n", "App\nNoDisplay=true"), "[Desktop Entry]\nName=App NoDisplay=true\n");
         assert_eq!(version_from_name("Obsidian-1.6.7.AppImage").as_deref(), Some("1.6.7"));
         assert_eq!(version_from_name("tool.zip"), None);
         assert_eq!(human_bytes(1_500_000), "1.5 MB");

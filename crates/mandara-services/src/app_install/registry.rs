@@ -103,6 +103,14 @@ pub struct Entry {
     pub installer: Installer,
 }
 
+impl Entry {
+    /// Whether it is Flatpak app `id`, installed for this user only or for
+    /// everyone.
+    fn is_flatpak(&self, id: &str, user: bool) -> bool {
+        self.flatpak.as_deref() == Some(id) && self.flatpak_user.is_none_or(|u| u == user)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Registry {
     #[serde(default, rename = "app")]
@@ -199,19 +207,35 @@ pub fn by_desktop(data_home: &Path, desktop: &Path) -> Option<Entry> {
     find(data_home, |e| e.desktop_file.as_deref() == Some(desktop) || (e.desktop_id.is_some() && e.desktop_id.as_deref() == stem.as_deref() && e.desktop_file.as_ref().is_some_and(|f| f.file_name() == desktop.file_name())))
 }
 
-/// The entry of Flatpak app `id`.
-pub fn by_flatpak(data_home: &Path, id: &str) -> Option<Entry> {
-    find(data_home, |e| e.flatpak.as_deref() == Some(id))
+/// The commands written for Flatpak app `id`, installed for this user only
+/// or for everyone: each record may have one of its own.
+pub fn flatpak_shims(data_home: &Path, id: &str, user: bool) -> Vec<PathBuf> {
+    let mut shims: Vec<PathBuf> = installed(data_home).into_iter().filter(|e| e.is_flatpak(id, user)).filter_map(|e| e.shim).collect();
+    shims.sort();
+    shims.dedup();
+    shims
 }
 
-/// Drops the entry that owns `desktop` (after an uninstall), or the one of
-/// Flatpak / package `name`, from the record it is in.
-pub fn forget(data_home: &Path, desktop: &Path, name: &str) -> Result<bool, String> {
-    let by_name = || find(data_home, |e| e.flatpak.as_deref() == Some(name) || e.package.as_deref() == Some(name));
-    let owned = by_desktop(data_home, desktop).or_else(|| (!name.is_empty()).then(by_name).flatten());
-    let Some(entry) = owned else { return Ok(false) };
-    update(entry.installer, data_home, |reg| reg.apps.retain(|e| e.id != entry.id))?;
-    Ok(true)
+/// Drops the entry that owns `desktop` (after an uninstall) from the record
+/// it is in, or else those of Flatpak / package `name` from both: each may
+/// have written down the same one.
+pub fn forget(data_home: &Path, desktop: &Path, name: &str, user: bool) -> Result<bool, String> {
+    if let Some(entry) = by_desktop(data_home, desktop) {
+        update(entry.installer, data_home, |reg| reg.apps.retain(|e| e.id != entry.id))?;
+        return Ok(true);
+    }
+    if name.is_empty() {
+        return Ok(false);
+    }
+    let gone = |e: &Entry| e.is_flatpak(name, user) || e.package.as_deref() == Some(name);
+    let mut found = false;
+    for installer in Installer::ALL {
+        if load_of(installer, data_home).apps.iter().any(gone) {
+            update(installer, data_home, |reg| reg.apps.retain(|e| !gone(e)))?;
+            found = true;
+        }
+    }
+    Ok(found)
 }
 
 /// Every recorded app: Mandara's, then those in Skwir's own record.
@@ -233,9 +257,9 @@ mod tests {
         record(data, Entry { version: "2".into(), ..entry.clone() }).unwrap();
         assert_eq!(installed(data).len(), 1, "same id replaces");
         assert_eq!(by_desktop(data, &desktop).unwrap().version, "2");
-        assert!(forget(data, &desktop, "").unwrap());
+        assert!(forget(data, &desktop, "", true).unwrap());
         assert!(installed(data).is_empty());
-        assert!(!forget(data, &desktop, "").unwrap());
+        assert!(!forget(data, &desktop, "", true).unwrap());
     }
 
     fn write(file: &Path, text: &str) {
@@ -292,8 +316,30 @@ mod tests {
         write(&own, &format!("[[app]]\nid = \"kite\"\nname = \"Kite\"\nfamily = \"app-image\"\nformat = \"app-image\"\ndesktop_id = \"skwir-kite\"\ndesktop_file = {desktop:?}\n"));
         record(data, Entry { id: "kite".into(), name: "Kite of Mandara's".into(), ..Default::default() }).unwrap();
         assert_eq!(by_desktop(data, &desktop).unwrap().installer, Installer::Skwir);
-        assert!(forget(data, &desktop, "").unwrap());
+        assert!(forget(data, &desktop, "", true).unwrap());
         assert!(!std::fs::read_to_string(&own).unwrap().contains("kite"));
         assert_eq!(installed(data).len(), 1, "Mandara's of the same id stays");
+    }
+
+    #[test]
+    fn a_flatpak_in_both_records_leaves_both() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let (maps, desktop) = ("org.gnome.Maps", data.join("applications/org.gnome.Maps.desktop"));
+        let entry = |shim: &str, user| Entry { id: maps.into(), name: "Maps".into(), flatpak: Some(maps.into()), flatpak_user: Some(user), shim: Some(shim.into()), ..Default::default() };
+        let own = |user| update(Installer::Skwir, data, |reg| reg.apps = vec![entry("/bin/maps-files", user)]).unwrap();
+        own(true);
+        record(data, entry("/bin/maps", true)).unwrap();
+        assert_eq!(flatpak_shims(data, maps, true), [PathBuf::from("/bin/maps"), PathBuf::from("/bin/maps-files")]);
+        assert!(forget(data, &desktop, maps, true).unwrap());
+        assert!(installed(data).is_empty() && flatpak_shims(data, maps, true).is_empty());
+
+        // The one installed for everyone is another.
+        own(false);
+        record(data, entry("/bin/maps", true)).unwrap();
+        assert_eq!(flatpak_shims(data, maps, true), [PathBuf::from("/bin/maps")]);
+        assert!(forget(data, &desktop, maps, true).unwrap());
+        assert_eq!(installed(data).len(), 1);
+        assert!(!forget(data, &desktop, "", true).unwrap());
     }
 }

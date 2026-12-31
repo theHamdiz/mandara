@@ -487,7 +487,7 @@ fn source_of(entry: &registry::Entry) -> Source {
 
 /// Finds who installed `app`. Apps from Mandara's installer remove
 /// exactly the files it recorded; a Flatpak it installed also loses its
-/// PATH shim.
+/// PATH shims.
 pub fn detect_owner(app: &AppRef, env: &Env, runner: &dyn Runner) -> Owner {
     if let Some(entry) = recorded(app, env) {
         let mut owner = Owner::new(source_of(&entry), entry.id, true);
@@ -498,11 +498,9 @@ pub fn detect_owner(app: &AppRef, env: &Env, runner: &dyn Runner) -> Owner {
         return owner;
     }
     let mut owner = detect_owner_by_path(app, env, runner);
-    if owner.source == Source::Flatpak
-        && let Some(shim) = registry::by_flatpak(&env.data_home, &owner.package).and_then(|e| e.shim)
-        && shim.symlink_metadata().is_ok()
-    {
-        owner.files.push(shim);
+    if owner.source == Source::Flatpak {
+        let shims = registry::flatpak_shims(&env.data_home, &owner.package, owner.user);
+        owner.files.extend(shims.into_iter().filter(|s| s.symlink_metadata().is_ok()));
     }
     owner
 }
@@ -1130,7 +1128,7 @@ pub fn execute(plan: &Plan, choices: &Choices, env: &Env, runner: &dyn Runner) -
         }
     }
     // Forget what the app installer recorded (no-op for other apps).
-    if let Err(e) = registry::forget(&env.data_home, &plan.app.path, &plan.owner.package) {
+    if let Err(e) = registry::forget(&env.data_home, &plan.app.path, &plan.owner.package, plan.owner.user) {
         outcome.errors.push(e);
     }
     Ok(outcome)
