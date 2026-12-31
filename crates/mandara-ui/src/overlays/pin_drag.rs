@@ -10,10 +10,11 @@ use std::path::PathBuf;
 use gpui::{
     AppContext, Context, Div, InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render, SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, img, px,
 };
-use mandara_config::tokens::text;
+use mandara_core::ToGpui;
 use mandara_theme::{Color, MandaraPalette};
 
 use super::{Item, LauncherView};
+use crate::kit::text;
 use crate::state::update_config;
 
 /// The accent behind the app a dragged one would take the place of.
