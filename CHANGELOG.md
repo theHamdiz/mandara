@@ -31,6 +31,10 @@ its panels, the sidebar and the desktop now draw only what changed.
 - **The presentation timer counts from its first second** instead of standing
   still for a minute.
 - **Copying a link in Feeds says so.**
+- **Studio → Maintenance no longer warns about app themes that are already
+  exported.** *App theme files* now looks where each app's theme really goes,
+  stays quiet when no app follows Mandara's colours, and notices when a single
+  file is missing. Thanks to @BerniceHole.
 
 ### Under the hood
 
