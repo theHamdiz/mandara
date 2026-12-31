@@ -668,11 +668,14 @@ fn the_arch_recipe_follows_makepkgs_processor() {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let text = String::from_utf8(out.stdout).unwrap();
         let [tuned, sources, sums]: [String; 3] = text.trim_end().split('|').map(str::to_string).collect::<Vec<_>>().try_into().unwrap();
-        for part in [&sources, &sums] {
-            assert_eq!(part.split_whitespace().count(), 1 + mandara_version::companions::ALL.len(), "{part}");
+        // Each archive with its own checksum, in the same order.
+        let (mut archives, mut checksums) = (Vec::new(), Vec::new());
+        for (name, sum) in [("mandara", ""), ("mandara-agent", "AGENT_"), ("mandara-wallgen", "WALLGEN_"), ("mandara-boot-look", "BOOT_LOOK_")] {
+            archives.push(format!("{name}-@VERSION@-x86_64-linux-gnu{tuned}.tar.zst"));
+            checksums.push(format!("@SHA_{sum}X86_64{}@", if tuned.is_empty() { "" } else { "_V3" }));
         }
-        assert!(sources.split_whitespace().all(|s| s.ends_with(&format!("-x86_64-linux-gnu{tuned}.tar.zst"))), "{sources}");
-        assert!(sums.split_whitespace().all(|s| s.ends_with("_V3@") != tuned.is_empty()), "{sums}");
+        assert_eq!(archives.len(), 1 + mandara_version::companions::ALL.len());
+        assert_eq!((sources, sums), (archives.join(" "), checksums.join(" ")));
         tuned
     };
     let tuned = "-x86-64-v3";
@@ -682,6 +685,9 @@ fn the_arch_recipe_follows_makepkgs_processor() {
         ("x86_64", "-march=x86-64-v2 -O2", ""),
         ("x86_64", "-O3 -march=x86-64-v3", tuned),
         ("x86_64", "-march=x86-64-v4 -O2", tuned),
+        ("x86_64", "-march=x86-64-v3 -O2 -march=x86-64", ""),
+        ("x86_64", "-march=x86-64 -march=x86-64-v3", tuned),
+        ("x86_64", "-mtune=x86-64-v3", ""),
         ("aarch64", "-march=armv8-a", ""),
     ] {
         assert_eq!(packaged(arch, cflags), want, "{arch} {cflags}");

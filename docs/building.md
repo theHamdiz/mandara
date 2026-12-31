@@ -55,8 +55,8 @@ by [nasm](https://nasm.us), needed to build on x86-64) and NEON, and pick what
 the processor has while running. So every build is fast at video, also the plain
 x86-64 one. Measured on a Ryzen 9 9950X with a 1080p clip, against the same
 build without that code: decoding took 58 ms instead of 319 ms, encoding 2.1 s
-instead of 10.7 s. `cargo test -p mandara-media --test processor_code` checks
-that both decode to the same pictures.
+instead of 10.7 s. `cargo test -p mandara-media --test processor_code`,
+with and without `--features asm`, checks that both decode to the same pictures.
 
 The rest of Mandara gets faster with the x86-64-v3 build
 (`RUSTFLAGS="-C target-cpu=x86-64-v3"`): shrinking a 4K picture took 48% less

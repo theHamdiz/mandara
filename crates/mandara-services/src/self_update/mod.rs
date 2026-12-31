@@ -339,10 +339,18 @@ pub fn check_for(api: &str, current: &str, targets: &[String]) -> Result<UpdateI
         },
         None => None,
     };
-    match manifest.as_ref().and_then(|m| targets.iter().find_map(|t| Some((t, m.targets.get(t)?)))) {
-        Some((target, entry)) => {
+    // Another build than the installed one counts only with its archive there.
+    let offered = manifest.as_ref().and_then(|m| {
+        targets.iter().find_map(|target| {
+            let entry = m.targets.get(target)?;
+            let full = archive_of(entry, &release.assets);
+            (full.is_some() || target == installed).then_some((target, entry, full))
+        })
+    });
+    match offered {
+        Some((target, entry, full)) => {
             info.target = target.clone();
-            info.full = archive_of(entry, &release.assets);
+            info.full = full;
             info.binary_sha256 = Some(entry.binary.sha256.clone());
             info.binary_size = Some(entry.binary.size);
             info.patch = manifest.as_ref().filter(|_| target == installed).and_then(|m| m.patch_for(target, current)).and_then(|p| patch_of(p, &release.assets));

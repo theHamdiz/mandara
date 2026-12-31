@@ -43,10 +43,13 @@ sha256sums_x86_64=('@SHA_X86_64@' '@SHA_AGENT_X86_64@' '@SHA_WALLGEN_X86_64@' '@
 # x86_64 processor (Arch's own default) gets the plain one.
 _tuned=
 if [[ $CARCH == x86_64 ]]; then
-  case " $CFLAGS " in
-    *' -march=x86-64-v'[34]' '*) _tuned=-x86-64-v3 ;;
-    *' -march=native '*) if /lib/ld-linux-x86-64.so.2 --help 2>/dev/null | grep -q 'x86-64-v3 (supported'; then _tuned=-x86-64-v3; fi ;;
+  # The compiler goes by the last one given.
+  _march=" $CFLAGS "
+  case "${_march##* -march=}" in
+    'x86-64-v'[34]' '*) _tuned=-x86-64-v3 ;;
+    'native '*) if /lib/ld-linux-x86-64.so.2 --help 2>/dev/null | grep -q 'x86-64-v3 (supported'; then _tuned=-x86-64-v3; fi ;;
   esac
+  unset _march
 fi
 if [[ -n $_tuned ]]; then
   source_x86_64=("${source_x86_64[@]/%.tar.zst/$_tuned.tar.zst}")

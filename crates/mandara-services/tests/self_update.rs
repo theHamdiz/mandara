@@ -264,6 +264,14 @@ fn self_update_and_plugin_updates_end_to_end() {
     assert!(better.patch.is_none(), "a patch only fits the build it was made from");
     let kept = su::check_for(&base, OLD, &["other-build".into(), target.clone()]).unwrap();
     assert_eq!((&kept.target, &kept.full, &kept.patch), (&info.target, &info.full, &info.patch));
+    // Nor when the release lists it but its archive isn't there.
+    let mut unfinished: serde_json::Value = serde_json::from_slice(&release(true)).unwrap();
+    unfinished["assets"].as_array_mut().unwrap().retain(|a| a["name"] != sibling_tarball_name.as_str());
+    let latest = format!("/repos/{}/releases/latest", su::REPO);
+    routes.lock().unwrap().insert(latest.clone(), unfinished.to_string().into_bytes());
+    let kept = su::check_for(&base, OLD, &[sibling.clone(), target.clone()]).unwrap();
+    assert_eq!((&kept.target, &kept.full, &kept.patch), (&info.target, &info.full, &info.patch));
+    routes.lock().unwrap().insert(latest, release(true));
 
     // The other platform's install gets its own tarball, patch and binary
     // hash from the same release, and its patch rebuilds its own binary.

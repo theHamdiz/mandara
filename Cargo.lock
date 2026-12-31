@@ -4537,6 +4537,7 @@ dependencies = [
  "png 0.18.1",
  "rav1d",
  "rav1e",
+ "sha2 0.10.9",
  "tempfile",
  "tracing",
  "zune-core",

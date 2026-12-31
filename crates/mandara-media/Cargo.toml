@@ -28,6 +28,7 @@ tracing.workspace = true
 # Test clips are encoded in pure Rust (rav1e) and muxed with the screen
 # recorder's WebM writer.
 rav1e.workspace = true
+sha2.workspace = true
 mandara-services.workspace = true
 tempfile.workspace = true
 
