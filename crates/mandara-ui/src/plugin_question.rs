@@ -126,6 +126,8 @@ fn show_next(cx: &mut App) {
     while !cx.global::<Questions>().shown(cx) {
         // One that can't be shown is a no: the next takes its place.
         let Some((question, answer)) = cx.global_mut::<Questions>().waiting.pop_front() else { return };
+        // A plugin may have shown one with words of its own.
+        crate::osd::clear(cx);
         // The focused monitor: its display and size together.
         let (display, (w, h)) = crate::outputs::overlay_target(cx);
         let mut spec = LayerSurfaceSpec::overlay(SurfaceRole::Lock, gpui::size(px(w), px(h)), display).with_keyboard(KeyboardInteractivity::Exclusive);

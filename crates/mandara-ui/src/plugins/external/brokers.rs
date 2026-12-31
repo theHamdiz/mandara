@@ -430,6 +430,8 @@ fn run(plugin: &str, r: &Request, cx: &mut App) -> Option<Result<Value, String>>
                 Err("only https:// addresses without a user name or password".into())
             }
         }
+        // On some screens it would lie over the shell's question.
+        (Capability::Osd, "show") if crate::plugin_question::is_open(cx) => Err(mandara_i18n::t(QUESTION_OPEN).into()),
         (Capability::Osd, "show") => {
             let title = clip(&text(&r.payload, "title"), MAX_OSD_TITLE);
             if title.trim().is_empty() {

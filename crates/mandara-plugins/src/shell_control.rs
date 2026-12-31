@@ -532,11 +532,16 @@ pub fn check(rule: Option<Rule>, words: &[String], area: Area, control: bool, ac
     Ok(rule)
 }
 
+/// Every action [`rule_for`] is stricter with, as [`choices`] tells it:
+/// [`INSTALL_ACTION_PREFIX`] and anything after it.
+const INSTALL_CHOICE: &str = "* mandara.companion-install:*";
+
 /// The longer lines about `path`'s arguments, with their levels: `home
 /// action` has `* toggle`.
 pub fn choices(path: &str) -> impl Iterator<Item = (&'static str, Level)> {
     let owned = path.to_string();
-    TABLE.iter().flat_map(|(_, level, lines)| lines.iter().map(move |line| (*line, *level))).filter_map(move |(line, level)| Some((line.strip_prefix(owned.as_str())?.strip_prefix(' ')?, level)))
+    let install = (path == "notifications invoke").then_some((INSTALL_CHOICE, Level::Ask));
+    TABLE.iter().flat_map(|(_, level, lines)| lines.iter().map(move |line| (*line, *level))).filter_map(move |(line, level)| Some((line.strip_prefix(owned.as_str())?.strip_prefix(' ')?, level))).chain(install)
 }
 
 /// Text of a plugin's as the shell may show it in its own question: control
@@ -594,6 +599,9 @@ mod tests {
         let level = |line: &str| rule_for("notifications invoke", &args(line)).unwrap().level;
         assert_eq!(level("7 default"), Level::ChangeAfterClick);
         assert_eq!(level(&format!("7 {INSTALL_ACTION_PREFIX}agent")), Level::Ask);
+        // `mandara commands --json` says it too.
+        assert_eq!(INSTALL_CHOICE, format!("* {INSTALL_ACTION_PREFIX}*"));
+        assert!(choices("notifications invoke").any(|c| c == (INSTALL_CHOICE, Level::Ask)));
     }
 
     #[test]

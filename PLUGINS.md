@@ -768,7 +768,7 @@ Each command has a level, whatever the person granted:
 | `ask` | Needs a user gesture, and then Mandara asks the person in its own window, which names your plugin and shows the exact command. Refusing answers your request with the error `the person said no`. The command may have at most 400 bytes. |
 | `never` | Refused whatever is granted. |
 
-A `*` stands for any word: `home action * toggle` needs a click, any other
+A `*` stands for any word, or the rest of one: `home action * toggle` needs a click, any other
 `home action` asks. `plugin.arguments` in the catalog lists these. A web
 address, a path to write to, a new trusted device or another plugin's card
 always asks, because a click in your plugin doesn't show where it leads. So

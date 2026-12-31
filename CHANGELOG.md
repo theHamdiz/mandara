@@ -24,8 +24,8 @@ you decide, one part of the shell at a time, which of them may.
   as the volume or the open windows arrive as they change. The new Quick
   controls example, a volume slider with switches for a bar or a side bar, shows
   how it all fits together. The website has a section on building plugins, and
-  [one file for AI agents](https://mandara.sh/llms-full.txt) holds every guide,
-  the plugin interface and that example.
+  one file for AI agents, [mandara.sh/llms-full.txt](https://mandara.sh/llms-full.txt),
+  holds every guide, the plugin interface and that example.
 
 ## 0.82.0 — 2026-12-31
 
