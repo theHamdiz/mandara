@@ -67,11 +67,10 @@ const INITIAL_PANEL_H: f32 = 360.0;
 const PAD: f32 = 14.0;
 const HERO_H: f32 = 96.0;
 const ROW_H: f32 = 48.0;
-/// Keep the panel within a comfortable screen-sized height: the fixed header,
-/// the default VPN list and the default 7 visible network rows fit inside it.
-/// Anything taller scrolls inside its own bounded viewport, never clipped by
-/// the panel's outer edge.
-const MAX_PANEL_H: f32 = 780.0;
+/// The inner list's scrollbar sits in its own end-edge lane, clear of the
+/// outer sections scrollbar's hit strip, so both can be dragged when both
+/// containers overflow.
+const LIST_BAR_INSET_PX: f32 = crate::scrollbar::HIT_W_PX;
 /// Other Wi-Fi network rows visible at once (`networks_shown`); every network
 /// in range stays reachable by scrolling the list.
 pub const DEFAULT_NETWORKS_SHOWN: i64 = 7;
@@ -626,7 +625,8 @@ fn network_list(
 ) -> AnyElement {
     let list = uniform_list("network-list-rows", count, rows).flex_none().w_full().h(px(view_h)).track_scroll(scroll);
     let base = scroll.0.borrow().base_handle.clone();
-    crate::scrollbar::with_scrollbar(list, &base, scroll_bar, palette).flex_none().into_any_element()
+    let bar = crate::scrollbar::overlay_scrollbar(&base, scroll_bar, palette).end_inset(px(LIST_BAR_INSET_PX));
+    div().relative().child(list).child(bar).flex_none().into_any_element()
 }
 
 fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl Fn(&MandaraPalette, &mut gpui::Window, &mut App) -> AnyElement {
@@ -739,8 +739,10 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
     }
 }
 
+/// Natural panel height for `body_h`. The host clamps the panel to the
+/// output's height in `dashboard_rect`, where the sections scroller takes over.
 fn panel_height(body_h: f32) -> f32 {
-    (PAD * 2.0 + HEADER_H + GAP + HERO_H + body_h).min(MAX_PANEL_H)
+    PAD * 2.0 + HEADER_H + GAP + HERO_H + body_h
 }
 
 // ── Bar item: the glyph, or a chip with the name and / or the signal ─────
@@ -885,18 +887,22 @@ mod tests {
     }
 
     #[test]
-    fn panel_height_keeps_the_fixed_chrome_and_seven_visible_rows() {
-        let visible = DEFAULT_NETWORKS_SHOWN as usize;
-        let rows_h = visible as f32 * ROW_H;
-        let vpn_block = GAP + SECTION_H_PX + LIST_LABEL_GAP_PX + DEFAULT_VPNS_SHOWN as f32 * ROW_H;
-        let list_block = GAP + SECTION_H_PX + LIST_LABEL_GAP_PX + rows_h;
+    fn panel_height_follows_the_visible_row_setting() {
         let chrome_h = PAD * 2.0 + HEADER_H + GAP + HERO_H;
+        let vpn_block = GAP + SECTION_H_PX + LIST_LABEL_GAP_PX + DEFAULT_VPNS_SHOWN as f32 * ROW_H;
+        let default_rows_h = DEFAULT_NETWORKS_SHOWN as f32 * ROW_H;
+        let default_block = GAP + SECTION_H_PX + LIST_LABEL_GAP_PX + default_rows_h;
 
-        assert_eq!(visible, 7);
-        assert_eq!(panel_height(vpn_block + list_block), chrome_h + vpn_block + list_block);
-        assert!(panel_height(vpn_block + list_block) <= MAX_PANEL_H, "the whole default panel fits without outer clipping");
-        assert_eq!(list_view_h(visible, 26), rows_h, "26 networks show 7 rows at a time");
-        assert_eq!(list_view_h(visible, 3), 3.0 * ROW_H, "a short list reserves no empty space");
+        assert_eq!(DEFAULT_NETWORKS_SHOWN, 7);
+        assert_eq!(panel_height(vpn_block + default_block), chrome_h + vpn_block + default_block);
+        assert_eq!(list_view_h(DEFAULT_NETWORKS_SHOWN as usize, 26), default_rows_h, "26 networks show 7 rows at a time");
+        assert_eq!(list_view_h(DEFAULT_NETWORKS_SHOWN as usize, 3), 3.0 * ROW_H, "a short list reserves no empty space");
+
+        let max_rows_h = NETWORKS_SHOWN_RANGE.1 as f32 * ROW_H;
+        let max_block = GAP + SECTION_H_PX + LIST_LABEL_GAP_PX + max_rows_h;
+        assert_eq!(panel_height(default_block), chrome_h + default_block, "no VPNs: 20 rows get their full height");
+        assert_eq!(list_view_h(NETWORKS_SHOWN_RANGE.1 as usize, 26), max_rows_h, "networks_shown = 20 shows 20 rows");
+        assert_eq!(panel_height(vpn_block + max_block), chrome_h + vpn_block + max_block, "VPNs add their rows without a fixed cap");
     }
 
     /// Drives the real virtualized list in a headless GPUI window: with 26
@@ -1008,6 +1014,108 @@ mod tests {
             last_after.top() >= viewport.top() && last_after.bottom() <= viewport.bottom() + px(1.0),
             "row 26 is fully in view at the bottom of the scroll: {last_after:?} vs {viewport:?}"
         );
+    }
+
+    /// With both the sections scroller and the network list overflowing, the
+    /// list's scrollbar sits in its own end-edge lane so dragging it moves the
+    /// network list instead of the outer sections scroller.
+    #[gpui::test]
+    fn nested_scrollbars_can_each_be_dragged(cx: &mut gpui::TestAppContext) {
+        use crate::scrollbar::{HIT_W_PX, INSET_PX, THUMB_MIN_PX, ScrollbarState, thumb};
+        use gpui::{MouseButton, Modifiers, Render, point};
+
+        struct Nested {
+            palette: MandaraPalette,
+            sections_scroll: gpui::ScrollHandle,
+            sections_bar: Rc<ScrollbarState>,
+            list_scroll: UniformListScrollHandle,
+            list_bar: Rc<ScrollbarState>,
+            aps: Rc<Vec<AccessPoint>>,
+        }
+
+        impl Render for Nested {
+            fn render(&mut self, _window: &mut gpui::Window, _cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
+                let palette = self.palette.clone();
+                let aps = self.aps.clone();
+                let lang = mandara_i18n::language();
+                let rows = move |range: std::ops::Range<usize>, _: &mut gpui::Window, _: &mut App| {
+                    let _lang = mandara_i18n::scoped(Some(lang));
+                    range.filter_map(|i| aps.get(i).map(|ap| (i, ap))).map(|(i, ap)| ap_row(i, ap, &palette).into_any_element()).collect::<Vec<_>>()
+                };
+                let list = network_list(self.aps.len(), list_view_h(DEFAULT_NETWORKS_SHOWN as usize, self.aps.len()), rows, &self.list_scroll, &self.list_bar, &self.palette);
+                let body = div()
+                    .flex_none()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .child(list)
+                    .child(div().flex_none().h(px(GAP)))
+                    .child(div().flex_none().h(px(DEFAULT_VPNS_SHOWN as f32 * ROW_H)));
+                let scroller = div().id("network-sections-scroll").flex_1().min_h(px(0.0)).overflow_y_scroll().track_scroll(&self.sections_scroll).child(body);
+                div()
+                    .relative()
+                    .size_full()
+                    .p(px(PAD))
+                    .flex()
+                    .flex_col()
+                    .child(div().flex_none().h(px(HEADER_H)))
+                    .child(div().flex_none().h(px(GAP)))
+                    .child(div().flex_none().h(px(HERO_H)))
+                    .child(crate::scrollbar::with_scrollbar(scroller, &self.sections_scroll, &self.sections_bar, &self.palette).flex_1().min_h(px(0.0)).flex().flex_col())
+            }
+        }
+
+        let aps: Rc<Vec<AccessPoint>> = Rc::new(
+            (0..26)
+                .map(|i| AccessPoint { ssid: format!("Net-{i:02}"), strength: 80, secured: true, active: false, frequency_mhz: 5180 })
+                .collect(),
+        );
+        let short_h = PAD * 2.0 + HEADER_H + GAP + HERO_H + GAP + 2.0 * ROW_H;
+        let sections_scroll = gpui::ScrollHandle::new();
+        let list_scroll = UniformListScrollHandle::new();
+        let window = cx
+            .open_window(gpui::size(px(PANEL_W), px(short_h)), |_, _| Nested {
+                palette: mandara_theme::engine::default_palette(true),
+                sections_scroll: sections_scroll.clone(),
+                sections_bar: ScrollbarState::new(),
+                list_scroll: list_scroll.clone(),
+                list_bar: ScrollbarState::new(),
+                aps,
+            })
+            .into();
+        let mut win = gpui::VisualTestContext::from_window(window, cx);
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
+        draw(&mut win);
+
+        let list_handle = list_scroll.0.borrow().base_handle.clone();
+        let list_max = f32::from(list_handle.max_offset().y);
+        let list_viewport = list_handle.bounds();
+        assert!(sections_scroll.max_offset().y > px(0.0), "the outer sections scroller overflows");
+        assert!(list_max > 0.0, "the inner network list overflows");
+
+        // The inner thumb sits in its own lane, inset by HIT_W_PX from the
+        // outer scrollbar's hit strip on the end edge.
+        let track = f32::from(list_viewport.size.height) - 2.0 * INSET_PX;
+        let (top, len) = thumb(track, f32::from(list_viewport.size.height), list_max, 0.0, THUMB_MIN_PX).unwrap();
+        let bar_x = list_viewport.origin.x + list_viewport.size.width - px(HIT_W_PX + LIST_BAR_INSET_PX) + px(HIT_W_PX / 2.0);
+        let bar_y = list_viewport.origin.y + px(INSET_PX + top + len / 2.0);
+        let start = point(bar_x, bar_y);
+        let drag = point(bar_x, bar_y + px(track / 3.0));
+        let mods = Modifiers::default();
+
+        // GPUI computes its hit test from the mouse position at draw time, so
+        // move, draw, then move again for the bar's hover handler to see it.
+        win.simulate_mouse_move(start, None, mods);
+        draw(&mut win);
+        win.simulate_mouse_move(start, None, mods);
+        draw(&mut win);
+        win.simulate_mouse_down(start, MouseButton::Left, mods);
+        win.simulate_mouse_move(drag, Some(MouseButton::Left), mods);
+        win.simulate_mouse_up(drag, MouseButton::Left, mods);
+        draw(&mut win);
+
+        assert!(list_scroll.0.borrow().base_handle.offset().y < px(0.0), "dragging the inner bar scrolls the network list");
+        assert_eq!(sections_scroll.offset().y, px(0.0), "dragging the inner bar does not scroll the outer sections");
     }
 
     #[test]
