@@ -5406,6 +5406,7 @@ Navigation row height
 Nawawi
 Nearby
 Nearby Wi-Fi networks
+Nearby Wi-Fi rows visible at once; scroll for the rest
 Nearly full at
 Needs Hyprland 0.55 or newer (its Lua config)
 Needs Mandara Login (greetd): its PAM file wasn't found.
@@ -6334,7 +6335,6 @@ Order of results without a search
 Organic warp
 Ornaments
 Other
-Other Wi-Fi networks listed in the panel
 Other items
 Other settings
 Other workspaces dim
