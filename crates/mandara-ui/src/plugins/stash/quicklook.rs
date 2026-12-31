@@ -149,10 +149,10 @@ impl QuickLook {
             self.content = Content::Info;
             return;
         };
-        let item = self.item.id;
+        let (item, moved) = (self.item.id, self.item.moved);
         let task = cx.background_executor().spawn(async move {
             match job {
-                Job::Picture(path) => thumbs::decode(&path, thumbs::Key { item, w, h, cover: false }).map(Content::Picture).unwrap_or_else(|| Content::Failed(t("This picture can't be shown").to_string())),
+                Job::Picture(path) => thumbs::decode(&path, thumbs::Key { item, moved, w, h, cover: false }).map(Content::Picture).unwrap_or_else(|| Content::Failed(t("This picture can't be shown").to_string())),
                 Job::Text(path) => match store::read_head(&path, TEXT_MAX) {
                     Ok(bytes) => Content::Text(super::model::decode_text(&bytes).into()),
                     Err(e) => Content::Failed(e.to_string()),

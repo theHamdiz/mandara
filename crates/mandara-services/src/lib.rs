@@ -114,6 +114,7 @@ pub mod screenshot;
 pub mod self_update;
 pub mod session;
 pub mod share;
+pub mod shelf;
 pub mod shortcuts;
 pub mod sleep;
 pub mod sound_themes;
