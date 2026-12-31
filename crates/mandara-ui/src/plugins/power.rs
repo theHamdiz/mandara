@@ -1400,7 +1400,7 @@ impl Pulse {
     }
 }
 
-fn chip_view(m: &Shared, palette: &MandaraPalette, window: &Window, pulse: Option<Pulse>, low_percent: f64, show_percent: bool) -> AnyElement {
+fn chip_view(m: &Shared, palette: &MandaraPalette, window: &Window, pulse: Option<Pulse>, low_percent: f64, show_percent: bool, vertical: bool) -> AnyElement {
     let mb = m.borrow();
     mb.views.track(window);
     if let Some(b) = mb.state.batteries().next() {
@@ -1414,11 +1414,20 @@ fn chip_view(m: &Shared, palette: &MandaraPalette, window: &Window, pulse: Optio
         let every = pulse.map(Pulse::every);
         return div()
             .flex()
+            // A side bar: the battery over its level.
+            .when(vertical, |el| el.flex_col())
             .items_center()
-            .gap(px(CHIP_GAP_PX))
+            .gap(px(if vertical { CHIP_GAP_PX / 2.0 } else { CHIP_GAP_PX }))
             .child(crate::icons::battery(frac, ink(fill), palette.on_surface.with_alpha(CHIP_OUTLINE_ALPHA), every))
             .when(b.state.is_charging(), |el| el.child(crate::icons::breathing_icon("zap", CHIP_BOLT_PX, ink(from), every)))
-            .when(show_percent, |el| el.child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(percent_text(frac))))
+            .when(show_percent, |el| {
+                let figure = if vertical {
+                    crate::bar::column_figure(percent_text(frac), text::LABEL, window)
+                } else {
+                    div().font_features(tabular_nums()).text_size(px(text::BODY_S)).child(percent_text(frac))
+                };
+                el.child(figure.font_weight(FontWeight::MEDIUM))
+            })
             .into_any_element();
     }
     match mb.state.profiles.as_ref() {
@@ -1709,7 +1718,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let pulse = Pulse::of(&bar_m, cx);
                 // `[plugins.settings.power] bar_percent`: the charge beside the battery.
                 let show_percent = crate::state::config(cx).read(cx).get().plugins.setting(ID, "bar_percent", true);
-                chip_view(&bar_m, palette, window, pulse, low_percent(cx), show_percent)
+                chip_view(&bar_m, palette, window, pulse, low_percent(cx), show_percent, crate::bar::vertical(cx))
             },
             window,
             cx,

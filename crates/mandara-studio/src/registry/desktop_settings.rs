@@ -118,7 +118,7 @@ const LOCK_BG: &[(&str, &str)] = &[("wallpaper", tk("Wallpaper")), ("image", tk(
 const LOCK_SYMBOLS: &[(&str, &str)] = &[("shapes-to-dots", tk("Shapes → Dots")), ("shapes", tk("Shapes")), ("dots", tk("Dots"))];
 const LOCK_FIELD_STYLE: &[(&str, &str)] = &[("glass", tk("Glass pill")), ("solid", tk("Solid pill")), ("outlined", tk("Outlined")), ("underline", tk("Underline"))];
 const LOCK_AVATAR_SHAPE: &[(&str, &str)] = &[("circle", tk("Circle")), ("squircle", tk("Squircle")), ("rounded-square", tk("Rounded square")), ("scalloped", tk("Scalloped"))];
-const LOCK_BIOMETRIC_TRIGGER: &[(&str, &str)] = &[("off", tk("Off")), ("on-enter", tk("On Enter")), ("on-wake", tk("On wake"))];
+const LOCK_BIOMETRIC_TRIGGER: &[(&str, &str)] = &[("auto", tk("Automatic")), ("off", tk("Off")), ("on-enter", tk("On Enter")), ("on-wake", tk("On wake"))];
 const LOCK_DESIGN: &[(&str, &str)] = &mandara_config::auth_design::CHOICES;
 /// Steps for lock-screen customization sliders.
 const LOCK_CLOCK_SCALE_STEP: f64 = 0.05;
@@ -323,7 +323,7 @@ pub(super) fn entries() -> Vec<Setting> {
             tk("Unlock"),
             "/lock/biometric_trigger",
             tk("Biometric & passwordless unlock"),
-            tk("Off keeps empty Enter inert; On Enter starts a passwordless PAM check on empty Enter; On wake also runs one automatic scan after suspend or display wake"),
+            tk("Automatic shows the fingerprint first where the mandara-lock-fingerprint PAM service is installed; Off keeps empty Enter inert; On Enter starts a passwordless PAM check on empty Enter; On wake also runs one automatic scan after suspend or display wake"),
             Choice(LOCK_BIOMETRIC_TRIGGER),
         ),
         // Hot corners & screen corners

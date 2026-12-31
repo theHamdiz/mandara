@@ -139,6 +139,13 @@ pub(super) fn layout_for(
     }
 }
 
+/// The bottom edge of a card preset's panel, in physical px; none for
+/// Meridian, which has no card.
+pub(super) fn card_bottom(design: LockDesign, layout: &Layout, unit: f32, avatar: bool) -> Option<f32> {
+    let tokens = design.tokens().filter(|_| design != LockDesign::Meridian)?;
+    Some(layout.top + (PANEL_HEIGHT - PANEL_PAD - if avatar { 0.0 } else { tokens.avatar }) * unit)
+}
+
 impl LockScreen {
     pub(super) fn draw_design(
         &mut self,

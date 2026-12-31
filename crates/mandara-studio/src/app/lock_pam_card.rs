@@ -17,7 +17,7 @@ use mandara_i18n::{t, tf};
 use mandara_theme::{Color, MandaraPalette};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::icons::icon;
-use mandara_ui::lock::pam_inspect::{DetectedModule, LockPamReport, LockPamState, inspect_system};
+use mandara_ui::lock::pam_inspect::{BiometricKind, DetectedModule, FINGERPRINT_SERVICE, LockPamReport, LockPamState, inspect_system};
 
 use super::StudioView;
 use crate::tokens::*;
@@ -61,6 +61,8 @@ fn format_modules(modules: &[DetectedModule]) -> String {
 }
 
 fn describe_report(report: &LockPamReport, trigger: LockBiometricTrigger) -> Vec<RowCopy> {
+    // `auto` leaves the password's own stack alone, as `off` does.
+    let idle = matches!(trigger, LockBiometricTrigger::Off | LockBiometricTrigger::Auto);
     let service_row = match (&report.file, report.using_fallback, &report.state) {
         (Some(path), false, LockPamState::Unreadable { .. }) => RowCopy {
             icon: "shield",
@@ -97,7 +99,7 @@ fn describe_report(report: &LockPamReport, trigger: LockBiometricTrigger) -> Vec
     let stack_row = match &report.state {
         LockPamState::BiometricReady { modules } => {
             let summary = format_modules(modules);
-            let hint = if trigger == LockBiometricTrigger::Off {
+            let hint = if idle {
                 tf("Detected {modules}. Choose On Enter or On wake above to use it on the lock screen.", &[("modules", &summary)])
             } else {
                 tf("Detected {modules}. Mandara Lock never modifies /etc/pam.d/.", &[("modules", &summary)])
@@ -110,7 +112,7 @@ fn describe_report(report: &LockPamReport, trigger: LockBiometricTrigger) -> Vec
             }
         }
         LockPamState::PasswordOnly => {
-            let subtitle = if trigger == LockBiometricTrigger::Off {
+            let subtitle = if idle {
                 t("No biometric or security-key PAM module was found. Configure /etc/pam.d/mandara-lock (or your login stack) if you want fingerprint, face or security-key unlock.").to_string()
             } else {
                 t("No biometric or security-key PAM module was found. Passwordless attempts will fall through to your password until a module such as pam_fprintd, pam_u2f, pam_howdy or pam_gaze is configured in /etc/pam.d/mandara-lock.").to_string()
@@ -119,7 +121,7 @@ fn describe_report(report: &LockPamReport, trigger: LockBiometricTrigger) -> Vec
                 icon: "key",
                 title: t("Password-only PAM stack").to_string(),
                 subtitle,
-                tone: if trigger == LockBiometricTrigger::Off { Tone::Neutral } else { Tone::Warn },
+                tone: if idle { Tone::Neutral } else { Tone::Warn },
             }
         }
         LockPamState::Unreadable { error } => RowCopy {
@@ -136,7 +138,41 @@ fn describe_report(report: &LockPamReport, trigger: LockBiometricTrigger) -> Vec
         },
     };
 
-    vec![service_row, stack_row]
+    match fingerprint_row(report, trigger) {
+        // The fingerprint has its own service: that the password's has no
+        // such module is how it should be.
+        Some(row) if trigger != LockBiometricTrigger::Off && report.fingerprint.is_some() && report.state == LockPamState::PasswordOnly => vec![service_row, row],
+        Some(row) => vec![service_row, stack_row, row],
+        None => vec![service_row, stack_row],
+    }
+}
+
+/// The fingerprint's own service, or what a shared one costs. That the
+/// password's service still asks the reader outweighs a second one.
+fn fingerprint_row(report: &LockPamReport, trigger: LockBiometricTrigger) -> Option<RowCopy> {
+    let shared = matches!(&report.state, LockPamState::BiometricReady { modules } if modules.iter().any(|m| m.kind == BiometricKind::Fingerprint));
+    if let Some(path) = report.fingerprint.as_ref().filter(|_| !shared) {
+        if trigger == LockBiometricTrigger::Off {
+            return Some(RowCopy {
+                icon: "key",
+                title: tf("Fingerprint service: {service}", &[("service", &FINGERPRINT_SERVICE)]),
+                subtitle: tf("Installed at {path}, but not used while Unlock above is off.", &[("path", path)]),
+                tone: Tone::Neutral,
+            });
+        }
+        return Some(RowCopy {
+            icon: "check",
+            title: tf("Fingerprint service: {service}", &[("service", &FINGERPRINT_SERVICE)]),
+            subtitle: tf("Fingerprints are checked through {path}, so a typed password never waits for the reader.", &[("path", path)]),
+            tone: Tone::Ok,
+        });
+    }
+    shared.then(|| RowCopy {
+        icon: "alert",
+        title: t("The fingerprint reader shares the password's service").to_string(),
+        subtitle: t("A typed password waits until the reader gives up. Move pam_fprintd to a file of its own, /etc/pam.d/mandara-lock-fingerprint.").to_string(),
+        tone: Tone::Warn,
+    })
 }
 
 pub(super) struct LockPamCard {
@@ -293,7 +329,7 @@ impl Render for LockPamCard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mandara_ui::lock::pam_inspect::{BiometricKind, FALLBACK_SERVICE, LOCK_SERVICE};
+    use mandara_ui::lock::pam_inspect::{FALLBACK_SERVICE, LOCK_SERVICE};
 
     #[test]
     fn describes_biometric_ready_dedicated_service() {
@@ -301,6 +337,7 @@ mod tests {
             service: LOCK_SERVICE,
             file: Some("/etc/pam.d/mandara-lock".into()),
             using_fallback: false,
+            fingerprint: None,
             state: LockPamState::BiometricReady {
                 modules: vec![DetectedModule {
                     module: "pam_fprintd.so".into(),
@@ -310,7 +347,9 @@ mod tests {
             },
         };
         let off = describe_report(&report, LockBiometricTrigger::Off);
-        assert_eq!(off.len(), 2);
+        // The reader in the password's own service: a third row says so.
+        assert_eq!(off.len(), 3);
+        assert_eq!(off[2].tone, Tone::Warn);
         assert_eq!(off[0].tone, Tone::Ok);
         assert_eq!(off[1].tone, Tone::Ok);
         assert!(off[1].subtitle.contains("pam_fprintd.so"));
@@ -321,11 +360,49 @@ mod tests {
     }
 
     #[test]
+    fn a_fingerprint_service_of_its_own_needs_no_warning() {
+        let report = LockPamReport {
+            service: LOCK_SERVICE,
+            file: Some("/etc/pam.d/mandara-lock".into()),
+            using_fallback: false,
+            fingerprint: Some("/etc/pam.d/mandara-lock-fingerprint".into()),
+            state: LockPamState::PasswordOnly,
+        };
+        for trigger in [LockBiometricTrigger::Auto, LockBiometricTrigger::OnWake] {
+            let rows = describe_report(&report, trigger);
+            assert_eq!(rows.len(), 2);
+            assert!(rows.iter().all(|row| row.tone == Tone::Ok));
+            assert!(rows[1].title.contains("mandara-lock-fingerprint"));
+        }
+        // Installed isn't in use.
+        let off = describe_report(&report, LockBiometricTrigger::Off);
+        assert_eq!(off.len(), 3);
+        assert_eq!(off[2].tone, Tone::Neutral);
+        assert!(off[2].subtitle.contains("not used"));
+    }
+
+    #[test]
+    fn a_reader_left_in_the_passwords_service_keeps_its_warning() {
+        let report = LockPamReport {
+            service: LOCK_SERVICE,
+            file: Some("/etc/pam.d/mandara-lock".into()),
+            using_fallback: false,
+            fingerprint: Some("/etc/pam.d/mandara-lock-fingerprint".into()),
+            state: LockPamState::BiometricReady {
+                modules: vec![DetectedModule { module: "pam_fprintd.so".into(), kind: BiometricKind::Fingerprint, file: "/etc/pam.d/mandara-lock".into() }],
+            },
+        };
+        let rows = describe_report(&report, LockBiometricTrigger::Auto);
+        assert_eq!(rows.last().map(|row| row.tone), Some(Tone::Warn));
+    }
+
+    #[test]
     fn password_only_warns_only_when_trigger_is_enabled() {
         let report = LockPamReport {
             service: FALLBACK_SERVICE,
             file: Some("/etc/pam.d/login".into()),
             using_fallback: true,
+            fingerprint: None,
             state: LockPamState::PasswordOnly,
         };
         let off = describe_report(&report, LockBiometricTrigger::Off);
@@ -342,6 +419,7 @@ mod tests {
             service: FALLBACK_SERVICE,
             file: None,
             using_fallback: true,
+            fingerprint: None,
             state: LockPamState::Missing,
         };
         let rows = describe_report(&missing, LockBiometricTrigger::Off);
@@ -352,6 +430,7 @@ mod tests {
             service: LOCK_SERVICE,
             file: Some("/etc/pam.d/mandara-lock".into()),
             using_fallback: false,
+            fingerprint: None,
             state: LockPamState::Unreadable { error: "permission denied".into() },
         };
         let rows = describe_report(&unreadable, LockBiometricTrigger::OnWake);

@@ -36,7 +36,19 @@ pub(super) trait Screens: Send + Sync + 'static {
     /// sent, and may still refuse.
     fn apply(&self, configs: &[OutputConfig], first: &mut dyn FnMut(&[Head]) -> Result<(), String>) -> Result<Vec<Head>, Unapplied>;
     fn arrange(&self, configs: &[OutputConfig]) -> Result<Vec<Head>, Unapplied> {
-        self.apply(configs, &mut |_| Ok(()))
+        self.apply_settled(configs, None, &mut |_| Ok(()))
+    }
+    /// [`Self::apply`], again on top of the newest state while the monitors
+    /// change under it, as they do at login and after waking up; not again
+    /// once `stop` is set.
+    fn apply_settled(&self, configs: &[OutputConfig], stop: Option<&AtomicBool>, first: &mut dyn FnMut(&[Head]) -> Result<(), String>) -> Result<Vec<Head>, Unapplied> {
+        for _ in 1..SETTLING_ATTEMPTS {
+            match self.apply(configs, first) {
+                Err(Unapplied { outdated: true, .. }) if !stop.is_some_and(|stop| stop.load(Ordering::Acquire)) => {}
+                done => return done,
+            }
+        }
+        self.apply(configs, first)
     }
     /// Reports the monitors, now and each time one comes or goes.
     fn watch(&self, on_change: Box<dyn FnMut(Vec<Head>) + Send>) -> Result<Self::Watch, String>;
@@ -79,11 +91,14 @@ pub(super) struct Unapplied {
     /// It was sent, but nobody said what became of it: a compositor that is
     /// busy changing the mode may still get there.
     pub in_doubt: bool,
+    /// The monitors changed before it was taken: it was meant for a state
+    /// that is gone.
+    pub outdated: bool,
 }
 
 impl From<String> for Unapplied {
     fn from(error: String) -> Self {
-        Self { error, in_doubt: false }
+        Self { error, in_doubt: false, outdated: false }
     }
 }
 
@@ -93,6 +108,12 @@ impl From<Unapplied> for String {
     }
 }
 
+/// Each attempt starts from a state the compositor has just told, so a few
+/// see out monitors that come up one after the other.
+const SETTLING_ATTEMPTS: usize = 5;
+/// How far a monitor's refresh rate may be from the one asked for: a
+/// computed mode rarely has it to the millihertz.
+const REFRESH_TOLERANCE_MHZ: u32 = 500;
 /// Undoing a change is tried again only while it still can be; nothing
 /// runs once it was kept, undone, replaced or given up.
 const REVERT_RETRY_SECONDS: u64 = 1;
@@ -232,6 +253,25 @@ fn shows(heads: &[Head], configs: &[OutputConfig]) -> bool {
             }
         })
     })
+}
+
+/// Whether the screens are as the saved `configs` have them, with what
+/// [`shows`] passes over: adaptive sync, where the monitor says it, and a
+/// custom mode's refresh rate.
+fn restored(heads: &[Head], configs: &[OutputConfig]) -> bool {
+    shows(heads, configs)
+        && plan(heads, configs).is_ok_and(|planned| {
+            heads.iter().zip(planned).all(|(head, planned)| match planned {
+                Planned::Disable => true,
+                Planned::Enable { mode, adaptive_sync, .. } => {
+                    let at_rate = match mode {
+                        PlannedMode::Custom { refresh_mhz, .. } => refresh_mhz == 0 || head.current().is_some_and(|now| now.refresh_mhz.abs_diff(refresh_mhz) < REFRESH_TOLERANCE_MHZ),
+                        PlannedMode::Listed(_) | PlannedMode::Preferred(_) => true,
+                    };
+                    at_rate && adaptive_sync.is_none_or(|on| head.adaptive_sync == Some(on))
+                }
+            })
+        })
 }
 
 /// The monitors connected, twins counted, whichever connector they are on.
@@ -679,16 +719,18 @@ impl<S: Screens> Trials<S> {
         }
     }
 
-    fn arrange_and_snapshot(&self, configs: &[OutputConfig]) -> Result<Vec<Head>, String> {
+    /// Applies `configs`, trying again while the monitors settle until
+    /// `stop` is set, and reads the screens back.
+    fn arrange_and_snapshot(&self, configs: &[OutputConfig], stop: Option<&AtomicBool>) -> Result<Vec<Head>, String> {
         let mut before = Vec::new();
-        let applied = self.screens.apply(configs, &mut |heads| {
+        let applied = self.screens.apply_settled(configs, stop, &mut |heads| {
             before = heads.to_vec();
             Ok(())
         });
         let accepted = match applied {
             Ok(_) => self.screens.heads(),
             // It may still get there, and nobody would know.
-            Err(Unapplied { error, in_doubt: true }) => Err(error),
+            Err(Unapplied { error, in_doubt: true, .. }) => Err(error),
             Err(refused) => return Err(refused.error),
         };
         accepted_snapshot(&before, || accepted, |outputs| Ok(self.screens.arrange(outputs).map(|_| ())?))
@@ -724,7 +766,7 @@ impl<S: Screens> Trials<S> {
     pub fn apply_and_snapshot(&'static self, configs: &[OutputConfig]) -> Result<Applied, String> {
         let revision = self.asked();
         let _operation = self.operation.lock();
-        let heads = self.in_its_place(configs).and_then(|configs| self.arrange_and_snapshot(&configs)).inspect_err(|_| self.refused())?;
+        let heads = self.in_its_place(configs).and_then(|configs| self.arrange_and_snapshot(&configs, None)).inspect_err(|_| self.refused())?;
         self.settled(&heads);
         self.over(Some(monitors(&heads)));
         Ok(Applied { revision, heads })
@@ -745,7 +787,7 @@ impl<S: Screens> Trials<S> {
             return Ok(Automatic::Elsewhere);
         }
         let revision = self.asked();
-        let heads = self.arrange_and_snapshot(&self.in_its_place(configs)?)?;
+        let heads = self.arrange_and_snapshot(&self.in_its_place(configs)?, Some(stop))?;
         self.settled(&heads);
         Ok(Automatic::Applied(Applied { revision, heads }))
     }
@@ -1259,8 +1301,18 @@ impl<S: Screens> Trials<S> {
                     held = Some(Held { heads: looked, since });
                     continue;
                 }
-                let Some(profile) = matching(&identities(&looked)) else { continue };
-                tracing::info!("displays: applying profile {:?}", profile.name);
+                let Some(mut profile) = matching(&identities(&looked)) else { continue };
+                if profile.is_saved_arrangement() {
+                    // Never dark: a screen it keeps off comes on once the
+                    // others are gone.
+                    profile.outputs = with_a_display_on(&looked, &profile.outputs, || self.screens.lid_closed());
+                    if restored(&looked, &profile.outputs) {
+                        continue;
+                    }
+                    tracing::info!("displays: putting the saved arrangement back");
+                } else {
+                    tracing::info!("displays: applying profile {:?}", profile.name);
+                }
                 let (outputs, stopped, expected) = (profile.outputs.clone(), stop.clone(), self.revision());
                 match self.screens.queue(move || self.apply_if_active(&outputs, (expected, since), &stopped)).await {
                     Ok(Automatic::Applied(now)) if !stop.load(Ordering::Acquire) && self.revision() == now.revision => applied(profile, now),
