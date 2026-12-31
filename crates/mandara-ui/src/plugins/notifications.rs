@@ -887,7 +887,8 @@ fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&Panel
 }
 
 /// The "Show more" row under a paged list.
-fn show_more(shown: Rc<Cell<usize>>, view: gpui::EntityId, palette: &MandaraPalette) -> AnyElement {
+fn show_more(shown: Rc<Cell<usize>>, palette: &MandaraPalette, window: &Window) -> AnyElement {
+    let view = window.current_view();
     let accent = readable(palette.primary, palette);
     div()
         .h(px(MORE_H))
@@ -1073,7 +1074,6 @@ pub fn register(r: &mut PluginRegistry) {
                 {
                     redraw_in(delay, window, cx);
                 }
-                let view = window.current_view();
                 let r = PanelShape::of(cx).inner(PAD);
                 if p.progress() < CLOSED_PROGRESS {
                     end_reply();
@@ -1094,7 +1094,7 @@ pub fn register(r: &mut PluginRegistry) {
                     .p(px(PAD))
                     .when_some(composer, |el, c| el.child(div().pb(px(tokens::MD)).child(c)))
                     .child(body)
-                    .when(more, |el| el.child(show_more(page.clone(), view, palette)));
+                    .when(more, |el| el.child(show_more(page.clone(), palette, window)));
                 crate::scrollbar::with_scrollbar(list, &scroll, &scroll_bar, palette).size_full().children(frame.listeners()).into_any_element()
             },
             window,
