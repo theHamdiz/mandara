@@ -6508,8 +6508,7 @@ dependencies = [
 [[package]]
 name = "rav1d"
 version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1932f060d5e7bd49dc9f8b272c1dc5e9ce0ffe141c28be900265d3989b36c9ed"
+source = "git+https://github.com/memorysafety/rav1d?rev=782dab2135ea64a057c097088a13eb8ed3cc3320#782dab2135ea64a057c097088a13eb8ed3cc3320"
 dependencies = [
  "assert_matches",
  "atomig",

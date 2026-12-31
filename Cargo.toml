@@ -162,7 +162,9 @@ tiny-skia = { version = "0.11", default-features = false, features = ["std", "si
 rav1e = { version = "0.8", default-features = false, features = ["asm", "threading"] }
 # AV1 decoder (the Rust port of dav1d). dav1d's own processor code is the `asm`
 # feature of mandara-media.
-rav1d = { version = "1.1", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+# From its repository: 1.1.0 as published lacks `src/arm/asm-offsets.h`, so its
+# NEON code doesn't build. Back to crates.io with the release after it.
+rav1d = { git = "https://github.com/memorysafety/rav1d", rev = "782dab2135ea64a057c097088a13eb8ed3cc3320", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
 # Lean: no `parallel-compilation` (a rayon pool for a one-time compile —
 # compiled plugins are cached on disk), no cache/pooling/profiling/WASI-p1.
 wasmtime = { version = "52", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
