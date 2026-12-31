@@ -26,6 +26,10 @@ its panels, the sidebar and the desktop now draw only what changed.
 
 ### Fixed
 
+- **Playing with a controller keeps the screens on.** Compositors don't count
+  controllers as input, so screens could dim, lock or go dark in the middle of a
+  game. A button or stick now counts like the mouse does, and a worn stick that
+  drifts doesn't keep the screens on all night. Thanks to @mqrkin for the report.
 - **Mini stats shows the temperature** on Linux.
 - **The Share chip pulses** while your screen is shared, as it was meant to.
 - **The presentation timer counts from its first second** instead of standing
