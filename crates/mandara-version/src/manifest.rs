@@ -484,7 +484,12 @@ mod tests {
         assert_eq!(bump("0.99.0", Bump::Minor), "1.0.0");
         assert_eq!(bump("0.99.12", Bump::Minor), "1.0.0");
         assert_eq!(bump("0.99.12", Bump::Major), "1.0.0");
+        // From there on it is plain semantic versioning.
+        assert_eq!(bump("1.0.0", Bump::Patch), "1.0.1");
+        assert_eq!(bump("1.0.1", Bump::Minor), "1.1.0");
         assert_eq!(bump("1.0.0", Bump::Minor), "1.1.0");
+        assert_eq!(bump("1.1.0", Bump::Major), "2.0.0");
+        assert_eq!(bump("2.99.4", Bump::Major), "3.0.0");
         assert_eq!(bump("1.99.3", Bump::Minor), "1.100.0");
     }
 
