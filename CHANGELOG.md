@@ -6,6 +6,18 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The lock screen can open with your fingerprint, on a reader checked next to the
+password instead of before it.
+
+### New
+
+- **Unlock with your fingerprint.** The lock screen can show a fingerprint first:
+  its glass lines fill with your accent colours, like liquid, when it knows your
+  finger, and with red when it doesn't. A button under it switches to the
+  password and back, and a typed password no longer waits for the reader. NixOS
+  sets it up when fprintd is on; elsewhere it takes one small PAM file,
+  described in the lock screen guide.
+
 ## 0.81.0 — 2026-12-31
 
 The dock's glass can blur what's behind it, like the bar's, and the launcher's

@@ -386,6 +386,7 @@ A top hit, then results under headings by kind: Applications, Actions & settings
 A topographic map with tinted terrain
 A tram line of flower stops along the top and down the left, a split-flap clock and the music card.
 A trap or a timeout stops only that plugin, until it is reloaded
+A typed password waits until the reader gives up. Move pam_fprintd to a file of its own, /etc/pam.d/mandara-lock-fingerprint.
 A variation of my recipe
 A video wallpaper keeps its current frame while windows hide the desktop
 A view is a list of nodes; nodes[root] is the top one and children are indices. Mandara draws them natively.
@@ -1019,6 +1020,7 @@ Automatic login
 Automatic picks GPU Screen Recorder, then wf-recorder, then the built-in encoder (AV1, no sound)
 Automatic preamp
 Automatic preamp (no clipping), or a fixed preamp in dB for the preset
+Automatic shows the fingerprint first where the mandara-lock-fingerprint PAM service is installed; Off keeps empty Enter inert; On Enter starts a passwordless PAM check on empty Enter; On wake also runs one automatic scan after suspend or display wake
 Automatic: keeps boosts from clipping
 Automatically hide and show the Dock
 Automatically unlock this keyring whenever I'm logged in
@@ -3083,6 +3085,9 @@ Fine-tune
 Fine-tune your Studio Look
 Finger count
 Fingerprint
+Fingerprint not recognized
+Fingerprint service: {service}
+Fingerprints are checked through {path}, so a typed password never waits for the reader.
 Finish logging in in your browser
 Finished
 Fire tries gold, misfortune tries brave men.
@@ -6029,7 +6034,6 @@ Of shell sounds only
 Off
 Off and out of your bar and sidebar. Restore one to bring it back where it was.
 Off by default. Only the list on screen refreshes, and only while the panel is open
-Off keeps empty Enter inert; On Enter starts a passwordless PAM check on empty Enter; On wake also runs one automatic scan after suspend or display wake
 Off lets another daemon (mako, swaync, dunst) take over; Mandara releases the name at once
 Off pauses recording; the history stays
 Off shows AM / PM
@@ -6781,6 +6785,7 @@ Presets style the dock and wallpaper
 Presets style windows too
 Press Check now to look for updates
 Press Enter to close
+Press Enter to scan again
 Press keys…
 Press play for your usual station
 Press play to listen
@@ -9138,6 +9143,7 @@ The fill drawn as a gentle wave, flat when nearly empty or full
 The fill over a hairline rail
 The fill, a small gap, an upright handle, then the rest of the track ending in a dot
 The fill, a small gap, then the track ending in a dot
+The fingerprint reader shares the password's service
 The first matching rule decides. Patterns are case-insensitive regular expressions; plain words match anywhere. Also from the command line: `mandara msg notifications rules add silent Spotify`.
 The first principle is that you must not fool yourself, and you are the easiest person to fool.
 The floating panels with their output, position and size, and every remembered position
@@ -9842,6 +9848,7 @@ Topics in order, with their folders and note counts
 Torn paper
 Torquato Tasso
 Total and streak
+Touch the fingerprint reader
 Touchpad
 Toward the middle
 Trace trap
@@ -10236,6 +10243,7 @@ Use another adapter (auto = the first)
 Use another folder while the theme is light or dark (clear to remove)
 Use as my terminal
 Use as the splash
+Use fingerprint
 Use for my theme
 Use hour, day, week, month, year or all
 Use in the boot menu
@@ -10245,6 +10253,7 @@ Use my image
 Use my wallpaper's colors
 Use one location everywhere
 Use only lowercase letters, digits, - and _
+Use password
 Use the Kvantum theme
 Use the events' own alarms
 Use the folder button on an entry to add it here

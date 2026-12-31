@@ -830,7 +830,7 @@ With `programs.mandara.enable` you get:
 | | |
 |---|---|
 | The package | `mandara` on your `PATH`, Mandara Studio in your app launcher |
-| Lock screen | the `mandara-lock` PAM service `mandara lock` checks your password with |
+| Lock screen | the `mandara-lock` PAM service `mandara lock` checks your password with, and `mandara-lock-fingerprint` for your finger when `services.fprintd.enable` is on |
 | polkit | enabled; Mandara is your session's authentication agent, so don't run another one |
 | App appearance | `programs.dconf`, which saves the colour scheme, fonts and icons Mandara sets for other apps (its package brings the `gsettings` command and schemas it needs) |
 | Desktop portals | `xdg.portal` with GTK's portal as the fallback; your compositor's NixOS module adds its own |

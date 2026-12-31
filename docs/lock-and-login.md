@@ -122,11 +122,41 @@ changes; an empty collection starts no painter or weather service.
   that keeps crashing is replaced by a bare
   one with the default look; if even that fails the session stays locked and
   `mandara msg lock` from a TTY starts a new one.
+- **Fingerprint unlock**: with fprintd running, a finger enrolled
+  (`fprintd-enroll`) and the fingerprint service below installed, the lock
+  screen shows a fingerprint in place of the password field and waits for your
+  finger. On a match your accent colours run through its glass lines like liquid and
+  the screen opens; on a miss they fill with red, and after the reader's last try the
+  password field takes over. The button under it (or Tab) switches to the
+  password and back, and typing goes to the password field by itself. The two
+  are separate PAM services checked side by side, so a typed password never
+  waits for the reader, and a finger on the reader still unlocks while the
+  password field is shown. Scanning pauses while the displays are off, and
+  rests after about ten minutes without a touch until you move the pointer or
+  press a key. `mandara lock --demo` previews it without the reader: Enter
+  shows a miss, Enter again a match.
+
+  The NixOS module sets the service up when `services.fprintd.enable` is on.
+  Elsewhere, create `/etc/pam.d/mandara-lock-fingerprint` with:
+
+  ```
+  #%PAM-1.0
+  auth     required  pam_fprintd.so
+  account  required  pam_permit.so
+  ```
+
+  Keep password modules out of that file, and `pam_fprintd` out of
+  `/etc/pam.d/mandara-lock` and what it includes: PAM asks one module after the
+  other, so a typed password would wait for the reader. Studio's **Lock PAM
+  stack** card says which services are in place.
 - **Biometric & passwordless unlock**: Studio → Login & Lock Screens → Lock →
   **Unlock** (`lock.biometric_trigger`) controls when Mandara Lock starts a
   passwordless PAM attempt (for modules such as `pam_fprintd`, `pam_u2f`,
   `pam_howdy` or `pam_gaze`):
-  - **`off`** (default): pressing Enter on an empty field does nothing and
+  - **`auto`** (default): shows the fingerprint first and scans while the
+    displays are on, where the `mandara-lock-fingerprint` service is installed;
+    elsewhere the same as `off`.
+  - **`off`**: no fingerprint, and pressing Enter on an empty field does nothing and
     never calls PAM.
   - **`on-enter`**: pressing Enter on an empty field starts a passwordless
     PAM check.
@@ -137,6 +167,9 @@ changes; an empty collection starts no painter or weather service.
     retry). Starting to type always cancels an in-progress scan without losing
     keystrokes, and an in-progress password or active PAM prompt is never
     interrupted.
+  - With the fingerprint service installed, `on-enter` and `on-wake` start
+    with the password field and show the fingerprint for one scan at those
+    moments, or when you press its button.
   - Mandara Lock uses `/etc/pam.d/mandara-lock` (or `/usr/lib/pam.d/mandara-lock`
     on Linux, `/usr/local/etc/pam.d/mandara-lock` on FreeBSD) when present,
     falling back to `login`. Studio → Login & Lock Screens → Lock includes a

@@ -483,6 +483,7 @@ fn dist(args: &[String]) -> Result<()> {
     add_file(&mut tar, &r.join("packaging/org.mandara.studio.desktop"), &format!("{name}/share/applications/org.mandara.studio.desktop"), MODE_FILE)?;
     add_file(&mut tar, &r.join("packaging/org.mandara.studio.svg"), &format!("{name}/share/icons/hicolor/scalable/apps/org.mandara.studio.svg"), MODE_FILE)?;
     add_file(&mut tar, &r.join("packaging/pam/mandara-lock"), &format!("{name}/share/pam.d/mandara-lock"), MODE_FILE)?;
+    add_file(&mut tar, &r.join("packaging/pam/mandara-lock-fingerprint"), &format!("{name}/share/doc/mandara/pam.d/mandara-lock-fingerprint"), MODE_FILE)?;
     for doc in ["README.md", "PLUGINS.md", "LICENSE.md", "COPYRIGHT.md"] {
         if r.join(doc).exists() {
             add_file(&mut tar, &r.join(doc), &format!("{name}/{doc}"), MODE_FILE)?;

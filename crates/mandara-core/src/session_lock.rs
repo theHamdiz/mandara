@@ -35,6 +35,7 @@ use wayland_client::protocol::{
 };
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use wayland_protocols::ext::session_lock::v1::client::{ext_session_lock_manager_v1, ext_session_lock_surface_v1, ext_session_lock_v1};
+use wayland_protocols::wp::cursor_shape::v1::client::{wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1};
 use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_manager_v1, wp_fractional_scale_v1};
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
@@ -80,6 +81,37 @@ pub struct KeyboardState {
     pub layout: String,
 }
 
+/// What the pointer did.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum PointerKind {
+    Moved,
+    /// The main button went down.
+    Pressed,
+    /// It left the lock surfaces.
+    Left,
+}
+
+/// The pointer on one lock surface.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointerInput {
+    pub kind: PointerKind,
+    /// Name of the output it is on ([`SurfaceInfo::output`]).
+    pub output: String,
+    /// Logical position on that output's surface.
+    pub x: f32,
+    pub y: f32,
+}
+
+/// The cursor over the lock surfaces.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum Cursor {
+    #[default]
+    Hidden,
+    Arrow,
+    /// Over something to click.
+    Hand,
+}
+
 /// The surface being painted.
 #[derive(Clone, Debug)]
 pub struct SurfaceInfo {
@@ -111,6 +143,12 @@ pub trait LockApp {
     fn key(&mut self, key: KeyInput);
     /// The pointer moved or a button was pressed (lock grace periods).
     fn pointer_activity(&mut self) {}
+    /// Where the pointer is and what it did there.
+    fn pointer(&mut self, _input: &PointerInput) {}
+    /// The cursor to show; without `cursor-shape-v1` it always stays hidden.
+    fn cursor(&self) -> Cursor {
+        Cursor::Hidden
+    }
     /// Display power transitioned while the lock screen is active.
     fn display_power(&mut self, _power: DisplayPower) {}
     fn keyboard(&mut self, _state: &KeyboardState) {}
@@ -398,11 +436,22 @@ struct Seat {
     seat: wl_seat::WlSeat,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
+    shape: Option<wp_cursor_shape_device_v1::WpCursorShapeDeviceV1>,
+    over: Option<Over>,
+}
+
+/// The lock surface a seat's pointer is on.
+struct Over {
+    /// The output's global name.
+    output: u32,
+    /// The enter event's serial, which setting a cursor needs.
+    serial: u32,
+    at: (f32, f32),
 }
 
 impl Seat {
     fn new(global: u32, seat: wl_seat::WlSeat) -> Self {
-        Self { global, seat, keyboard: None, pointer: None }
+        Self { global, seat, keyboard: None, pointer: None, shape: None, over: None }
     }
 
     /// Releases the keyboard if there is one; whether there was one. (A
@@ -415,7 +464,21 @@ impl Seat {
         true
     }
 
+    /// Shows `cursor` while the pointer is on a lock surface.
+    fn show_cursor(&self, cursor: Cursor) {
+        let (Some(pointer), Some(over)) = (&self.pointer, &self.over) else { return };
+        match (cursor, &self.shape) {
+            (Cursor::Hidden, _) | (_, None) => pointer.set_cursor(over.serial, None, 0, 0),
+            (Cursor::Arrow, Some(shape)) => shape.set_shape(over.serial, wp_cursor_shape_device_v1::Shape::Default),
+            (Cursor::Hand, Some(shape)) => shape.set_shape(over.serial, wp_cursor_shape_device_v1::Shape::Pointer),
+        }
+    }
+
     fn release_pointer(&mut self) {
+        self.over = None;
+        if let Some(shape) = self.shape.take() {
+            shape.destroy();
+        }
         if let Some(pointer) = self.pointer.take()
             && pointer.version() >= POINTER_RELEASE_SINCE
         {
@@ -439,6 +502,8 @@ impl Seat {
 const KEYBOARD_RELEASE_SINCE: u32 = 3;
 const POINTER_RELEASE_SINCE: u32 = 3;
 const SEAT_RELEASE_SINCE: u32 = 5;
+/// The main pointer button (`BTN_LEFT` in `linux/input-event-codes.h`).
+const BTN_LEFT: u32 = 0x110;
 
 struct State {
     mode: LockMode,
@@ -451,6 +516,7 @@ struct State {
     viewporter: Option<wp_viewporter::WpViewporter>,
     fractional: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
     output_power: Option<zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1>,
+    cursor_shape: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
     outputs: Vec<Output>,
     seats: Vec<Seat>,
     kb: Keyboard,
@@ -469,9 +535,36 @@ struct State {
     closed: bool,
     /// Pointer input since the last loop iteration.
     pointer_activity: bool,
+    /// Pointer events not yet handed to the app.
+    pending_pointer: Vec<PointerInput>,
+    /// The cursor shown over the lock surfaces.
+    cursor: Cursor,
+}
+
+/// Queues a pointer event. A move replaces the move before it: only the
+/// latest position matters.
+fn queue_pointer(pending: &mut Vec<PointerInput>, input: PointerInput) {
+    match pending.last_mut() {
+        Some(last) if last.kind == PointerKind::Moved && input.kind == PointerKind::Moved => *last = input,
+        _ => pending.push(input),
+    }
 }
 
 impl State {
+    /// Queues what the pointer did at `at` on the output with this global name.
+    fn note_pointer(&mut self, kind: PointerKind, output: u32, at: (f32, f32)) {
+        let output = self.outputs.iter().find(|o| o.global == output).map(|o| o.name.clone()).unwrap_or_default();
+        queue_pointer(&mut self.pending_pointer, PointerInput { kind, output, x: at.0, y: at.1 });
+    }
+
+    /// Changes the cursor on every seat that points at a lock surface.
+    fn apply_cursor(&mut self, cursor: Cursor) {
+        if self.cursor != cursor {
+            self.cursor = cursor;
+            self.seats.iter().for_each(|seat| seat.show_cursor(cursor));
+        }
+    }
+
     fn output_mut(&mut self, global: u32) -> Option<&mut Output> {
         self.outputs.iter_mut().find(|o| o.global == global)
     }
@@ -738,6 +831,7 @@ fn connect(
     let viewporter = globals.bind::<wp_viewporter::WpViewporter, _, _>(&qh, 1..=1, ()).ok();
     let fractional = globals.bind::<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1, _, _>(&qh, 1..=1, ()).ok();
     let output_power = globals.bind::<zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1, _, _>(&qh, 1..=1, ()).ok();
+    let cursor_shape = globals.bind::<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1, _, _>(&qh, 1..=1, ()).ok();
     let (manager, layer_shell) = match mode {
         LockMode::Session => {
             let manager: ext_session_lock_manager_v1::ExtSessionLockManagerV1 =
@@ -761,6 +855,7 @@ fn connect(
         viewporter,
         fractional,
         output_power,
+        cursor_shape,
         outputs: Vec::new(),
         seats: Vec::new(),
         kb: Keyboard { rate: DEFAULT_REPEAT_RATE_HZ, delay: DEFAULT_REPEAT_DELAY_MS, ..Default::default() },
@@ -773,6 +868,8 @@ fn connect(
         locked_notice: false,
         closed: false,
         pointer_activity: false,
+        pending_pointer: Vec::new(),
+        cursor: Cursor::Hidden,
     };
     globals.contents().with_list(|list| {
         for g in list {
@@ -857,6 +954,9 @@ fn drive(
         if std::mem::take(&mut state.pointer_activity) {
             app.pointer_activity();
         }
+        for input in std::mem::take(&mut state.pending_pointer) {
+            app.pointer(&input);
+        }
         for power in std::mem::take(&mut state.pending_display_power) {
             app.display_power(power);
         }
@@ -889,6 +989,8 @@ fn drive(
             LockPhase::Unlocked => break,
             _ => {}
         }
+
+        state.apply_cursor(app.cursor());
 
         // Paint.
         let redraw = app.needs_redraw();
@@ -1187,7 +1289,9 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
             if !caps.contains(wl_seat::Capability::Pointer) {
                 entry.release_pointer();
             } else if entry.pointer.is_none() {
-                entry.pointer = Some(seat.get_pointer(qh, ()));
+                let pointer = seat.get_pointer(qh, ());
+                entry.shape = state.cursor_shape.as_ref().map(|manager| manager.get_pointer(&pointer, qh, ()));
+                entry.pointer = Some(pointer);
             }
         }
     }
@@ -1242,10 +1346,37 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
 
 impl Dispatch<wl_pointer::WlPointer, ()> for State {
     fn event(state: &mut Self, pointer: &wl_pointer::WlPointer, event: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        let cursor = state.cursor;
+        let Some(seat) = state.seats.iter_mut().find(|s| s.pointer.as_ref() == Some(pointer)) else { return };
         match event {
-            // Hide the cursor over the lock screen.
-            wl_pointer::Event::Enter { serial, .. } => pointer.set_cursor(serial, None, 0, 0),
-            wl_pointer::Event::Motion { .. } | wl_pointer::Event::Button { .. } => state.pointer_activity = true,
+            wl_pointer::Event::Enter { serial, surface, surface_x, surface_y } => {
+                let Some(output) = surface.data::<u32>().copied() else { return };
+                let at = (surface_x as f32, surface_y as f32);
+                seat.over = Some(Over { output, serial, at });
+                // The compositor shows whatever cursor was there before.
+                seat.show_cursor(cursor);
+                state.note_pointer(PointerKind::Moved, output, at);
+            }
+            wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
+                state.pointer_activity = true;
+                let Some(over) = &mut seat.over else { return };
+                over.at = (surface_x as f32, surface_y as f32);
+                let (output, at) = (over.output, over.at);
+                state.note_pointer(PointerKind::Moved, output, at);
+            }
+            wl_pointer::Event::Button { button, state: button_state, .. } => {
+                state.pointer_activity = true;
+                let Some(over) = &seat.over else { return };
+                if button == BTN_LEFT && button_state == WEnum::Value(wl_pointer::ButtonState::Pressed) {
+                    let (output, at) = (over.output, over.at);
+                    state.note_pointer(PointerKind::Pressed, output, at);
+                }
+            }
+            wl_pointer::Event::Leave { .. } => {
+                if let Some(over) = seat.over.take() {
+                    state.note_pointer(PointerKind::Left, over.output, over.at);
+                }
+            }
             _ => {}
         }
     }
@@ -1293,6 +1424,8 @@ ignore_events!(
     ext_session_lock_manager_v1::ExtSessionLockManagerV1,
     zwlr_layer_shell_v1::ZwlrLayerShellV1,
     zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1,
+    wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+    wp_cursor_shape_device_v1::WpCursorShapeDeviceV1,
     wp_viewporter::WpViewporter,
     wp_viewport::WpViewport,
     wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
@@ -1314,6 +1447,16 @@ mod tests {
             actions.push(action);
         }
         (phase, actions)
+    }
+
+    #[test]
+    fn pointer_moves_merge_but_a_press_keeps_its_place() {
+        let at = |kind, x| PointerInput { kind, output: "DP-1".into(), x, y: 0.0 };
+        let mut pending = Vec::new();
+        for input in [at(PointerKind::Moved, 1.0), at(PointerKind::Moved, 2.0), at(PointerKind::Pressed, 2.0), at(PointerKind::Moved, 3.0), at(PointerKind::Moved, 4.0)] {
+            queue_pointer(&mut pending, input);
+        }
+        assert_eq!(pending, [at(PointerKind::Moved, 2.0), at(PointerKind::Pressed, 2.0), at(PointerKind::Moved, 4.0)]);
     }
 
     #[test]
