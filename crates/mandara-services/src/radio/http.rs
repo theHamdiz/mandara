@@ -125,11 +125,9 @@ impl Response {
 /// Connection failures, already worded for people.
 pub type Error = String;
 
-#[expect(deprecated, reason = "ring stays the provider: the alternative, AWS-LC, needs a C toolchain and cmake")]
 fn tls_config() -> Result<Arc<rustls::ClientConfig>, Error> {
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let builder = rustls::ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions().map_err(|e| e.to_string())?;
+    let builder = rustls::ClientConfig::builder_with_provider(mandara_install::http::crypto()).with_safe_default_protocol_versions().map_err(|e| e.to_string())?;
     Ok(Arc::new(builder.with_root_certificates(roots).with_no_client_auth()))
 }
 

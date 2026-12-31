@@ -3514,7 +3514,7 @@ pub(crate) fn includes_in(target: Target, text: &str) -> Vec<String> {
 
 fn include_specs(target: Target, text: &str) -> Vec<(String, bool, Load)> {
     if target == Target::Niri {
-        return kdl::KdlDocument::parse_v1(text)
+        return crate::compositor::niri_document(text)
             .map(|document| {
                 document
                     .nodes()
@@ -3570,14 +3570,19 @@ fn include_specs(target: Target, text: &str) -> Vec<(String, bool, Load)> {
         .collect()
 }
 
+/// Niri's configuration language is KDL 1.
+pub fn niri_document(text: &str) -> std::result::Result<kdl::KdlDocument, kdl::KdlError> {
+    text.parse()
+}
+
 pub(crate) fn niri_include(node: &kdl::KdlNode) -> Option<(&str, bool)> {
     if node.name().value() != "include" {
         return None;
     }
-    let path = node.get(0).and_then(kdl::KdlValue::as_string)?;
+    let path = node.get(0)?.value().as_string()?;
     let optional = node
         .get("optional")
-        .and_then(kdl::KdlValue::as_bool)
+        .and_then(|entry| entry.value().as_bool())
         .unwrap_or(false);
     Some((path, optional))
 }
@@ -4546,7 +4551,7 @@ pub fn target_chord(target: Target, bind: &Keybind) -> String {
 }
 
 fn niri_chords(text: &str) -> Vec<(usize, String)> {
-    let Ok(document) = kdl::KdlDocument::parse_v1(text) else {
+    let Ok(document) = crate::compositor::niri_document(text) else {
         return Vec::new();
     };
     document
@@ -5113,7 +5118,7 @@ mod look_tests {
         let niri = emit_niri(&managed(&on)).text;
         assert!(niri.contains("hot-corners"));
         // Still valid KDL v1 (Niri's dialect).
-        assert!(kdl::KdlDocument::parse_v1(&niri).is_ok(), "{niri}");
+        assert!(crate::compositor::niri_document(&niri).is_ok(), "{niri}");
         // Hyprland has no built-in hot corner: nothing to switch off.
         assert_eq!(
             emit_hyprland(&managed(&on)).text,
@@ -5278,7 +5283,7 @@ mod look_tests {
         );
         m.version = Some((26, 4));
         let text = emit_niri(&m).text;
-        kdl::KdlDocument::parse_v1(&text)
+        crate::compositor::niri_document(&text)
             .unwrap_or_else(|e| panic!("niri drop-in is not valid KDL v1: {e:?}\n{text}"));
         for needle in [
             "gaps 12",
@@ -5411,7 +5416,7 @@ mod look_tests {
             assert!(mango.contains(needle), "mango missing {needle}\n{mango}");
         }
         let niri = emit_niri(&managed(&c)).text;
-        kdl::KdlDocument::parse_v1(&niri)
+        crate::compositor::niri_document(&niri)
             .unwrap_or_else(|e| panic!("niri drop-in is not valid KDL v1: {e:?}\n{niri}"));
         for needle in [
             "default-column-width { proportion 0.5; }",
@@ -5605,7 +5610,7 @@ mod look_tests {
             "{mango}"
         );
         let niri = emit_niri(&plain).text;
-        kdl::KdlDocument::parse_v1(&niri).unwrap_or_else(|e| panic!("{e:?}\n{niri}"));
+        crate::compositor::niri_document(&niri).unwrap_or_else(|e| panic!("{e:?}\n{niri}"));
         assert!(
             niri.contains("focus-ring {\n        width 3\n    }")
                 && !niri.contains("active-gradient"),
@@ -6555,7 +6560,7 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
             ..Default::default()
         });
         let out = emit_niri(&managed(&cfg, &["super+t"]));
-        let doc = kdl::KdlDocument::parse_v1(&out.text)
+        let doc = crate::compositor::niri_document(&out.text)
             .unwrap_or_else(|e| panic!("invalid KDL v1: {e}\n{}", out.text));
         assert!(doc.nodes().iter().any(|n| n.name().value() == "binds"));
         assert!(
@@ -6661,7 +6666,7 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
             mango.skipped
         );
         let niri = emit_niri(&managed(&cfg, &[]));
-        kdl::KdlDocument::parse_v1(&niri.text)
+        crate::compositor::niri_document(&niri.text)
             .unwrap_or_else(|e| panic!("invalid KDL: {e:?}\n{}", niri.text));
         assert!(niri.text.contains("Mod+Shift+Comma {"), "{}", niri.text);
         assert!(

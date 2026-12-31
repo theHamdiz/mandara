@@ -9,7 +9,7 @@ pub(super) struct Niri;
 
 impl ShortcutFormat for Niri {
     fn parse(&self, source: &str) -> Result<Vec<Binding>> {
-        let doc = kdl::KdlDocument::parse_v1(source)?;
+        let doc = crate::compositor::niri_document(source)?;
         Ok(from_document(source, &doc))
     }
 }

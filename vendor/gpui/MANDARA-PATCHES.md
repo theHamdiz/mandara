@@ -90,7 +90,8 @@ GIF, BMP and SVG (wallpapers, avatars, album art, icons, thumbnails), so the
 DDS, EXR, farbfeld, HDR, QOI and TGA decoders are dropped. `img()` still
 decodes every format `ImageFormat` names, so a clipboard or notification image
 in one of them keeps its preview; a file in a dropped format fails to load like
-any other unsupported file. Together with `vendor/pure-onnx-ocr`'s patch 1
+any other unsupported file. The `rayon` feature is off too: nothing here uses
+`image`'s parallel iterators. Together with `vendor/pure-onnx-ocr`'s patch 1
 (which stops the OCR engine turning on all of the `image` crate's default
 formats) this takes `exr`, `qoi`, `pulp`, `zune-inflate`, `lebe`, `bit_field`
 and their helpers out of the build.

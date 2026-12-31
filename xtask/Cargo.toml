@@ -45,6 +45,7 @@ mandara-delta = { workspace = true, features = ["create", "sign"] }
 # so `verify` decodes with ruzstd too (the same version: one copy in the
 # lock tree).
 ureq.workspace = true
+rustls.workspace = true
 zstd = { version = "0.14", default-features = false }
 ruzstd = "0.9"
 # The shell's own template-manifest reader (`mandara-services`'

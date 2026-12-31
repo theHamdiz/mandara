@@ -76,7 +76,7 @@ pub trait Transport {
 
 impl Default for Client {
     fn default() -> Self {
-        Self { agent: ureq::Agent::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).max_redirects(0).http_status_as_error(false).build().into() }
+        Self { agent: mandara_install::http::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).max_redirects(0).http_status_as_error(false).build().into() }
     }
 }
 
@@ -223,7 +223,7 @@ mod tests {
                 }
                 write!(stream, "HTTP/1.1 {status} Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
             });
-            let client = Client { agent: ureq::Agent::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).http_status_as_error(false).proxy(None).build().into() };
+            let client = Client { agent: mandara_install::http::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).http_status_as_error(false).proxy(None).build().into() };
             let error = client.send_online(Client::request(Method::GET, &url, None, None).unwrap()).unwrap_err();
             assert_eq!(error.status, Some(status));
             assert!(!String::from(error).is_empty());
@@ -249,7 +249,7 @@ mod tests {
             stream.write_all(b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/private\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
         });
         let secret = Secret::new("fixture-key".into()).unwrap();
-        let client = Client { agent: ureq::Agent::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).max_redirects(0).http_status_as_error(false).proxy(None).build().into() };
+        let client = Client { agent: mandara_install::http::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).max_redirects(0).http_status_as_error(false).proxy(None).build().into() };
         let request = Client::request(Method::GET, &url, None, Some(Authorization::Bearer(&secret))).unwrap();
         assert!(String::from(client.send_online(request).unwrap_err()).contains("redirected"));
         server.join().unwrap();

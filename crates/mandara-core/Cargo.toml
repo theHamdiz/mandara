@@ -27,7 +27,6 @@ memmap2 = "0.9"
 rustix = { workspace = true, features = ["fs", "event"] }
 
 [dev-dependencies]
-approx.workspace = true
 # `examples/vram_probe.rs` opens real layer surfaces.
 gpui_platform.workspace = true
 

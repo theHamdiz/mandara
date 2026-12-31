@@ -147,6 +147,7 @@ pub mod window_capture;
 pub mod world_clock;
 
 pub use actor::ServiceHandle;
+pub use mandara_install::http;
 pub use audio::{AudioCommand, AudioService, AudioState, spawn_audio_service};
 pub use bluetooth::{BluetoothCommand, BluetoothService, BluetoothState, spawn_bluetooth_service};
 pub use clipboard::{

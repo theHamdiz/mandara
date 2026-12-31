@@ -8,8 +8,9 @@
 //! counter-clockwise so the recognition model sees horizontal text.
 
 use geo_types::Polygon;
-use image::{imageops, Rgb, RgbImage};
-use imageproc::geometric_transformations::{warp_into, Border, Interpolation, Projection};
+use image::{imageops, RgbImage};
+
+use crate::geometry::{warp_into, Projection};
 
 /// A quadrilateral given as `[top-left, top-right, bottom-right, bottom-left]`.
 pub type Quad = [(f64, f64); 4];
@@ -78,15 +79,8 @@ pub fn crop_quad(image: &RgbImage, quad: &Quad) -> Option<RgbImage> {
     let projection = Projection::from_control_points(from, to)?;
 
     let mut out = RgbImage::new(width, height);
-    // Mandara patch 3: imageproc 0.27 keeps the original constant-black border.
-    warp_into(
-        image,
-        projection,
-        // cv2.warpPerspective(..., flags=cv2.INTER_CUBIC) in PaddleOCR.
-        Interpolation::Bicubic,
-        Border::Constant(Rgb([0, 0, 0])),
-        &mut out,
-    );
+    // cv2.warpPerspective(..., flags=cv2.INTER_CUBIC) in PaddleOCR.
+    warp_into(image, &projection, &mut out);
 
     if height as f64 / width as f64 >= VERTICAL_TEXT_RATIO {
         // np.rot90 rotates counter-clockwise, i.e. 270 degrees clockwise.

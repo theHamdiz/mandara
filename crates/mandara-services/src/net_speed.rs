@@ -402,7 +402,7 @@ pub fn public_ip(endpoint: &str) -> Result<IpAddr, String> {
     if !endpoint.starts_with("https://") && !endpoint.starts_with("http://") {
         return Err(t("The public IP endpoint must be an http(s) URL").into());
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(PUBLIC_IP_TIMEOUT)).build().into();
+    let agent: ureq::Agent = mandara_install::http::config_builder().timeout_global(Some(PUBLIC_IP_TIMEOUT)).build().into();
     let mut reply = agent.get(endpoint).header("Accept", "text/plain").call().map_err(|e| e.to_string())?;
     let mut body = String::new();
     reply.body_mut().as_reader().take(MAX_IP_REPLY).read_to_string(&mut body).map_err(|e| e.to_string())?;
@@ -455,7 +455,7 @@ pub fn speed_test(megabytes: u64, progress: Arc<SpeedProgress>) -> Result<SpeedR
     crate::offline::check()?;
     let expected = megabytes.clamp(1, MAX_TEST_MEGABYTES) * BYTES_PER_MEGABYTE;
     progress.expected.store(expected, Ordering::Relaxed);
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_connect(Some(SPEED_TEST_CONNECT_TIMEOUT)).timeout_global(Some(SPEED_TEST_TIMEOUT)).build().into();
+    let agent: ureq::Agent = mandara_install::http::config_builder().timeout_connect(Some(SPEED_TEST_CONNECT_TIMEOUT)).timeout_global(Some(SPEED_TEST_TIMEOUT)).build().into();
     let started = Instant::now();
     let mut reply = agent.get(&speed_test_url(megabytes)).call().map_err(|e| e.to_string())?;
     let mut reader = reply.body_mut().with_config().limit(expected + BYTES_PER_MEGABYTE).reader();

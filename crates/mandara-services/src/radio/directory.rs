@@ -116,7 +116,7 @@ pub fn search(query: &str, limit: usize) -> Result<Vec<Found>, String> {
         return Ok(Vec::new());
     }
     let limit = limit.clamp(1, MAX_RESULTS);
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(TIMEOUT)).build().into();
+    let agent: ureq::Agent = mandara_install::http::config_builder().timeout_global(Some(TIMEOUT)).build().into();
     // Ask for a few more: some are filtered out.
     let mut resp = agent
         .get(&search_url(query, (limit + limit / 2).min(MAX_RESULTS)))

@@ -675,7 +675,7 @@ pub fn load(location: &str) -> Result<Loaded, String> {
         if crate::offline::is_offline() {
             return std::fs::read_to_string(&cache).map(Loaded::from).map_err(|_| crate::offline::blocked());
         }
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(FETCH_TIMEOUT)).build().into();
+        let agent: ureq::Agent = mandara_install::http::config_builder().timeout_global(Some(FETCH_TIMEOUT)).build().into();
         let fetched = agent.get(&url).call().map_err(|e| e.to_string()).and_then(|mut r| r.body_mut().with_config().limit(MAX_ICS_BYTES).read_to_string().map_err(|e| e.to_string()));
         return match fetched {
             Ok(text) => {

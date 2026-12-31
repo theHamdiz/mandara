@@ -80,7 +80,7 @@ pulseaudio.workspace = true
 symphonia.workspace = true
 # Internet radio streams: the TLS stack, roots and response parser `ureq`
 # already links, used directly for long-lived, interruptible ICY streams.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls.workspace = true
 webpki-roots = "1"
 httparse = "1"
 rustfft.workspace = true
@@ -109,7 +109,6 @@ palette.workspace = true
 libc.workspace = true
 # Notification rules; shell event sounds (pure-Rust Vorbis / WAV decoders).
 regex = "1"
-lewton = "0.10"
 hound = "3.5"
 # Self-update (self_update.rs): the delta format's apply side (pure-Rust
 # bipatch + ruzstd), semver ordering (already in the lock tree), and the

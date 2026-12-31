@@ -217,7 +217,7 @@ fn best_match<'a>(records: &'a [Record], q: &TrackQuery) -> Option<&'a Record> {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(HTTP_TIMEOUT)).http_status_as_error(false).build().into()
+    mandara_install::http::config_builder().timeout_global(Some(HTTP_TIMEOUT)).http_status_as_error(false).build().into()
 }
 
 /// `Ok(None)` on 404.

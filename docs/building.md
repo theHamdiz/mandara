@@ -50,28 +50,18 @@ to fetch pinned GitHub dependencies, including the first build on Nix runners.
 
 ## Build options: memory allocator
 
-The `mandara` binary picks its global allocator at build time with exactly
-one `alloc-*` feature of `mandara-app`:
-
-| Feature | Allocator | Notes |
-|---|---|---|
-| `alloc-system-tuned` (default) | glibc malloc, tuned | no C allocator: at most 2 arenas, `malloc_trim(0)` every 30 s |
-| `alloc-jemalloc` | jemalloc | C (`tikv-jemallocator`); background purge thread, 2 arenas, short decay |
-| `alloc-mimalloc` | mimalloc v3 | C, vendored by the `mimalloc` crate |
-| `alloc-mimalloc-v2` | mimalloc v2 | the previous mimalloc line |
-| `alloc-system` | glibc malloc | untouched, for comparison |
+Mandara uses the system's malloc. The default feature `alloc-system-tuned` of
+`mandara-app` tunes glibc's: at most 2 arenas, a fixed mmap threshold, and a
+trim after large caches are released. `--no-default-features` builds with glibc
+malloc untouched, for comparison:
 
 ```bash
-# the default (tuned system allocator)
-cargo build --release -p mandara-app
-# jemalloc instead (needs a C compiler)
-cargo build --release -p mandara-app --no-default-features --features alloc-jemalloc
+cargo build --release -p mandara-app --no-default-features
 ```
 
-The allocator only serves Rust allocations; the C libraries the shell loads
-(Mesa, FreeType, fontconfig) keep using glibc malloc. The startup log names
-the allocator (`config: … (allocator: …)`). The measurements behind the
-default are in [docs/releasing.md](releasing.md#memory-allocator).
+The startup log names the allocator (`config: … (allocator: …)`). The
+measurements behind the default, against mimalloc and jemalloc, are in
+[docs/releasing.md](releasing.md#memory-allocator).
 
 The workspace contains these crates:
 

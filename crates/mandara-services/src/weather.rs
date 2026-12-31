@@ -263,7 +263,7 @@ const COMMAND_QUEUE: usize = 16;
 /// kept agent only held its idle connection, TLS session and ~0.5 MiB of
 /// I/O buffers between them.
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(HTTP_TIMEOUT)).build().into()
+    mandara_install::http::config_builder().timeout_global(Some(HTTP_TIMEOUT)).build().into()
 }
 
 fn fetch(q: WeatherQuery) -> Result<Weather, String> {

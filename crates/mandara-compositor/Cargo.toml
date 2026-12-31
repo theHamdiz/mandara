@@ -22,6 +22,7 @@ rustix = { workspace = true, features = ["event", "net", "pipe"] }
 # outputs (xdg-output) and windows (wlr foreign toplevel).
 wayland-client.workspace = true
 wayland-scanner.workspace = true
+# Named by the code wayland-scanner generates.
 wayland-backend.workspace = true
 wayland-protocols = { workspace = true, features = ["staging"] }
 wayland-protocols-wlr.workspace = true

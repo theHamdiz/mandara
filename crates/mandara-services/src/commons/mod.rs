@@ -212,7 +212,7 @@ struct Https(ureq::Agent);
 impl Https {
     fn new(https_only: bool) -> Self {
         Self(
-            ureq::Agent::config_builder()
+            mandara_install::http::config_builder()
                 .https_only(https_only)
                 .http_status_as_error(false)
                 .max_redirects(0)

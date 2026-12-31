@@ -1582,7 +1582,7 @@ mod tests {
             ..Default::default()
         };
         let text = niri_blocks(&[dell(), laptop_off(), fs]);
-        kdl::KdlDocument::parse_v1(&text)
+        crate::compositor::niri_document(&text)
             .unwrap_or_else(|e| panic!("invalid KDL v1: {e:?}\n{text}"));
         for needle in [
             "output \"DP-1\"",
@@ -1660,7 +1660,7 @@ mod tests {
                 .contains("monitor = DP-1, 3840x2160@59.997")
         );
         let niri = emit_niri(&m).text;
-        kdl::KdlDocument::parse_v1(&niri)
+        crate::compositor::niri_document(&niri)
             .unwrap_or_else(|e| panic!("invalid KDL v1: {e:?}\n{niri}"));
         assert_eq!(
             niri.matches("output \"DP-1\"").count(),

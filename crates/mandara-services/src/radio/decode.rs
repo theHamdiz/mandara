@@ -1,17 +1,17 @@
 //! Decoding a live stream from the jitter buffer with `symphonia`: MP3,
 //! AAC (ADTS) and Ogg Vorbis, packet by packet, into stereo frames. The
-//! sample buffer is made once and reused, so steady playback allocates
+//! sample buffer grows once and is reused, so steady playback allocates
 //! only what the demuxer needs per packet.
 
 use std::sync::Arc;
 
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{CODEC_TYPE_AAC, CODEC_TYPE_MP3, CODEC_TYPE_OPUS, CODEC_TYPE_VORBIS, Decoder, DecoderOptions};
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_MP3, CODEC_ID_OPUS, CODEC_ID_VORBIS};
+use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymError;
-use symphonia::core::formats::{FormatOptions, FormatReader};
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions, ReadOnlySource};
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 
 use super::ring::{Ring, SharedReader};
 use super::station::Codec;
@@ -64,12 +64,12 @@ pub fn audio_like(content_type: Option<&str>) -> bool {
 /// The open decoder of one connection's audio.
 pub struct Source {
     format: Box<dyn FormatReader>,
-    decoder: Box<dyn Decoder>,
+    decoder: Box<dyn AudioDecoder>,
     track: u32,
     pub rate: u32,
     pub channels: u8,
     pub codec: Codec,
-    buf: Option<SampleBuffer<f32>>,
+    buf: Vec<f32>,
     bad: u32,
 }
 
@@ -91,27 +91,28 @@ impl Source {
             Codec::Opus => return Err(mandara_i18n::t("Opus streams aren't supported yet").into()),
             Codec::Unknown => {}
         }
-        let probed = symphonia::default::get_probe()
-            .format(&hint, mss, &FormatOptions { enable_gapless: false, ..FormatOptions::default() }, &MetadataOptions::default())
+        let format = symphonia::default::get_probe()
+            .probe(&hint, mss, FormatOptions::default(), MetadataOptions::default())
             .map_err(|e| match e {
                 SymError::Unsupported(_) => mandara_i18n::t("This station uses a format Mandara can't play").to_string(),
                 other => other.to_string(),
             })?;
-        let format = probed.format;
-        let track = format.default_track().ok_or_else(|| mandara_i18n::t("The stream has no audio").to_string())?;
-        let params = &track.codec_params;
+        let (track, params) = format
+            .default_track(TrackType::Audio)
+            .and_then(|track| Some((track.id, track.codec_params.as_ref()?.audio()?.clone())))
+            .ok_or_else(|| mandara_i18n::t("The stream has no audio").to_string())?;
         let codec = match params.codec {
-            CODEC_TYPE_MP3 => Codec::Mp3,
-            CODEC_TYPE_AAC => Codec::Aac,
-            CODEC_TYPE_VORBIS => Codec::Vorbis,
+            CODEC_ID_MP3 => Codec::Mp3,
+            CODEC_ID_AAC => Codec::Aac,
+            CODEC_ID_VORBIS => Codec::Vorbis,
             _ => codec,
         };
-        let decoder = symphonia::default::get_codecs().make(params, &DecoderOptions::default()).map_err(|_| {
-            if params.codec == CODEC_TYPE_OPUS { mandara_i18n::t("Opus streams aren't supported yet") } else { mandara_i18n::t("This station uses a format Mandara can't play") }.to_string()
+        let decoder = symphonia::default::get_codecs().make_audio_decoder(&params, &AudioDecoderOptions::default().gapless(false)).map_err(|_| {
+            if params.codec == CODEC_ID_OPUS { mandara_i18n::t("Opus streams aren't supported yet") } else { mandara_i18n::t("This station uses a format Mandara can't play") }.to_string()
         })?;
         let rate = params.sample_rate.filter(|r| (8_000..=192_000).contains(r)).unwrap_or(44_100);
-        let channels = params.channels.map_or(2, |c| c.count().clamp(1, 8) as u8);
-        Ok(Self { track: track.id, format, decoder, rate, channels, codec, buf: None, bad: 0 })
+        let channels = params.channels.as_ref().map_or(2, |c| c.count().clamp(1, 8) as u8);
+        Ok(Self { track, format, decoder, rate, channels, codec, buf: Vec::new(), bad: 0 })
     }
 
     /// Decodes the next packet, handing its frames (as stereo) to `frame`.
@@ -119,8 +120,8 @@ impl Source {
     pub fn next(&mut self, frame: &mut impl FnMut([f32; 2])) -> Result<bool, String> {
         loop {
             let packet = match self.format.next_packet() {
-                Ok(p) => p,
-                Err(SymError::IoError(_)) => return Ok(false),
+                Ok(Some(p)) => p,
+                Ok(None) | Err(SymError::IoError(_)) => return Ok(false),
                 Err(SymError::ResetRequired) => return Ok(false),
                 Err(e) => {
                     self.bad += 1;
@@ -130,7 +131,7 @@ impl Source {
                     continue;
                 }
             };
-            if packet.track_id() != self.track {
+            if packet.track_id != self.track {
                 continue;
             }
             let decoded = match self.decoder.decode(&packet) {
@@ -146,23 +147,15 @@ impl Source {
                 Err(e) => return Err(e.to_string()),
             };
             self.bad = 0;
-            let spec = *decoded.spec();
-            let frames = decoded.frames();
-            if frames == 0 {
+            if decoded.frames() == 0 {
                 continue;
             }
-            let need = decoded.capacity();
-            let buf = match &mut self.buf {
-                Some(b) if b.capacity() >= need * spec.channels.count() => b,
-                slot => slot.insert(SampleBuffer::new(need as u64, spec)),
-            };
-            buf.copy_interleaved_ref(decoded);
-            let ch = spec.channels.count().max(1);
-            let samples = buf.samples();
-            if spec.rate != self.rate && spec.rate != 0 {
-                self.rate = spec.rate;
+            let (rate, ch) = (decoded.spec().rate(), decoded.num_planes().max(1));
+            decoded.copy_to_vec_interleaved(&mut self.buf);
+            if rate != 0 {
+                self.rate = rate;
             }
-            for f in samples.chunks_exact(ch) {
+            for f in self.buf.chunks_exact(ch) {
                 frame(if ch == 1 { [f[0], f[0]] } else { [f[0], f[1]] });
             }
             return Ok(true);
