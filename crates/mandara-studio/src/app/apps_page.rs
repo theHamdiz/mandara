@@ -277,7 +277,7 @@ fn source_color(source: Source, p: &MandaraPalette) -> Color {
         Source::Snap => p.tertiary,
         Source::AppImage => p.warning_amber,
         Source::Local => p.success_emerald,
-        Source::Mandara => p.primary,
+        Source::Mandara | Source::Skwir => p.primary,
         Source::Unknown => p.on_surface_variant,
         _ => p.primary,
     }

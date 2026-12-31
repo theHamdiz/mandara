@@ -9197,6 +9197,7 @@ The link stops working after this long
 The link stops working once your phone has downloaded the item
 The list is full — remove a widget to add another
 The list launcher: a drawer rising from the bottom edge, search next to the edge
+The list of installed apps can't be read, so it was left alone: {error}
 The lists and the font files come from GitHub and jsDelivr, previews from Google Fonts. These services see your internet address. Nothing is contacted until you turn this on, or press a button that needs it, such as Install or Add. A source you add is contacted at its own address.
 The live wallpaper request was cancelled.
 The local agent could not compile this command

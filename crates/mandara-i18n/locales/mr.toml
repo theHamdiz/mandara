@@ -5227,6 +5227,7 @@
 "The day" = "दिवस"
 "The hour" = "तास"
 "The list is full — remove a widget to add another" = "यादी भरली — दुसरे जोडण्यासाठी विजेट काढा"
+"The list of installed apps can't be read, so it was left alone: {error}" = "इंस्टॉल केलेल्या ॲप्सची यादी वाचता आली नाही, म्हणून ती तशीच ठेवली: {error}"
 "Title (optional)" = "शीर्षक (ऐच्छिक)"
 "Vertical poem" = "उभी कविता"
 "Wave" = "लहर"

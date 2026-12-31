@@ -5227,6 +5227,7 @@
 "The day" = "O dia"
 "The hour" = "A hora"
 "The list is full — remove a widget to add another" = "A lista está cheia — remova um widget para adicionar outro"
+"The list of installed apps can't be read, so it was left alone: {error}" = "Não foi possível ler a lista de aplicativos instalados, então ela não foi alterada: {error}"
 "Title (optional)" = "Título (opcional)"
 "Vertical poem" = "Poema vertical"
 "Wave" = "Onda"
