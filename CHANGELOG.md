@@ -28,6 +28,7 @@ The desktop's shelves and the shelf in Skwir, Mandara's Files app, are one.
   file whose name isn't valid text could lose every shelf at the next start.
 - **A shelf's shadow fades out** on light windows instead of ending in a faint
   square.
+- **Menus on a low shelf scroll,** so their last entries can be reached.
 
 ## 0.79.0 — 2026-12-31
 
