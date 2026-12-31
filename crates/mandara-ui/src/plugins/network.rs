@@ -134,6 +134,9 @@ const RATE_ARROW_GAP_PX: f32 = 4.0;
 
 // Access point rows.
 const ROW_PAD_X_PX: f32 = 10.0;
+/// End padding on rows: keeps the trailing control clear of both scrollbar
+/// hit lanes (the outer sections bar and the inset network-list bar).
+const ROW_END_PAD_PX: f32 = ROW_PAD_X_PX + 2.0 * crate::scrollbar::HIT_W_PX;
 const ROW_RADIUS_PX: f32 = 12.0;
 const ROW_GAP_PX: f32 = 12.0;
 const ROW_BARS_W_PX: f32 = 18.0;
@@ -423,7 +426,8 @@ fn vpn_row(i: usize, vpn: &VpnInfo, vpns: &Rc<RefCell<Vpns>>, view: gpui::Entity
     div()
         .id(("vpn", i))
         .h(px(ROW_H))
-        .px(px(ROW_PAD_X_PX))
+        .pad_start(px(ROW_PAD_X_PX))
+        .pad_end(px(ROW_END_PAD_PX))
         .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
         .row()
         .items_center()
@@ -572,7 +576,8 @@ fn ap_row(i: usize, ap: &AccessPoint, palette: &MandaraPalette) -> gpui::Statefu
     div()
         .id(("ap", i))
         .h(px(ROW_H))
-        .px(px(ROW_PAD_X_PX))
+        .pad_start(px(ROW_PAD_X_PX))
+        .pad_end(px(ROW_END_PAD_PX))
         .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
         .row()
         .items_center()
@@ -1022,7 +1027,7 @@ mod tests {
     #[gpui::test]
     fn nested_scrollbars_can_each_be_dragged(cx: &mut gpui::TestAppContext) {
         use crate::scrollbar::{HIT_W_PX, INSET_PX, THUMB_MIN_PX, ScrollbarState, thumb};
-        use gpui::{MouseButton, Modifiers, Render, point};
+        use gpui::{Bounds, MouseButton, Modifiers, Render, canvas, point};
 
         struct Nested {
             palette: MandaraPalette,
@@ -1031,16 +1036,28 @@ mod tests {
             list_scroll: UniformListScrollHandle,
             list_bar: Rc<ScrollbarState>,
             aps: Rc<Vec<AccessPoint>>,
+            first_row: Rc<RefCell<Option<Bounds<gpui::Pixels>>>>,
         }
 
         impl Render for Nested {
             fn render(&mut self, _window: &mut gpui::Window, _cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
                 let palette = self.palette.clone();
                 let aps = self.aps.clone();
+                let first_row = self.first_row.clone();
                 let lang = mandara_i18n::language();
                 let rows = move |range: std::ops::Range<usize>, _: &mut gpui::Window, _: &mut App| {
                     let _lang = mandara_i18n::scoped(Some(lang));
-                    range.filter_map(|i| aps.get(i).map(|ap| (i, ap))).map(|(i, ap)| ap_row(i, ap, &palette).into_any_element()).collect::<Vec<_>>()
+                    range
+                        .filter_map(|i| aps.get(i).map(|ap| (i, ap)))
+                        .map(|(i, ap)| {
+                            let mut row = ap_row(i, ap, &palette);
+                            if i == 0 {
+                                let seen = first_row.clone();
+                                row = row.child(canvas(move |bounds, _, _| *seen.borrow_mut() = Some(bounds), |_, _, _, _| {}).w(px(0.0)).h(px(ROW_H)));
+                            }
+                            row.into_any_element()
+                        })
+                        .collect::<Vec<_>>()
                 };
                 let list = network_list(self.aps.len(), list_view_h(DEFAULT_NETWORKS_SHOWN as usize, self.aps.len()), rows, &self.list_scroll, &self.list_bar, &self.palette);
                 let body = div()
@@ -1073,6 +1090,7 @@ mod tests {
         let short_h = PAD * 2.0 + HEADER_H + GAP + HERO_H + GAP + 2.0 * ROW_H;
         let sections_scroll = gpui::ScrollHandle::new();
         let list_scroll = UniformListScrollHandle::new();
+        let first_row = Rc::new(RefCell::new(None));
         let window = cx
             .open_window(gpui::size(px(PANEL_W), px(short_h)), |_, _| Nested {
                 palette: mandara_theme::engine::default_palette(true),
@@ -1081,6 +1099,7 @@ mod tests {
                 list_scroll: list_scroll.clone(),
                 list_bar: ScrollbarState::new(),
                 aps,
+                first_row: first_row.clone(),
             })
             .into();
         let mut win = gpui::VisualTestContext::from_window(window, cx);
@@ -1092,6 +1111,11 @@ mod tests {
         let list_viewport = list_handle.bounds();
         assert!(sections_scroll.max_offset().y > px(0.0), "the outer sections scroller overflows");
         assert!(list_max > 0.0, "the inner network list overflows");
+        let row = first_row.borrow().unwrap();
+        assert!(
+            row.right() - px(ROW_END_PAD_PX) <= list_viewport.right() - px(2.0 * HIT_W_PX),
+            "the row's trailing control stays clear of both scrollbar lanes"
+        );
 
         // The inner thumb sits in its own lane, inset by HIT_W_PX from the
         // outer scrollbar's hit strip on the end edge.
