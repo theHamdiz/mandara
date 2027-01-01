@@ -24,6 +24,10 @@ instead of a terminal, and a display's adaptive sync stays the way you set it.
 
 ### Fixed
 
+- **The volume no longer jumps back on Plasma.** Plasma's volume keys stop at
+  100 %, and pressing one at 130 % threw the volume down to 100 %. Mandara now
+  keeps to Plasma's own ceiling. For more, turn on *Raise maximum volume* in
+  Plasma's sound settings.
 - **Adaptive sync stays on.** Hyprland calls it off whenever it isn't needed at
   that moment, and Mandara saved that as your choice. It now saves only what you
   choose in Studio → Displays, *Fullscreen only* included, and a setting of your

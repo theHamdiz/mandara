@@ -1208,6 +1208,15 @@ Appearance → Hide Plasma's own pills** to keep only Mandara's. It changes one 
 under `[OSD]` in `~/.config/plasmarc`), and puts back what was there when you
 turn it off, turn Mandara's pills off or uninstall Mandara.
 
+**Volume above 100 % on Plasma.** Plasma handles the volume keys and stops at
+100 % until you turn on *Raise maximum volume* in its sound settings. Mandara
+keeps to the same ceiling for your speakers and microphone, so that a key
+never throws the volume back; apps of their own can still go to 150 %.
+
+**The wallpaper on Plasma.** Plasma draws a desktop of its own, usually in
+front of Mandara's wallpaper. Choose your picture in Plasma then, and leave
+Mandara's wallpaper off: it would only use memory.
+
 **Plasma takes long to appear after you log in.** Mandara Login hands over as
 soon as your password is accepted. If the wait comes after that, try
 **System Settings → Colors & Themes → Splash Screen → None**: Plasma's splash

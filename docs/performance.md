@@ -144,6 +144,29 @@ and 10 or 27 for the main menu, are the same speed:
 | First search through all hadith | 1231 | 1250 |
 | Screenshot of the screen is on the clipboard | 32 | 35 |
 
+### What the compositor holds
+
+Every program's windows also cost something in the compositor: it keeps the
+pictures it is handed and puts them on the screen. Mandara's figures, in Studio
+and in `mandara msg diagnostics memory`, are Mandara's own processes, so this
+part is not in them. It was measured on Plasma 6.8 on 2027-01-01 with release
+0.84.0, at 2880 × 1800, scale 1.5, on a small integrated GPU (Radeon, two
+compute units), without a physical screen, a minute after the start, twice:
+
+| Plasma alone → with Mandara | First | Second |
+|---|---|---|
+| Fair share of everything, MiB | 433 → 487 | 432 → 492 |
+| of that, Mandara's processes | 56 | 61 |
+| Memory the GPU uses in all, MiB | 284 → 403 | 306 → 405 |
+| GPU busy, of each second | 0 → 6.7 ms | 0 → 11.7 ms |
+| of that, KWin | 4.7 ms | 8.7 ms |
+
+KWin and Plasma's own shell took no more memory than before. Adding up the
+video memory of every process shows more than there is: about 92 of the 100 MiB
+listed for Mandara are the same pictures KWin lists as its own. The GPU works
+when something on the bar changes, such as a clock with seconds or a moving
+ring; with a bar that stays still it does nothing.
+
 To repeat the idle and start figures, run `cargo xtask resource-check`
 ([how](development.md)); it prints the fair share settled and at its highest.
 

@@ -25,6 +25,7 @@ const PULSE_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub mod heard;
 pub mod mute;
+mod desktop_limit;
 #[cfg(target_os = "freebsd")]
 mod oss;
 
@@ -58,10 +59,17 @@ pub fn set_volume_limit(limit: f32) {
     VOLUME_LIMIT.store(limit.clamp(0.0, MAX_VOLUME).to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The highest volume commands may set.
+/// The highest volume commands may set for a device.
 pub fn volume_limit() -> f32 {
+    allowed(stream_limit())
+}
+
+/// The same for one app, which no desktop's keys reach.
+fn stream_limit() -> f32 {
     f32::from_bits(VOLUME_LIMIT.load(std::sync::atomic::Ordering::Relaxed))
 }
+
+pub use desktop_limit::allowed;
 const NORM: f32 = 0x10000 as f32;
 /// Re-read the server state at least this often (events cover changes).
 const FALLBACK_POLL: Duration = Duration::from_secs(10);
@@ -233,6 +241,7 @@ fn read_state(p: &mut Pulse) -> Result<AudioState, String> {
 }
 
 fn read_snapshot(p: &mut Pulse) -> Result<(AudioState, Vec<u32>), String> {
+    desktop_limit::refresh();
     let (default_sink, source) = p.defaults()?;
     let sinks = p.request::<protocol::SinkInfoList>(Command::GetSinkInfoList).ok();
     let inputs = p.request::<protocol::SinkInputInfoList>(Command::GetSinkInputInfoList).ok();
@@ -385,7 +394,7 @@ fn execute(p: &mut Pulse, state: &AudioState, command: AudioCommand, global: &mu
             Ok(if mute { "input muted" } else { "input unmuted" }.into())
         }
         AudioCommand::SetStreamVolume(indices, v) => {
-            let v = v.clamp(0.0, volume_limit());
+            let v = v.clamp(0.0, stream_limit());
             for &index in &indices {
                 let info: protocol::SinkInputInfo = p.request(Command::GetSinkInputInfo(index))?;
                 let channels = info.cvolume.channels().len();
