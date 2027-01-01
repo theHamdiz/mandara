@@ -148,6 +148,12 @@ Plasma Wayland is supported through the native KWin driver. Plasma keeps
 its own compositor settings and secure lock screen; see [Plasma setup](install.md#plasma--kwin).
 GNOME uses its own shell and is not supported. Mandara does not run on X11.
 
+You can keep GNOME, Xfce or another desktop and add a compositor next to it;
+you pick between them on your login screen. The installer checks this before it
+changes anything: with no supported compositor it offers to install one, and if
+you'd rather not, it stops and tells you what to do.
+[Install → No compositor yet](install.md#no-compositor-yet)
+
 ## Does Mandara support Arabic and other languages?
 
 Yes. The interface comes in twenty-one languages: English, Arabic, Bengali,

@@ -80,6 +80,10 @@ pub struct InstallArgs {
         help = mandara_i18n::t("Compositor (default: detected)"),
         long_help = mandara_i18n::t("Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl or zoolander (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation."))]
     pub compositor: Option<String>,
+    /// Install even though no compositor Mandara supports is installed: you
+    /// add one later.
+    #[arg(long, conflicts_with = "compositor", help = mandara_i18n::t("Install even when no supported compositor is installed (you add one later)."))]
+    pub without_compositor: bool,
     /// GitHub repository releases and sources come from (default
     /// theHamdiz/mandara, or $MANDARA_REPO). $MANDARA_RELEASE_BASE=<url>
     /// uses a mirror (needs --version).

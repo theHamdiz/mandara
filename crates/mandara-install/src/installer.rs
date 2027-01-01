@@ -13,6 +13,7 @@ use std::time::Duration;
 mod path;
 mod completion;
 mod immutable;
+mod needs_compositor;
 use immutable::Layer;
 use path::{add_to_path, path_hint};
 #[cfg(test)]
@@ -219,11 +220,19 @@ pub struct Facts {
     /// The release keys signatures are checked against (the shipped ones;
     /// a test key in tests).
     pub release_keys: Vec<PublicKey>,
+    /// The supported compositor this session runs on (its id in
+    /// [`compositors::SUPPORTED`]): `mandara` itself knows how to tell.
+    pub running: Option<&'static str>,
+    /// `$XDG_CURRENT_DESKTOP`.
+    pub desktop: String,
+    /// The session says it runs on X11 (`$XDG_SESSION_TYPE`).
+    pub x11: bool,
 }
 
 impl Facts {
-    /// Detects the real system.
-    pub fn detect(host: &dyn Host, repo: Option<&str>) -> Facts {
+    /// Detects the real system. `running` names the compositor of this
+    /// session, when Mandara supports it.
+    pub fn detect(host: &dyn Host, repo: Option<&str>, running: Option<&str>) -> Facts {
         let root = PathBuf::from("/");
         let os_text = ["etc/os-release", "usr/lib/os-release"].iter().find_map(|p| std::fs::read_to_string(root.join(p)).ok()).unwrap_or_default();
         let os = OsRelease::parse(&os_text);
@@ -260,6 +269,9 @@ impl Facts {
             xdg_config: env("XDG_CONFIG_HOME"),
             xdg_data_dirs: env("XDG_DATA_DIRS"),
             release_keys: signing::trusted_keys(),
+            running: running.and_then(compositors::by_name).map(|c| c.id),
+            desktop: env("XDG_CURRENT_DESKTOP").unwrap_or_default(),
+            x11: env("XDG_SESSION_TYPE").is_some_and(|kind| kind.eq_ignore_ascii_case("x11")),
         }
     }
 
@@ -563,6 +575,9 @@ impl<'a> Installer<'a> {
             self.say(Level::Info, t("Cancelled — nothing was changed."));
             return Ok(());
         }
+        // Decided before anything changes: without a compositor Mandara
+        // could never start.
+        let compositor = self.required_compositor()?;
         // An install stopped halfway goes first, so the shell and its
         // companions match again before anything is decided. The running
         // binary is what "this binary" installs: that undo may remove or
@@ -576,7 +591,9 @@ impl<'a> Installer<'a> {
         if deps {
             self.deps(source == Source::Build)?;
         }
-        self.offer_compositor();
+        if let Some((c, package)) = compositor {
+            self.install_compositor(c, package)?;
+        }
         let stage = match source {
             Source::This => Some(self.verify_self()?),
             Source::Build => self.build_source()?,
@@ -753,136 +770,6 @@ impl<'a> Installer<'a> {
             self.say(Level::Ok, "package databases up to date");
         }
         Ok(())
-    }
-
-    // ── A compositor ────────────────────────────────────────────────────
-
-    /// Installs a compositor from the distribution's own repositories: the
-    /// one `--compositor` names when it is missing (after asking; `--yes`
-    /// counts, since it was named), or, when no supported compositor is
-    /// installed, the one picked from a numbered list (only when someone
-    /// answers: never unattended without `--compositor`). `mandara setup`
-    /// then hooks Mandara into it.
-    fn offer_compositor(&mut self) {
-        let distro = self.facts.os.display_name().to_string();
-        if let Some(name) = self.args.compositor.clone() {
-            let Some(c) = compositors::by_name(&name) else { return };
-            if c.installed(|p| self.has(p)) {
-                return;
-            }
-            self.say(Level::Step, "Installing a compositor");
-            let setup = format!("mandara setup --compositor {}", c.id);
-            if self.args.no_deps {
-                self.say(Level::Warn, format!("{} isn't installed (--no-deps): install it with your package manager, then run `{setup}`", c.label));
-                return;
-            }
-            let Some(package) = self.compositor_package(c) else {
-                self.say(Level::Warn, format!("{} isn't installed, and {distro}'s repositories don't carry it: install it yourself, then run `{setup}`", c.label));
-                return;
-            };
-            if self.ask(&format!("{} isn't installed. Install it now ({package}, from your distribution's repositories)?", c.label), true) {
-                self.install_compositor(c, package);
-            } else {
-                self.say(Level::Info, format!("skipped; install {} yourself, then run `{setup}`", c.label));
-            }
-            return;
-        }
-        if compositors::any_installed(|p| self.has(p)) {
-            return;
-        }
-        self.say(Level::Step, "Installing a compositor");
-        self.say(Level::Info, mandara_i18n::tf("No supported compositor is installed ({compositors}).", &[("compositors", &compositors::names())]));
-        if self.args.no_deps {
-            self.say(Level::Info, "install one with your package manager (--no-deps), then run `mandara setup`");
-            return;
-        }
-        let mut offered: Vec<(&'static Compositor, &'static str)> = Vec::new();
-        let mut elsewhere: Vec<&'static str> = Vec::new();
-        for c in compositors::SUPPORTED {
-            // Detect existing Plasma sessions, but don't offer an entire
-            // desktop installation as a standalone window manager.
-            if c.id == "kwin" { continue; }
-            match self.compositor_package(c) {
-                Some(p) => offered.push((c, p)),
-                None => elsewhere.push(c.label),
-            }
-        }
-        if offered.is_empty() {
-            self.say(Level::Warn, format!("{distro}'s repositories don't carry any of them: install one yourself, then run `mandara setup`"));
-            return;
-        }
-        let names: Vec<&str> = offered.iter().map(|(c, _)| c.id).collect();
-        if self.args.yes && !self.dry() {
-            self.say(Level::Info, format!("not installing one unasked (--yes): rerun with --compositor {}, or install one yourself and run `mandara setup`", names.join("|")));
-            return;
-        }
-        for (i, (c, package)) in offered.iter().enumerate() {
-            let recommended = if i == 0 { " (recommended)" } else { "" };
-            self.say(Level::Info, format!("  {}) {}{recommended} · {package}", i + 1, c.label));
-        }
-        self.say(Level::Info, "  0) None: I'll install one myself");
-        if !elsewhere.is_empty() {
-            self.say(Level::Detail, format!("not in {distro}'s repositories: {}", elsewhere.join(", ")));
-        }
-        if self.dry() && self.package_manager().is_some_and(|pm| !index::missing(pm, &self.facts.root).is_empty()) {
-            self.say(Level::Detail, "from Mandara's package table: the package databases aren't downloaded yet, so a real run checks them first");
-        }
-        const QUESTION: &str = "Install which one?";
-        const RECOMMENDED: usize = 1;
-        let picked = if self.dry() {
-            self.say(Level::Detail, format!("would ask: {QUESTION} [{RECOMMENDED}] (assuming {RECOMMENDED})"));
-            Some(RECOMMENDED)
-        } else {
-            self.host.choose(QUESTION, offered.len(), RECOMMENDED)
-        };
-        match picked.and_then(|n| n.checked_sub(1)).and_then(|i| offered.get(i).copied()) {
-            Some((c, package)) => self.install_compositor(c, package),
-            None => self.say(Level::Info, format!("none installed; install one yourself and run `mandara setup`, or rerun with --compositor {}", names.join("|"))),
-        }
-    }
-
-    /// `c`'s package on this system: in the family's table, and in the
-    /// repositories when the package manager can say so quickly.
-    fn compositor_package(&mut self, c: &Compositor) -> Option<&'static str> {
-        let package = c.package(self.facts.family)?;
-        // The image's own tool resolves it when the transaction runs.
-        if self.facts.image.is_some() {
-            return Some(package);
-        }
-        let pm = self.package_manager()?;
-        // A dry run that would sync missing databases first can't ask them.
-        let databases_ready = !self.dry() || index::missing(pm, &self.facts.root).is_empty();
-        if databases_ready
-            && let Some((argv, available)) = index::available_query(pm, package)
-            && let Some(out) = self.run(Cmd::from_argv(argv).env("LC_ALL", "C").io(Io::Capture))
-        {
-            return available(&out).then_some(package);
-        }
-        Some(package)
-    }
-
-    /// Installs `c` (and its desktop portal, when it has one), then points
-    /// `mandara setup` at it.
-    fn install_compositor(&mut self, c: &Compositor, package: &str) {
-        if let Some(image) = self.facts.image {
-            self.image_compositor(image, c, package);
-            return;
-        }
-        let Some(pm) = self.package_manager() else { return };
-        if !self.as_root(Cmd::from_argv(pm.install_argv(&[package]))) {
-            self.say(Level::Warn, format!("could not install {package}; install {} yourself, then run `mandara setup --compositor {}`", c.label, c.id));
-            return;
-        }
-        if !self.dry() {
-            self.say(Level::Ok, format!("{} ({package})", c.label));
-        }
-        for portal in packages::portal_packages(self.facts.family, |p| c.programs.contains(&p)) {
-            if self.as_root(Cmd::from_argv(pm.install_argv(&[portal])).io(Io::Quiet)) && !self.dry() {
-                self.say(Level::Ok, portal);
-            }
-        }
-        self.args.compositor = Some(c.id.to_string());
-        self.say(Level::Detail, format!("pick {} on your login screen to start it", c.label));
     }
 
     /// Installing a package doesn't start its service. Bluetooth is turned
@@ -1868,8 +1755,8 @@ impl<'a> Installer<'a> {
                 Choice::Install => break,
             }
         }
-        // `offer_compositor` installs it when it is missing, and `compositor`
-        // integrates with it.
+        // `required_compositor` has it installed when it is missing, and
+        // `compositor` integrates with it.
         if self.args.compositor.is_none() {
             self.args.compositor = compositor;
         }
@@ -2761,7 +2648,7 @@ fn user_in_group(user: &str, group: &str, groups: &str, passwd: &str) -> bool {
 
 /// The compositor the setup screen starts on: one already installed (the
 /// first the installer recommends), else nothing — then the choice is left
-/// to `offer_compositor`, which knows what the distribution carries.
+/// to `required_compositor`, which knows what the distribution carries.
 fn installed_compositor(host: &dyn Host) -> Option<String> {
     compositors::SUPPORTED.iter().find(|c| c.installed(|p| host.has_program(p))).map(|c| c.id.to_string())
 }

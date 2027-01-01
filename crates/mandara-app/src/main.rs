@@ -378,7 +378,10 @@ fn run() -> Result<()> {
         Some(Cmd::Changelog(args)) => changelog_cli::main(args),
         Some(Cmd::Icons(args)) => icons_cli::main(args),
         Some(Cmd::Install(args)) => {
-            mandara_install::install(args, &mandara_greeter::install_probe::InstallerProbe).map_err(anyhow::Error::msg)
+            // Plasma on X11 names itself like Plasma on Wayland.
+            let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|display| !display.is_empty());
+            let running = wayland.then(mandara_compositor::detect).flatten().map(|kind| kind.target().id());
+            mandara_install::install(args, &mandara_greeter::install_probe::InstallerProbe, running).map_err(anyhow::Error::msg)
         }
         Some(Cmd::Uninstall(args)) => {
             mandara_install::uninstall(args, &mandara_greeter::install_probe::InstallerProbe).map_err(anyhow::Error::msg)
