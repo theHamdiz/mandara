@@ -599,6 +599,7 @@ After app themes are written
 After installing
 After several sessions
 After the last change
+After the next restart: {name}
 After the start group
 Afternoon
 Afternoon greeting
@@ -1445,6 +1446,7 @@ Cargo Cult Science
 Cargo updates run in Mandara from Update or Update all
 Carousel
 Carousel: how much bigger the middle wallpaper is
+Carry out the plan (needs administrator rights).
 Cascade
 Cat
 Catalog sources
@@ -1506,6 +1508,7 @@ Change your screens when you switch it off
 Change your station
 Changed display settings come back unless you press Keep within this time
 Changed plugins get a fresh instance; removed ones are unloaded
+Changed {path}
 Changes
 Changes Studio only. Desktop Looks keep their own settings.
 Changes apply the next time this network connects.
@@ -2091,6 +2094,7 @@ Couldn't remove Mandara's fontconfig drop-in at {path} ({reason}).
 Couldn't remove {path}: {error}
 Couldn't save: {error}
 Couldn't start KeePassXC: {error}
+Couldn't take Mandara's lines out of {path}: {error}
 Couldn't uninstall {app}: {error}
 Couldn't uninstall: {error}
 Couldn't unmute the microphone: {error}
@@ -2658,6 +2662,7 @@ E-mail
 EARLIER
 EVIDENCE
 Each app runs in app-mandara-<app>.scope: tracked resources, survives shell restarts
+Each changed file is backed up first in {folder}.
 Each character pops in as a random shape then morphs into a dot, stays a shape, or uses plain dots
 Each group of bar items sits on a soft capsule of its own
 Each morning
@@ -3371,6 +3376,7 @@ From nothing to a plugin in your bar. Run these in a terminal; the last step cop
 From the centre
 From the installer's own records.
 From the language
+From the next restart you log in on the text console.
 From the pointer
 From the public-domain hadith-api collection, via jsDelivr
 From your playlist ({count})
@@ -4342,6 +4348,7 @@ KeePassXC hasn't opened a database yet. Open one in KeePassXC once; after that M
 KeePassXC isn't running. Start it, then unlock your database here.
 KeePassXC unlock dialog
 Keep
+Keep Mandara Login as your login screen. Otherwise the one you used before comes back.
 Keep a history
 Keep a message under 8 KiB
 Keep a translation under 5,000 characters
@@ -4783,6 +4790,7 @@ Login
 Login & Lock Screens
 Login screen
 Login screen kept; switch any time in Studio → Login & Lock Screens → Login → Login manager.
+Login screen now: {name}
 Logo
 Long Walk to Freedom
 Long break
@@ -4931,7 +4939,14 @@ Manage compositor drop-in
 Manage the desktop in COSMIC Settings, or edit its native bindings in Keyboard shortcuts → Compositor. Default bindings become personal overrides; packaged defaults stay intact. To start Mandara with COSMIC, add it in COSMIC Settings → Applications → Startup applications.
 Mandara
 Mandara Corniche
+Mandara Login can't be removed this way (see above).
+Mandara Login is removed too, and the login screen you used before comes back. This needs your administrator password.
+Mandara Login is still your login screen; everything was put back.
+Mandara Login is uninstalled already. Its last files go at the next restart.
+Mandara Login isn't installed; nothing to change.
 Mandara Login shows your wallpaper when your account is picked (a copy goes to /var/lib/mandara-login)
+Mandara Login stays, as you asked. To remove it later: {command}
+Mandara Login's files are removed at the next restart
 Mandara Login's packages arrive with the next boot: {packages}. After restarting, switch to it in Studio → Login & Lock Screens → Login → Login manager, or run: {command}
 Mandara Looks
 Mandara Obsidian
@@ -5749,6 +5764,7 @@ No online photo right now, so your puzzle stays
 No open windows
 No other device to switch to
 No other devices yet
+No other login screen is installed. Install one if you don't want the text login.
 No output devices
 No output named {output}
 No output to equalize; it starts when one appears
@@ -5910,6 +5926,7 @@ Not downloaded yet: open the Hadith panel
 Not enough arguments; usage: {usage}
 Not enough disk space
 Not enough space in {dir}.
+Not everything could be put back: {error}
 Not exported yet — Ghostty, GTK, Qt, Zed and btop follow Mandara once exported
 Not fetched yet
 Not found
@@ -6201,6 +6218,7 @@ Only my wallpaper
 Only next, prev, open and demo take --grouped
 Only on a computer nobody else uses: `sudo mandara` then runs the file in your home.
 Only on this display
+Only show the plan.
 Only sounds you cause (volume, screenshots) and battery alerts play
 Only split bars have gaps: glass pills, island, micro pill and notch
 Only stations you added can be removed
@@ -7243,6 +7261,7 @@ Removable
 Removal is permanent. Close affected apps first; caches may need to download again. Files added after this preview stay untouched.
 Remove
 Remove (only what Mandara installed)
+Remove Mandara Login and bring back the login screen used before it. Only shows the plan unless you apply it.
 Remove a Mandara plugin: off, out of the bar and sidebar, listed under Removed
 Remove a bar (the last one stays)
 Remove a bookmark
@@ -7299,6 +7318,7 @@ Removed from login
 Removed in this version
 Removed line {line} of {file}. Backup: {backup}
 Removed {count} reviewed files
+Removed {path}
 Removed {plugin}
 Removed · {size} freed
 Removes {home} and everything in it
@@ -7379,6 +7399,7 @@ Restart once into a boot-loader entry, or `firmware` for the firmware setup (nee
 Restart reloads everything from scratch. Quit stops Mandara completely (the supervisor exits too); start it again with `mandara`.
 Restart shell
 Restart targets: firmware setup support and boot-loader entries (JSON)
+Restart the computer instead of logging out: the login screen that is still running is removed with the package.
 Restart the shell process (config and plugins reload from scratch)
 Restart to finish: {reason}
 Restart your computer to start using the new packages. Everything else is ready now.
@@ -7562,6 +7583,7 @@ Run test
 Run the last reviewed filesystem action with administrator approval
 Run the marketplace's compliance check on a plugin folder: ok, or broken / malicious / placeholder with the reason
 Run these shell actions
+Run this with sudo to uninstall Mandara Login. Nothing was changed.
 Run updates
 Run with sh -c when the action is Command
 Run your own commands when things happen: lock, sleep, wallpaper, Wi-Fi, battery and more
@@ -7931,6 +7953,7 @@ Serif
 Server address
 Server replied with HTTP {status}
 Service accounts belong to your distribution and are shown read-only.
+Service commands (nothing is started or stopped):
 Services
 Session
 Session menu
@@ -8878,6 +8901,7 @@ That entry is not an image
 That file includes personal values ({keys}); turn on “Redact personal values” before sharing it.
 That folder is no longer approved for this plugin.
 That hadith isn't in the collection
+That is the one you used before Mandara Login.
 That isn't a download link
 That isn't a valid https:// address
 That isn't a web address
@@ -9245,9 +9269,13 @@ The local agent could not compile this command
 The location you add here is public and allows weather requests on this screen. Studio previews do not contact the weather service.
 The lock screen did not confirm that the session is locked
 The lock screen's text
+The login screen changed in the meantime. Nothing was changed; try again.
+The login screen couldn't be changed back, so Mandara wasn't uninstalled. Run the uninstall again, or keep Mandara Login with {option}.
+The login screen couldn't be changed back. Choose another one before you restart: {link}
 The login screen is up to date
 The login screen isn't allowed to do this ({error}). See {doc}
 The login screen runs an older copy of Mandara
+The login screen that is still running needs some files. After the next restart, remove them with: {command}
 The login screen wasn't updated
 The login screen wasn't updated: {reason}
 The main menu is see-through glass with solid cards on it
@@ -9550,6 +9578,7 @@ There is no app permission change to undo.
 There is no default keyring; create one in your keyring app
 There is no display named {name}
 There is no puzzle yet. Start one with `picture-puzzle new`.
+There is no record of the login screen you used before.
 There is no reminder at {time}
 There is no rule {n}
 There is no text to send
@@ -9558,9 +9587,11 @@ There is nothing either good or bad, but thinking makes it so.
 There isn't enough free disk space. Free some space, then try again.
 There isn't enough free space for this font
 There isn't enough free space on this disk.
+There was no login screen before Mandara Login.
 Thermals
 Thermometer
 These are logical file sizes. Snapshots, hard links and shared blocks can keep some space in use.
+These are needed until the next restart and go then:
 These displays do not support power control
 These files go back to how they were before (files you edited since keep your edits; only Mandara's lines are reverted), and the menu or initramfs is rebuilt.
 These files move to the Trash:
@@ -9797,6 +9828,7 @@ Title, e.g. Picture-in-Picture
 Titles
 Titles on group tabs
 To beautify life is to give it an object.
+To do this, run the command with sudo and {option}.
 To err is human, to forgive divine.
 To get
 To have it installed for you, run the same command again with this at the end: {option}
@@ -9860,6 +9892,7 @@ Too many font commands are running; try again when one is done
 Too many fonts are waiting already; try again when some are done
 Too many live wallpaper requests. Try again.
 Too weak
+Took Mandara's lines out of {path}
 Took {time}
 Toolbar position
 Toolbar size
@@ -10085,6 +10118,7 @@ Undo recent changes, switch between saved setups, export and import
 Undo the colours apps already have, or forget the templates you chose
 Undo the display change being tested right away
 Undo the last app permission change while its file is unchanged
+Undoes the uninstall of Mandara Login.
 Undone
 Unexpected Wallhaven response: {error}
 Unexpected answer from GitHub: {error}
@@ -10099,6 +10133,7 @@ Unexpected weather data: {error}
 Unfocused opacity
 Unfocused window opacity
 Uninstall
+Uninstall Mandara Login
 Uninstall an app with its own package manager (system packages ask polkit); leftovers go to the Trash only with --purge-data
 Uninstall and clean up
 Uninstall {app}?
@@ -10783,7 +10818,9 @@ World clock row
 World news
 Worship
 Worship Him alone
+Would change {path}
 Would remove {path}
+Would take Mandara's lines out of {path}
 Woven star
 Write Mandara's GRUB settings file
 Write a look (built-in or yours) to a small portable file
@@ -10923,6 +10960,9 @@ Your latest changes are not saved yet ({error}).
 Your local repositories at a glance: branch, uncommitted changes, unpushed commits
 Your location
 Your location and time zone
+Your login screen is back. You'll see it at the next restart.
+Your login screen stays as it is.
+Your login screen's settings ({path}) and the backups ({folder}) stay.
 Your logo or picture at boot
 Your looks
 Your machine at a glance, screen time, the next prayer, a search field, your GitHub year, exchange rates, AI usage and your games
@@ -11557,6 +11597,7 @@ the release doesn't publish the new binary's checksum
 the reply
 the result's id
 the root side (through pkexec)
+the text login
 the text to share
 the whole config as JSON
 theme (catalog id[/variant], a prepared or installed name, or a Mandara theme for limine), then --dry-run, --gfxmode WxH, --wallpaper image|PATH, --branding TEXT
@@ -11939,6 +11980,8 @@ your default
 {name} is down
 {name} is idle — start something to see it here
 {name} is ready
+{name} is your login screen again from the next restart.
+{name} is your login screen from the next restart.
 {name} isn't installed — Install & use adds it (package {package})
 {name} needs converting before it can play. {fix}
 {name} now points to another repository ({page}). Mandara doesn't follow moved plugins; install it again from its new home if you trust it.
@@ -11946,6 +11989,7 @@ your default
 {name} · changed
 {name} · on the desktop
 {name}'s birthday
+{name}, which you used before, isn't installed any more.
 {name}: {reason}
 {network} needs a password to connect.
 {n} accounts · {backend}
@@ -12024,7 +12068,9 @@ your default
 {page} is back to its defaults — Undo is under Recent changes
 {path} (companion: {title})
 {path} already exists, so no command is added
+{path} can't be changed safely. Set another greeter in it yourself, then try again.
 {path} can't be read
+{path} can't be read as settings ({error}). Correct it first.
 {path} changed after it was checked (an update finished there), so it wasn't installed; run the install again
 {path} changed while its companions were updating
 {path} couldn't be put back ({error}); the file it replaced is kept at {kept}
@@ -12059,6 +12105,7 @@ your default
 {path} isn't writable, so Mandara can't update itself there. Run `{install}`, then `{command}`, and log in again.
 {path} isn't writable; re-run `mandara install --companion {id}`
 {path} isn't writable; re-run `mandara install` to update it
+{path} still names Mandara Login, and greetd is off. Give it another greeter before you turn greetd on.
 {path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again
 {path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again
 {path} wasn't made by the wallpaper generator
@@ -12163,6 +12210,7 @@ your default
 {tool} isn't installed, so Mandara can't add system packages. Add these with your system's own tools: {packages}
 {tool} rejected the result, so nothing was changed: {report}
 {total} frames drawn since start
+{unit} was turned on, but it isn't the system's login screen.
 {unit}: {error}
 {url} has no known checksum, so Mandara can't tell whether it is what its author published. Install it only from a source you trust; it is checked like any theme and nothing in it is run.
 {url} isn't a secure address (https), so nothing was downloaded

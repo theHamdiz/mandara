@@ -152,6 +152,20 @@ const SETUP_LOG: (&str, &str) = ("RUST_LOG", "warn");
 /// failed.
 pub const LOGIN_REFRESH_SKIPPED: i32 = 79;
 
+/// What `mandara greeter uninstall` would do, for [`Installer::uninstall`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum LoginRemoval {
+    /// Nothing of Mandara Login is on the system.
+    #[default]
+    Nothing,
+    /// The plan: back to the login screen used before.
+    Ready(String),
+    /// The system's own configuration chooses it (NixOS): said, not done.
+    System(String),
+    /// It can't be done: why.
+    Blocked(String),
+}
+
 /// Mandara Login's state, asked in-process (the greeter crate implements it).
 pub trait LoginProbe {
     /// Mandara Login is the login screen (greetd runs it).
@@ -170,6 +184,8 @@ pub trait LoginProbe {
     /// FreeBSD: what `greeter power-rule --apply` would change, when
     /// anything (`Err`: why it can't, such as polkit missing).
     fn power_rule_plan(&self) -> Result<Option<String>, String>;
+    /// What `greeter uninstall --apply` would do.
+    fn removal(&self) -> LoginRemoval;
     /// Puts back what Mandara changed in the desktop it ran on (Plasma's own
     /// pills), once the shell, asked to quit, is gone. Nothing when it
     /// changed nothing; `Some` is what the user should look at themselves.
@@ -2323,10 +2339,7 @@ impl<'a> Installer<'a> {
         if self.dry() {
             self.say(Level::Info, "dry run: nothing will be changed");
         }
-        if self.probe.active() {
-            let hint = self.root_hint(&["mandara", "greeter", "restore", "latest", "--apply"]);
-            self.say(Level::Warn, format!("Mandara Login stays your login screen (its own copy keeps working); to switch back first run: {hint}"));
-        }
+        self.give_login_back()?;
         let bin = self.paths.binary();
         let companions: Vec<PathBuf> = registry::ALL.iter().map(|c| self.companion_path(c)).collect();
         // Mandara's copies of the apps are removed only when you
@@ -2457,6 +2470,51 @@ impl<'a> Installer<'a> {
         self.say(Level::Info, format!("Kept: your settings in {} and data in {}.", config.display(), data.display()));
         self.say(Level::Info, "Your compositor config still has one Mandara include line (it now loads an empty file); delete it by hand if you like.");
         Ok(())
+    }
+}
+
+impl Installer<'_> {
+    /// Brings back the login screen used before Mandara Login, while Mandara
+    /// is still here to do it. When that fails, nothing is uninstalled:
+    /// Mandara Login goes on working, and so does another try.
+    fn give_login_back(&mut self) -> Result<(), String> {
+        let removal = self.probe.removal();
+        let plan = match removal {
+            LoginRemoval::Nothing => return Ok(()),
+            LoginRemoval::System(why) => {
+                self.say(Level::Warn, why);
+                return Ok(());
+            }
+            _ if self.args.no_greeter => {
+                let hint = self.root_hint(&["/usr/local/lib/mandara/mandara-greeter", "greeter", "uninstall", "--apply"]);
+                self.say(Level::Info, tf("Mandara Login stays, as you asked. To remove it later: {command}", &[("command", &hint)]));
+                return Ok(());
+            }
+            LoginRemoval::Blocked(why) => {
+                self.say(Level::Warn, why);
+                return Err(Self::login_stays());
+            }
+            LoginRemoval::Ready(plan) => plan,
+        };
+        let exe = self.facts.exe.to_string_lossy().into_owned();
+        let cmd = Cmd::new(&[exe.as_str(), "greeter", "uninstall", "--apply"]);
+        if self.dry() {
+            for line in plan.lines() {
+                self.say(Level::Info, line);
+            }
+            self.as_root(cmd);
+            return Ok(());
+        }
+        self.say(Level::Info, t("Mandara Login is removed too, and the login screen you used before comes back. This needs your administrator password."));
+        if !self.as_root(cmd) {
+            return Err(Self::login_stays());
+        }
+        self.say(Level::Ok, t("Your login screen is back. You'll see it at the next restart."));
+        Ok(())
+    }
+
+    fn login_stays() -> String {
+        tf("The login screen couldn't be changed back, so Mandara wasn't uninstalled. Run the uninstall again, or keep Mandara Login with {option}.", &[("option", &"--keep-login-screen")])
     }
 }
 

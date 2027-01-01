@@ -1,0 +1,27 @@
+# Removing Mandara brings back the login screen used before Mandara Login:
+# greetd runs /usr/bin/mandara, and would have nothing to show without it.
+# (Path targets: replacing one Mandara package with another is an upgrade.)
+#
+# The other targets are what login screens need. Mandara gets the ones that
+# go in the same transaction, and brings back none of them; while Mandara
+# itself stays, it does nothing. No Description: pacman can't translate it.
+[Trigger]
+Operation = Remove
+Type = Path
+Target = usr/bin/mandara
+Target = usr/bin/*greet*
+Target = usr/bin/nwg-hello
+Target = usr/bin/cage
+Target = usr/lib/systemd/system/greetd.service
+Target = usr/lib/systemd/system/sddm.service
+Target = usr/lib/systemd/system/plasmalogin.service
+Target = usr/lib/systemd/system/gdm*.service
+Target = usr/lib/systemd/system/lightdm.service
+Target = usr/lib/systemd/system/ly*.service
+Target = usr/lib/systemd/system/lxdm.service
+Target = usr/share/xgreeters/*
+
+[Action]
+When = PreTransaction
+Exec = /usr/bin/mandara greeter uninstall --apply --package --removed-files
+NeedsTargets

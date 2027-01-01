@@ -172,3 +172,58 @@ fn distribution_packages_ship_every_companion_beside_the_shell() {
     }
     assert!(deb.iter().any(|(s, _)| s.ends_with("gemma.LICENSE")) && rpm.iter().any(|(s, _)| s.ends_with("gemma.LICENSE")));
 }
+
+/// What a package's `script` runs in place of `/usr/bin/mandara` when the
+/// package manager calls it with `args`. `fails`: that program does.
+fn commands_run(script: &str, args: &[&str], fails: bool) -> Vec<String> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let (stub, log) = (dir.path().join("mandara"), dir.path().join("log"));
+    std::fs::write(&stub, format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit {}\n", log.display(), i32::from(fails))).unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = script.replace("/usr/bin/mandara", &stub.to_string_lossy());
+    let status = std::process::Command::new("sh").args(["-c", &script, "script"]).args(args).status().unwrap();
+    assert!(status.success(), "never stops the package manager: {args:?}");
+    std::fs::read_to_string(log).unwrap_or_default().lines().map(str::to_string).collect()
+}
+
+/// Every distribution package gives the old login screen back before its
+/// `/usr/bin/mandara`, which greetd runs, is gone; an update, or another
+/// Mandara package taking over, doesn't.
+#[test]
+fn removing_a_package_brings_the_old_login_screen_back() {
+    const COMMAND: &str = "greeter uninstall --apply --package";
+    let read = |path: &str| std::fs::read_to_string(crate::root().join(path)).unwrap();
+    let manifest: toml::Value = toml::from_str(&read("crates/mandara-app/Cargo.toml")).unwrap();
+    let metadata = &manifest["package"]["metadata"];
+    assert_eq!(metadata["deb"]["maintainer-scripts"].as_str(), Some("../../packaging/deb"));
+    let prerm = read("packaging/deb/prerm");
+    let rpm = metadata["generate-rpm"]["pre_uninstall_script"].as_str().unwrap();
+    // dpkg says what happens in words, rpm how many versions stay.
+    for (script, args) in [(prerm.as_str(), &["remove"][..]), (rpm, &["0"])] {
+        for fails in [false, true] {
+            assert_eq!(commands_run(script, args, fails), [COMMAND], "{args:?}");
+        }
+    }
+    let others: [(&str, &[&str]); 6] = [
+        (&prerm, &["upgrade", "1.2.3"]),
+        (&prerm, &["remove", "in-favour", "mandara-git", "1.2.3"]),
+        (&prerm, &["deconfigure", "in-favour", "other", "1.2.3"]),
+        (&prerm, &["failed-upgrade", "1.2.3"]),
+        (rpm, &["1"]),
+        (rpm, &["2"]),
+    ];
+    for (script, args) in others {
+        assert_eq!(commands_run(script, args, false), Vec::<String>::new(), "{args:?}");
+    }
+    // pacman's hook has no script: its command itself tells removals apart
+    // (`uninstall::package_removal`), from the files pacman hands it.
+    let hook = read("packaging/arch/mandara-login.hook");
+    for line in ["Operation = Remove", "Type = Path", "Target = usr/bin/mandara", "When = PreTransaction", "NeedsTargets", &format!("Exec = /usr/bin/mandara {COMMAND} --removed-files")] {
+        assert!(hook.lines().any(|l| l == line), "{line}: {hook}");
+    }
+    // (The -bin recipe in the AUR is made from PKGBUILD.in at each release.)
+    for recipe in ["packaging/arch/PKGBUILD.in", "packaging/aur/mandara-shell/PKGBUILD", "packaging/aur/mandara-shell-git/PKGBUILD"] {
+        assert!(read(recipe).contains("mandara-login.hook -t \"$pkgdir/usr/share/libalpm/hooks/\""), "{recipe}");
+    }
+}
