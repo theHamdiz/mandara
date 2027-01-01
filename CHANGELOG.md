@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.89.0 — 2027-01-01
+
 Plugins can now ask you for a file, a part of the screen, your camera or what
 you copied, and get only what you pick. Typing works in floating panels.
 
