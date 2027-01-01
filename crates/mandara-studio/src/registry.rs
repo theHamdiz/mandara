@@ -1092,8 +1092,12 @@ pub fn drop_in_locked(
 /// place of its control), e.g. the launcher's hover edge while the dock
 /// owns the bottom edge (`ShellConfig::launcher_hover_enabled`).
 pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
-    // (What liquid glass takes over comes last: a surface that is off says so.)
-    locked_by_itself(setting, cfg).or_else(|| glass_settings::locked(setting.path, cfg))
+    let glass = || glass_settings::locked(setting.path, cfg);
+    // These can be off altogether, or a list: that comes first.
+    if setting.path.starts_with("/side_bars/") || setting.path.starts_with("/desktop/menu/") {
+        return locked_by_itself(setting, cfg).or_else(glass);
+    }
+    glass().or_else(|| locked_by_itself(setting, cfg))
 }
 
 fn locked_by_itself(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
