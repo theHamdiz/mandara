@@ -2,18 +2,16 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/mandara-banner-dark.webp"/>
     <source media="(prefers-color-scheme: light)" srcset="assets/brand/mandara-banner-light.webp"/>
-    <img src="assets/brand/mandara-banner-dark.webp" alt="Mandara: the phoenix rising from a Mediterranean wave beside the wordmark. A beautiful, fast desktop shell for Wayland, tuned for responsive frames." width="100%"/>
+    <img src="assets/brand/mandara-banner-dark.webp" alt="Mandara: the phoenix rising from a Mediterranean wave beside the wordmark. The last desktop shell you’ll ever need." width="100%"/>
   </picture>
 </p>
 
 <p align="center">
-  <b>A beautiful, fast Linux desktop built with care for its resources.</b>
+  <b>The last shell you’ll ever need.</b>
   <br/>
-  Design-first, spring-animated and written entirely in Rust.
+  Change any part of it, run it on sixteen Wayland compositors, and keep your config as it is.
   <br/>
-  Your desktop, in your own words: optional local AI control through natural language.
-  <br/>
-  <i>Historical release samples built frames in about 0.1 ms; see the performance guide for the setup and current limits.</i>
+  Tuned to the frame, ready for agents, tested and reviewed. Written entirely in Rust.
 </p>
 
 <p align="center">
@@ -63,7 +61,18 @@
 
 ---
 
-**Mandara Shell** makes the space around your windows feel like yours.
+People change shells when one is slow, breaks their config or won't bend any
+further. **Mandara Shell** is built so you don't have to start over again.
+
+| | |
+|---|---|
+| **Change anything** | Twenty Looks, 20 bar presets and 34 pages of live settings, down to the shape of a switch and the bounce of a panel. The look maker and plugins take you further. [Studio](docs/studio.md) |
+| **Tuned to the frame** | Historical release samples built frames in about 0.1 ms. Hidden panels rest, plugins load when needed, and tests count memory allocations to catch slower frames. [Measurements and limits](docs/performance.md) |
+| **Runs where you do** | Sixteen compositors on Linux, for Intel, AMD and ARM, and on FreeBSD for Intel and AMD. Change compositor and your desktop comes along. [Find yours](docs/install.md#compositors) |
+| **Respects your config** | At most one include line in your compositor's config, checked by its own validator and rolled back on error. Updates keep your settings. [Configuration](docs/configuration.md) |
+| **Agents first** | Nearly everything you can click is a command with JSON replies, so scripts and AI agents can read the desktop and run it. [Automation](docs/agent-ready.md) |
+| **Tested and reviewed** | More than 8,000 automated tests, code review on pull requests, and signed releases that won't install if the signature is wrong. [How releases work](docs/releasing.md) |
+
 Pick a Look, let your wallpaper set the colours, and shape your desktop in
 Studio. Panels move with spring physics, and changes appear as you make them.
 

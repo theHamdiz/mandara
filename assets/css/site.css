@@ -131,7 +131,7 @@ h1, h2, h3 { text-wrap: balance; }
 /* Display type: heavy against hairline, with the accent word set apart.
    The one variable axis (weight) carries the expression. */
 .display, .display-2, .display-3 { font-weight: 800; letter-spacing: -.045em; }
-.display { font-size: clamp(52px, 7.4vw, 124px); line-height: .9; }
+.display { font-size: clamp(48px, 6.1vw, 116px); line-height: .94; }
 .display > span { display: block; }
 .display-2 { font-size: clamp(42px, 6.2vw, 108px); line-height: .94; }
 .display-3 { font-size: clamp(26px, 2.6vw, 38px); line-height: 1.05; letter-spacing: -.03em; font-weight: 700; }
@@ -144,10 +144,11 @@ h1, h2, h3 { text-wrap: balance; }
 .eyebrow .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px color-mix(in oklab, var(--accent) 22%, transparent); }
 .eyebrow-version { margin: -3px -8px -3px 0; padding: 3px 10px; border-radius: 999px; background: color-mix(in oklab, var(--accent) 16%, transparent); color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; text-decoration: none; }
 .eyebrow-version:hover { background: color-mix(in oklab, var(--accent) 28%, transparent); }
-.lede { max-width: 34ch; font-size: clamp(18px, 1.45vw, 22px); line-height: 1.5; color: var(--muted); }
+.lede { text-wrap: pretty; max-width: 34ch; font-size: clamp(18px, 1.45vw, 22px); line-height: 1.5; color: var(--muted); }
 
 /* Letters that breathe: site.js splits a .wave word into letters and each
    swells from hairline to black in turn. */
+.wave .run { white-space: nowrap; }
 .wave .ch { display: inline-block; font-weight: inherit; }
 .wave-ready .ch { font-weight: var(--from, 200); }
 
@@ -165,7 +166,7 @@ h1, h2, h3 { text-wrap: balance; }
 .button-tonal { background: var(--soft); color: var(--on-soft); }
 .button-text { min-height: 44px; padding: 0 16px; background: transparent; color: var(--accent); }
 .text-link { color: var(--accent); font-weight: 600; text-decoration: none; white-space: nowrap; transition: color var(--theme-time) var(--ease); }
-.text-link::after { content: " →"; display: inline-block; transition: transform 220ms var(--spring); }
+.text-link::after { content: "→"; display: inline-block; margin-inline-start: .3em; transition: transform 220ms var(--spring); }
 .text-link:hover::after { transform: translateX(4px); }
 .text-link:hover { text-decoration: underline; text-underline-offset: 4px; }
 
@@ -255,6 +256,8 @@ h1, h2, h3 { text-wrap: balance; }
 .hero-copy { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 28px; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; }
 .hero-command { width: 100%; max-width: 560px; }
+/* The button lines up with the block; its message follows. */
+.install-command .command-copy-button { order: -1; }
 .hero-visual { position: relative; z-index: 1; padding: clamp(40px, 5vw, 72px) clamp(20px, 3vw, 40px) clamp(48px, 5vw, 72px) clamp(28px, 3vw, 48px); margin-top: clamp(40px, 8vw, 140px); }
 .blob { position: absolute; z-index: -1; }
 .blob use { fill: currentColor; }
@@ -329,6 +332,12 @@ h1, h2, h3 { text-wrap: balance; }
 .fact-label { max-width: 20ch; color: var(--muted); font-size: 15px; line-height: 1.4; }
 .facts-note { max-width: 70ch; margin-top: 24px; font-size: 14px; color: var(--muted); }
 .facts-note a { color: var(--ink); }
+
+/* ── Reasons ──────────────────────────────────────────────────────────── */
+
+.reason-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(40px, 4vw, 64px) clamp(32px, 4vw, 72px); list-style: none; padding: 0; }
+.reason { display: flex; flex-direction: column; gap: 14px; padding-top: 24px; border-top: 1px solid var(--rim); }
+.reason p { max-width: 46ch; color: var(--muted); font-size: 16px; line-height: 1.55; }
 
 /* ── Sections ─────────────────────────────────────────────────────────── */
 
@@ -851,6 +860,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
   .install-main, .nix, .bsd, .imm, .cli, .first, .build-shot, .build-rules, .build-code, .build-start { grid-column: span 12; }
   .files-app { flex-direction: column; align-items: flex-start; }
   .foot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .reason-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fact-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fact:nth-child(3) { padding-left: 0; border-left: 0; }
   .fact:nth-child(n + 3) { border-top: 1px solid var(--rim); }
@@ -859,7 +869,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
   .social, .island-cta { width: 44px; padding: 0; justify-content: center; }
   .social span, .island-cta span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .hero-arabic { display: none; }
-  .keybinds, .questions { grid-template-columns: minmax(0, 1fr); }
+  .keybinds, .questions, .reason-list { grid-template-columns: minmax(0, 1fr); }
   .stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .departure { grid-template-columns: minmax(0, 1fr) auto; }
   .dep-status { grid-column: 1 / -1; }

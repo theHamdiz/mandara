@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The website and the README now say plainly what Mandara is for.
+
+### Improved
+
+- **The last shell you'll ever need.** The homepage and the README start with six
+  reasons to stay: change anything, tuned to the frame, runs where you do,
+  respects your config, agents first, tested and reviewed.
+
 ## 0.85.0 — 2027-01-01
 
 Your desktop can look bolder now. Lists, tiles, icon badges, notifications and
