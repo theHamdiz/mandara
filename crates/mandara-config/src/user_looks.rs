@@ -97,13 +97,24 @@ fn later(settings: &Table) -> bool {
 
 /// The level of contrast, and the switch it was before.
 const CONTRAST: &str = "theme.adjustments.contrast";
-const CONTRAST_SWITCH: &str = "theme.adjustments.high_contrast";
+pub(crate) const CONTRAST_SWITCH: &str = "theme.adjustments.high_contrast";
 
 /// High contrast as the switch alone, which every version reads.
 fn plain_contrast(settings: &mut Table) {
     let at = |p: &str| crate::profiles::get_path(settings, p);
     if at(CONTRAST).and_then(Value::as_str) == Some("high") && at(CONTRAST_SWITCH).is_some() {
         crate::profiles::set_path(settings, CONTRAST, None);
+    }
+}
+
+/// Gives `t` the level of contrast `from` chose with the switch from before
+/// the levels. `t` has a level already, from what it held before, and that
+/// would win over the switch. A level `from` names itself wins over both.
+pub(crate) fn contrast_from_switch(from: &Table, t: &mut Table) {
+    let at = |p: &str| crate::profiles::get_path(from, p);
+    if let Some(Value::Boolean(high)) = at(CONTRAST_SWITCH) {
+        let level = at(CONTRAST).cloned().unwrap_or_else(|| Value::from(if *high { "high" } else { "standard" }));
+        crate::profiles::set_path(t, CONTRAST, Some(level));
     }
 }
 
@@ -295,12 +306,7 @@ impl Delta {
             let target = crate::profiles::bar_path(c, path);
             crate::profiles::set_path(&mut t, &target, None);
         }
-        // The switch from before the levels: the parent's own level is in
-        // the table already, and would win.
-        let at = |p: &str| crate::profiles::get_path(&self.settings, p);
-        if let (Some(Value::Boolean(high)), None) = (at(CONTRAST_SWITCH), at(CONTRAST)) {
-            crate::profiles::set_path(&mut t, CONTRAST, Some(Value::from(if *high { "high" } else { "standard" })));
-        }
+        contrast_from_switch(&self.settings, &mut t);
         match Value::Table(t).try_into::<ShellConfig>() {
             // Which sliders are visualizers is your choice, also when a Look
             // unsets all of `style`.
@@ -982,6 +988,12 @@ pub fn delta_with_held(parent: &'static LookDef, cfg: &ShellConfig, active: Opti
     let trial = crate::look_maker::trying(cfg).is_some();
     let held: Vec<_> = parent.leaves_alone().into_iter().filter(|s| whole && ["motion", "launcher.look", "dock.magnification"].contains(s) || trial && *s == "motion" || active.is_some_and(|l| l.sets(s))).collect();
     hold(&mut delta, cfg, &held);
+    if !whole {
+        // A Look that said how large titles are goes on saying it, also once
+        // that is the default: left out, it would mean "as you have it".
+        let said: Vec<_> = looks::LATER_WHOLE_PATHS.iter().copied().filter(|p| active.is_some_and(|l| l.sets(p))).collect();
+        hold(&mut delta, cfg, &said);
+    }
     if whole {
         hold(&mut delta, cfg, looks::WHOLE_BAR_PATHS);
         for path in ["hot_corners", "notifications.position"].into_iter().filter(|path| !active.is_some_and(|l| l.sets(path))) {

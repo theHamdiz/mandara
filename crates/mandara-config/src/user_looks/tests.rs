@@ -731,6 +731,31 @@ fn newer_designs_are_saved_and_only_they_need_a_newer_version() {
     assert_eq!(format, FORMAT);
 }
 
+/// Large text put back to normal on a Look that had made it larger is part of
+/// that Look, not a gap that takes whatever size you have elsewhere.
+#[test]
+fn large_text_put_back_to_normal_stays_in_the_look() {
+    let changed = |c: &ShellConfig, active: Option<&UserLook>| {
+        let Customized::Changed { parent, delta } = customized(c, active) else { panic!("nothing changed") };
+        (parent, delta)
+    };
+    let mut c = corniche().apply(&ShellConfig::default(), LookOptions::default());
+    (c.typography.display_weight, c.typography.display_scale) = (700, 1.2);
+    let (parent, delta) = changed(&c, None);
+    let mut look = UserLook::child(parent, delta, &[], "");
+    let mut on = look.apply(&ShellConfig::default(), LookOptions::default()).unwrap();
+    let plain = crate::TypographyConfig::default();
+    (on.typography.display_weight, on.typography.display_scale) = (plain.display_weight, plain.display_scale);
+    look.take(changed(&on, Some(&look)).1, &on);
+    let look = parse(&look.to_text().unwrap()).unwrap();
+    let mut other = ShellConfig::default();
+    (other.typography.display_weight, other.typography.display_scale) = (600, 1.4);
+    let applied = look.apply(&other, LookOptions::default()).unwrap();
+    assert_eq!((applied.typography.display_weight, applied.typography.display_scale), (plain.display_weight, plain.display_scale));
+    // Saved again it goes on saying so, and settles.
+    assert!(!matches!(customized(&applied, Some(&look)), Customized::Changed { .. }));
+}
+
 /// High contrast is saved as the switch every version reads, and such a file
 /// from before the levels means high contrast.
 #[test]
