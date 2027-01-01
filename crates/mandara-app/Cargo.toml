@@ -86,7 +86,7 @@ summary = "Design-first Wayland desktop shell"
 # screen used before Mandara Login; greetd would run a missing program.
 pre_uninstall_script = """
 if [ "$1" = 0 ] && [ -x /usr/bin/mandara ]; then
-  /usr/bin/mandara greeter uninstall --apply || echo "mandara: the login screen couldn't be changed back; choose another one before you restart (docs/login-manager.md)." >&2
+  /usr/bin/mandara greeter uninstall --apply --package || true
 fi
 exit 0
 """
