@@ -328,7 +328,7 @@ impl AppsGrid {
     fn item(&self, i: usize, cx: &App) -> Option<Item> {
         let a = self.apps.get(i)?.clone();
         let pinned = config(cx).read(cx).get().dock.is_pinned(&a.id);
-        Some(Item { key: a.id.clone(), icon_id: a.wm_class.clone().unwrap_or_else(|| a.id.clone()), name: a.name.clone(), desktop: Some(a), windows: Vec::new(), pinned, recent: false, kind: Kind::App })
+        Some(Item { key: a.id.clone(), icon_id: a.id.clone(), name: a.name.clone(), desktop: Some(a), windows: Vec::new(), pinned, recent: false, kind: Kind::App })
     }
 
     fn menu_rows(&self, i: usize, cx: &App) -> Vec<MenuRow> {
@@ -441,7 +441,7 @@ impl AppsGrid {
             let mut line = div().row();
             for &i in &row.apps {
                 let a = &self.apps[i];
-                let icon_id = a.wm_class.clone().unwrap_or_else(|| a.id.clone());
+                let icon_id = a.id.clone();
                 if !self.seen.contains(&icon_id) {
                     self.seen.push(icon_id.clone());
                 }

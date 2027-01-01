@@ -248,9 +248,14 @@ pub fn same_app(a: &str, b: &str) -> bool {
     }
 }
 
-/// Resolves an app id to its desktop entry (for launching / actions).
+/// Resolves an app id to its desktop entry (for launching / actions): the
+/// entry of that id, else one of that window class, else one whose id ends
+/// in it.
 pub fn desktop_entry_for<'a>(app_id: &str, apps: &'a [crate::apps::App]) -> Option<&'a crate::apps::App> {
-    apps.iter().find(|a| a.id.eq_ignore_ascii_case(app_id) || a.wm_class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(app_id))).or_else(|| apps.iter().find(|a| same_app(&a.id, app_id)))
+    apps.iter()
+        .find(|a| a.id.eq_ignore_ascii_case(app_id))
+        .or_else(|| apps.iter().find(|a| a.wm_class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(app_id))))
+        .or_else(|| apps.iter().find(|a| same_app(&a.id, app_id)))
 }
 
 /// Owner of the window commands (the switcher plugin).

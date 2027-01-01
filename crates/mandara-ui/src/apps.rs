@@ -320,10 +320,6 @@ pub(crate) fn discover_in_for(roots: &[PathBuf], language: mandara_i18n::Lang, t
     apps
 }
 
-/// Resolves a window's app id (Wayland `app_id` / X11 class) to an icon in
-/// the user's icon theme: via desktop entries (exact id, `StartupWMClass`,
-/// id tail), then the app id itself. With `prefer_symbolic`, monochrome
-/// `-symbolic` SVGs win (they tint with the palette).
 /// Studio → Applications' app-id aliases (`steam_app_*` → `steam`).
 static ALIASES: std::sync::RwLock<Vec<mandara_config::apps::AppIdAlias>> = std::sync::RwLock::new(Vec::new());
 
@@ -342,6 +338,10 @@ pub(crate) fn aliased(app_id: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Resolves a window's app id (Wayland `app_id` / X11 class) to an icon in
+/// the user's icon theme: via desktop entries (exact id, `StartupWMClass`,
+/// id tail), then the app id itself. With `prefer_symbolic`, monochrome
+/// `-symbolic` SVGs win (they tint with the palette).
 pub fn icon_for_app_id(app_id: &str, prefer_symbolic: bool) -> Option<crate::icon_theme::ResolvedIcon> {
     if app_id.is_empty() {
         return None;
@@ -427,25 +427,41 @@ fn refresh_entry_index() {
     if let Some(cache) = ENTRY_INDEX.get() { *cache.write().unwrap_or_else(|e| e.into_inner()) = None; }
 }
 
-pub(crate) fn build_entry_index() -> EntryIndex {
-    let mut icons = HashMap::new();
-    let mut names = HashMap::new();
-    for dir in data_dirs() {
-        let Ok(entries) = std::fs::read_dir(dir.join("applications")) else { continue };
-        for path in entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "desktop")) {
+pub(crate) fn build_entry_index() -> EntryIndex { entry_index_in(&data_dirs()) }
+
+/// An entry's own id comes before another entry's `StartupWMClass`, and that
+/// before the last part of an id. Among several entries with the same class
+/// or last part, those shown in menus come first, then the order of their
+/// names, which is the order [`discover_in_for`] lists them in.
+fn entry_index_in(roots: &[PathBuf]) -> EntryIndex {
+    struct Entry { id: String, class: Option<String>, icon: Option<String>, name: Option<String>, hidden: bool }
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for dir in roots {
+        let Ok(files) = std::fs::read_dir(dir.join("applications")) else { continue };
+        let mut files: Vec<_> = files.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "desktop")).collect();
+        files.sort();
+        for path in files {
             let Ok(text) = std::fs::read_to_string(&path) else { continue };
-            let Some(map) = parse_desktop_entry(&text) else { continue };
+            let Some(mut map) = parse_desktop_entry(&text) else { continue };
             let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default().to_lowercase();
-            let tail = id.rsplit('.').next().unwrap_or(&id).to_string();
-            let mut keys = vec![id, tail];
-            if let Some(class) = map.get("StartupWMClass") {
-                keys.insert(0, class.to_lowercase());
-            }
-            for (field, index) in [("Icon", &mut icons), ("Name", &mut names)] {
-                if let Some(value) = map.get(field).filter(|v| !v.is_empty()) {
-                    for k in &keys {
-                        index.entry(k.clone()).or_insert_with(|| value.clone());
-                    }
+            // The first directory's entry replaces the others of its id.
+            if !seen.insert(id.clone()) { continue; }
+            let hidden = ["NoDisplay", "Hidden"].iter().any(|flag| map.get(*flag).is_some_and(|v| v == "true"));
+            let mut field = |name: &str| map.remove(name).filter(|v| !v.is_empty());
+            entries.push(Entry { id, class: field("StartupWMClass").map(|c| c.to_lowercase()), icon: field("Icon"), name: field("Name"), hidden });
+        }
+    }
+    drop(seen);
+    entries.sort_by_cached_key(|e| (e.hidden, e.name.as_deref().unwrap_or_default().to_lowercase()));
+    let (mut icons, mut names) = (HashMap::new(), HashMap::new());
+    let keys: [fn(&Entry) -> Option<&str>; 3] = [|e| Some(&e.id), |e| e.class.as_deref(), |e| e.id.rsplit('.').next()];
+    for key in keys {
+        for entry in &entries {
+            let Some(key) = key(entry) else { continue };
+            for (value, index) in [(&entry.icon, &mut icons), (&entry.name, &mut names)] {
+                if let Some(value) = value && !index.contains_key(key) {
+                    index.insert(key.to_string(), value.clone());
                 }
             }
         }
@@ -778,6 +794,41 @@ pub fn calculate(expr: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An app's own entry names its windows, whoever else claims its class,
+    /// and equals are always settled the same way.
+    #[test]
+    fn a_window_belongs_to_the_entry_of_its_id_first() {
+        let root = tempfile::tempdir().unwrap();
+        let (user, system) = (root.path().join("user"), root.path().join("system"));
+        let entry = |dir: &PathBuf, id: &str, name: &str, more: &str| {
+            std::fs::create_dir_all(dir.join("applications")).unwrap();
+            std::fs::write(dir.join(format!("applications/{id}.desktop")), format!("[Desktop Entry]\nType=Application\nName={name}\nExec=x\nIcon={id}-icon\n{more}\n")).unwrap();
+        };
+        entry(&user, "web-private", "Web (private)", "StartupWMClass=Web");
+        entry(&system, "web", "Web", "StartupWMClass=web");
+        entry(&user, "mail-b", "Mail B", "StartupWMClass=mail-client");
+        entry(&system, "mail-a", "Mail A", "StartupWMClass=mail-client");
+        entry(&user, "aaa", "Aaa", "StartupWMClass=mail-client\nNoDisplay=true");
+        entry(&system, "org.example.Notes", "Notes", "");
+        entry(&user, "org.example.Maps", "My maps", "");
+        entry(&system, "org.example.Maps", "Maps", "StartupWMClass=replaced");
+        let roots = [user, system];
+        let index = entry_index_in(&roots);
+        let apps = discover_in(&roots);
+        for (app_id, name, icon) in [
+            ("web", "Web", "web-icon"),
+            ("web-private", "Web (private)", "web-private-icon"),
+            ("Mail-Client", "Mail A", "mail-a-icon"),
+            ("notes", "Notes", "org.example.Notes-icon"),
+            ("org.example.maps", "My maps", "org.example.Maps-icon"),
+        ] {
+            assert_eq!(name_from_index(&index, app_id).as_deref(), Some(name), "{app_id}");
+            assert_eq!(index.icons.get(&app_id.to_lowercase()).map(String::as_str), Some(icon), "{app_id}");
+            assert_eq!(crate::windows::desktop_entry_for(app_id, &apps).map(|a| a.name.as_str()), Some(name), "{app_id}: the dock agrees");
+        }
+        assert_eq!(name_from_index(&index, "replaced"), None, "a replaced entry has no say");
+    }
 
     /// Studio → Applications' terminal runs `Terminal=true` apps with the
     /// right flag for that terminal.

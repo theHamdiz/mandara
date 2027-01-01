@@ -28,6 +28,11 @@ of your icon theme shows up.
   usual folders only and took another theme's, or none, for the rest, such as
   Papirus's *panel* icons. It now goes by the folders a theme has and the ones it
   declares. Thanks to @THMonster.
+- **A window goes by its own app's name and icon.** With a second Firefox
+  launcher of your own, for a private profile say, the bar could call every
+  Firefox window by that one's name. An app's own entry now comes first
+  everywhere, and where several fit equally, the choice is always the same.
+  Thanks to @fouc3.
 
 ## 0.87.0 — 2027-01-01
 
