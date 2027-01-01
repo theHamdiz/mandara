@@ -478,6 +478,13 @@ impl Shared {
             n.end();
         }
     }
+
+    /// Whether `id` waits for its sender again: an app may replace one by its
+    /// id right after the history let it go, and keeps that id. The end of
+    /// the old one is no longer news then.
+    fn is_live(&self, id: u32) -> bool {
+        self.state.lock().items.iter().any(|n| n.id == id && !n.sender.is_empty())
+    }
 }
 
 /// Keeps at most `max` history entries (popups showing right now count but
@@ -982,7 +989,9 @@ pub fn spawn_notification_service() -> NotificationService {
                     },
                     // The history let go of some: theirs are told.
                     ended = over.recv().fuse() => {
-                        if let (Some(em), Ok((id, reason))) = (&emitter, ended) {
+                        if let (Some(em), Ok((id, reason))) = (&emitter, ended)
+                            && !shared.is_live(id)
+                        {
                             let _ = Server::notification_closed(em, id, reason).await;
                         }
                         continue;
@@ -1157,7 +1166,9 @@ pub fn spawn_notification_service() -> NotificationService {
                 }
                 // (After what was answered: closing ends the sender's interest.)
                 while let Ok((id, reason)) = over.try_recv() {
-                    let _ = Server::notification_closed(em, id, reason).await;
+                    if !shared.is_live(id) {
+                        let _ = Server::notification_closed(em, id, reason).await;
+                    }
                 }
             }
             reply(&r, result);
@@ -1393,6 +1404,10 @@ mod tests {
         let id = from_app(&server, 0, "s");
         server.shared.state.lock().items[0].end();
         assert_eq!(server.take(id), Some(false), "over already: it goes without a signal");
+        // One replaced right after the history let it go is open again.
+        assert!(!server.shared.is_live(id));
+        assert_eq!(from_app(&server, id, "s"), id);
+        assert!(server.shared.is_live(id));
     }
 
     /// The saved history knows no senders, and an app's buttons went with it.

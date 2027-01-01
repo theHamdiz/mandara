@@ -508,12 +508,14 @@ impl AppsGrid {
     /// The raster icon files of the apps the grid laid out (minus the
     /// ones the dock itself shows) and the grid's two icon sizes.
     fn icon_paths(&mut self, cx: &mut App) -> (Vec<PathBuf>, [f32; 2]) {
-        let keep = super::dock_icon_ids(cx);
+        // (By file: a running app's tile goes by its window's id.)
+        let file = |id: &String| crate::apps::icon_for_app_id(id, false).filter(|r| !r.symbolic).map(|r| r.path);
+        let keep: Vec<PathBuf> = super::dock_icon_ids(cx).iter().filter_map(file).collect();
         let grid_px = config(cx).read(cx).get().dock_sanitized().applications.icon_size;
         let paths = std::mem::take(&mut self.seen)
-            .into_iter()
-            .filter(|id| !keep.iter().any(|k| k.eq_ignore_ascii_case(id)))
-            .filter_map(|id| crate::apps::icon_for_app_id(&id, false).filter(|r| !r.symbolic).map(|r| r.path))
+            .iter()
+            .filter_map(file)
+            .filter(|path| !keep.contains(path))
             .collect();
         (paths, [grid_px, LIST_ICON])
     }

@@ -427,13 +427,13 @@ fn refresh_entry_index() {
     if let Some(cache) = ENTRY_INDEX.get() { *cache.write().unwrap_or_else(|e| e.into_inner()) = None; }
 }
 
-pub(crate) fn build_entry_index() -> EntryIndex { entry_index_in(&data_dirs()) }
+pub(crate) fn build_entry_index() -> EntryIndex { entry_index_in(&data_dirs(), mandara_i18n::language()) }
 
 /// An entry's own id comes before another entry's `StartupWMClass`, and that
 /// before the last part of an id. Among several entries with the same class
 /// or last part, those shown in menus come first, then the order of their
 /// names, which is the order [`discover_in_for`] lists them in.
-fn entry_index_in(roots: &[PathBuf]) -> EntryIndex {
+fn entry_index_in(roots: &[PathBuf], language: mandara_i18n::Lang) -> EntryIndex {
     struct Entry { id: String, class: Option<String>, icon: Option<String>, name: Option<String>, hidden: bool }
     let mut entries: Vec<Entry> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -448,8 +448,9 @@ fn entry_index_in(roots: &[PathBuf]) -> EntryIndex {
             // The first directory's entry replaces the others of its id.
             if !seen.insert(id.clone()) { continue; }
             let hidden = ["NoDisplay", "Hidden"].iter().any(|flag| map.get(*flag).is_some_and(|v| v == "true"));
+            let name = localized(&map, "Name", language.code()).filter(|name| !name.is_empty()).cloned();
             let mut field = |name: &str| map.remove(name).filter(|v| !v.is_empty());
-            entries.push(Entry { id, class: field("StartupWMClass").map(|c| c.to_lowercase()), icon: field("Icon"), name: field("Name"), hidden });
+            entries.push(Entry { id, class: field("StartupWMClass").map(|c| c.to_lowercase()), icon: field("Icon"), name, hidden });
         }
     }
     drop(seen);
@@ -814,8 +815,8 @@ mod tests {
         entry(&user, "org.example.Maps", "My maps", "");
         entry(&system, "org.example.Maps", "Maps", "StartupWMClass=replaced");
         let roots = [user, system];
-        let index = entry_index_in(&roots);
-        let apps = discover_in(&roots);
+        let index = entry_index_in(&roots, mandara_i18n::Lang::En);
+        let apps = discover_in_for(&roots, mandara_i18n::Lang::En, None);
         for (app_id, name, icon) in [
             ("web", "Web", "web-icon"),
             ("web-private", "Web (private)", "web-private-icon"),
@@ -828,6 +829,12 @@ mod tests {
             assert_eq!(crate::windows::desktop_entry_for(app_id, &apps).map(|a| a.name.as_str()), Some(name), "{app_id}: the dock agrees");
         }
         assert_eq!(name_from_index(&index, "replaced"), None, "a replaced entry has no say");
+        // Names are the language's own here too, and so is their order.
+        entry(&roots[1], "mail-b", "Mail B", "");
+        entry(&roots[0], "mail-b", "Mail B\nName[de]=Aktuelle Post", "StartupWMClass=mail-client");
+        let (index, apps) = (entry_index_in(&roots, mandara_i18n::Lang::De), discover_in_for(&roots, mandara_i18n::Lang::De, None));
+        assert_eq!(name_from_index(&index, "mail-client").as_deref(), Some("Aktuelle Post"));
+        assert_eq!(crate::windows::desktop_entry_for("mail-client", &apps).map(|a| a.name.as_str()), Some("Aktuelle Post"));
     }
 
     /// Studio → Applications' terminal runs `Terminal=true` apps with the
