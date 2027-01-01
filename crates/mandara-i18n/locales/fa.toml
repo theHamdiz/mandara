@@ -3194,6 +3194,7 @@
 "plugin with bar chips" = "افزونه‌ای با تراشه‌های نوار"
 "{name} is ready" = "{name} آماده است"
 "{name} isn't AV1 video, so Mandara can't play it directly. {fix}" = "{name} ویدیوی AV1 نیست، پس Mandara نمی‌تواند مستقیم پخشش کند. {fix}"
+"{network} didn't connect. Another network is in use now." = "{network} وصل نشد. اکنون شبکهٔ دیگری در حال استفاده است."
 "{n} devices" = "{n} دستگاه"
 
 "Networks you join appear here." = "شبکه‌هایی که به آن‌ها می‌پیوندید اینجا نمایش داده می‌شوند."

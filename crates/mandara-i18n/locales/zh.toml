@@ -975,6 +975,7 @@
 "{model} removed" = "{model} 已移除"
 "{name} is ready" = "{name} 已准备好"
 "{name} isn't AV1 video, so Mandara can't play it directly. {fix}" = "{name} 不是 AV1 视频，因此 Mandara 无法直接播放。{fix}"
+"{network} didn't connect. Another network is in use now." = "未能连接到 {network}。现在使用的是另一个网络。"
 "{n} of {total} plugins on" = "已启用 {n} / {total} 个插件"
 "{n} theme files in {folder}" = "{folder} 中有 {n} 个主题文件"
 "{n} things to look at" = "{n} 项需要关注"

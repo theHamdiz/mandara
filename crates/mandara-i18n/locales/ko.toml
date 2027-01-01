@@ -3194,6 +3194,7 @@
 "plugin with bar chips" = "바 칩이 있는 플러그인"
 "{name} is ready" = "{name} 준비 완료"
 "{name} isn't AV1 video, so Mandara can't play it directly. {fix}" = "{name}은(는) AV1 동영상이 아니어서 Mandara가 바로 재생할 수 없습니다. {fix}"
+"{network} didn't connect. Another network is in use now." = "{network}에 연결되지 않았습니다. 지금은 다른 네트워크를 사용 중입니다."
 "{n} devices" = "기기 {n}대"
 
 "Networks you join appear here." = "연결한 네트워크가 여기에 표시됩니다."

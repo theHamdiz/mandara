@@ -975,6 +975,7 @@
 "{model} removed" = "{model}: удалено"
 "{name} is ready" = "{name} готов"
 "{name} isn't AV1 video, so Mandara can't play it directly. {fix}" = "{name} — не видео AV1, поэтому Mandara не может воспроизвести его напрямую. {fix}"
+"{network} didn't connect. Another network is in use now." = "Не удалось подключиться к {network}. Сейчас используется другая сеть."
 "{n} of {total} plugins on" = "Включено плагинов: {n} из {total}"
 "{n} theme files in {folder}" = "Файлов тем: {n} в {folder}"
 "{n} things to look at" = "Требуют внимания: {n}"

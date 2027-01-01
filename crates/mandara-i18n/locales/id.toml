@@ -3193,6 +3193,7 @@
 "plugin with bar chips" = "plugin dengan chip bilah"
 "{name} is ready" = "{name} sudah siap"
 "{name} isn't AV1 video, so Mandara can't play it directly. {fix}" = "{name} bukan video AV1, jadi Mandara tidak bisa memutarnya langsung. {fix}"
+"{network} didn't connect. Another network is in use now." = "{network} tidak terhubung. Sekarang jaringan lain yang digunakan."
 "{n} devices" = "{n} perangkat"
 
 "Networks you join appear here." = "Jaringan yang Anda gabungi muncul di sini."

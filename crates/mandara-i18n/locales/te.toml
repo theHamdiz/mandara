@@ -983,6 +983,7 @@
 "{model} removed" = "{model} తీసివేయబడింది"
 "{name} is ready" = "{name} సిద్ధంగా ఉంది"
 "{name} isn't AV1 video, so Mandara can't play it directly. {fix}" = "{name} AV1 వీడియో కాదు, కాబట్టి Mandara దాన్ని నేరుగా ప్లే చేయలేదు. {fix}"
+"{network} didn't connect. Another network is in use now." = "{network} కనెక్ట్ కాలేదు. ఇప్పుడు మరో నెట్‌వర్క్ వాడుకలో ఉంది."
 "{n} of {total} plugins on" = "{total}లో {n} ప్లగిన్‌లు ఆన్"
 "{n} theme files in {folder}" = "{folder}లో {n} థీమ్ ఫైళ్లు"
 "{n} things to look at" = "చూడాల్సిన {n} విషయాలు"

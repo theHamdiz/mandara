@@ -1468,7 +1468,7 @@ main-menu`.
 (`[bar_menu]`), which Studio → Bars → Behaviour can reorder, switch off, add a saved
 profile to, or extend with a program. With every row off there is no menu to
 open, so the right-click is set to *Nothing*; choosing the shortcuts menu again
-brings its rows back. `[bar] item_capsule` lists plugin
+brings Mandara's own rows back (switch yours on again yourself). `[bar] item_capsule` lists plugin
 ids that wear a capsule of their own. `[[edges.menus]]` adds a hover
 menu or the sidebar on a screen edge (`open = "menu"` or `"sidebar"`).
 A split bar (glass pills, the island, the micro pill, the notch, and the

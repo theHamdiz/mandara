@@ -6,7 +6,7 @@
 //! Plasma's file is only read, by the audio worker: with every reading of
 //! the mixer, and before it sets a volume.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Plasma's ceiling is 100 %.
@@ -14,9 +14,13 @@ static HELD: AtomicBool = AtomicBool::new(false);
 
 const FULL: f32 = 1.0;
 
+pub(super) fn held() -> bool {
+    HELD.load(Ordering::Relaxed)
+}
+
 /// `limit`, or less where the desktop goes no higher.
 pub fn allowed(limit: f32) -> f32 {
-    if HELD.load(Ordering::Relaxed) { limit.min(FULL) } else { limit }
+    if held() { limit.min(FULL) } else { limit }
 }
 
 /// Reads the desktop's setting again. Does nothing outside Plasma.
@@ -34,19 +38,48 @@ fn folders() -> Vec<PathBuf> {
 
 /// Whether Plasma's *Raise maximum volume* is on (off when nothing says).
 fn raised(folders: &[PathBuf]) -> bool {
-    let said = |dir: &PathBuf| said(&dir.join("plasmaparc"));
-    folders.iter().find_map(said).unwrap_or(false)
+    let mut on = false;
+    // From the least important: a value it fixes can't be changed later.
+    for dir in folders.iter().rev() {
+        let Ok(text) = std::fs::read_to_string(dir.join("plasmaparc")) else { continue };
+        if let Some((said, fixed)) = said(&text) {
+            on = said;
+            if fixed {
+                break;
+            }
+        }
+    }
+    on
 }
 
-fn said(file: &Path) -> Option<bool> {
-    let text = std::fs::read_to_string(file).ok()?;
-    let value = crate::icons::apply::ini_get(&text, "General", "RaiseMaximumVolume")?;
-    // As KConfig reads a switch.
-    Some(["true", "on", "yes", "1"].iter().any(|on| value.trim().eq_ignore_ascii_case(on)))
+/// What a `plasmaparc` says, as KConfig reads it, and whether it fixes that
+/// for every file above it (`[$i]` after the key, its group or on top).
+fn said(text: &str) -> Option<(bool, bool)> {
+    const FIXED: &str = "[$i]";
+    let option = |name: &str| name.strip_suffix(FIXED).map_or((name.to_owned(), false), |name| (name.trim_end().to_owned(), true));
+    let (mut file_fixed, mut group_fixed, mut ours) = (false, false, false);
+    let mut found = None;
+    for line in text.lines().map(str::trim) {
+        if line == FIXED {
+            file_fixed = true;
+        } else if line.starts_with('[') {
+            let (group, fixed) = option(line);
+            (ours, group_fixed) = (group == "[General]", fixed);
+        } else if ours && let Some((key, value)) = line.split_once('=') {
+            let (key, fixed) = option(key.trim());
+            if key == "RaiseMaximumVolume" {
+                let on = ["true", "on", "yes", "1"].iter().any(|on| value.trim().eq_ignore_ascii_case(on));
+                found = Some((on, file_fixed || group_fixed || fixed));
+            }
+        }
+    }
+    found
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]
@@ -68,6 +101,12 @@ mod tests {
         write(&mine, "[Other]\nRaiseMaximumVolume=true\n");
         write(&system, "");
         assert!(!raised(&folders));
+        // Fixed for everyone by whoever looks after the computer.
+        for fixed in ["[General]\nRaiseMaximumVolume[$i]=true\n", "[General][$i]\nRaiseMaximumVolume=true\n", "[$i]\n[General]\nRaiseMaximumVolume=true\n"] {
+            write(&system, fixed);
+            write(&mine, "[General]\nRaiseMaximumVolume=false\n");
+            assert!(raised(&folders), "{fixed}");
+        }
     }
 
     #[test]

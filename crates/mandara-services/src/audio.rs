@@ -109,6 +109,9 @@ pub struct AudioState {
     /// At least one unmuted, uncorked audio playback stream is active on an unmuted output
     /// (covers Steam games, browsers, and apps without MPRIS).
     pub playback_active: bool,
+    /// The desktop goes no higher than 100 % ([`allowed`]): part of the state
+    /// so that sliders draw again when its switch is turned.
+    pub held_to_full: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -255,7 +258,7 @@ fn read_snapshot(p: &mut Pulse) -> Result<(AudioState, Vec<u32>), String> {
         }
         default => default,
     };
-    let mut state = AudioState { available: true, ..Default::default() };
+    let mut state = AudioState { available: true, held_to_full: desktop_limit::held(), ..Default::default() };
     if let Some(name) = sink {
         let s = p.sink(name)?;
         state.output = Channel { volume: linear(&s.cvolume), muted: s.muted, name: text(&s.description), device: s.name.to_string_lossy().into_owned(), codec: heard::codec_label(&s.props) };

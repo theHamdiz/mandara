@@ -983,6 +983,7 @@
 "{model} removed" = "{model} imeondolewa"
 "{name} is ready" = "{name} iko tayari"
 "{name} isn't AV1 video, so Mandara can't play it directly. {fix}" = "{name} si video ya AV1, kwa hivyo Mandara haiwezi kuicheza moja kwa moja. {fix}"
+"{network} didn't connect. Another network is in use now." = "{network} haikuunganishwa. Mtandao mwingine unatumika sasa."
 "{n} of {total} plugins on" = "Programu-jalizi {n} kati ya {total} zimewashwa"
 "{n} theme files in {folder}" = "Faili {n} za mandhari katika {folder}"
 "{n} things to look at" = "Vitu {n} vya kuangalia"

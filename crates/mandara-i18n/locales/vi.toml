@@ -983,6 +983,7 @@
 "{model} removed" = "đã gỡ {model}"
 "{name} is ready" = "{name} đã sẵn sàng"
 "{name} isn't AV1 video, so Mandara can't play it directly. {fix}" = "{name} không phải video AV1 nên Mandara không phát trực tiếp được. {fix}"
+"{network} didn't connect. Another network is in use now." = "Không kết nối được với {network}. Hiện đang dùng một mạng khác."
 "{n} of {total} plugins on" = "{n}/{total} plugin đang bật"
 "{n} theme files in {folder}" = "{n} tệp chủ đề trong {folder}"
 "{n} things to look at" = "{n} việc cần xem"

@@ -238,6 +238,7 @@
 "{minutes}m" = "{minutes} د"
 "{name} is ready" = "{name} جاهز"
 "{name} isn't AV1 video, so Mandara can't play it directly. {fix}" = "{name} ليس فيديو AV1، لذا لا يستطيع Mandara تشغيله مباشرةً. {fix}"
+"{network} didn't connect. Another network is in use now." = "لم يتم الاتصال بالشبكة {network}. تُستخدم شبكة أخرى الآن."
 "{packages} came with Mandara Login, unless you had them before. If nothing else needs them, remove them after a restart: {command}" = "{packages} جاءت مع Mandara Login، ما لم تكن لديك من قبل. إن لم يحتجها شيء آخر فأزلها بعد إعادة التشغيل: {command}"
 "{path} can't be read" = "تتعذّر قراءة {path}"
 "°F instead of °C" = "‎°F بدلًا من ‎°C"

@@ -295,6 +295,18 @@ pub(crate) fn close_empty(cfg: &mut ShellConfig) -> bool {
     changed
 }
 
+/// [`close_empty`] for settings put together from two edits, each of which
+/// left a row: copied only when something opens nothing.
+pub(crate) fn close_empty_shared(cfg: &mut std::sync::Arc<ShellConfig>) {
+    let nothing = |cfg: &ShellConfig| {
+        cfg.bars.bars.values().any(|bar| bar.right_click == BarRightClick::Menu) && !cfg.bar_menu.has_rows()
+            || cfg.edges.menus.iter().any(|menu| menu.enabled && menu.open == EdgeOpen::Menu && !menu.as_bar_menu().has_rows())
+    };
+    if nothing(cfg) {
+        close_empty(std::sync::Arc::make_mut(cfg));
+    }
+}
+
 /// Which screen edge a hover menu uses.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

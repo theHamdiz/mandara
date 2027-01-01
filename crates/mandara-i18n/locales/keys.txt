@@ -12055,6 +12055,7 @@ your default
 {name}'s birthday
 {name}, which you used before, isn't installed any more.
 {name}: {reason}
+{network} didn't connect. Another network is in use now.
 {network} needs a password to connect.
 {n} accounts · {backend}
 {n} app theme files exported

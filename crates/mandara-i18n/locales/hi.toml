@@ -975,6 +975,7 @@
 "{model} removed" = "{model} हटाया गया"
 "{name} is ready" = "{name} तैयार है"
 "{name} isn't AV1 video, so Mandara can't play it directly. {fix}" = "{name} AV1 वीडियो नहीं है, इसलिए Mandara इसे सीधे नहीं चला सकता। {fix}"
+"{network} didn't connect. Another network is in use now." = "{network} कनेक्ट नहीं हुआ। अब दूसरा नेटवर्क इस्तेमाल हो रहा है।"
 "{n} of {total} plugins on" = "{total} में से {n} प्लगइन चालू"
 "{n} theme files in {folder}" = "{folder} में {n} थीम फ़ाइलें"
 "{n} things to look at" = "देखने के लिए {n} चीज़ें"

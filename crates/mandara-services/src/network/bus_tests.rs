@@ -1,6 +1,6 @@
 //! Joining a network against a stand-in for NetworkManager.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use zbus::interface;
@@ -22,6 +22,8 @@ struct Shared {
     /// Of the connection being made: its state, and the device's reason.
     state: AtomicU32,
     reason: AtomicU32,
+    /// The device has moved on to another connection.
+    other: AtomicBool,
 }
 
 struct Manager(Arc<Shared>);
@@ -54,7 +56,7 @@ impl Device {
 
     #[zbus(property)]
     fn active_connection(&self) -> OwnedObjectPath {
-        path("/")
+        path(if self.0.other.load(Ordering::Relaxed) { "/active/2" } else { "/" })
     }
 
     #[zbus(property)]
@@ -122,17 +124,28 @@ fn joining_uses_the_profile_that_fits_and_says_how_it_ended() {
         let command = NetworkCommand::Connect { ssid: "Corniche".into(), password: None };
         assert_eq!(execute(&client, command).await.unwrap(), ACTIVE);
         assert_eq!(*shared.activated.lock().unwrap(), ["/saved/2"]);
+        let turn = JOINS.load(Ordering::Relaxed);
 
         shared.state.store(NM_ACTIVE_CONNECTION_ACTIVATED, Ordering::Relaxed);
-        assert_eq!(outcome(&client, ACTIVE, "Corniche").await, Ok("connected to Corniche".into()));
+        assert_eq!(outcome(&client, ACTIVE, "Corniche", turn).await, Ok("connected to Corniche".into()));
         shared.state.store(4, Ordering::Relaxed);
         for (reason, said) in [(9, "password"), (53, "range"), (17, "address"), (36, "36")] {
             shared.reason.store(reason, Ordering::Relaxed);
             let told = mandara_i18n::with_language(None, || join_failure(reason));
             assert!(told.contains(said), "{told}");
-            assert!(outcome(&client, ACTIVE, "Corniche").await.is_err());
+            assert!(outcome(&client, ACTIVE, "Corniche", turn).await.is_err());
         }
+        // Disconnected on purpose: nothing to report.
+        shared.reason.store(REASON_USER_REQUESTED, Ordering::Relaxed);
+        assert_eq!(outcome(&client, ACTIVE, "Corniche", turn).await, Ok("left Corniche".into()));
+        // NetworkManager fell back to another saved network.
+        shared.reason.store(0, Ordering::Relaxed);
+        shared.other.store(true, Ordering::Relaxed);
+        assert!(outcome(&client, ACTIVE, "Corniche", turn).await.unwrap_err().contains("Corniche"));
+        // Another one was chosen in Mandara.
+        assert_eq!(outcome(&client, ACTIVE, "Corniche", turn.wrapping_sub(1)).await, Ok("left Corniche".into()));
+        shared.other.store(false, Ordering::Relaxed);
         // Gone before anyone looked.
-        assert!(outcome(&client, "/active/gone", "Corniche").await.is_err());
+        assert!(outcome(&client, "/active/gone", "Corniche", turn).await.is_err());
     });
 }

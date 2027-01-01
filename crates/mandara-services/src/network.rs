@@ -10,6 +10,8 @@
 #[cfg(not(target_os = "freebsd"))]
 use std::collections::HashMap;
 #[cfg(not(target_os = "freebsd"))]
+use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(target_os = "freebsd"))]
 use std::time::Duration;
 
 #[cfg(not(target_os = "freebsd"))]
@@ -61,6 +63,9 @@ const NM_ACTIVE_CONNECTION_DEACTIVATING: u32 = 3;
 const OUTCOME_LIMIT: Duration = Duration::from_secs(50);
 #[cfg(not(target_os = "freebsd"))]
 const OUTCOME_POLL: Duration = Duration::from_millis(400);
+/// `NM_DEVICE_STATE_REASON_USER_REQUESTED`: disconnected on purpose.
+#[cfg(not(target_os = "freebsd"))]
+const REASON_USER_REQUESTED: u32 = 39;
 /// Signals coalesced into one re-read (a scan fires dozens at once).
 #[cfg(not(target_os = "freebsd"))]
 const DEBOUNCE: Duration = Duration::from_millis(400);
@@ -179,12 +184,16 @@ async fn run(conn: &Connection, tx: &async_channel::Sender<NetworkState>, rx: &a
                     NetworkCommand::Connect { ssid, .. } if r.is_some() => Some(ssid.clone()),
                     _ => None,
                 };
+                if matches!(command, NetworkCommand::Connect { .. }) {
+                    JOINS.fetch_add(1, Ordering::Relaxed);
+                }
+                let turn = JOINS.load(Ordering::Relaxed);
                 let result = execute(conn, command).await.map_err(|e| format!("{e:#}"));
                 match (joining, result) {
                     // NetworkManager only starts here: whoever asked hears how it ended.
                     (Some(ssid), Ok(active)) => {
                         let conn = conn.clone();
-                        runtime::spawn("network-join", async move { reply(&r, outcome(&conn, &active, &ssid).await) });
+                        runtime::spawn("network-join", async move { reply(&r, outcome(&conn, &active, &ssid, turn).await) });
                     }
                     (_, result) => reply(&r, result),
                 }
@@ -320,12 +329,23 @@ fn saved_profile<P, A>(profiles: Vec<Profile<P>>, aps: &[Candidate<A>]) -> Optio
     profiles.into_iter().filter(|p| p.secured || open_ok).max_by_key(|p| (p.secured, p.usable, p.priority, p.last_used)).map(|p| p.path)
 }
 
-/// How joining `ssid` ended, once NetworkManager knows. `active`: the
-/// connection it started.
+/// Counts the networks asked for through Mandara: a join that ends because
+/// of a later one is no failure.
 #[cfg(not(target_os = "freebsd"))]
-async fn outcome(conn: &Connection, active: &str, ssid: &str) -> Result<String, String> {
-    let started = std::time::Instant::now();
-    while started.elapsed() < OUTCOME_LIMIT {
+static JOINS: AtomicU64 = AtomicU64::new(0);
+
+/// How joining `ssid` ended, once NetworkManager knows or [`OUTCOME_LIMIT`]
+/// has passed, however slowly it answers. `active`: the connection it
+/// started; `turn`: what [`JOINS`] said then.
+#[cfg(not(target_os = "freebsd"))]
+async fn outcome(conn: &Connection, active: &str, ssid: &str, turn: u64) -> Result<String, String> {
+    let ended = runtime::timeout(OUTCOME_LIMIT, ended(conn, active, ssid, turn)).await;
+    ended.unwrap_or_else(|| Ok(format!("still connecting to {ssid}")))
+}
+
+#[cfg(not(target_os = "freebsd"))]
+async fn ended(conn: &Connection, active: &str, ssid: &str, turn: u64) -> Result<String, String> {
+    loop {
         let state = async { proxy(conn, NM, active, "org.freedesktop.NetworkManager.Connection.Active").await?.get_property::<u32>("State").await }.await;
         match state {
             Ok(NM_ACTIVE_CONNECTION_ACTIVATED) => return Ok(format!("connected to {ssid}")),
@@ -333,16 +353,21 @@ async fn outcome(conn: &Connection, active: &str, ssid: &str) -> Result<String, 
             // Ended, or gone already.
             _ => {
                 let (ours, reason) = why_ended(conn, active).await;
-                // Another network was chosen meanwhile.
-                if !ours {
+                if JOINS.load(Ordering::Relaxed) != turn || reason == REASON_USER_REQUESTED {
                     return Ok(format!("left {ssid}"));
+                }
+                // NetworkManager fell back to another saved network, or one
+                // was chosen in another program. Nothing tells the two apart,
+                // and the reason is the other network's by now: say what is
+                // true of both.
+                if !ours {
+                    return Err(mandara_i18n::tf("{network} didn't connect. Another network is in use now.", &[("network", &ssid)]));
                 }
                 return Err(join_failure(reason));
             }
         }
         async_io::Timer::after(OUTCOME_POLL).await;
     }
-    Ok(format!("still connecting to {ssid}"))
 }
 
 /// Whether the Wi-Fi device has moved to no other connection than `active`,

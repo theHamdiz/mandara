@@ -715,8 +715,11 @@ fn saved_by(b: &dyn NmBackend, query: &str) -> Result<Saved> {
 /// name. Returns its name.
 pub fn connect_saved(b: &dyn NmBackend, query: &str) -> Result<String> {
     let s = saved_by(b, query)?;
-    let dev = b.wifi_device()?.ok_or_else(|| anyhow!(mandara_i18n::t("No Wi-Fi device")))?;
-    b.activate(&s.path, Some(&dev))?;
+    if b.wifi_device()?.is_none() {
+        bail!("{}", mandara_i18n::t("No Wi-Fi device"));
+    }
+    // NetworkManager picks the card: the entry may be kept to one of several.
+    b.activate(&s.path, None)?;
     Ok(s.id())
 }
 
@@ -1148,6 +1151,8 @@ pub mod mock {
         pub active: Mutex<Vec<Active>>,
         /// Every mutating call, in order (`add <id>`, `activate <path>`…).
         pub log: Mutex<Vec<String>>,
+        /// The card the last activation named.
+        pub asked_device: Mutex<Option<String>>,
         pub wifi: Option<String>,
     }
 
@@ -1220,8 +1225,9 @@ pub mod mock {
             self.saved.lock().retain(|(p, ..)| p != path);
             Ok(())
         }
-        fn activate(&self, path: &str, _device: Option<&str>) -> Result<String> {
+        fn activate(&self, path: &str, device: Option<&str>) -> Result<String> {
             self.log.lock().push(format!("activate {path}"));
+            *self.asked_device.lock() = device.map(str::to_owned);
             let uuid = self.uuid_of(path);
             let a = format!("/active/{uuid}");
             self.active.lock().push(Active { path: a.clone(), uuid, state: ACTIVE_ACTIVATED });
@@ -1272,7 +1278,13 @@ mod tests {
         assert_eq!(connect_saved(&nm, "uuid-2").unwrap(), "Corniche");
         assert_eq!(*nm.log.lock(), ["activate /settings/2"]);
         assert!(connect_saved(&nm, "uuid-9").is_err());
-        assert!(connect_saved(&MockNm::default(), "uuid-1").is_err(), "no Wi-Fi card");
+        assert_eq!(*nm.asked_device.lock(), None, "an entry kept to a second card works too");
+
+        let no_card = MockNm::default();
+        let (s, sec) = wifi("Corniche", "Corniche", "first-one");
+        no_card.insert(s, sec);
+        assert_eq!(connect_saved(&no_card, "uuid-1").unwrap_err().to_string(), "No Wi-Fi device");
+        assert!(no_card.log.lock().is_empty(), "nothing was started");
     }
 
     #[test]

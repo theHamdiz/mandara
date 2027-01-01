@@ -3194,6 +3194,7 @@
 "plugin with bar chips" = "بار چپس والا پلگ ان"
 "{name} is ready" = "{name} تیار ہے"
 "{name} isn't AV1 video, so Mandara can't play it directly. {fix}" = "{name} AV1 ویڈیو نہیں، اس لیے Mandara اسے سیدھا نہیں چلا سکتا۔ {fix}"
+"{network} didn't connect. Another network is in use now." = "{network} سے رابطہ نہیں ہوا۔ اب کوئی دوسرا نیٹ ورک استعمال ہو رہا ہے۔"
 "{n} devices" = "{n} ڈیوائسز"
 
 "Networks you join appear here." = "آپ جن نیٹ ورکس سے جڑیں گے وہ یہاں نظر آئیں گے۔"

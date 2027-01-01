@@ -983,6 +983,7 @@
 "{model} removed" = "{model} kaldırıldı"
 "{name} is ready" = "{name} hazır"
 "{name} isn't AV1 video, so Mandara can't play it directly. {fix}" = "{name} AV1 video değil, bu yüzden Mandara onu doğrudan oynatamıyor. {fix}"
+"{network} didn't connect. Another network is in use now." = "{network} bağlanmadı. Şu anda başka bir ağ kullanılıyor."
 "{n} of {total} plugins on" = "{total} eklentiden {n} tanesi açık"
 "{n} theme files in {folder}" = "{n} tema dosyası ({folder})"
 "{n} things to look at" = "İncelenecek {n} öğe"
