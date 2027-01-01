@@ -3,8 +3,8 @@
 //! next, and optionally a few synced lyric lines with the current line
 //! glowing (the media panel's karaoke pane).
 //!
-//! Cost: it redraws once a second while playing (the progress), only on
-//! media changes while paused, and runs frames only while its fade or the
+//! Cost: it redraws once a second while playing (the progress; on short
+//! tracks for each pixel it moves), only on media changes while paused, and runs frames only while its fade or the
 //! lyrics scroll animate. The art is decoded once per track at the card's
 //! pixel size and released with the surface.
 
@@ -56,8 +56,10 @@ const ART_GLOW: (f32, f32) = (22.0, 2.0);
 const SHEEN: (f32, f32) = (0.02, -0.01);
 const RIM_LIGHT_ALPHA: f32 = 0.14;
 const RIM_SHADOW_ALPHA: f32 = 0.28;
-/// How often the progress redraws while playing.
+/// How often the progress redraws while playing, at the slowest and at the
+/// fastest.
 const PROGRESS_TICK: Duration = Duration::from_secs(1);
+const PROGRESS_TICK_MIN: Duration = Duration::from_millis(50);
 /// Fade in / out.
 const FADE: SpringConfig = SpringConfig::new(170.0, 26.0, 1.0);
 const FADE_GONE: f32 = 0.02;
@@ -71,6 +73,18 @@ pub fn card_size(opts: &NowPlayingOptions, k: f32) -> (f32, f32) {
     let rows = opts.lyric_lines();
     let lyrics = if rows > 0 { LYRICS_GAP_PX + lyrics_view::pane_height(rows) } else { 0.0 };
     (opts.width() * k, (PAD_PX * 2.0 + body + lyrics) * k)
+}
+
+/// The wait until the progress shows something new: the next whole second, or
+/// before it the next pixel of a line `line` pixels long. Most songs take a
+/// second or more for a pixel; on a short one the line would visibly jump.
+fn progress_tick(state: &MediaState, now: Instant, line: f32) -> Duration {
+    let second = Duration::from_secs_f32((ONE_SECOND - state.position_now(now).as_secs_f32().fract()).max(0.0)).min(PROGRESS_TICK);
+    let pixel = state.length.filter(|length| !length.is_zero()).map(|length| length.div_f32(line.max(1.0)));
+    match pixel {
+        Some(pixel) if pixel < PROGRESS_TICK => second.min(pixel.max(PROGRESS_TICK_MIN)),
+        _ => second,
+    }
 }
 
 pub struct NowPlayingView {
@@ -240,10 +254,8 @@ impl Render for NowPlayingView {
         });
         let live = state.is_live();
         if playing && !live {
-            // The progress line moves on whole seconds (a live stream has
-            // none, so nothing ticks).
-            let frac = state.position_now(now).as_secs_f32().fract();
-            crate::plugins::panel_fx::redraw_in(Duration::from_secs_f32((ONE_SECOND - frac).max(0.0)).min(PROGRESS_TICK), window, cx);
+            // (A live stream has no progress, so nothing ticks.)
+            crate::plugins::panel_fx::redraw_in(progress_tick(&state, now, w - s(PAD_PX * 2.0 + ART_PX + GAP_PX)), window, cx);
         }
         if animating {
             window.request_animation_frame();
@@ -330,6 +342,27 @@ mod tests {
         assert!(h3 > h0 + lyrics_view::pane_height(3) - 0.5);
         let (w2, h2) = card_size(&o, 2.0);
         assert!((w2 - w0 * 2.0).abs() < 0.01 && (h2 - h3 * 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn the_progress_ticks_by_the_second_or_by_the_pixel() {
+        let now = Instant::now();
+        let at = |position, length: Option<u64>| {
+            let mut state = MediaState::default();
+            state.position = Duration::from_millis(position);
+            state.length = length.map(Duration::from_secs);
+            (state.position_at, state.status) = (now, PlaybackStatus::Playing);
+            state
+        };
+        let line = 200.0;
+        // Four minutes: a pixel takes longer than a second.
+        assert_eq!(progress_tick(&at(3_250, Some(240)), now, line), Duration::from_millis(750));
+        // Twenty seconds: a pixel every tenth, and the time's own second.
+        assert_eq!(progress_tick(&at(3_250, Some(20)), now, line), Duration::from_millis(100));
+        assert_eq!(progress_tick(&at(3_950, Some(20)), now, line).as_secs_f32().mul_add(1000.0, 0.5) as u32, 50);
+        // Never a stream of frames, whatever a player reports.
+        assert_eq!(progress_tick(&at(0, Some(1)), now, line), PROGRESS_TICK_MIN);
+        assert_eq!(progress_tick(&at(250, None), now, line), Duration::from_millis(750));
     }
 
     #[test]
