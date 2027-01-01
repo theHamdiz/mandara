@@ -25,12 +25,18 @@ use crate::tokens::*;
 const FILLS: [(Option<BarCapsuleFill>, &str, &str); 4] = [
     (None, "default", tk("Bar default")),
     (Some(BarCapsuleFill::Soft), "soft", tk("Soft wash")),
-    (Some(BarCapsuleFill::Container), "container", tk("Raised card")),
+    (
+        Some(BarCapsuleFill::Container),
+        "container",
+        tk("Raised card"),
+    ),
     (Some(BarCapsuleFill::Accent), "accent", tk("Accent tint")),
 ];
 
 fn edit(cx: &mut gpui::App, id: String, change: impl FnOnce(&mut BarOverride) + 'static) {
-    update_config(cx, move |c| bar_overrides::edit(&mut c.bar_overrides, &id, change));
+    update_config(cx, move |c| {
+        bar_overrides::edit(&mut c.bar_overrides, &id, change)
+    });
 }
 
 fn line() -> Div {
@@ -87,38 +93,54 @@ impl StudioView {
     ) -> Div {
         let own = cfg.bar_overrides.get(id).cloned().unwrap_or_default();
         let mut size = line().child(div().text_size(px(TEXT_12_PX)).child(t("Icon size")));
-        for (suffix, icon, by) in [("less", "minus", -ICON_SCALE_STEP), ("more", "plus", ICON_SCALE_STEP)] {
+        for (suffix, icon, by) in [
+            ("less", "minus", -ICON_SCALE_STEP),
+            ("more", "plus", ICON_SCALE_STEP),
+        ] {
             let target = id.to_string();
             let key = format!("override-{id}-{suffix}");
-            size = size.child(key_target(button(key, icon, "", false, p), p).on_click(cx.listener(
-                move |_, _: &ClickEvent, _, cx| {
+            size = size.child(key_target(button(key, icon, "", false, p), p).on_click(
+                cx.listener(move |_, _: &ClickEvent, _, cx| {
                     edit(cx, target.clone(), move |o| {
                         // Whole steps, so returning to 1 drops the table.
                         let steps = ((o.icon_scale() + by) / ICON_SCALE_STEP).round();
                         o.icon_scale = steps / ICON_SCALE_STEP.recip().round();
                     })
-                },
-            )));
+                }),
+            ));
             if suffix == "less" {
                 let value = format!("{:.0}%", own.icon_scale() * 100.0);
-                size = size.child(div().w(px(DIM_56_PX)).text_size(px(TEXT_12_PX)).child(value));
+                size = size.child(
+                    div()
+                        .w(px(DIM_56_PX))
+                        .text_size(px(TEXT_12_PX))
+                        .child(value),
+                );
             }
         }
-        let mut toggles = line().child(flag("capsule", t("Capsule"), !own.bare, id, p, cx, |o| o.bare = !o.bare));
+        let mut toggles = line().child(flag("capsule", t("Capsule"), !own.bare, id, p, cx, |o| {
+            o.bare = !o.bare
+        }));
         if custom {
             toggles = toggles
-                .child(flag("icon", t("Icon"), own.show_icon, id, p, cx, |o| o.show_icon = !o.show_icon))
-                .child(flag("label", t("Label"), own.show_label, id, p, cx, |o| o.show_label = !o.show_label));
+                .child(flag("icon", t("Icon"), own.show_icon, id, p, cx, |o| {
+                    o.show_icon = !o.show_icon
+                }))
+                .child(flag("label", t("Label"), own.show_label, id, p, cx, |o| {
+                    o.show_label = !o.show_label
+                }));
         }
         let mut fills = line().child(div().text_size(px(TEXT_12_PX)).child(t("Capsule colour")));
         for (fill, name, label) in FILLS {
             let target = id.to_string();
             let key = format!("override-{id}-fill-{name}");
-            fills = fills.child(key_target(chip(key, tr(label), own.fill == fill, p), p).on_click(
-                cx.listener(move |_, _: &ClickEvent, _, cx| {
-                    edit(cx, target.clone(), move |o| o.fill = fill)
-                }),
-            ));
+            fills = fills.child(
+                key_target(chip(key, tr(label), own.fill == fill, p), p).on_click(cx.listener(
+                    move |_, _: &ClickEvent, _, cx| {
+                        edit(cx, target.clone(), move |o| o.fill = fill)
+                    },
+                )),
+            );
         }
         let picker = self.item_font_picker(id, cx);
         picker.update(cx, |f, _| f.sync(&own.font, None));
@@ -150,7 +172,11 @@ impl StudioView {
             .chain(&bar.right)
             .filter_map(|id| {
                 let widget = cfg.bar_widgets.get(id)?;
-                let name = if widget.label.is_empty() { id } else { &widget.label };
+                let name = if widget.label.is_empty() {
+                    id
+                } else {
+                    &widget.label
+                };
                 Some((id.clone(), name.clone()))
             })
             .collect();

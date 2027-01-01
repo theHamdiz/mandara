@@ -1,6 +1,8 @@
 //! The session card: lock, sleep and power off from a sidebar tab or a
 //! hover panel. Actions that end the session ask for a second click.
 
+use std::time::Duration;
+
 use gpui::{
     ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Window, div, px,
@@ -11,6 +13,8 @@ use mandara_services::SessionAction;
 use crate::icons::icon;
 
 const ICON_PX: f32 = 16.0;
+/// How long an action waits for its confirming click.
+const ARMED_FOR: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub struct SessionCard {
@@ -64,9 +68,21 @@ impl Render for SessionCard {
                     .text_color(ink.hsla())
                     .child(icon(glyph(action), ICON_PX, ink))
                     .child(label)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        // A double click is one decision, not a confirmation.
+                        if event.click_count() > 1 {
+                            return;
+                        }
                         if action.is_destructive() && this.armed != Some(action) {
                             this.armed = Some(action);
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(ARMED_FOR).await;
+                                let _ = this.update(cx, |this, cx| {
+                                    this.armed = None;
+                                    cx.notify();
+                                });
+                            })
+                            .detach();
                         } else {
                             this.armed = None;
                             if let Err(error) = super::session::run(action, cx) {
