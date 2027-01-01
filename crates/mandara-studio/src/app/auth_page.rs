@@ -73,7 +73,7 @@ impl StudioView {
         let cards = LOOKS.iter().zip(designs.iter()).enumerate().map(|(i, ((id, name, summary), (probe, pal)))| {
             let design = AuthDesign::parse(id).unwrap_or_default();
             greeter_page::look_card(("lock-design", i), greeter_page::look_thumb::thumb(probe, pal, thumb_w, thumb_h), design == current, tr(name), t("In use").into(), tr(summary), p)
-                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| update_config(cx, move |c| c.lock.design = design)))
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| update_config(cx, move |c| (c.lock.design, c.lock.design_picked) = (design, true))))
                 .into_any_element()
         });
         let help = registry::by_path(LOCK_DESIGN_PATH).map(|s| SharedString::from(tr(s.help)));

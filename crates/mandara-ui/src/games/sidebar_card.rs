@@ -1,7 +1,7 @@
 //! What a game's card in the sidebar has of its own: its look, and a row
 //! under the game that opens the large board and the game's settings.
 
-use gpui::{App, Div, FontWeight, InteractiveElement as _, KeyDownEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px};
+use gpui::{App, Div, FontWeight, InteractiveElement as _, KeyDownEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px};
 use mandara_config::ShellConfig;
 use mandara_config::desktop_cards::GameStyle;
 use mandara_core::ToGpui as _;
@@ -36,6 +36,12 @@ pub fn style(cfg: &ShellConfig, id: &str) -> GameStyle {
     cfg.plugins.setting(id, STYLE_KEY, GameStyle::Solid)
 }
 
+/// The colours of a game's view: on the desktop only the glass style lies on
+/// glass.
+pub fn palette(surface: &Surface, style: GameStyle, window: &mut Window, cx: &mut App) -> MandaraPalette {
+    if matches!(surface, Surface::Desktop { .. }) && style != GameStyle::Glass { mandara_core::frame_palette(window, cx) } else { crate::glass::surface_palette(window, cx) }
+}
+
 /// The card a game lies on, for its surface and look at width scale `u`.
 pub fn plate(surface: &Surface, style: GameStyle, p: &MandaraPalette, u: f32) -> Div {
     let radius = crate::style::card_radius();
@@ -43,14 +49,14 @@ pub fn plate(surface: &Surface, style: GameStyle, p: &MandaraPalette, u: f32) ->
     match (style, surface) {
         // (On the desktop it has its surface's pane, in the sidebar that
         // one's: [`crate::cards::Root`].)
-        (_, Surface::Desktop { .. }) if on_glass => div(),
+        (GameStyle::Glass, Surface::Desktop { .. }) if on_glass => div(),
         (GameStyle::Glass, Surface::Sidebar) if on_glass => div().rounded(px(radius)).bg(p.surface_container.hsla()),
         (_, Surface::Panel(_)) | (GameStyle::Minimal, _) => div(),
         (GameStyle::Glass, Surface::Sidebar) => crate::cards::now_playing::glass(p, radius, 1.0),
         (GameStyle::Glass, _) => crate::cards::now_playing::glass(p, radius * u, 1.0),
         (GameStyle::Solid, Surface::Sidebar) => div().rounded(px(radius)).bg(p.surface_container.hsla()),
         (GameStyle::Solid, _) if crate::m3::on() => crate::cards::now_playing::glass(p, radius * u, 1.0),
-        (GameStyle::Solid, _) => div().rounded(px(radius * u)).bg(p.surface_container.hsla()).shadow(crate::plugins::panel_fx::elevation(p, 1.0)),
+        (GameStyle::Solid, _) => div().rounded(px(radius * u)).bg(p.surface_container.hsla()).shadow(crate::cards::elevation(p)),
     }
 }
 

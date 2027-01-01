@@ -116,14 +116,19 @@ impl LauncherView {
                     .cursor_pointer()
                     .child(icon(if chosen { "check" } else { start.glyph }, CHIP_ICON_PX, if chosen { on } else { off }))
                     .child(t(start.label))
+                    // What to type for it.
+                    .child(div().text_color(p.on_surface_variant.hsla()).child(start.prefix.clone()))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if this.chip_strip.dragged() {
+                            return;
+                        }
                         let next = if chosen { String::new() } else { prefix.to_string() };
                         this.take_seed(next, cx);
                     }))
                     .into_any_element()
             })
             .collect();
-        div().id("launcher-starts").h(px(super::launcher_looks::chips_h())).flex_none().w_full().row().gap(px(CHIP_GAP)).overflow_x_scroll().children(chips).into_any_element()
+        self.chip_strip.row("launcher-starts").h(px(super::launcher_looks::chips_h())).flex_none().w_full().gap(px(CHIP_GAP)).children(chips).into_any_element()
     }
 }
 

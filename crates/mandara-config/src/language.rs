@@ -291,7 +291,7 @@ impl ShellConfig {
     /// The lock screen's design: the Material You one unless another was
     /// picked.
     pub fn lock_design(&self) -> LockDesign {
-        self.style.language.or_material(self.lock.design, LockDesign::default(), LockDesign::MaterialYou)
+        if self.lock.design_picked { self.lock.design } else { self.style.language.or_material(self.lock.design, LockDesign::default(), LockDesign::MaterialYou) }
     }
 
     /// What is done to the desktop's palette: your adjustments, in the
@@ -321,6 +321,18 @@ mod tests {
         let was = cfg.clone();
         cfg.style.language = to;
         cfg.language_changed(&was);
+    }
+
+    /// Material brings its own lock screen until one was picked; the shipped
+    /// one can be picked as well.
+    #[test]
+    fn a_picked_lock_design_stays() {
+        let mut cfg = ShellConfig { style: material(), ..Default::default() };
+        assert_eq!(cfg.lock_design(), LockDesign::MaterialYou);
+        cfg.lock.design_picked = true;
+        assert_eq!(cfg.lock_design(), LockDesign::Mandara);
+        cfg.lock.design = LockDesign::Meridian;
+        assert_eq!(cfg.lock_design(), LockDesign::Meridian);
     }
 
     #[test]

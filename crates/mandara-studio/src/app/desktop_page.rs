@@ -313,7 +313,7 @@ impl StudioView {
                 }
             });
             let h = mandara_ui::desktop_menu::height(&rows);
-            let list = mandara_ui::desktop_menu::card("desktop-menu-preview-row", &rows, hover, mandara_ui::desktop_menu::menu_w(), 1.0, p, None, cx, on_pick, on_hover);
+            let list = mandara_ui::desktop_menu::card("desktop-menu-preview-row", &rows, hover, (mandara_ui::desktop_menu::menu_w(), h), &Default::default(), 1.0, p, None, cx, on_pick, on_hover);
             return div()
                 .id("desktop-menu-preview")
                 .relative()
