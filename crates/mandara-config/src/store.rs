@@ -555,8 +555,9 @@ impl ConfigStore {
         if crate::bar_styles::side_gap_unsettled(&self.current, &next) {
             crate::bar_styles::settle_side_gap(&self.current, Arc::make_mut(&mut next));
         }
-        // So was a design language written into the file: the bars follow it.
-        if next.style.language != self.current.style.language && next.bars == self.current.bars {
+        // So was a design language written into the file: the bars follow it
+        // (those another program already brought along stay as they are).
+        if next.style.language != self.current.style.language {
             Arc::make_mut(&mut next).language_changed(&self.current);
         }
         // A previous rename may have published these edits before its sync failed.

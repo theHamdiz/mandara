@@ -1185,8 +1185,8 @@ impl LookDef {
         active: &str,
     ) -> ShellConfig {
         let mut c = cfg.clone();
-        // Your own bars, not as Material had them.
-        c.leave_material();
+        // Your own main bar, not as Material had it: the look sets this one.
+        c.main_bar_out_of_material();
         // Your items, before anything moves.
         let (mine, shown_before, hidden) = (bar_items::yours(&c), bar_items::showing(&c), bar_items::hidden(&c));
         // A bar style preset gives way to the look's own bar.
