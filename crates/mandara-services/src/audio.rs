@@ -25,6 +25,7 @@ const PULSE_READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub mod heard;
 pub mod mute;
+mod desktop_limit;
 #[cfg(target_os = "freebsd")]
 mod oss;
 
@@ -58,10 +59,17 @@ pub fn set_volume_limit(limit: f32) {
     VOLUME_LIMIT.store(limit.clamp(0.0, MAX_VOLUME).to_bits(), std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The highest volume commands may set.
+/// The highest volume commands may set for a device.
 pub fn volume_limit() -> f32 {
+    allowed(stream_limit())
+}
+
+/// The same for one app, which no desktop's keys reach.
+fn stream_limit() -> f32 {
     f32::from_bits(VOLUME_LIMIT.load(std::sync::atomic::Ordering::Relaxed))
 }
+
+pub use desktop_limit::allowed;
 const NORM: f32 = 0x10000 as f32;
 /// Re-read the server state at least this often (events cover changes).
 const FALLBACK_POLL: Duration = Duration::from_secs(10);
@@ -101,6 +109,9 @@ pub struct AudioState {
     /// At least one unmuted, uncorked audio playback stream is active on an unmuted output
     /// (covers Steam games, browsers, and apps without MPRIS).
     pub playback_active: bool,
+    /// The desktop goes no higher than 100 % ([`allowed`]): part of the state
+    /// so that sliders draw again when its switch is turned.
+    pub held_to_full: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -233,6 +244,7 @@ fn read_state(p: &mut Pulse) -> Result<AudioState, String> {
 }
 
 fn read_snapshot(p: &mut Pulse) -> Result<(AudioState, Vec<u32>), String> {
+    desktop_limit::refresh();
     let (default_sink, source) = p.defaults()?;
     let sinks = p.request::<protocol::SinkInfoList>(Command::GetSinkInfoList).ok();
     let inputs = p.request::<protocol::SinkInputInfoList>(Command::GetSinkInputInfoList).ok();
@@ -246,7 +258,7 @@ fn read_snapshot(p: &mut Pulse) -> Result<(AudioState, Vec<u32>), String> {
         }
         default => default,
     };
-    let mut state = AudioState { available: true, ..Default::default() };
+    let mut state = AudioState { available: true, held_to_full: desktop_limit::held(), ..Default::default() };
     if let Some(name) = sink {
         let s = p.sink(name)?;
         state.output = Channel { volume: linear(&s.cvolume), muted: s.muted, name: text(&s.description), device: s.name.to_string_lossy().into_owned(), codec: heard::codec_label(&s.props) };
@@ -342,6 +354,10 @@ fn set_mute_all(p: &mut Pulse, global: &mute::GlobalMute, on: bool) -> Result<St
 }
 
 fn execute(p: &mut Pulse, state: &AudioState, command: AudioCommand, global: &mute::GlobalMute) -> Result<String, String> {
+    // The switch may have moved since the last reading.
+    if matches!(command, AudioCommand::SetVolume(_) | AudioCommand::AdjustVolume(_) | AudioCommand::SetMicVolume(_)) {
+        desktop_limit::refresh();
+    }
     let (sink, source) = p.heard_defaults()?;
     let set_sink = |p: &mut Pulse, v: f32| -> Result<String, String> {
         let v = v.clamp(0.0, volume_limit());
@@ -385,7 +401,7 @@ fn execute(p: &mut Pulse, state: &AudioState, command: AudioCommand, global: &mu
             Ok(if mute { "input muted" } else { "input unmuted" }.into())
         }
         AudioCommand::SetStreamVolume(indices, v) => {
-            let v = v.clamp(0.0, volume_limit());
+            let v = v.clamp(0.0, stream_limit());
             for &index in &indices {
                 let info: protocol::SinkInputInfo = p.request(Command::GetSinkInputInfo(index))?;
                 let channels = info.cvolume.channels().len();

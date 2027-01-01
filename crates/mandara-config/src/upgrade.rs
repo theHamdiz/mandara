@@ -180,6 +180,7 @@ pub fn upgrade(cfg: &mut ShellConfig) -> bool {
     changed |= upgrade_look_id(cfg, crate::user_looks::renamed);
     changed |= upgrade_look_font(cfg, crate::user_looks::find);
     changed |= crate::looks::upgrade_direction(cfg);
+    changed |= crate::bar_menu::close_empty(cfg);
     changed
 }
 

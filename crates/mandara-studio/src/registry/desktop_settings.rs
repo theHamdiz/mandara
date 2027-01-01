@@ -13,7 +13,7 @@ use super::{Control, Section, Setting, s};
 
 /// `bar.right_click`.
 const MENU_TILE_SURFACE: &[(&str, &str)] = &[("flat", tk("Flat")), ("3d", tk("3D")), ("glass", tk("Glass"))];
-const BAR_RIGHT_CLICK: &[(&str, &str)] = &[("main-menu", tk("The bar's main menu")), ("desktop-menu", tk("The desktop's menu")), ("menu", tk("Shortcuts menu"))];
+const BAR_RIGHT_CLICK: &[(&str, &str)] = &[("main-menu", tk("The bar's main menu")), ("desktop-menu", tk("The desktop's menu")), ("menu", tk("Shortcuts menu")), ("none", tk("Nothing"))];
 const VIDEO_CODEC: &[(&str, &str)] = &[("auto", tk("Auto (follow the GPU)")), ("av1", "AV1"), ("vp9", "VP9"), ("h264", "H.264")];
 const VIDEO_DECODE: &[(&str, &str)] = &[("auto", tk("Auto")), ("hardware", tk("Hardware (VA-API)")), ("software", tk("Software"))];
 /// `panels.surface_blur`: the blur as designed, or `panels.blur_intensity`.
