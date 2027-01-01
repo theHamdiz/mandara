@@ -15,6 +15,7 @@ pub mod app_permissions;
 pub mod app_scope;
 pub mod app_themes;
 pub mod app_uninstall;
+pub mod leaving;
 pub mod appearance;
 pub mod audio;
 pub mod authenticator;

@@ -6,13 +6,36 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The website and the README now say plainly what Mandara is for.
+Uninstalling now cleans up after itself. Folders open in your file manager
+instead of a terminal, and a display's adaptive sync stays the way you set it.
+The website and the README say plainly what Mandara is for.
 
 ### Improved
 
 - **The last shell you'll ever need.** The homepage and the README start with six
   reasons to stay: change anything, tuned to the frame, runs where you do,
   respects your config, agents first, tested and reviewed.
+- **A clean goodbye.** `mandara uninstall` also removes its cache, its admin
+  helper, its `PATH` lines and what it set in other apps, which get back the
+  colors, icons, fonts and sounds they had before. It asks whether to delete your
+  settings and downloads too, and lists everything that stays, with the command
+  that removes `greetd` and `cage`.
+- **One default for every app.** Picking a default app in Studio → Applications
+  now also holds on desktops that keep a list of their own, such as Plasma.
+- **Memory figures that count everything.** Studio's Home and Performance pages
+  now add up every Mandara process, helpers included, and show the fair share of
+  memory (PSS), as the performance guide does.
+
+### Fixed
+
+- **Adaptive sync stays on.** Hyprland calls it off whenever it isn't needed at
+  that moment, and Mandara saved that as your choice. It now saves only what you
+  choose in Studio → Displays, *Fullscreen only* included, and a setting of your
+  own in your compositor's config counts again.
+- **Folders no longer open in a terminal.** Links to folders go to your file
+  manager. A terminal app that says it can open folders is used only when nothing
+  else can or when you picked it, and a file manager that runs in a terminal gets
+  one. Removing skwir no longer leaves it behind as the default.
 
 ## 0.85.0 — 2027-01-01
 

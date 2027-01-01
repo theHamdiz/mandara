@@ -196,6 +196,8 @@ struct FakeProbe {
     /// What the user has to look at themselves.
     look: Option<String>,
     restored: std::cell::Cell<u32>,
+    /// How often the downloaded themes were removed.
+    cleared: std::cell::Cell<u32>,
 }
 
 impl LoginProbe for FakeProbe {
@@ -223,9 +225,14 @@ impl LoginProbe for FakeProbe {
         self.removal.clone()
     }
 
-    fn restore_desktop(&self) -> Result<Option<String>, String> {
+    fn restore_desktop(&self) -> Result<Vec<String>, String> {
         self.restored.set(self.restored.get() + 1);
-        self.stuck.clone().map_or(Ok(self.look.clone()), Err)
+        self.stuck.clone().map_or(Ok(self.look.clone().into_iter().collect()), Err)
+    }
+
+    fn remove_downloads(&self) -> Vec<String> {
+        self.cleared.set(self.cleared.get() + 1);
+        Vec::new()
     }
 }
 
@@ -279,6 +286,8 @@ impl Fixture {
             mirror: None,
             xdg_data: None,
             xdg_config: None,
+            xdg_cache: None,
+            xdg_state: None,
             xdg_data_dirs: None,
             release_keys: vec![sign::public_key(test_key()).unwrap()],
             // What happens without a compositor has its own tests.
@@ -2340,6 +2349,103 @@ fn uninstall_removes_files_and_empties_dropins() {
     assert!(std::fs::read_to_string(generated.join("niri.kdl")).unwrap().starts_with("// Mandara Shell was uninstalled"));
     assert_eq!(std::fs::read_to_string(home.join(".config/mandara/config.toml")).unwrap(), "kept");
     assert_eq!(host.ran(), [format!("{} msg quit", bin.display())]);
+}
+
+/// Nothing of Mandara's stays behind unnoticed: the root-owned copies, the
+/// cache and the PATH lines go, settings and data when you say so.
+#[test]
+fn uninstall_takes_its_leftovers_along() {
+    let setup = || {
+        let f = Fixture::new();
+        let home = f.home();
+        let put = |p: PathBuf| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, "x").unwrap();
+        };
+        put(home.join(".local/bin/mandara"));
+        for file in [".config/mandara/config.toml", ".config/mandara/generated/niri.kdl", ".local/share/mandara/notes/a.md", ".local/share/mandara/retired/1/config.kdl", ".local/share/fonts/mandara/a.ttf", ".local/share/fonts/mine.ttf", ".local/state/mandara/stash.json", ".cache/mandara/themes/a.css"] {
+            put(home.join(file));
+        }
+        for file in ["usr/local/lib/mandara/mandara-admin", "usr/local/lib/mandara/mandara-boot-look", "etc/mandara/greeter.toml"] {
+            put(f.root().join(file));
+        }
+        super::path::add_to_path(&home, &home.join(".local/bin")).unwrap();
+        f
+    };
+    let uninstall = |f: &Fixture, host: &mut FakeHost, probe: &FakeProbe, args: InstallArgs| Installer::new(host, probe, f.facts(Family::Arch), InstallArgs { uninstall: true, ..args }).uninstall().unwrap();
+    let root = "sudo rm -r -f /usr/local/lib/mandara".to_string();
+    // A dry run changes nothing.
+    let f = setup();
+    let mut host = FakeHost::with(&["sudo"]);
+    uninstall(&f, &mut host, &FakeProbe::default(), dry(InstallArgs::default()));
+    assert!(host.ran.is_empty() && host.text().contains(&root) && f.home().join(".cache/mandara").is_dir(), "{}", host.text());
+    // `--yes` keeps what you made, and says where it is.
+    let mut host = FakeHost::with(&["sudo"]);
+    let probe = FakeProbe::default();
+    uninstall(&f, &mut host, &probe, InstallArgs { yes: true, ..Default::default() });
+    assert!(host.ran().contains(&root), "{:?}", host.ran());
+    let home = f.home();
+    assert!(!home.join(".cache/mandara").exists() && !home.join(".profile").exists() && probe.cleared.get() == 0);
+    assert!(home.join(".config/mandara/config.toml").is_file() && home.join(".local/share/mandara/notes/a.md").is_file());
+    let kept = host.out.iter().find(|(_, line)| line.starts_with("Kept: ")).unwrap();
+    for dir in [home.join(".config/mandara"), home.join(".local/share/mandara"), home.join(".local/state/mandara"), f.root().join("etc/mandara")] {
+        assert!(kept.1.contains(&dir.display().to_string()), "{}", kept.1);
+    }
+    // Said yes: only what other programs still read stays.
+    let f = setup();
+    let mut host = FakeHost::with(&["sudo"]);
+    host.answers = Some(true);
+    let probe = FakeProbe::default();
+    uninstall(&f, &mut host, &probe, InstallArgs::default());
+    let home = f.home();
+    assert_eq!(probe.cleared.get(), 1);
+    assert!(!home.join(".config/mandara/config.toml").exists() && home.join(".config/mandara/generated/niri.kdl").is_file());
+    assert!(!home.join(".local/share/mandara/notes").exists() && home.join(".local/share/mandara/retired/1/config.kdl").is_file());
+    assert!(!home.join(".local/state/mandara").exists() && !home.join(".local/share/fonts/mandara").exists() && home.join(".local/share/fonts/mine.ttf").is_file());
+    // Something of another app's couldn't be put back: what it was before
+    // is noted in those folders, so they aren't offered.
+    let f = setup();
+    let mut host = FakeHost::with(&["sudo"]);
+    host.answers = Some(true);
+    uninstall(&f, &mut host, &FakeProbe { look: Some("gtk.css: read-only".into()), ..Default::default() }, InstallArgs::default());
+    assert!(f.home().join(".config/mandara/config.toml").is_file() && f.home().join(".cache/mandara").is_dir());
+    // Another file there, other programs in the folder on PATH, and no root.
+    let f = setup();
+    std::fs::write(f.root().join("usr/local/lib/mandara/mandara-greeter"), "x").unwrap();
+    std::fs::write(f.home().join(".local/bin/mine"), "x").unwrap();
+    let mut host = FakeHost::with(&["sudo"]);
+    let only = "sudo rm -f /usr/local/lib/mandara/mandara-admin /usr/local/lib/mandara/mandara-boot-look".to_string();
+    host.failing.insert(only.clone());
+    uninstall(&f, &mut host, &FakeProbe::default(), InstallArgs::default());
+    assert!(host.ran().contains(&only) && host.text().contains(&format!("To remove it yourself: {only}")), "{}", host.text());
+    assert!(f.home().join(".profile").is_file());
+}
+
+/// greetd and cage are named, with how to remove them, never removed.
+#[test]
+fn uninstall_names_the_login_screens_packages() {
+    let uninstall = |programs: &[&'static str], unit: Option<&str>, removal: LoginRemoval| {
+        let f = Fixture::new();
+        if let Some(unit) = unit {
+            let link = f.root().join("etc/systemd/system/display-manager.service");
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(unit, link).unwrap();
+        }
+        let mut host = FakeHost::with(programs);
+        let probe = FakeProbe { active: true, removal, ..Default::default() };
+        Installer::new(&mut host, &probe, f.facts(Family::Arch), InstallArgs { uninstall: true, ..Default::default() }).uninstall().unwrap();
+        assert!(!host.ran().iter().any(|c| c.contains("pacman")), "{:?}", host.ran());
+        host.text()
+    };
+    let ready = || LoginRemoval::Ready("Then:   SDDM".into());
+    let all = ["sudo", "pacman", "greetd", "cage"];
+    assert!(uninstall(&all, Some("/usr/lib/systemd/system/sddm.service"), ready()).contains("sudo pacman -Rs greetd cage"));
+    // greetd still runs another greeter.
+    let text = uninstall(&all, Some("/usr/lib/systemd/system/greetd.service"), ready());
+    assert!(text.contains("sudo pacman -Rs cage"), "{text}");
+    for text in [uninstall(&all[..2], None, ready()), uninstall(&all, None, LoginRemoval::Nothing)] {
+        assert!(!text.contains("pacman"), "{text}");
+    }
 }
 
 /// The login screen used before Mandara Login comes back while Mandara is

@@ -149,12 +149,31 @@ run without a terminal skips the screen and prints the one-line plan
 instead. Dry runs also keep the installer heading on one line. Esc, `q`
 or Ctrl-C leaves it without changing anything.
 
-`mandara uninstall` removes the binary, its companions and the desktop entry
-and empties the compositor drop-ins; your settings are kept. If Mandara
-installed skwir, Playhead or con, it asks about each whether to remove that too
-(the answer is no unless you say yes). If Mandara Login is your login screen,
-the one you used before comes back first
-([how](login-manager.md#uninstall)); `--keep-login-screen` leaves it.
+#### Uninstalling
+
+`mandara uninstall` (add `--dry-run` to see it first) takes along:
+
+- the binary, its companions, the desktop entry and icon, the cache, the lines
+  the installer added to your shell profiles for `PATH` (unless other programs
+  are in that folder), and the admin helper and Boot look's copy in
+  `/usr/local/lib/mandara`;
+- Mandara Login, if it is your login screen: the one you used before comes
+  back first ([how](login-manager.md#uninstall)); `--keep-login-screen` leaves
+  it;
+- Mandara's colors, icons, fonts and sounds in other apps: each file and
+  setting gets back what it had before;
+- what it wrote for your compositor: the files in
+  `~/.config/mandara/generated/` are emptied.
+
+It asks about the rest, and the answer is no unless you say yes: whether to
+remove skwir, Playhead and con if Mandara installed them, and whether to delete
+your settings, notes, looks, wallpapers, themes and fonts. What stays is listed
+at the end with its path. `greetd` and `cage`, which Mandara Login needed, may
+be running your session or belong to something else, so they are named with the
+command that removes them after a restart.
+
+Installed Mandara as a package? Run `mandara uninstall` before you remove the
+package: package managers don't touch your home folder.
 
 The on-device AI agent is an optional [companion](command-agent.md#companions),
 `mandara-agent`, kept out of the main binary. Install it later from **Studio →

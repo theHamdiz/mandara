@@ -237,7 +237,8 @@ What comes back, in this order:
 greetd's settings get their old command back, and anything else you changed in
 them stays. Mandara's keyring lines, the power-button rule and the console
 drop-in go as well. Your login screen's look (`/etc/mandara/greeter.toml`) and
-the backups stay. If a service can't be switched, everything is rolled back,
+the backups stay, and so do the `greetd` and `cage` packages: `mandara uninstall`
+prints the command that removes them once you have restarted. If a service can't be switched, everything is rolled back,
 Mandara Login keeps working, and `mandara uninstall` stops without removing the
 shell. It prints where its backup is; until you restart,
 `sudo mandara greeter restore <the folder's name> --apply` undoes the change.

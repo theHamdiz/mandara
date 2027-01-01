@@ -112,6 +112,23 @@ impl PackageManager {
         };
         prefix.iter().copied().chain([package]).map(String::from).collect()
     }
+
+    /// The command a person types to remove `packages` (as root): it asks
+    /// first, and refuses or lists what still needs them.
+    pub fn remove_by_hand_argv(self, packages: &[&str]) -> Vec<String> {
+        let prefix: &[&str] = match self {
+            PackageManager::Pacman => &["pacman", "-Rs"],
+            PackageManager::AptGet => &["apt", "remove"],
+            PackageManager::Dnf => &["dnf", "remove"],
+            PackageManager::Zypper => &["zypper", "remove"],
+            PackageManager::Xbps => &["xbps-remove", "-R"],
+            PackageManager::Apk => &["apk", "del"],
+            PackageManager::Emerge => &["emerge", "--ask", "--depclean"],
+            PackageManager::Eopkg => &["eopkg", "remove"],
+            PackageManager::Pkg => &["pkg", "delete"],
+        };
+        prefix.iter().chain(packages).map(|a| a.to_string()).collect()
+    }
 }
 
 /// How a user process gets root for one command.
@@ -190,6 +207,14 @@ mod tests {
         assert_eq!(PackageManager::Emerge.install_argv(&["gui-libs/greetd"]), ["emerge", "--noreplace", "gui-libs/greetd"]);
         assert_eq!(PackageManager::Eopkg.install_argv(&pkgs), ["eopkg", "install", "-y", "greetd", "cage"]);
         assert_eq!(PackageManager::Pkg.install_argv(&["seatd", "cage"]), ["env", "ASSUME_ALWAYS_YES=yes", "pkg", "install", "-y", "seatd", "cage"]);
+    }
+
+    #[test]
+    fn removals_to_type_ask_first() {
+        for pm in PackageManager::ALL {
+            let argv = pm.remove_by_hand_argv(&["greetd", "cage"]);
+            assert!(argv.ends_with(&["greetd".into(), "cage".into()]) && !argv.iter().any(|a| a == "-y" || a.contains("noconfirm")), "{argv:?}");
+        }
     }
 
     #[test]
