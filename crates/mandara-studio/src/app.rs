@@ -869,7 +869,7 @@ impl StudioView {
         if let Some(component) = component_designs::by_path(setting.path) {
             return self.design_picker(component, setting, room.width, cfg, p, cx);
         }
-        let value = registry::get(cfg, setting);
+        let value = if matches!(setting.control, Control::Choice { .. }) { registry::shown(cfg, setting) } else { registry::get(cfg, setting) };
         match setting.control.clone() {
             Control::Time => {
                 let minutes = mandara_services::jannah::reminders::parse_time(value.as_str().unwrap_or_default()).unwrap_or_default();

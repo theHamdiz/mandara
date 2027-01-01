@@ -659,7 +659,7 @@ impl StudioView {
     fn home_hero(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let fonts = mandara_ui::fonts::fonts(cx);
         let rtl = mandara_i18n::language().is_rtl();
-        let thumb = cfg.wallpaper.path.clone().and_then(|path| self.wallpaper_assets(&path, cx).0);
+        let thumb = self.wallpaper_thumb_now(cfg, cx);
         let now = chrono::Local::now();
         let greeting = match now.hour() {
             h if (MORNING_FROM_H..AFTERNOON_FROM_H).contains(&h) => t("Good morning"),
@@ -780,7 +780,7 @@ impl StudioView {
         let fonts = mandara_ui::fonts::fonts(cx);
         let dark = cfg.theme.mode.is_dark();
         let theme = mandara_core::theme_entity(cx).read(cx).target().name.clone();
-        let thumb = cfg.wallpaper.path.clone().and_then(|path| self.wallpaper_assets(&path, cx).0);
+        let thumb = self.wallpaper_thumb_now(cfg, cx);
         let active = match &cfg.theme.source {
             mandara_theme::ThemeSource::Preset { preset } => Some(preset.clone()),
             _ => None,

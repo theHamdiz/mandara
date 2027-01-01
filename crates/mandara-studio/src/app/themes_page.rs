@@ -172,6 +172,11 @@ pub(super) fn apply_theme(id: String, cx: &mut App) {
     });
 }
 
+/// The wallpaper that shows now: the light or the dark one, where they differ.
+pub(super) fn wallpaper_now(cfg: &ShellConfig) -> Option<PathBuf> {
+    mandara_config::desktop::effective_wallpaper(cfg.wallpaper.path.as_ref(), &cfg.wallpaper.variants, None, cfg.theme.mode.is_dark())
+}
+
 /// A palette's signature colors, for strips (accents only: surfaces would
 /// vanish into the card they sit on).
 pub(super) fn strip_colors(tp: &MandaraPalette) -> [Color; 5] {
@@ -347,6 +352,11 @@ impl StudioView {
         }
     }
 
+    /// The thumbnail of the wallpaper that shows now.
+    pub(super) fn wallpaper_thumb_now(&mut self, cfg: &ShellConfig, cx: &mut Context<Self>) -> Option<PathBuf> {
+        wallpaper_now(cfg).and_then(|path| self.wallpaper_assets(&path, cx).0)
+    }
+
     /// The current wallpaper's thumbnail and seed colors, made off the UI
     /// thread once per wallpaper (`None` / empty until ready).
     pub(super) fn wallpaper_assets(&mut self, path: &PathBuf, cx: &mut Context<Self>) -> (Option<PathBuf>, Rc<[Color]>) {
@@ -395,7 +405,7 @@ impl StudioView {
             ThemeSource::Wallpaper { variant, .. } => (SharedString::from(&current.target().name), tf("Generated from your wallpaper · {style}", &[("style", &tr(variant.display_name()))])),
             _ => (SharedString::from(&current.target().name), String::new()),
         };
-        let thumb = cfg.wallpaper.path.clone().and_then(|path| self.wallpaper_assets(&path, cx).0);
+        let thumb = self.wallpaper_thumb_now(cfg, cx);
         let contrast = p.on_surface.contrast_ratio(p.surface_base);
         let split = self.page.column_w >= HERO_SPLIT_MIN_W_PX;
         let inner_w = self.page.column_w - 2.0 * SPACE_16_PX;
@@ -591,7 +601,7 @@ impl StudioView {
         };
         let toggle = super::keyboard::switch("wall-colors-toggle", t("Colors from your wallpaper"), on, p).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| update_config(cx, |c| c.wallpaper.match_colors = !on))).into_any_element();
         let head = section_head(t("Colors from your wallpaper"), t("Material You: a full tonal palette generated from the wallpaper, re-derived whenever it changes"), vec![toggle], fonts.display.clone(), p);
-        let Some(path) = cfg.wallpaper.path.clone() else {
+        let Some(path) = wallpaper_now(cfg) else {
             let empty = div()
                 .rounded(px(RADIUS_22_PX))
                 .bg(p.surface_container.hsla())

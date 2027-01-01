@@ -264,7 +264,7 @@ impl StudioView {
         let standing = bar.position.is_vertical();
         let (w, h) = (self.page.column_w - 2.0 * SPACE_14_PX, if standing { STAGE_STANDING_H_PX } else { STAGE_LYING_H_PX });
         let item = item_px([bar.left.len(), bar.center.len(), bar.right.len()], if standing { h } else { w });
-        let thumb = cfg.wallpaper.path.clone().and_then(|path| self.wallpaper_assets(&path, cx).0);
+        let thumb = self.wallpaper_thumb_now(cfg, cx);
         let mut stage = div()
             .relative()
             .w_full()

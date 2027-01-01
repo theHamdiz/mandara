@@ -393,9 +393,9 @@ impl GreeterPage {
         cx.notify();
     }
 
-    /// Applies a keystroke in a text field: preview now, draft file once the
-    /// typing pauses for [`DRAFT_SAVE_DELAY`] (not once per key).
-    fn edit_typing(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut GreeterConfig)) {
+    /// Applies one of many edits in a row, a keystroke or a slider's step:
+    /// preview now, draft file once they pause for [`DRAFT_SAVE_DELAY`].
+    fn edit_often(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut GreeterConfig)) {
         self.apply_edit(cx, f);
         self.dirty = true;
         self.save_soon = Some(cx.spawn(async move |this, cx| {
@@ -524,7 +524,7 @@ impl GreeterPage {
             let view = cx.weak_entity();
             let slide = move |frac: f32, _: &mut Window, cx: &mut gpui::App| {
                 let value = ((min + (max - min) * frac) / step).round() * step;
-                let _ = view.update(cx, |this, cx| this.edit(cx, |c| set(c, value)));
+                let _ = view.update(cx, |this, cx| this.edit_often(cx, |c| set(c, value)));
             };
             div().w(px(TRACK_W_PX)).child(mandara_ui::kit::slider(id, frac, p, slide)).into_any_element()
         } else {
@@ -612,7 +612,7 @@ impl GreeterPage {
                         placeholder,
                         false,
                         Rc::new(move |v, _, cx| {
-                            let _ = this.update(cx, |this, cx| this.edit_typing(cx, |c| set(c, v)));
+                            let _ = this.update(cx, |this, cx| this.edit_often(cx, |c| set(c, v)));
                         }),
                         cx,
                     )
