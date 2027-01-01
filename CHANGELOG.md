@@ -6,9 +6,36 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Installing and uninstalling Mandara are both safer: the installer makes sure
-Mandara can run on your system before it changes anything, and uninstalling
-gives you your old login screen back.
+Uninstalling Mandara gives you your old login screen back. On Plasma, monitor
+brightness works with HDR on, and your bars stay where they are when you peek at
+the desktop.
+
+### Fixed
+
+- **Uninstalling Mandara brings your old login screen back.** If Mandara Login
+  was your login screen, uninstalling left it behind, and removing a package
+  could leave no working login screen at all. Now the one you used before (SDDM,
+  GDM, LightDM, another greetd greeter or the text login) comes back first. If
+  it isn't installed any more, another one you have takes over. The `.deb`,
+  `.rpm` and Arch packages do the same when you remove them; restart afterwards
+  instead of logging out. Want to keep Mandara Login? Use
+  `mandara uninstall --keep-login-screen`.
+- **Brightness works with HDR on Plasma.** Many monitors ignore brightness
+  commands while HDR is on, so Mandara's slider and keys did nothing there. On
+  Plasma, Mandara now asks Plasma to change the brightness of your monitors,
+  which works with HDR on or off and keeps both in step. It also works without
+  adding yourself to the `i2c` group. Thanks to @kamikaze211 for the report.
+- **Plasma's brightness keys show Mandara's pill.** Changing a monitor's
+  brightness with Plasma's own keys or settings showed nothing, because Mandara
+  turns Plasma's pill off. Mandara now shows its own, and its slider follows.
+- **Bars and the dock stay when you peek at the desktop on Plasma.** Plasma hid
+  them with your windows, because it didn't know they were panels. Now it does.
+  Thanks to @kamikaze211 for the report.
+
+## 0.84.0 — 2027-01-01
+
+The installer now makes sure Mandara can run on your system before it changes
+anything.
 
 ### Improved
 
@@ -22,17 +49,6 @@ gives you your old login screen back.
 - **It tells you where to go next.** Installing from GNOME, Cinnamon or another
   desktop Mandara can't run on? The last line now says which session to choose on
   your login screen, instead of a command that wouldn't work there.
-
-### Fixed
-
-- **Uninstalling Mandara brings your old login screen back.** If Mandara Login
-  was your login screen, uninstalling left it behind, and removing a package
-  could leave no working login screen at all. Now the one you used before (SDDM,
-  GDM, LightDM, another greetd greeter or the text login) comes back first. If
-  it isn't installed any more, another one you have takes over. The `.deb`,
-  `.rpm` and Arch packages do the same when you remove them; restart afterwards
-  instead of logging out. Want to keep Mandara Login? Use
-  `mandara uninstall --keep-login-screen`.
 
 ## 0.83.0 — 2026-12-31
 

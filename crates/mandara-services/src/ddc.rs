@@ -1,4 +1,5 @@
-//! External-monitor brightness over DDC/CI, in pure Rust: the VESA
+//! External-monitor brightness: through Plasma where it offers it
+//! ([`crate::plasma_brightness`]), else over DDC/CI, in pure Rust: the VESA
 //! MCCS "get / set VCP feature" messages over Linux `i2c-dev`
 //! (`/dev/i2c-N`, `I2C_SLAVE` ioctl through rustix).
 //!
@@ -17,6 +18,8 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde::Serialize;
+
+use crate::plasma_brightness::{self as plasma, Connector, Screen};
 
 /// `I2C_SLAVE` ioctl request (linux/i2c-dev.h).
 const I2C_SLAVE: rustix::ioctl::Opcode = 0x0703;
@@ -56,7 +59,13 @@ const DRM_ROOT: &str = "/sys/class/drm";
 const EDID_ADDRESS: usize = 0x50;
 const EDID_BLOCK: usize = 128;
 
-/// One external monitor answering DDC/CI.
+/// Where an EDID base block keeps its four descriptors, their size, and the
+/// start of the one that names the model.
+const EDID_DESCRIPTORS: [usize; 4] = [54, 72, 90, 108];
+const EDID_DESCRIPTOR_LEN: usize = 18;
+const EDID_MODEL_TAG: [u8; 5] = [0, 0, 0, 0xFC, 0];
+
+/// One external monitor whose brightness can be changed.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DdcMonitor {
     /// Wayland / DRM connector name, e.g. `HDMI-A-2`.
@@ -65,8 +74,8 @@ pub struct DdcMonitor {
     /// can both have a `DP-1`.
     #[serde(skip)]
     pub place: String,
-    /// `/dev/i2c-N`.
-    pub bus: u32,
+    /// `/dev/i2c-N`; `None` for one Plasma changes.
+    pub bus: Option<u32>,
     pub brightness: u16,
     pub max: u16,
 }
@@ -88,8 +97,18 @@ pub enum Access {
     NoPermission { group: Option<String> },
 }
 
-/// Whether this user can talk to the i2c buses.
+/// Whether monitors can be reached: through the i2c buses, or Plasma.
+/// Blocks for a moment where only Plasma can.
 pub fn access() -> Access {
+    match i2c_access() {
+        Access::Ready => Access::Ready,
+        _ if !plasma::screens().is_empty() => Access::Ready,
+        closed => closed,
+    }
+}
+
+/// Whether this user can talk to the i2c buses.
+fn i2c_access() -> Access {
     let nodes: Vec<PathBuf> = std::fs::read_dir("/dev").map(|d| d.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("i2c-"))).collect()).unwrap_or_default();
     let Some(first) = nodes.first() else { return Access::NoModule };
     let ok = nodes.iter().any(|p| rustix::fs::access(p, rustix::fs::Access::READ_OK | rustix::fs::Access::WRITE_OK).is_ok());
@@ -339,19 +358,86 @@ fn bus_for(place: &str) -> Option<(u32, u16, u16)> {
     None
 }
 
-/// Every connected external monitor that answers DDC/CI, with its
-/// brightness. Blocks (≈ 50–150 ms per monitor).
-pub fn monitors() -> Vec<DdcMonitor> {
-    external_connectors().into_iter().filter_map(|(connector, place)| bus_for(&place).map(|(bus, brightness, max)| DdcMonitor { connector, place, bus, brightness, max })).collect()
+/// How a monitor's brightness is changed, with its level and range.
+enum Reach {
+    Plasma(Screen),
+    Ddc { bus: u32, brightness: u16, max: u16 },
 }
 
-/// The connected external monitor named `connector`, if it answers DDC/CI
+impl Reach {
+    /// Blocks for ≈ 50–150 ms when the monitor itself is asked.
+    fn new(place: &str, screen: Option<Screen>) -> Option<Reach> {
+        match screen {
+            Some(screen) => Some(Reach::Plasma(screen)),
+            None => bus_for(place).map(|(bus, brightness, max)| Reach::Ddc { bus, brightness, max }),
+        }
+    }
+
+    fn monitor(self, connector: String, place: String) -> DdcMonitor {
+        let (bus, brightness, max) = match self {
+            Reach::Plasma(screen) => (None, screen.brightness, screen.max),
+            Reach::Ddc { bus, brightness, max } => (Some(bus), brightness, max),
+        };
+        DdcMonitor { connector, place, bus, brightness, max }
+    }
+
+    fn set(&self, percent: f64, min_percent: u32) -> Result<u32, String> {
+        let p = floored_percent(percent, min_percent);
+        let raw = |max: u16| ((p / PERCENT) * max as f64).round() as u16;
+        match self {
+            Reach::Plasma(screen) => plasma::set(screen, raw(screen.max))?,
+            Reach::Ddc { bus, max, .. } => set_vcp(*bus, VCP_BRIGHTNESS, raw(*max))?,
+        }
+        Ok(p.round() as u32)
+    }
+}
+
+/// Each of `connectors` (all the external ones) with the screen Plasma
+/// offers for it.
+fn with_screens(connectors: Vec<(String, String)>) -> Vec<(String, String, Option<Screen>)> {
+    paired(connectors, plasma::screens())
+}
+
+fn paired(connectors: Vec<(String, String)>, screens: Vec<Screen>) -> Vec<(String, String, Option<Screen>)> {
+    if screens.is_empty() {
+        return connectors.into_iter().map(|(connector, place)| (connector, place, None)).collect();
+    }
+    let known: Vec<Connector> = connectors.iter().map(|(name, place)| Connector { name, model: connector_edid(&Path::new(DRM_ROOT).join(place)).and_then(|edid| edid_model(&edid)) }).collect();
+    let screens = plasma::pair(&known, screens);
+    connectors.into_iter().zip(screens).map(|((connector, place), screen)| (connector, place, screen)).collect()
+}
+
+/// The external monitor somebody changed in Plasma and its level (`0..=1`)
+/// now, with its connector where that is known. `None` for the laptop's own
+/// screen, and for one unplugged since. Blocks like a question to Plasma.
+pub fn changed_in_plasma(change: &plasma::Change) -> Option<(Option<String>, f32)> {
+    let screens = plasma::screens();
+    let level = screens.iter().find(|screen| change.is(screen)).map(|screen| f32::from(screen.brightness) / f32::from(screen.max))?;
+    let connector = paired(external_connectors(), screens).into_iter().find(|(_, _, screen)| screen.as_ref().is_some_and(|screen| change.is(screen)));
+    Some((connector.map(|(connector, ..)| connector), level))
+}
+
+/// The model name in an EDID base block.
+fn edid_model(edid: &[u8; EDID_BLOCK]) -> Option<String> {
+    let text = EDID_DESCRIPTORS.iter().find_map(|&at| edid[at..at + EDID_DESCRIPTOR_LEN].strip_prefix(&EDID_MODEL_TAG))?;
+    let text = text.split(|&b| b == b'\n').next()?;
+    Some(String::from_utf8_lossy(text).trim().to_string()).filter(|model| !model.is_empty())
+}
+
+/// Every connected external monitor whose brightness can be changed, with
+/// its level. Blocks (≈ 50–150 ms per monitor over DDC/CI).
+pub fn monitors() -> Vec<DdcMonitor> {
+    with_screens(external_connectors()).into_iter().filter_map(|(connector, place, screen)| Some(Reach::new(&place, screen)?.monitor(connector, place))).collect()
+}
+
+/// The connected external monitor named `connector`, if it can be reached
 /// and no other graphics card has one of that name. Blocks like
 /// [`monitors`], for that monitor only.
 pub fn monitor(connector: &str) -> Option<DdcMonitor> {
-    let (connector, place) = only_named(external_connectors(), connector)?;
-    let (bus, brightness, max) = bus_for(&place)?;
-    Some(DdcMonitor { connector, place, bus, brightness, max })
+    let connectors = external_connectors();
+    let (_, place) = only_named(connectors.clone(), connector)?;
+    let (connector, place, screen) = with_screens(connectors).into_iter().find(|(_, p, _)| *p == place)?;
+    Some(Reach::new(&place, screen)?.monitor(connector, place))
 }
 
 /// The connector of that name, unless a second card has one too: which of
@@ -373,12 +459,13 @@ pub fn floored_percent(percent: f64, min_percent: u32) -> f64 {
 /// Sets a monitor's brightness in percent (floored at `min_percent`).
 /// Returns the percentage set.
 pub fn set_percent(connector: &str, percent: f64, min_percent: u32) -> Result<u32, String> {
-    let places: Vec<String> = external_connectors().into_iter().filter(|(c, _)| c == connector).map(|(_, place)| place).collect();
-    if places.is_empty() {
+    let connectors = external_connectors();
+    if !connectors.iter().any(|(c, _)| c == connector) {
         return Err(mandara_i18n::tf("No connected external monitor named {name}", &[("name", &connector)]));
     }
-    match the_one(places.iter().map(|place| bus_for(place))) {
-        Ok(Some((bus, _, max))) => write_percent(bus, max, percent, min_percent),
+    let named = with_screens(connectors).into_iter().filter(|(c, ..)| c == connector);
+    match the_one(named.map(|(_, place, screen)| Reach::new(&place, screen))) {
+        Ok(Some(reach)) => reach.set(percent, min_percent),
         Ok(None) => Err(no_answer(connector)),
         Err(Ambiguous) => Err(mandara_i18n::tf("Two graphics cards have a monitor named {name}; set each one in Studio → Displays", &[("name", &connector)])),
     }
@@ -386,8 +473,8 @@ pub fn set_percent(connector: &str, percent: f64, min_percent: u32) -> Result<u3
 
 /// Like [`set_percent`], for exactly the monitor [`monitors`] found.
 pub fn set_monitor(monitor: &DdcMonitor, percent: f64, min_percent: u32) -> Result<u32, String> {
-    let (bus, _, max) = bus_for(&monitor.place).ok_or_else(|| no_answer(&monitor.connector))?;
-    write_percent(bus, max, percent, min_percent)
+    let screen = with_screens(external_connectors()).into_iter().find(|(_, place, _)| *place == monitor.place).and_then(|(.., screen)| screen);
+    Reach::new(&monitor.place, screen).ok_or_else(|| no_answer(&monitor.connector))?.set(percent, min_percent)
 }
 
 /// Several monitors answered to one name.
@@ -405,13 +492,6 @@ fn no_answer(connector: &str) -> String {
     mandara_i18n::tf("{name} doesn't answer DDC/CI (enable it in the monitor's menu)", &[("name", &connector)])
 }
 
-fn write_percent(bus: u32, max: u16, percent: f64, min_percent: u32) -> Result<u32, String> {
-    let p = floored_percent(percent, min_percent);
-    let raw = ((p / PERCENT) * max as f64).round() as u16;
-    set_vcp(bus, VCP_BRIGHTNESS, raw)?;
-    Ok(p.round() as u32)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,6 +503,17 @@ mod tests {
         assert_eq!(only_named(cards.clone(), "DP-2"), Some(place("card1", "DP-2")));
         assert_eq!(only_named(cards.clone(), "DP-1"), None);
         assert_eq!(only_named(cards, "DP-3"), None);
+    }
+
+    #[test]
+    fn a_monitor_s_model_is_in_its_edid() {
+        let mut edid = [0u8; EDID_BLOCK];
+        assert_eq!(edid_model(&edid), None);
+        edid[72..90].copy_from_slice(b"\0\0\0\xfc\0LG HDR 4K\n   ");
+        assert_eq!(edid_model(&edid).as_deref(), Some("LG HDR 4K"));
+        // A name that fills its descriptor has no line end.
+        edid[72..90].copy_from_slice(b"\0\0\0\xfc\0ThirteenChars");
+        assert_eq!(edid_model(&edid).as_deref(), Some("ThirteenChars"));
     }
 
     #[test]
@@ -526,6 +617,6 @@ mod tests {
         unsupported[3] = 1;
         unsupported.push(checksum(REPLY_CHECKSUM_SEED, &unsupported));
         assert!(parse_get_reply(&unsupported, VCP_BRIGHTNESS).unwrap_err().contains("doesn't support"));
-        assert_eq!(DdcMonitor { connector: "DP-1".into(), place: "card1-DP-1".into(), bus: 3, brightness: 50, max: 100 }.percent(), 50);
+        assert_eq!(DdcMonitor { connector: "DP-1".into(), place: "card1-DP-1".into(), bus: Some(3), brightness: 50, max: 100 }.percent(), 50);
     }
 }

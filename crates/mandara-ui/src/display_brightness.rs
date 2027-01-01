@@ -61,6 +61,14 @@ impl Monitor {
         newest
     }
 
+    /// Somebody else set it to `level`, with nothing asked of it since.
+    /// Whether that changes the slider.
+    fn seen(&mut self, level: f32) -> bool {
+        let before = *self;
+        self.followed(level);
+        (self.level, self.silent) != (before.level, before.silent)
+    }
+
     /// A write to every monitor ended at `level`. What was asked of this one
     /// and hasn't ended waits behind it in the queue, so it still counts.
     fn followed(&mut self, level: f32) {
@@ -184,6 +192,19 @@ pub fn all_set(set: &serde_json::Map<String, serde_json::Value>, cx: &mut App) {
     }
 }
 
+/// Everything asked of the monitors so far; see [`changed_elsewhere`].
+pub fn moment(cx: &App) -> u64 {
+    cx.try_global::<Monitors>().map_or(0, |monitors| monitors.0.values().map(|monitor| monitor.asked).sum())
+}
+
+/// `output` was set to `level` elsewhere, as read since `then` ([`moment`]).
+/// Whatever was asked of a monitor meanwhile tells its level itself.
+pub fn changed_elsewhere(output: &str, level: f32, then: u64, cx: &mut App) {
+    if moment(cx) == then {
+        changed(output, |monitor| monitor.seen(level), cx);
+    }
+}
+
 fn answered(output: &str, asked: u64, level: Option<f32>, cx: &mut App) {
     changed(output, |monitor| monitor.answered(asked, level), cx);
 }
@@ -225,6 +246,25 @@ mod tests {
         assert_eq!(m.level, Some(0.4));
         assert!(m.answered(second, None), "refused: back to what it took");
         assert_eq!((m.level, m.silent), (Some(0.6), false));
+    }
+
+    #[gpui::test]
+    fn a_change_made_elsewhere_moves_its_slider_unless_a_newer_one_was_asked_for(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let known = Monitor { level: Some(0.5), confirmed: Some(0.5), ..Monitor::default() };
+            cx.set_global(Monitors(HashMap::from([("DP-1".to_string(), known), ("DP-2".to_string(), known)])));
+            let level = |output: &str, cx: &App| cx.global::<Monitors>().0[output].level;
+            let then = moment(cx);
+            changed_elsewhere("DP-1", 0.2, then, cx);
+            assert_eq!((level("DP-1", cx), level("DP-2", cx)), (Some(0.2), Some(0.5)));
+            changed_elsewhere("DP-9", 0.2, then, cx);
+            // Set to 90 % and taken, all while Plasma was asked.
+            let monitor = cx.global_mut::<Monitors>().0.get_mut("DP-1").unwrap();
+            let asked = monitor.ask();
+            monitor.answered(asked, Some(0.9));
+            changed_elsewhere("DP-1", 0.3, then, cx);
+            assert_eq!(level("DP-1", cx), Some(0.9));
+        });
     }
 
     #[test]

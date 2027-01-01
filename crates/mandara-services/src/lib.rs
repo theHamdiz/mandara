@@ -89,6 +89,7 @@ pub mod offline;
 pub mod outputs;
 pub mod phone_connect;
 mod pipe;
+pub mod plasma_brightness;
 pub mod plasma_lock;
 pub mod plasma_osd;
 pub mod plugin_files;

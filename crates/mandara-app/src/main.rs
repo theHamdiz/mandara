@@ -608,6 +608,9 @@ fn run_shell() -> Result<()> {
     // Only an explicit quit should end the shell and its restart supervisor.
     let lifetime = mandara_core::shell_lifetime::ShellLifetime::default();
     let running = lifetime.clone();
+    if mandara_compositor::detected() == Some(mandara_compositor::CompositorKind::KWin) {
+        mandara_core::layer::name_panels_for_kwin();
+    }
     application().with_quit_mode(gpui::QuitMode::Explicit).with_assets(MandaraAssets).run(move |cx: &mut App| {
         cx.set_global(running);
         mandara_core::set_build_info(cx, build_info());
