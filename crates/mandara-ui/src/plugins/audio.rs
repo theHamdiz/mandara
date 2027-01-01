@@ -203,8 +203,14 @@ fn device_name(ch: &Channel, fallback: &'static str, cx: &App) -> SharedString {
     if name.is_empty() { fallback.into() } else { name.to_string().into() }
 }
 
-/// The volume ceiling (`[audio] overamplify`): 100 % or 150 %.
+/// The volume ceiling of a device (`[audio] overamplify`, and the desktop's
+/// own): 100 % or 150 %.
 fn limit(cx: &App) -> f32 {
+    mandara_services::audio::allowed(app_limit(cx))
+}
+
+/// The same for one app, which the desktop's keys don't reach.
+fn app_limit(cx: &App) -> f32 {
     crate::state::config(cx).read(cx).get().audio.volume_limit()
 }
 
@@ -629,7 +635,7 @@ fn panel_view(p: PanelCx, panel_size: Rc<PanelSize>, apps_tap: Rc<RefCell<AppsTa
         let base_h = fixed - if host.is_some() { OUT_VIZ_H } else { 0.0 } + picker_h;
         let default_sink = snapshot.outputs.iter().find(|d| d.is_default).map(|d| d.index);
         let player = player_level(&snapshot.groups, hub.read(cx).media.as_ref());
-        let rc = RowCx { tap: &apps_tap, limit: lim, all_muted: all, outputs: &outputs, default_sink, palette, id_prefix: "audio-app", player };
+        let rc = RowCx { tap: &apps_tap, limit: app_limit(cx), all_muted: all, outputs: &outputs, default_sink, palette, id_prefix: "audio-app", player };
         let band_slice = bands.as_ref().map(|b| &b[..]);
         if crate::m3::on() {
             let spectrum = external.as_ref().map(|external| (external, band_slice));
@@ -792,7 +798,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let out_devices = device_picker::controls("side-out-device", device_picker::Kind::Output, names.0, &snapshot, &side_picker, palette, cx);
                 let in_devices = device_picker::controls("side-in-device", device_picker::Kind::Input, names.1, &snapshot, &side_picker, palette, cx);
                 let player = player_level(&snapshot.groups, hub(cx).read(cx).media.as_ref());
-                let rc = RowCx { tap: &apps_tap, limit: lim, all_muted: s.all_muted, outputs: &[], default_sink: None, palette, id_prefix: "side-app", player };
+                let rc = RowCx { tap: &apps_tap, limit: app_limit(cx), all_muted: s.all_muted, outputs: &[], default_sink: None, palette, id_prefix: "side-app", player };
                 let app_list = (!app_rows.is_empty()).then(|| sidebar_apps(&app_rows, &rc));
                 card(palette)
                     .flex()

@@ -50,7 +50,7 @@ pub(crate) struct Connector<'a> {
 }
 
 /// Whether this session is Plasma's; it doesn't change while Mandara runs.
-fn on_plasma() -> bool {
+pub(crate) fn on_plasma() -> bool {
     static PLASMA: OnceLock<bool> = OnceLock::new();
     *PLASMA.get_or_init(|| mandara_compositor::detect() == Some(mandara_compositor::CompositorKind::KWin))
 }

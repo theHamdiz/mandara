@@ -580,6 +580,8 @@ pub enum BarRightClick {
     DesktopMenu,
     /// The customizable shortcuts menu (`[bar_menu]`).
     Menu,
+    /// Nothing.
+    None,
 }
 
 impl Default for PanelsConfig {
