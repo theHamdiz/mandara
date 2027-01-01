@@ -1967,7 +1967,7 @@ impl ShellView {
     }
 
     /// A right-click on empty bar space at `at` (surface px): the main menu
-    /// there, or the desktop's right-click menu (`bar.right_click`).
+    /// there, another menu, or nothing (`bar.right_click`).
     fn bar_right_click(
         &mut self,
         at: gpui::Point<Pixels>,
@@ -1977,6 +1977,7 @@ impl ShellView {
     ) {
         let (x, y) = (f32::from(at.x), f32::from(at.y));
         match bar.right_click {
+            mandara_config::surfaces::BarRightClick::None => {}
             mandara_config::surfaces::BarRightClick::DesktopMenu => {
                 // The bar's surface starts at the output's top, or ends at its
                 // bottom (a bottom bar).

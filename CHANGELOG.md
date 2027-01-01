@@ -33,6 +33,10 @@ instead of a terminal, and a display's adaptive sync stays the way you set it.
   over. Text stays readable on any wallpaper. Choose how far it bends, splits
   colors, shines and frosts under the choice. Some of the looks Mandara makes
   for you now use it.
+- **Turn the bar's right-click off.** Studio → Bars → Behaviour → *Right-click on
+  empty bar space* has a new choice, **Nothing**. The main menu then opens only
+  from its button or your shortcut. Switching off every row of the shortcuts menu
+  sets it too, so the setting always says what a right-click does.
 
 ### Improved
 
@@ -67,6 +71,10 @@ instead of a terminal, and a display's adaptive sync stays the way you set it.
 
 ### Fixed
 
+- **The volume no longer jumps back on Plasma.** Plasma's volume keys stop at
+  100 %, and pressing one at 130 % threw the volume down to 100 %. Mandara now
+  keeps to Plasma's own ceiling. For more, turn on *Raise maximum volume* at the
+  bottom of Plasma's volume popup.
 - **Adaptive sync stays on.** Hyprland calls it off whenever it isn't needed at
   that moment, and Mandara saved that as your choice. It now saves only what you
   choose in Studio → Displays, *Fullscreen only* included, and a setting of your
@@ -75,6 +83,10 @@ instead of a terminal, and a display's adaptive sync stays the way you set it.
   manager. A terminal app that says it can open folders is used only when nothing
   else can or when you picked it, and a file manager that runs in a terminal gets
   one. Removing skwir no longer leaves it behind as the default.
+- **Switching Wi-Fi networks.** A network saved more than once is joined with the
+  entry that works on your Wi-Fi card, by priority and last use, instead of
+  whichever came first. If joining fails, Mandara now says why. Studio → Network &
+  Bluetooth has a *Connect* button on every saved network. Thanks to @cikurman.
 - **Network rows keep Connect on the right edge.** Long network names no longer
   push the Connect control off the row; every row's control lines up on the
   same trailing edge, clear of the panel's scrollbars. Thanks to @tekwiz99.
