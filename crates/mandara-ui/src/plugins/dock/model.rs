@@ -194,7 +194,7 @@ pub fn items(input: &Inputs) -> Vec<Item> {
         }
         if entry.is_none() && mine.is_empty() { continue; }
         let name = entry.as_ref().map(|e| e.name.clone()).unwrap_or_else(|| app_name(id, input.apps));
-        let icon_id = entry.as_ref().and_then(|e| e.wm_class.clone()).filter(|_| mine.is_empty()).or_else(|| mine.first().map(|w| w.app_id.clone())).unwrap_or_else(|| entry.as_ref().map_or_else(|| id.clone(), |e| e.id.clone()));
+        let icon_id = entry.as_ref().map(|e| e.id.clone()).or_else(|| mine.first().map(|w| w.app_id.clone())).unwrap_or_else(|| id.clone());
         out.push(Item { key: id.clone(), icon_id, name, desktop: entry, windows: mine, pinned: true, recent: false, kind: Kind::App });
     }
     // Other running apps, grouped by app id in window-creation order
@@ -251,7 +251,7 @@ pub fn items(input: &Inputs) -> Vec<Item> {
             if shown {
                 continue;
             }
-            recent.push(Item { key: entry.id.clone(), icon_id: entry.wm_class.clone().unwrap_or_else(|| entry.id.clone()), name: entry.name.clone(), desktop: Some(entry.clone()), windows: Vec::new(), pinned: false, recent: true, kind: Kind::App });
+            recent.push(Item { key: entry.id.clone(), icon_id: entry.id.clone(), name: entry.name.clone(), desktop: Some(entry.clone()), windows: Vec::new(), pinned: false, recent: true, kind: Kind::App });
         }
     }
     push_section(&mut out, recent, cfg.separator, "@separator-recent");

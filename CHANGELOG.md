@@ -6,6 +6,34 @@ About → What's new shows it too.
 
 ## Unreleased
 
+A click in the notification center opens the conversation it is about, and more
+of your icon theme shows up.
+
+### Improved
+
+- **Icons are found faster.** With large icon themes, finding one took a fraction
+  of the time it did in a test, as empty folders are no longer searched.
+- **The music card's progress moves evenly on short tracks.** It moved once a
+  second, a visible jump when a track lasts a minute or two. It now moves a pixel
+  at a time. Longer songs still redraw once a second. Thanks to @fouc3.
+
+### Fixed
+
+- **A click in the notification center opens the message.** Once its popup was
+  gone, a click there could start the app a second time, QQ for one. The app now
+  opens the conversation itself, and the buttons on a card keep working too,
+  until you or the app dismiss it. Apps that ask for a fixed time still get it.
+  Thanks to @fouc3.
+- **Your icon theme's other folders count too.** Mandara looked for icons in the
+  usual folders only and took another theme's, or none, for the rest, such as
+  Papirus's *panel* icons. It now goes by the folders a theme has and the ones it
+  declares. Thanks to @THMonster.
+- **A window goes by its own app's name and icon.** With a second Firefox
+  launcher of your own, for a private profile say, the bar could call every
+  Firefox window by that one's name. An app's own entry now comes first
+  everywhere, and where several fit equally, the choice is always the same.
+  Thanks to @fouc3.
+
 ## 0.87.0 — 2027-01-01
 
 Mandara now speaks three design languages: its own, liquid glass and Material 3.

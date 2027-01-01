@@ -94,6 +94,11 @@ pub struct Notification {
     /// lines ([`NotificationCommand::PostActions`]); never set for an app.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole: bool,
+    /// The bus connection that sent it and is told what becomes of it; empty
+    /// once it is over (`NotificationClosed` was sent, or the shell started
+    /// anew), and in the shell's own.
+    #[serde(skip)]
+    pub sender: Arc<str>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -104,6 +109,55 @@ impl Notification {
     /// The app offers an inline reply.
     pub fn can_reply(&self) -> bool {
         self.actions.iter().any(|(k, _)| k == INLINE_REPLY)
+    }
+
+    /// Someone answers `action`: its sender, or the shell for its own.
+    fn answers(&self, action: &str) -> bool {
+        (self.own || !self.sender.is_empty()) && self.actions.iter().any(|(k, _)| k == action)
+    }
+
+    /// Its sender is no longer there for it: an entry of the history from
+    /// now on. The shell still answers its own buttons.
+    fn end(&mut self) {
+        self.sender = Arc::default();
+        if !self.own {
+            self.actions.clear();
+        }
+    }
+
+    /// The popup leaves the screen and the entry stays. Its sender still
+    /// answers it, unless it asked for an end after a time of its own.
+    fn leave_screen(&mut self, reason: u32, closing: &Closing) {
+        self.popup = false;
+        if self.expire_timeout > 0 {
+            closing.tell(self, reason);
+            self.end();
+        }
+    }
+}
+
+/// Notifications that are over, on their way to their senders as
+/// `NotificationClosed`: once each, and none for an entry that was over
+/// already.
+#[derive(Clone)]
+struct Closing(async_channel::Sender<(u32, u32)>);
+
+impl Closing {
+    fn tell(&self, n: &Notification, reason: u32) {
+        if !n.sender.is_empty() {
+            let _ = self.0.try_send((n.id, reason));
+        }
+    }
+
+    /// Removes the items `gone` picks, each over for `reason`.
+    fn remove(&self, items: &mut Vec<Notification>, reason: u32, gone: impl Fn(&Notification) -> bool) {
+        items.retain(|n| {
+            let gone = gone(n);
+            if gone {
+                self.tell(n, reason);
+            }
+            !gone
+        });
     }
 }
 
@@ -221,7 +275,8 @@ pub enum NotificationCommand {
     MarkAllRead,
     /// The notification list opened or closed (see `list_open`).
     ListOpen(bool),
-    /// Hides a popup without removing it from history.
+    /// Hides a popup without removing it from history, where its sender
+    /// still answers it.
     Expire(u32),
     /// Posts a notification from the shell itself (e.g. Pomodoro).
     Post { app: String, icon: String, summary: String, body: String },
@@ -290,6 +345,7 @@ struct Shared {
     /// Cancels the watcher waiting for the bus name behind another daemon
     /// (dropped or closed when it is no longer wanted; at most one runs).
     takeover: Mutex<Option<async_channel::Sender<()>>>,
+    closing: Closing,
 }
 
 /// An incoming notification before the policy runs.
@@ -369,7 +425,7 @@ impl Shared {
             n.id = id;
             st.items.retain(|x| x.id != id);
             st.items.insert(0, n);
-            truncate_history(&mut st.items, history_max);
+            truncate_history(&mut st.items, history_max, &self.closing);
             if d.sound {
                 let mut seq = self.chimes.lock();
                 *seq += 1;
@@ -398,36 +454,56 @@ impl Shared {
         set_reason(&mut st.auto_dnd, AutoDnd::QuietHours, quiet_hours);
         if max_age > 0 {
             let cutoff = now.timestamp() - i64::from(max_age) * SECS_PER_HOUR;
-            st.items.retain(|n| n.popup || n.timestamp >= cutoff);
+            self.closing.remove(&mut st.items, EXPIRED, |n| !n.popup && n.timestamp < cutoff);
         }
         let changed = before != (st.dnd, st.dnd_until, st.auto_dnd.clone(), st.items.len());
         if changed && st.quiet() {
-            hide_popups(&mut st.items, allow_critical);
+            hide_popups(&mut st.items, allow_critical, &self.closing);
         }
         changed
+    }
+
+    /// Ends notification `id` when the app that sent it has left the bus:
+    /// nobody would answer a click.
+    async fn end_orphan(&self, conn: &zbus::Connection, id: u32) {
+        let sender = self.state.lock().items.iter().find(|n| n.id == id).map(|n| n.sender.clone()).unwrap_or_default();
+        if sender.is_empty() {
+            return;
+        }
+        let Ok(name) = zbus::names::BusName::try_from(&*sender) else { return };
+        let Ok(dbus) = fdo::DBusProxy::new(conn).await else { return };
+        if dbus.name_has_owner(name).await.is_ok_and(|there| !there)
+            && let Some(n) = self.state.lock().items.iter_mut().find(|n| n.id == id && n.sender == sender)
+        {
+            n.end();
+        }
+    }
+
+    /// Whether `id` waits for its sender again: an app may replace one by its
+    /// id right after the history let it go, and keeps that id. The end of
+    /// the old one is no longer news then.
+    fn is_live(&self, id: u32) -> bool {
+        self.state.lock().items.iter().any(|n| n.id == id && !n.sender.is_empty())
     }
 }
 
 /// Keeps at most `max` history entries (popups showing right now count but
 /// are never cut).
-fn truncate_history(items: &mut Vec<Notification>, max: usize) {
-    let mut kept = 0usize;
-    items.retain(|n| {
-        if n.popup {
-            return true;
-        }
-        kept += 1;
-        kept <= max
+fn truncate_history(items: &mut Vec<Notification>, max: usize, closing: &Closing) {
+    let kept = std::cell::Cell::new(0usize);
+    closing.remove(items, EXPIRED, |n| {
+        kept.set(kept.get() + usize::from(!n.popup));
+        !n.popup && kept.get() > max
     });
 }
 
 /// Applies the shell's current wish for `reason` (read now, however long
 /// the command waited) and records what was applied.
-fn apply_auto(st: &mut NotificationsState, reason: AutoDnd, wish: &AutoWish, allow_critical: bool) {
+fn apply_auto(st: &mut NotificationsState, reason: AutoDnd, wish: &AutoWish, allow_critical: bool, closing: &Closing) {
     let on = wish.wanted();
     set_reason(&mut st.auto_dnd, reason, on);
     if on {
-        hide_popups(&mut st.items, allow_critical);
+        hide_popups(&mut st.items, allow_critical, closing);
     }
     wish.record(on);
 }
@@ -458,22 +534,20 @@ fn arrive_in_list(n: &mut Notification) {
 }
 
 /// The list closed: notifications history doesn't keep were seen there and
-/// go now. Returns their ids.
-fn drop_seen_transient(items: &mut Vec<Notification>) -> Vec<u32> {
-    let gone: Vec<u32> = items.iter().filter(|n| n.transient && !n.popup).map(|n| n.id).collect();
-    items.retain(|n| n.popup || !n.transient);
-    gone
+/// go now.
+fn drop_seen_transient(items: &mut Vec<Notification>, closing: &Closing) {
+    closing.remove(items, EXPIRED, |n| n.transient && !n.popup);
 }
 
 /// Do not disturb took effect: popups that wouldn't be allowed now close
 /// (critical ones stay when allowed); transient ones are dropped.
-fn hide_popups(items: &mut Vec<Notification>, allow_critical: bool) {
+fn hide_popups(items: &mut Vec<Notification>, allow_critical: bool, closing: &Closing) {
     for n in items.iter_mut() {
         if !(n.urgency == Urgency::Critical && allow_critical) {
             n.popup = false;
         }
     }
-    items.retain(|n| n.popup || !n.transient);
+    drop_seen_transient(items, closing);
 }
 
 struct Server {
@@ -577,6 +651,63 @@ impl Server {
         actions: Vec<String>,
         hints: HashMap<String, OwnedValue>,
         expire_timeout: i32,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+    ) -> u32 {
+        let sender = header.sender().map(|name| Arc::from(name.as_str())).unwrap_or_default();
+        self.receive(sender, app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout).await
+    }
+
+    async fn close_notification(&self, id: u32, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) -> fdo::Result<()> {
+        let Some(open) = self.take(id) else {
+            // The specification's empty error: there is no such notification.
+            return Err(fdo::Error::Failed(String::new()));
+        };
+        self.shared.publish();
+        if open {
+            let _ = Server::notification_closed(&emitter, id, CLOSED_BY_CALL).await;
+        }
+        Ok(())
+    }
+
+    fn get_server_information(&self) -> (&'static str, &'static str, &'static str, &'static str) {
+        ("Mandara Shell", "Mandara", env!("CARGO_PKG_VERSION"), "1.2")
+    }
+
+    #[zbus(signal)]
+    async fn notification_closed(emitter: &SignalEmitter<'_>, id: u32, reason: u32) -> zbus::Result<()>;
+
+    /// Sent before `ActionInvoked`, as the specification asks.
+    #[zbus(signal)]
+    async fn activation_token(emitter: &SignalEmitter<'_>, id: u32, activation_token: &str) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn action_invoked(emitter: &SignalEmitter<'_>, id: u32, action_key: &str) -> zbus::Result<()>;
+
+    #[zbus(signal)]
+    async fn notification_replied(emitter: &SignalEmitter<'_>, id: u32, text: &str) -> zbus::Result<()>;
+}
+
+impl Server {
+    /// Removes notification `id` for an app; whether it was still open, or
+    /// `None` without one.
+    fn take(&self, id: u32) -> Option<bool> {
+        let mut state = self.shared.state.lock();
+        let at = state.items.iter().position(|n| n.id == id)?;
+        Some(!state.items.remove(at).sender.is_empty())
+    }
+
+    /// Another app's notification, from the bus connection `sender`.
+    async fn receive(
+        &self,
+        sender: Arc<str>,
+        app_name: String,
+        replaces_id: u32,
+        app_icon: String,
+        summary: String,
+        body: String,
+        actions: Vec<String>,
+        hints: HashMap<String, OwnedValue>,
+        expire_timeout: i32,
     ) -> u32 {
         let urgency = hints
             .get("urgency")
@@ -621,6 +752,7 @@ impl Server {
             repeats: 0,
             // Another app's, whatever it claims to be.
             own: false,
+            sender,
         };
         let draft = Draft {
             n,
@@ -630,29 +762,6 @@ impl Server {
         };
         self.shared.insert(draft, replaces_id)
     }
-
-    async fn close_notification(&self, id: u32, #[zbus(signal_emitter)] emitter: SignalEmitter<'_>) {
-        self.shared.state.lock().items.retain(|n| n.id != id);
-        self.shared.publish();
-        let _ = Server::notification_closed(&emitter, id, CLOSED_BY_CALL).await;
-    }
-
-    fn get_server_information(&self) -> (&'static str, &'static str, &'static str, &'static str) {
-        ("Mandara Shell", "Mandara", env!("CARGO_PKG_VERSION"), "1.2")
-    }
-
-    #[zbus(signal)]
-    async fn notification_closed(emitter: &SignalEmitter<'_>, id: u32, reason: u32) -> zbus::Result<()>;
-
-    /// Sent before `ActionInvoked`, as the specification asks.
-    #[zbus(signal)]
-    async fn activation_token(emitter: &SignalEmitter<'_>, id: u32, activation_token: &str) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn action_invoked(emitter: &SignalEmitter<'_>, id: u32, action_key: &str) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn notification_replied(emitter: &SignalEmitter<'_>, id: u32, text: &str) -> zbus::Result<()>;
 }
 
 /// Very small markup stripper (`<b>`, `<i>`, `<a href>`…) and entity decoder.
@@ -680,24 +789,18 @@ fn shell_post(app: String, icon: String, summary: String, body: String, note: St
     }
 }
 
-/// Notification `id`'s popup timed out: a transient one goes; another
-/// stays in the history without its popup. An app's buttons and inline
-/// reply go with it (NotificationClosed ends the sender's interest, so they
-/// could no longer answer); the shell's own keep theirs, which the shell
-/// still answers.
-fn expire(items: &mut Vec<Notification>, id: u32) {
-    let transient = items.iter().any(|n| n.id == id && n.transient);
-    if transient {
-        items.retain(|n| n.id != id);
-    } else if let Some(n) = items.iter_mut().find(|n| n.id == id) {
-        n.popup = false;
-        if !n.own {
-            n.actions.clear();
-        }
+/// Notification `id`'s popup timed out or was swiped away: a transient one
+/// goes; another stays in the list without its popup, still answered by its
+/// sender (a click there opens the message, not a second copy of the app).
+fn expire(items: &mut Vec<Notification>, id: u32, closing: &Closing) {
+    closing.remove(items, EXPIRED, |n| n.id == id && n.transient);
+    if let Some(n) = items.iter_mut().find(|n| n.id == id) {
+        n.leave_screen(EXPIRED, closing);
     }
 }
 
-/// Reads the saved history (popups are not restored).
+/// Reads the saved history (popups are not restored, and the apps' entries
+/// are over: their senders knew the shell before this one).
 fn load_history() -> Vec<Notification> {
     std::fs::read_to_string(history_path())
         .ok()
@@ -705,6 +808,7 @@ fn load_history() -> Vec<Notification> {
         .map(|mut items| {
             for n in &mut items {
                 n.popup = false;
+                n.end();
             }
             items.retain(|n| !n.transient);
             items
@@ -827,6 +931,7 @@ pub fn spawn_notification_service() -> NotificationService {
         let history = crate::runtime::unblock(load_history).await;
         let next = history.iter().map(|n| n.id).max().unwrap_or(0);
         let (persist, persist_rx) = async_channel::bounded(1);
+        let (closing, over) = async_channel::unbounded();
         let shared = Arc::new(Shared {
             state: Mutex::new(NotificationsState { items: history, loaded: true, ..Default::default() }),
             policy: Mutex::new(Policy::default()),
@@ -835,6 +940,7 @@ pub fn spawn_notification_service() -> NotificationService {
             updates: tx,
             persist,
             takeover: Mutex::new(None),
+            closing: Closing(closing),
         });
         crate::runtime::spawn("notifications-persist", persister(shared.clone(), persist_rx));
         let (house_tx, house_rx) = async_channel::bounded::<()>(1);
@@ -876,19 +982,33 @@ pub fn spawn_notification_service() -> NotificationService {
         loop {
             let envelope = match pending.take() {
                 Some(e) => e,
-                None => match rx.recv().await {
-                    Ok(e) => e,
-                    Err(_) => return,
+                None => futures::select! {
+                    command = rx.recv().fuse() => match command {
+                        Ok(e) => e,
+                        Err(_) => return,
+                    },
+                    // The history let go of some: theirs are told.
+                    ended = over.recv().fuse() => {
+                        if let (Some(em), Ok((id, reason))) = (&emitter, ended)
+                            && !shared.is_live(id)
+                        {
+                            let _ = Server::notification_closed(em, id, reason).await;
+                        }
+                        continue;
+                    }
                 },
             };
             let Envelope { mut command, reply: r } = envelope;
+            if let NotificationCommand::Invoke { id, .. } | NotificationCommand::Reply { id, .. } = &command {
+                shared.end_orphan(&conn, *id).await;
+            }
             if let NotificationCommand::Invoke { id, token, .. } = &mut command
                 && let (Some(em), Some(token)) = (&emitter, token.take())
                 && let Some(token) = crate::actor::focus_token(token).await
+                && shared.state.lock().items.iter().any(|n| n.id == *id && !n.sender.is_empty())
             {
                 let _ = Server::activation_token(em, *id, &token).await;
             }
-            let mut closed: Vec<(u32, u32)> = Vec::new();
             let mut invoked: Option<(u32, String)> = None;
             let mut replied: Option<(u32, String)> = None;
             let result: Result<String, String> = match command {
@@ -898,9 +1018,9 @@ pub fn spawn_notification_service() -> NotificationService {
                     {
                         let mut st = shared.state.lock();
                         if !cfg.history {
-                            st.items.retain(|n| n.popup);
+                            shared.closing.remove(&mut st.items, EXPIRED, |n| !n.popup);
                         }
-                        truncate_history(&mut st.items, cfg.history_max);
+                        truncate_history(&mut st.items, cfg.history_max, &shared.closing);
                     }
                     *shared.policy.lock() = Policy::new(*cfg);
                     if changed_daemon {
@@ -953,74 +1073,64 @@ pub fn spawn_notification_service() -> NotificationService {
                     let mut st = shared.state.lock();
                     match command {
                         NotificationCommand::Dismiss(id) => {
-                            let popup_only = keep_dismissed && st.items.iter().any(|n| n.id == id && n.popup && !n.transient);
-                            if popup_only {
-                                if let Some(n) = st.items.iter_mut().find(|n| n.id == id) {
-                                    n.popup = false;
+                            match st.items.iter_mut().find(|n| n.id == id) {
+                                Some(n) if keep_dismissed && n.popup && !n.transient => {
                                     n.read = true;
+                                    n.leave_screen(DISMISSED, &shared.closing);
                                 }
-                            } else {
-                                st.items.retain(|n| n.id != id);
+                                _ => shared.closing.remove(&mut st.items, DISMISSED, |n| n.id == id),
                             }
-                            closed.push((id, DISMISSED));
                             Ok("dismissed".into())
                         }
                         NotificationCommand::DismissApp(app) => {
-                            st.items.retain(|n| {
-                                let keep = n.app_name != app;
-                                if !keep {
-                                    closed.push((n.id, DISMISSED));
-                                }
-                                keep
-                            });
+                            shared.closing.remove(&mut st.items, DISMISSED, |n| n.app_name == app);
                             Ok(format!("cleared {app}"))
                         }
                         NotificationCommand::DismissAll => {
-                            closed.extend(st.items.iter().map(|n| (n.id, DISMISSED)));
-                            st.items.clear();
+                            shared.closing.remove(&mut st.items, DISMISSED, |_| true);
                             Ok("cleared".into())
                         }
-                        NotificationCommand::Invoke { id, action, .. } => {
-                            invoked = Some((id, action));
-                            let resident = st.items.iter().any(|n| n.id == id && n.resident);
-                            if resident {
-                                if let Some(n) = st.items.iter_mut().find(|n| n.id == id) {
+                        NotificationCommand::Invoke { id, action, .. } => match st.items.iter_mut().find(|n| n.id == id) {
+                            Some(n) if n.answers(&action) => {
+                                if !n.sender.is_empty() {
+                                    invoked = Some((id, action));
+                                }
+                                if n.resident {
                                     n.popup = false;
                                     n.read = true;
+                                } else {
+                                    shared.closing.remove(&mut st.items, DISMISSED, |n| n.id == id);
                                 }
-                            } else {
-                                st.items.retain(|n| n.id != id);
-                                closed.push((id, DISMISSED));
+                                Ok("invoked".into())
                             }
-                            Ok("invoked".into())
-                        }
+                            _ => Err(format!("notification {id} no longer answers '{action}'")),
+                        },
                         NotificationCommand::Reply { id, text } => {
-                            if !st.items.iter().any(|n| n.id == id && n.can_reply()) {
-                                Err(format!("notification {id} takes no reply"))
-                            } else {
+                            if st.items.iter().any(|n| n.id == id && n.answers(INLINE_REPLY)) {
                                 replied = Some((id, text));
-                                st.items.retain(|n| n.id != id);
-                                closed.push((id, DISMISSED));
+                                shared.closing.remove(&mut st.items, DISMISSED, |n| n.id == id);
                                 Ok("replied".into())
+                            } else {
+                                Err(format!("notification {id} takes no reply"))
                             }
                         }
                         NotificationCommand::SetDnd(on) => {
                             st.dnd = on;
                             st.dnd_until = None;
                             if on {
-                                hide_popups(&mut st.items, allow_critical);
+                                hide_popups(&mut st.items, allow_critical, &shared.closing);
                             }
                             Ok(format!("do not disturb {}", if on { "on" } else { "off" }))
                         }
                         NotificationCommand::DndUntil(until) => {
                             st.dnd = true;
                             st.dnd_until = Some(until);
-                            hide_popups(&mut st.items, allow_critical);
+                            hide_popups(&mut st.items, allow_critical, &shared.closing);
                             let _ = house_tx.try_send(());
                             Ok(format!("do not disturb until {until}"))
                         }
                         NotificationCommand::Auto(reason, wish) => {
-                            apply_auto(&mut st, reason, &wish, allow_critical);
+                            apply_auto(&mut st, reason, &wish, allow_critical, &shared.closing);
                             Ok(format!("automatic do not disturb {}", if st.auto_dnd.is_empty() { "off" } else { "on" }))
                         }
                         NotificationCommand::MarkAllRead => {
@@ -1034,13 +1144,12 @@ pub fn spawn_notification_service() -> NotificationService {
                             if open {
                                 hand_over_to_list(&mut st.items);
                             } else {
-                                closed.extend(drop_seen_transient(&mut st.items).into_iter().map(|id| (id, EXPIRED)));
+                                drop_seen_transient(&mut st.items, &shared.closing);
                             }
                             Ok(format!("list {}", if open { "open" } else { "closed" }))
                         }
                         NotificationCommand::Expire(id) => {
-                            expire(&mut st.items, id);
-                            closed.push((id, EXPIRED));
+                            expire(&mut st.items, id, &shared.closing);
                             Ok("expired".into())
                         }
                         NotificationCommand::Post { .. } | NotificationCommand::PostActions { .. } | NotificationCommand::PostUrgent { .. } | NotificationCommand::Configure(_) => unreachable!("handled above"),
@@ -1055,8 +1164,11 @@ pub fn spawn_notification_service() -> NotificationService {
                 if let Some((id, text)) = &replied {
                     let _ = Server::notification_replied(em, *id, text).await;
                 }
-                for (id, reason) in closed {
-                    let _ = Server::notification_closed(em, id, reason).await;
+                // (After what was answered: closing ends the sender's interest.)
+                while let Ok((id, reason)) = over.try_recv() {
+                    if !shared.is_live(id) {
+                        let _ = Server::notification_closed(em, id, reason).await;
+                    }
                 }
             }
             reply(&r, result);
@@ -1072,6 +1184,21 @@ mod tests {
     #[test]
     fn strips_markup() {
         assert_eq!(strip_markup("<b>Hi</b> &amp; <a href='x'>there</a>"), "Hi & there");
+    }
+
+    /// Where the closing signals of a test go.
+    fn closing() -> (Closing, async_channel::Receiver<(u32, u32)>) {
+        let (tx, rx) = async_channel::unbounded();
+        (Closing(tx), rx)
+    }
+
+    fn told(over: &async_channel::Receiver<(u32, u32)>) -> Vec<(u32, u32)> {
+        std::iter::from_fn(|| over.try_recv().ok()).collect()
+    }
+
+    /// An app's, from a connection that waits for an answer.
+    fn sent(id: u32, popup: bool) -> Notification {
+        Notification { sender: ":1.7".into(), actions: vec![("default".into(), "View".into())], expire_timeout: EXPIRE_DEFAULT, ..note(id, false, popup) }
     }
 
     fn note(id: u32, read: bool, popup: bool) -> Notification {
@@ -1090,6 +1217,7 @@ mod tests {
             updates,
             persist,
             takeover: Mutex::new(None),
+            closing: closing().0,
         };
         for id in 1..=4 {
             shared.state.lock().items = vec![note(id, false, true)];
@@ -1120,7 +1248,7 @@ mod tests {
         let queued = NotificationCommand::Auto(AutoDnd::ScreenShare, wish.clone());
         wish.set(false);
         let NotificationCommand::Auto(reason, carried) = queued else { unreachable!("built above") };
-        apply_auto(&mut st, reason, &carried, false);
+        apply_auto(&mut st, reason, &carried, false, &closing().0);
         assert!(st.auto_dnd.is_empty());
         assert_eq!(st.items.iter().filter(|n| n.popup).count(), 2, "the transient popup survives");
         assert!(!wish.applied(), "the answer reports what was applied");
@@ -1130,7 +1258,7 @@ mod tests {
         let queued = NotificationCommand::Auto(AutoDnd::ScreenShare, wish.clone());
         wish.set(true);
         let NotificationCommand::Auto(reason, carried) = queued else { unreachable!("built above") };
-        apply_auto(&mut st, reason, &carried, false);
+        apply_auto(&mut st, reason, &carried, false, &closing().0);
         assert_eq!(st.auto_dnd, vec![AutoDnd::ScreenShare], "quiet stays on during the share");
         assert!(st.items.iter().all(|n| !n.popup) && st.items.len() == 1);
         assert!(wish.applied());
@@ -1142,7 +1270,7 @@ mod tests {
     #[test]
     fn history_truncation_spares_live_popups() {
         let mut items = vec![note(5, false, true), note(4, false, false), note(3, false, false), note(2, false, true), note(1, false, false)];
-        truncate_history(&mut items, 1);
+        truncate_history(&mut items, 1, &closing().0);
         assert_eq!(items.iter().map(|n| n.id).collect::<Vec<_>>(), vec![5, 4, 2]);
     }
 
@@ -1163,7 +1291,7 @@ mod tests {
         arrive_in_list(&mut fresh);
         assert!(!fresh.popup && fresh.read);
         // Closing it: the seen transient one goes, the rest stay.
-        assert_eq!(drop_seen_transient(&mut items), vec![2]);
+        drop_seen_transient(&mut items, &closing().0);
         assert_eq!(items.iter().map(|n| n.id).collect::<Vec<_>>(), vec![1, 3, 4]);
     }
 
@@ -1174,7 +1302,7 @@ mod tests {
         let mut transient = note(2, false, true);
         transient.transient = true;
         let mut items = vec![crit, transient, note(3, false, true)];
-        hide_popups(&mut items, true);
+        hide_popups(&mut items, true, &closing().0);
         assert_eq!(items.iter().map(|n| (n.id, n.popup)).collect::<Vec<_>>(), vec![(1, true), (3, false)]);
         let mut reasons = Vec::new();
         set_reason(&mut reasons, AutoDnd::Fullscreen, true);
@@ -1200,12 +1328,12 @@ mod tests {
         let (persist, _) = async_channel::bounded(1);
         let mut policy = Policy::default();
         policy.cfg.dedupe = dedupe;
-        Server { shared: Arc::new(Shared { state: Mutex::new(NotificationsState::default()), policy: Mutex::new(policy), next_id: Mutex::new(0), chimes: Mutex::new(0), updates, persist, takeover: Mutex::new(None) }) }
+        Server { shared: Arc::new(Shared { state: Mutex::new(NotificationsState::default()), policy: Mutex::new(policy), next_id: Mutex::new(0), chimes: Mutex::new(0), updates, persist, takeover: Mutex::new(None), closing: closing().0 }) }
     }
 
     /// Another app's notification over D-Bus, `replaces` one or not.
     fn from_app(server: &Server, replaces: u32, summary: &str) -> u32 {
-        futures::executor::block_on(server.notify("Mandara updates".into(), replaces, String::new(), summary.into(), "b".into(), vec!["mandara.companion-install:agent".into(), "Open".into()], HashMap::new(), -1))
+        futures::executor::block_on(server.receive(":1.7".into(), "Mandara updates".into(), replaces, String::new(), summary.into(), "b".into(), vec!["mandara.companion-install:agent".into(), "Open".into()], HashMap::new(), -1))
     }
 
     fn own(server: &Server, id: u32) -> bool {
@@ -1239,17 +1367,71 @@ mod tests {
         assert!(own(&server, mine));
     }
 
+    /// A popup that times out leaves the screen; its sender still answers a
+    /// click in the list, and isn't told that it is over.
+    #[test]
+    fn an_entry_is_answered_until_it_is_over() {
+        let (closing, over) = closing();
+        let mut items = vec![sent(1, true), sent(2, true), sent(3, true), sent(4, true)];
+        expire(&mut items, 1, &closing);
+        assert!(!items[0].popup && items[0].answers("default"));
+        assert!(!items[0].answers("other"), "only what it offered");
+        assert!(told(&over).is_empty());
+        // One that asked for five seconds is over after them, and told once.
+        items[1].expire_timeout = 5000;
+        expire(&mut items, 2, &closing);
+        assert!(items[1].actions.is_empty() && !items[1].answers("default"));
+        assert_eq!(told(&over), [(2, EXPIRED)]);
+        expire(&mut items, 2, &closing);
+        // One the history doesn't keep goes with its popup.
+        items[2].transient = true;
+        expire(&mut items, 3, &closing);
+        assert_eq!((items.len(), told(&over)), (3, vec![(3, EXPIRED)]));
+        // The oldest make room, those over already in silence.
+        items[2].popup = false;
+        truncate_history(&mut items, 0, &closing);
+        assert!(items.is_empty());
+        assert_eq!(told(&over), [(1, EXPIRED), (4, EXPIRED)]);
+    }
+
+    /// Closing for an app: once, and an error for one that isn't there.
+    #[test]
+    fn an_app_closes_what_is_there() {
+        let server = shared(false);
+        let id = from_app(&server, 0, "s");
+        assert_eq!(server.take(id), Some(true));
+        assert_eq!(server.take(id), None);
+        let id = from_app(&server, 0, "s");
+        server.shared.state.lock().items[0].end();
+        assert_eq!(server.take(id), Some(false), "over already: it goes without a signal");
+        // One replaced right after the history let it go is open again.
+        assert!(!server.shared.is_live(id));
+        assert_eq!(from_app(&server, id, "s"), id);
+        assert!(server.shared.is_live(id));
+    }
+
+    /// The saved history knows no senders, and an app's buttons went with it.
+    #[test]
+    fn a_sender_is_not_saved() {
+        let saved = serde_json::to_string(&sent(1, false)).unwrap();
+        assert!(!saved.contains(":1.7"));
+        let mut read: Notification = serde_json::from_str(&saved).unwrap();
+        assert!(!read.answers("default"));
+        read.end();
+        assert!(read.actions.is_empty());
+    }
+
     /// A popup timing out keeps the shell's own buttons (it still answers
-    /// them) and drops an app's.
+    /// them) and drops those of an app that wanted it over by then.
     #[test]
     fn an_expired_popup_keeps_only_the_shells_buttons() {
         let button = || vec![("k".to_string(), "Install".to_string())];
         let mut items = vec![
             Notification { id: 1, own: true, popup: true, actions: button(), ..Default::default() },
-            Notification { id: 2, popup: true, actions: button(), ..Default::default() },
+            Notification { id: 2, popup: true, actions: button(), expire_timeout: 5000, sender: ":1.7".into(), ..Default::default() },
         ];
-        expire(&mut items, 1);
-        expire(&mut items, 2);
+        expire(&mut items, 1, &closing().0);
+        expire(&mut items, 2, &closing().0);
         assert!(items.iter().all(|n| !n.popup));
         assert_eq!(items[0].actions, button(), "the shell's own");
         assert!(items[1].actions.is_empty(), "an app's");
