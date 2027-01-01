@@ -1214,6 +1214,8 @@ mod tests {
                 let window = floating(cx);
                 AnyWindowHandle::from(window).update(cx, |_, window, cx| window.draw(cx).clear(cx)).expect("the surface");
                 window.update(cx, |v, _, _| v.keyboard = false).expect("the surface");
+                // A field in another window was drawn since.
+                super::super::note_takes_keys(&cx.focus_handle());
                 press(12.0, cx);
             },
             |cx| {

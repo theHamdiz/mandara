@@ -147,7 +147,7 @@ pub(super) fn come_back(cx: &mut App) {
                 }
                 s.panel_back_on(aside.places.0.as_deref(), cx);
             }
-            if aside.sidebar {
+            if aside.sidebar && !s.sidebar_visible() {
                 s.sidebar_back_on(aside.places.1.as_deref(), aside.places.2, cx);
             }
         });
