@@ -16,6 +16,12 @@ The website and the README now say plainly what Mandara is for.
   reasons to stay: change anything, tuned to the frame, runs where you do,
   respects your config, agents first, tested and reviewed.
 
+### Fixed
+
+- **Network rows keep Connect on the right edge.** Long network names no longer
+  push the Connect control off the row; every row's control lines up on the
+  same trailing edge, clear of the panel's scrollbars.
+
 ## 0.85.0 — 2027-01-01
 
 Your desktop can look bolder now. Lists, tiles, icon badges, notifications and
