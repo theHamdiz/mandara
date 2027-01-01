@@ -1237,7 +1237,8 @@ impl StudioView {
             return;
         }
         // A settings deep link to a plugin without settings shows its details.
-        let view = if view == ModalView::Settings && plugin_settings(&manifest).is_empty() {
+        // A bar widget always has its "On the bar" controls.
+        let view = if view == ModalView::Settings && manifest.zone.is_none() && plugin_settings(&manifest).is_empty() {
             ModalView::Detail
         } else {
             view
@@ -1397,7 +1398,28 @@ impl StudioView {
         let grow = START_WIDTH + (1.0 - START_WIDTH) * a;
         let body = match view {
             ModalView::Detail => self.plugin_detail_body(&m, full_w, cfg, p, cx),
-            ModalView::Settings => self.plugin_settings_body(&m, full_w, cfg, p, cx),
+            ModalView::Settings => {
+                let body = self.plugin_settings_body(&m, full_w, cfg, p, cx);
+                if m.zone.is_none() {
+                    body
+                } else {
+                    let section = self.bar_look_section(&m.id, false, cfg, p, cx);
+                    div()
+                        .row()
+                        .flex_col()
+                        .child(body)
+                        .child(
+                            div()
+                                .p(px(BODY_PAD))
+                                .row()
+                                .flex_col()
+                                .gap(px(SPACE_12_PX))
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(t("On the bar")))
+                                .child(section),
+                        )
+                        .into_any_element()
+                }
+            }
             ModalView::Permissions => div()
                 .p(px(BODY_PAD))
                 .row()

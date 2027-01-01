@@ -965,7 +965,7 @@ impl StudioView {
                 true,
             )));
         }
-        if cx.global::<PluginRegistry>().manifest(&menu.id).is_some_and(has_settings) {
+        if cx.global::<PluginRegistry>().manifest(&menu.id).is_some_and(|m| has_settings(m) || (placed && !on_tab && m.zone.is_some())) {
             items.push(Some((
                 "sliders",
                 t("Settings").to_string(),

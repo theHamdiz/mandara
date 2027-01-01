@@ -159,7 +159,7 @@ impl StudioView {
             body.push(self.bar_builder(cfg, view, p, window, cx));
             body.push(self.plugin_pool(view, p, window, cx));
             body.extend(self.plugin_menu(view, p, window, cx));
-            body.push(self.bar_override_editor(view, p, cx));
+            body.extend(self.bar_override_editor(view, p, cx));
         } else {
             body.extend(self.bar_chooser(cfg, p, cx));
         }

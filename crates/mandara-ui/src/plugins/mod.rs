@@ -75,6 +75,7 @@ pub mod wallpaper_depth;
 pub mod wallhaven;
 pub mod weather;
 pub mod session;
+mod session_card;
 pub mod shortcuts;
 pub mod taskbar;
 pub mod window;

@@ -2749,6 +2749,12 @@ fn bare_ids(cfg: &mandara_config::ShellConfig) -> Vec<String> {
     bare.map(|(id, _)| id.clone()).collect()
 }
 
+/// The fonts of items that override the bar's.
+fn own_fonts(cfg: &mandara_config::ShellConfig) -> Vec<(String, gpui::SharedString)> {
+    let own = cfg.bar_overrides.iter().filter(|(_, o)| !o.font.is_empty());
+    own.map(|(id, o)| (id.clone(), o.font.clone().into())).collect()
+}
+
 /// The capsule colours of items that override `bar`'s.
 fn own_fills(cfg: &mandara_config::ShellConfig, bar: &mandara_config::BarConfig, palette: &MandaraPalette) -> Vec<(String, Color)> {
     let own = cfg.bar_overrides.iter().filter_map(|(id, o)| Some((id, o.fill?)));
@@ -4410,6 +4416,7 @@ impl Render for ShellView {
             capsule_ids: cfg.bar().item_capsule.clone(),
             bare_ids: bare_ids(&cfg),
             own_fills: own_fills(&cfg, cfg.bar(), &palette),
+            own_fonts: own_fonts(&cfg),
             fill: capsule_fill,
             edge: if crate::style::ink_outline() > 0.0 {
                 Some(crate::plugins::panel_fx::ink(&palette))
@@ -4766,6 +4773,10 @@ impl Render for ShellView {
                         .when(clamped, |el| el.overflow_hidden())
                         .text_size(px(look.text_px))
                         .font_weight(look.weight)
+                        .when_some(
+                            look.own_fonts.iter().find(|(id, _)| *id == slot.id),
+                            |el, (_, family)| el.font_family(family.clone()),
+                        )
                         .when(active, |el| {
                             el.text_color(look.accent.lighten(ACTIVE_TEXT_LIGHTEN).hsla())
                         })

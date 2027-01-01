@@ -116,6 +116,8 @@ pub struct HoverPanel {
     pub padding: f32,
     pub radius: f32,
     pub widgets: Vec<String>,
+    /// Cards side by side (1 to 3).
+    pub columns: u8,
 }
 
 impl Default for HoverPanel {
@@ -137,6 +139,7 @@ impl Default for HoverPanel {
             padding: 16.0,
             radius: 24.0,
             widgets: Vec::new(),
+            columns: 1,
         }
     }
 }
@@ -175,6 +178,7 @@ impl HoverPanel {
             padding: fit(self.padding, ranges::PADDING, d.padding),
             radius: fit(self.radius, ranges::RADIUS, d.radius),
             widgets,
+            columns: self.columns.clamp(1, 3),
             ..self.clone()
         }
     }
@@ -186,11 +190,28 @@ pub enum PanelPreset {
     Volume,
     Controls,
     Clock,
+    Dashboard,
+    Session,
+    Utilities,
 }
 
 impl PanelPreset {
-    pub const ALL: [Self; 3] = [Self::Volume, Self::Controls, Self::Clock];
-    pub const IDS: [&'static str; 3] = ["volume", "controls", "clock"];
+    pub const ALL: [Self; 6] = [
+        Self::Volume,
+        Self::Controls,
+        Self::Clock,
+        Self::Dashboard,
+        Self::Session,
+        Self::Utilities,
+    ];
+    pub const IDS: [&'static str; 6] = [
+        "volume",
+        "controls",
+        "clock",
+        "dashboard",
+        "session",
+        "utilities",
+    ];
 
     pub fn id(self) -> &'static str {
         Self::IDS[self as usize]
@@ -223,6 +244,29 @@ impl PanelPreset {
                 trigger_length: 0.2,
                 click_to_pin: false,
                 widgets: widgets(&[CLOCK_WIDGET]),
+                ..base
+            },
+            Self::Dashboard => HoverPanel {
+                edge: PanelEdge::Top,
+                width: 720.0,
+                trigger_length: 0.3,
+                columns: 2,
+                widgets: widgets(&[CLOCK_WIDGET, "media", "weather", "resources"]),
+                ..base
+            },
+            // Left, so it doesn't share an edge with the volume drawer.
+            Self::Session => HoverPanel {
+                edge: PanelEdge::Left,
+                width: 260.0,
+                trigger_length: 0.3,
+                widgets: widgets(&["session"]),
+                ..base
+            },
+            Self::Utilities => HoverPanel {
+                edge: PanelEdge::BottomRight,
+                width: 400.0,
+                trigger: 8.0,
+                widgets: widgets(&["notifications", "quick-settings"]),
                 ..base
             },
         }

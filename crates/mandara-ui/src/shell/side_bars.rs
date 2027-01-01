@@ -272,6 +272,8 @@ pub(super) struct ZoneLook {
     pub bare_ids: Vec<String>,
     /// Capsule colours of items that override the bar's.
     pub own_fills: Vec<(String, Color)>,
+    /// Fonts of items that override the bar's.
+    pub own_fonts: Vec<(String, gpui::SharedString)>,
     pub fill: Color,
     pub edge: Option<Color>,
     pub accent: Color,
@@ -517,6 +519,7 @@ impl ShellView {
             capsule_ids: Vec::new(),
             bare_ids: super::bare_ids(cfg),
             own_fills: super::own_fills(cfg, cfg.bar(), palette),
+            own_fonts: super::own_fonts(cfg),
             fill: accent.with_alpha(CHIP_WASH_ALPHA * sb.chip_fill()),
             edge: None,
             accent,
@@ -1152,6 +1155,7 @@ impl ShellView {
             capsule_ids: b.item_capsule.clone(),
             bare_ids: super::bare_ids(cfg),
             own_fills: super::own_fills(cfg, b, palette),
+            own_fonts: super::own_fonts(cfg),
             fill: capsule_fill,
             edge: if crate::style::ink_outline() > 0.0 {
                 Some(crate::plugins::panel_fx::ink(palette))

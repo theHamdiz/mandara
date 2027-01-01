@@ -1981,14 +1981,15 @@ tab shown last is state, not config: `$XDG_STATE_HOME/mandara/sidebar.toml`
 
 ## Per-widget overrides (`[bar_overrides.<id>]`)
 
-One table per plugin or custom widget id, applied on every bar. Studio → Bars
-edits them for the widgets on the selected bar.
+One table per plugin or custom widget id, applied on every bar. In Studio → Bars,
+click a widget, then **Settings** → **On the bar**.
 
 ```toml
 [bar_overrides.clock]
 icon_scale = 1.2    # 0.5 to 2.0, times the bar's icon_scale
 bare = true         # no capsule behind it
 fill = "accent"     # soft | container | accent; leave out to follow the bar
+font = "Inter"      # leave out to follow the bar
 show_icon = true    # custom widgets only
 show_label = false  # custom widgets only
 ```
@@ -2053,6 +2054,9 @@ widgets = ["audio"]       # ids of plugins with a sidebar card, and "clock"
 Esc reaches a panel once it has keyboard focus, which a click inside gives it.
 Panels do not open over fullscreen windows, follow **reduce motion**, and take
 over the launcher, sidebar and edge-menu hover triggers on their edge.
+
+Presets: `volume`, `controls`, `clock`, `dashboard`, `session`, `utilities`.
+`columns = 2` (1 to 3) puts cards side by side.
 
 ## Custom bar widgets (`[bar_widgets.<id>]`, `[menus.<id>]`)
 

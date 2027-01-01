@@ -27,6 +27,9 @@ pub struct BarOverride {
     /// This item's capsule colour (absent: the bar's).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<BarCapsuleFill>,
+    /// Font family (empty: the bar's).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub font: String,
     /// Custom widgets: draw the icon.
     pub show_icon: bool,
     /// Custom widgets: draw the label.
@@ -39,6 +42,7 @@ impl Default for BarOverride {
             icon_scale: 1.0,
             bare: false,
             fill: None,
+            font: String::new(),
             show_icon: true,
             show_label: true,
         }

@@ -162,6 +162,9 @@ impl StudioView {
                 PanelPreset::Volume => t("Volume drawer"),
                 PanelPreset::Controls => t("Control centre"),
                 PanelPreset::Clock => t("Clock overlay"),
+                PanelPreset::Dashboard => t("Dashboard"),
+                PanelPreset::Session => t("Session drawer"),
+                PanelPreset::Utilities => t("Utilities drawer"),
             };
             let key = format!("hover-add-{}", preset.id());
             add = add.child(
@@ -239,6 +242,18 @@ impl StudioView {
                 move |panel| panel.look = look,
             ));
         }
+        let mut columns = line(t("Columns"));
+        for (n, label, name) in [(1u8, "1", "cols-1"), (2, "2", "cols-2"), (3, "3", "cols-3")] {
+            columns = columns.child(pick(
+                key(name),
+                label,
+                panel.columns == n,
+                id,
+                p,
+                cx,
+                move |panel| panel.columns = n,
+            ));
+        }
         let mut shows = line(t("Widgets"));
         for (widget, name) in widgets {
             let on = panel.widgets.contains(widget);
@@ -273,6 +288,7 @@ impl StudioView {
             ))
             .child(edges)
             .child(looks)
+            .child(columns)
             .child(shows)
             .child(stepper(
                 &key("width"),

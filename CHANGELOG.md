@@ -10,13 +10,13 @@ Mandara looks flat and solid now, and liquid glass is yours to switch on.
 
 ### Improved
 
+- A widget's settings now have an **On the bar** section: capsule, colour, icon
+  size and font (click the widget in Studio → Bars).
+- New drawer presets: dashboard, session and utilities, with up to 3 columns.
 - Plugin thumbnails are flat: the icon on a plain colour, without the glowing
   backgrounds, tilt or shadows.
 - Make the main menu's Apps & tools grid yours: reorder or switch off tiles,
   add panels and your own commands, and pick 3 to 5 columns (Studio → Bars).
-- Each widget on a bar can have its own icon size, capsule colour or no capsule
-  at all, and custom widgets can show just the icon or just the label (Studio →
-  Bars).
 - Keep your bar colours while trying bar styles (**Keep my colours**).
 - Mandara now looks flat: solid surfaces with no glass edges or blur. Liquid glass is still there, in Studio → Themes, off until you turn it on.
 - `cargo quick` builds an optimized shell without link-time optimization, for much shorter rebuilds.

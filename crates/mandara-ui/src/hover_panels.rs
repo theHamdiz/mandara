@@ -516,11 +516,17 @@ impl HoverPanels {
         if empty {
             card = card.child(div().flex_none().child(mandara_i18n::t("Nothing here yet")));
         }
+        // Side by side, each card takes an equal share of the width.
+        let columns = f32::from(panel.columns.max(1));
+        let cell = (panel.width - 2.0 * panel.padding - (columns - 1.0) * panel.gap) / columns;
+        if panel.columns > 1 {
+            card = card.flex_row().flex_wrap().items_start();
+        }
         for widget in &panel.widgets {
             if widget == CLOCK_WIDGET {
-                card = card.child(clock(cx, palette));
+                card = card.child(div().flex_none().w(px(cell)).child(clock(cx, palette)));
             } else if let Some((_, view)) = state.cards.iter().find(|(id, _)| id == widget) {
-                card = card.child(div().flex_none().child(view.clone()));
+                card = card.child(div().flex_none().w(px(cell)).child(view.clone()));
             }
         }
 
@@ -583,10 +589,10 @@ pub fn register(r: &mut PluginRegistry) {
         "core",
         CommandSpec::new(
             "hoverpanels add",
-            mandara_i18n::tk("Add a hover panel from a preset: volume, controls or clock"),
+            mandara_i18n::tk("Add a hover panel from a preset: volume, controls, clock, dashboard, session or utilities"),
             |a, cx| {
                 let preset = PanelPreset::parse(a.str(0)?).ok_or_else(|| {
-                    mandara_i18n::t("The presets are: volume, controls, clock").to_string()
+                    mandara_i18n::t("The presets are: volume, controls, clock, dashboard, session, utilities").to_string()
                 })?;
                 let mut panels = crate::state::config(cx)
                     .read(cx)

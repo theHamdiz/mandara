@@ -22,7 +22,7 @@
 // 7. Measure release builds before and after. Never give up speed for memory,
 //    never lose an update, and add no other memory allocator.
 
-use gpui::{IntoElement, ParentElement, Styled, div};
+use gpui::{App, AppContext as _, IntoElement, ParentElement, Styled, div};
 use mandara_config::workflow::{LAUNCHER_LOOKS, LauncherLookPreset, LauncherPosition};
 use mandara_plugins::{
     ArgKind, ArgSpec, CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry, Zone,
@@ -51,7 +51,13 @@ pub fn register(r: &mut PluginRegistry) {
             mandara_i18n::tk("Power and session menu"),
             Some(Zone::Right),
         ),
-        |window, cx, _| {
+        |window, cx, panel_cx| {
+            if panel_cx.is_card() {
+                return PluginInstance {
+                    sidebar: Some(cx.new(|_| super::session_card::SessionCard::default()).into()),
+                    ..PluginInstance::empty()
+                };
+            }
             let bar = model_view(
                 None,
                 |palette, _, _| {
@@ -172,6 +178,7 @@ pub fn register(r: &mut PluginRegistry) {
             }),
         );
     }
+    r.sidebar_card(ID, mandara_plugins::CardRelease::Views);
     r.command(
         ID,
         CommandSpec::new_output(
@@ -186,18 +193,7 @@ pub fn register(r: &mut PluginRegistry) {
                         "`{id}` ends the session; repeat as `session run {id} confirm`"
                     ));
                 }
-                if !action.ends_session() {
-                    return run_off_thread(action, SessionAction::run);
-                }
-                // Like the session menu: the screens fade to the console's
-                // colour before the session ends.
-                let cover = crate::powerctl::session_fade::cover(cx);
-                run_off_thread(action, move |action| {
-                    cover.fade();
-                    let result = action.run();
-                    cover.finished(result.is_ok());
-                    result
-                })
+                run(action, cx)
             },
         )
         .arg(
@@ -370,6 +366,22 @@ fn looks_json(look: &mandara_config::workflow::LauncherLook) -> serde_json::Valu
 /// Runs a session action on a thread of its own and answers once it is done.
 /// On FreeBSD a power action can wait on pkexec, and the UI thread must stay
 /// free to show and answer Mandara's password dialog meanwhile.
+/// Runs `action` off the UI thread.
+pub(super) fn run(action: SessionAction, cx: &mut App) -> Result<Output, String> {
+    if !action.ends_session() {
+        return run_off_thread(action, SessionAction::run);
+    }
+    // Like the session menu: the screens fade to the console's colour before
+    // the session ends.
+    let cover = crate::powerctl::session_fade::cover(cx);
+    run_off_thread(action, move |action| {
+        cover.fade();
+        let result = action.run();
+        cover.finished(result.is_ok());
+        result
+    })
+}
+
 fn run_off_thread(
     action: SessionAction,
     run: impl FnOnce(SessionAction) -> Result<(), String> + Send + 'static,
