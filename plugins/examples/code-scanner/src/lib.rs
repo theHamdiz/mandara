@@ -72,7 +72,8 @@ enum Want {
     Camera,
     /// A code in front of the camera.
     Scan,
-    Made,
+    /// The code of the text, as of this change of it.
+    Made(u64),
     Done,
 }
 
@@ -82,8 +83,9 @@ struct State {
     /// What the last code says.
     found: String,
     live: bool,
-    /// The text to make a code of, its picture, and the request making it.
+    /// The text to make a code of, how often it changed, and its picture.
     wanted: String,
+    change: u64,
     made: u64,
     /// Requests under way.
     asked: Vec<(u64, Want)>,
@@ -137,6 +139,10 @@ fn read(answer: &Json) {
 
 fn answered(reply: ui::Reply) {
     let Some(want) = with(|s| s.asked.iter().position(|(id, _)| *id == reply.id).map(|at| s.asked.swap_remove(at).1)) else { return };
+    // The text changed since.
+    if matches!(want, Want::Made(change) if change != with(|s| s.change)) {
+        return;
+    }
     let answer: Json = match reply.outcome {
         Ok(payload) => serde_json::from_str(&payload).unwrap_or_default(),
         Err(why) => {
@@ -172,19 +178,19 @@ fn answered(reply: ui::Reply) {
             read(&answer);
             stop_camera();
         }
-        // (An older one: the text changed since.)
-        Want::Made if with(|s| s.asked.iter().any(|(_, w)| *w == Want::Made)) => {}
-        Want::Made => with(|s| s.made = answer["picture"].as_u64().unwrap_or(0)),
+        Want::Made(_) => with(|s| s.made = answer["picture"].as_u64().unwrap_or(0)),
         Want::Done => {}
     }
 }
 
 /// Makes the code of `text`: one byte a pixel, enlarged by the host.
 fn make(text: String) {
-    with(|s| {
+    let change = with(|s| {
         s.problem.clear();
         s.wanted.clone_from(&text);
         s.made = 0;
+        s.change += 1;
+        s.change
     });
     if text.is_empty() || text.chars().count() > MAX_TEXT {
         return;
@@ -192,7 +198,7 @@ fn make(text: String) {
     let Ok(code) = qrcodegen::QrCode::encode_text(&text, qrcodegen::QrCodeEcc::Medium) else { return };
     let side = code.size() + 2 * QUIET;
     let pixels: Vec<u8> = (0..side * side).map(|i| if code.get_module(i % side - QUIET, i / side - QUIET) { 0 } else { u8::MAX }).collect();
-    ask(Want::Made, "pictures", "make", &json!({ "width": side, "height": side, "format": "gray", "scale": MODULE_PX, "base64": base64(&pixels) }));
+    ask(Want::Made(change), "pictures", "make", &json!({ "width": side, "height": side, "format": "gray", "scale": MODULE_PX, "base64": base64(&pixels) }));
 }
 
 fn base64(bytes: &[u8]) -> String {

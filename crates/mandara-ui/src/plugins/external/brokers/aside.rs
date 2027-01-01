@@ -31,6 +31,9 @@ struct Aside {
     /// The monitor its floating card was on.
     floating: Option<String>,
     sidebar: bool,
+    /// The displays of the panel and the sidebar, and whether the pointer
+    /// alone held the sidebar open.
+    places: (Option<String>, Option<String>, bool),
 }
 
 /// What is in the way of what the person picks.
@@ -59,7 +62,7 @@ pub(super) fn step_aside(plugin: &str, over: Over, cx: &mut App, then: impl FnOn
     if ASIDE.with_borrow(Option::is_some) {
         return Err("something else is being picked right now".into());
     }
-    let mut aside = Aside { plugin: plugin.to_string(), panel: None, floating: None, sidebar: false };
+    let mut aside = Aside { plugin: plugin.to_string(), panel: None, floating: None, sidebar: false, places: Default::default() };
     // Studio has its own window, and none of these.
     if crate::hub::try_hub(cx).is_some() {
         let shell = crate::state::shell(cx);
@@ -68,6 +71,7 @@ pub(super) fn step_aside(plugin: &str, over: Over, cx: &mut App, then: impl FnOn
             (s.panel.as_deref() == Some(plugin), s.panel_pinned, s.sidebar_visible())
         };
         aside.panel = panel.then_some(pinned);
+        aside.places = shell.read(cx).places();
         let carded = || crate::state::config(cx).read(cx).get().plugin_places(plugin).iter().any(|slot| slot.lane == mandara_config::LayoutLane::Sidebar);
         // (A pinned one is part of the screen: windows stand beside it.)
         aside.sidebar = sidebar && !crate::state::config(cx).read(cx).get().sidebar.pinned() && carded();
@@ -141,9 +145,10 @@ pub(super) fn come_back(cx: &mut App) {
                 } else {
                     s.set_panel(Some(aside.plugin.clone()), cx);
                 }
+                s.panel_back_on(aside.places.0.as_deref(), cx);
             }
             if aside.sidebar {
-                s.set_sidebar(true, cx);
+                s.sidebar_back_on(aside.places.1.as_deref(), aside.places.2, cx);
             }
         });
     }
@@ -182,6 +187,15 @@ mod tests {
                 come_back(cx);
                 assert_eq!(panel(cx).as_deref(), Some("weather"));
                 assert!(!waits("weather"));
+                // The sidebar, which only the pointer held open.
+                crate::state::shell(cx).update(cx, |s, cx| {
+                    (s.sidebar_open, s.sidebar_hover) = (false, true);
+                    let (_, output, hover) = s.places();
+                    s.set_sidebar(false, cx);
+                    s.sidebar_back_on(output.as_deref(), hover, cx);
+                    assert!(s.sidebar_visible() && !s.sidebar_open);
+                    s.set_sidebar(false, cx);
+                });
                 // Not over what the person opened meanwhile.
                 step_aside("weather", Over::Dialog, cx, |_| {}).unwrap();
                 crate::state::shell(cx).update(cx, |s, cx| s.set_panel(Some("media".into()), cx));

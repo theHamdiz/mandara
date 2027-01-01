@@ -183,6 +183,12 @@ The WebAssembly interface every plugin is built against, then the source of the 
 {% include_relative plugins/examples/code-scanner/plugin.toml %}
 ```
 
+<!-- Source: https://github.com/theHamdiz/mandara/blob/main/plugins/examples/code-scanner/Cargo.toml -->
+
+```toml
+{% include_relative plugins/examples/code-scanner/Cargo.toml %}
+```
+
 <!-- Source: https://github.com/theHamdiz/mandara/blob/main/plugins/examples/code-scanner/src/lib.rs -->
 
 ```rust

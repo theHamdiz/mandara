@@ -93,9 +93,23 @@ fn wanted(plugin: &str, id: u64, capability: &Capability, cx: &App) -> bool {
     live_access(plugin, cx).is_some_and(|access| access.allows(capability)) && loaded(plugin).is_some_and(|p| p.borrow().as_ref().is_some_and(|p| p.is_open(id)))
 }
 
+/// Whether request `id` goes on: someone still waits for it, and may. Asked
+/// before each step of it and before its answer. While the screen is locked
+/// it ends here, and the plugin is told.
+fn goes_on(plugin: &str, id: u64, capability: &Capability, cx: &mut App) -> bool {
+    if !wanted(plugin, id, capability, cx) {
+        return false;
+    }
+    let locked = crate::lock::is_locked();
+    if locked {
+        deliver(plugin, id, Err("the screen is locked".into()), cx);
+    }
+    !locked
+}
+
 fn pump(cx: &mut App) {
     while let Some(job) = QUEUE.with_borrow_mut(super::queue::Queue::next_job) {
-        if !wanted(&job.plugin, job.id, &job.capability, cx) {
+        if !goes_on(&job.plugin, job.id, &job.capability, cx) {
             QUEUE.with_borrow_mut(super::queue::Queue::complete);
             continue;
         }
@@ -105,7 +119,7 @@ fn pump(cx: &mut App) {
             cx.update(|cx| {
                 QUEUE.with_borrow_mut(super::queue::Queue::complete);
                 // A picture nobody waits for is deleted here.
-                if wanted(&plugin, id, &capability, cx) {
+                if goes_on(&plugin, id, &capability, cx) {
                     let reply = made.and_then(|made| reply(&plugin, &capability, made));
                     deliver(&plugin, id, reply, cx);
                 }
@@ -187,6 +201,10 @@ fn dialog<T: Send + 'static>(plugin: &str, id: u64, show: impl FnOnce() -> Resul
     let plugin = plugin.to_string();
     let asks = plugin.clone();
     aside::step_aside(&asks, Over::Dialog, cx, move |cx| {
+        // (Cancelled while the panel made way.)
+        if !goes_on(&plugin, id, &Capability::FilesPick, cx) {
+            return aside::come_back(cx);
+        }
         let (tx, rx) = async_channel::bounded(1);
         let started = std::thread::Builder::new().name("mandara-plugin-files".into()).spawn(move || {
             let _ = tx.send_blocking(show());
@@ -198,7 +216,7 @@ fn dialog<T: Send + 'static>(plugin: &str, id: u64, show: impl FnOnce() -> Resul
             };
             cx.update(|cx| {
                 aside::come_back(cx);
-                if wanted(&plugin, id, &Capability::FilesPick, cx) {
+                if goes_on(&plugin, id, &Capability::FilesPick, cx) {
                     done(&plugin, answer, cx);
                 }
             });
@@ -320,22 +338,31 @@ fn save_file(plugin: &str, r: &Request, cx: &mut App) -> Result<(), String> {
     };
     let title = tf("Save a file from {plugin}", &[("plugin", &known_name(plugin, cx))]);
     let id = r.id;
-    let show = move || {
-        let Some(path) = mandara_services::file_chooser::save_file(&title, &name)? else { return Ok(None) };
-        let bytes = match content {
-            Content::Bytes(bytes) => bytes,
-            Content::Picture(entry) => pictures::encoded(pictures::open(&entry.path)?, &path)?,
+    let show = move || mandara_services::file_chooser::save_file(&title, &name);
+    dialog(plugin, id, show, move |plugin, path, cx| {
+        let path = match path {
+            Ok(Some(path)) => path,
+            Ok(None) => return deliver(plugin, id, Ok(cancelled()), cx),
+            Err(e) => return deliver(plugin, id, Err(e), cx),
         };
-        // (The reason names the folder, which the plugin never learns.)
-        mandara_config::store::write_atomic(&path, &bytes).map_err(|e| {
-            tracing::warn!("a plugin's file isn't saved: {e:#}");
-            "the file couldn't be saved there"
-        })?;
-        Ok(Some(path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))
-    };
-    dialog(plugin, id, show, move |plugin, saved, cx| {
-        deliver(plugin, id, saved.map(|name| name.map_or_else(cancelled, |name| json!({ "saved": true, "name": name }))), cx);
+        // Written as work of its own: only if the plugin still may.
+        if let Err(e) = work(plugin, id, Capability::FilesPick, move || write(&path, content), cx) {
+            deliver(plugin, id, Err(e), cx);
+        }
     }, cx)
+}
+
+fn write(path: &Path, content: Content) -> Result<Made, String> {
+    let bytes = match content {
+        Content::Bytes(bytes) => bytes,
+        Content::Picture(entry) => pictures::encoded(pictures::open(&entry.path)?, path)?,
+    };
+    // (The reason names the folder, which the plugin never learns.)
+    mandara_config::store::write_atomic(path, &bytes).map_err(|e| {
+        tracing::warn!("a plugin's file isn't saved: {e:#}");
+        "the file couldn't be saved there"
+    })?;
+    Ok(Made::Reply(json!({ "saved": true, "name": path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default() })))
 }
 
 // ── The screen and the clipboard ─────────────────────────────────────────
@@ -349,9 +376,12 @@ fn capture(plugin: &str, r: &Request, cx: &mut App) -> Result<(), String> {
     let plugin = plugin.to_string();
     let asks = plugin.clone();
     aside::step_aside(&asks, Over::Screen, cx, move |cx| {
+        if !goes_on(&plugin, id, &Capability::ScreenCapture, cx) {
+            return aside::come_back(cx);
+        }
         crate::plugins::screen_pick::pick_region(hint, cx, move |area, cx| {
             aside::come_back(cx);
-            if !wanted(&plugin, id, &Capability::ScreenCapture, cx) {
+            if !goes_on(&plugin, id, &Capability::ScreenCapture, cx) {
                 return;
             }
             let Some(area) = area else { return deliver(&plugin, id, Ok(cancelled()), cx) };

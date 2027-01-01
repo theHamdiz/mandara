@@ -56,7 +56,7 @@ fn clear_left_over(dir: &Path) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let owner = name.to_str().and_then(|n| n.trim_start_matches('.').split_once('-')).and_then(|(pid, _)| pid.parse::<u32>().ok());
-        if owner.is_some_and(|pid| !Path::new("/proc").join(pid.to_string()).exists()) {
+        if owner.is_some_and(|pid| !crate::processes::is_alive(pid)) {
             let _ = std::fs::remove_file(entry.path());
         }
     }

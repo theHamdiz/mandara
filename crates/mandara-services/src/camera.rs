@@ -235,21 +235,32 @@ struct Buffer {
     request: u32,
 }
 
-const QUERYCAP: libc::Ioctl = libc::_IOR::<Capability>(b'V' as u32, 0);
-const ENUM_FMT: libc::Ioctl = libc::_IOWR::<FormatName>(b'V' as u32, 2);
-const S_FMT: libc::Ioctl = libc::_IOWR::<Format>(b'V' as u32, 5);
-const REQBUFS: libc::Ioctl = libc::_IOWR::<Request>(b'V' as u32, 8);
-const QUERYBUF: libc::Ioctl = libc::_IOWR::<Buffer>(b'V' as u32, 9);
-const QBUF: libc::Ioctl = libc::_IOWR::<Buffer>(b'V' as u32, 15);
-const DQBUF: libc::Ioctl = libc::_IOWR::<Buffer>(b'V' as u32, 17);
-const STREAMON: libc::Ioctl = libc::_IOW::<libc::c_int>(b'V' as u32, 18);
-const ENUM_INTERVALS: libc::Ioctl = libc::_IOWR::<Interval>(b'V' as u32, 75);
+/// A request's number, and what it is made of, as each system's libc has
+/// them.
+#[cfg(target_os = "linux")]
+use libc::Ioctl;
+#[cfg(target_os = "linux")]
+const GROUP: u32 = b'V' as u32;
+#[cfg(not(target_os = "linux"))]
+type Ioctl = libc::c_ulong;
+#[cfg(not(target_os = "linux"))]
+const GROUP: libc::c_ulong = b'V' as libc::c_ulong;
+
+const QUERYCAP: Ioctl = libc::_IOR::<Capability>(GROUP, 0);
+const ENUM_FMT: Ioctl = libc::_IOWR::<FormatName>(GROUP, 2);
+const S_FMT: Ioctl = libc::_IOWR::<Format>(GROUP, 5);
+const REQBUFS: Ioctl = libc::_IOWR::<Request>(GROUP, 8);
+const QUERYBUF: Ioctl = libc::_IOWR::<Buffer>(GROUP, 9);
+const QBUF: Ioctl = libc::_IOWR::<Buffer>(GROUP, 15);
+const DQBUF: Ioctl = libc::_IOWR::<Buffer>(GROUP, 17);
+const STREAMON: Ioctl = libc::_IOW::<libc::c_int>(GROUP, 18);
+const ENUM_INTERVALS: Ioctl = libc::_IOWR::<Interval>(GROUP, 75);
 
 /// A request of the kernel's interface, and the structure it goes with.
 ///
 /// # Safety
 /// `T` must be the plain structure `request` was made for.
-unsafe fn ask<T: Copy>(fd: RawFd, request: libc::Ioctl, with: &mut T) -> io::Result<()> {
+unsafe fn ask<T: Copy>(fd: RawFd, request: Ioctl, with: &mut T) -> io::Result<()> {
     loop {
         // SAFETY: the caller names the request's own structure, which is
         // borrowed for the whole call.

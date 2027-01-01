@@ -489,8 +489,27 @@ impl FloatingView {
     /// text field, a game), and ends with a press on anything else, so a
     /// button in a card never takes the keyboard from your window.
     fn sync_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let wants = window.focused(cx).is_some_and(|f| super::takes_keys(&f));
+        let wants = window.focused(cx).is_some_and(|f| super::takes_keys(&f) || self.around_typed(&f, window));
         self.set_typing(wants, window, cx);
+    }
+
+    /// Whether typing goes on in `focus`: a panel (not the card itself)
+    /// around the field that is typed into, which searches in it or moves
+    /// through its list by key.
+    fn around_typed(&self, focus: &FocusHandle, window: &Window) -> bool {
+        self.keyboard && self.cards.iter().any(|c| c.focus != *focus && c.focus.contains(focus, window) && c.typed.as_ref().and_then(gpui::WeakFocusHandle::upgrade).is_some_and(|typed| focus.contains(&typed, window)))
+    }
+
+    /// A press somewhere in the surface. One on what has the focus already
+    /// (a game's board that took it as it opened) changes nothing that
+    /// would be drawn: it is looked at once the press was handled.
+    fn press_seen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pressed = Some(Instant::now());
+        cx.defer_in(window, |this, window, cx| {
+            if window.focused(cx).map(|f| f.downgrade()) == this.looked {
+                this.sync_pressed(window, cx);
+            }
+        });
     }
 
     /// Looks at the focus again when it moved within [`PRESS_FOCUS`] of a
@@ -1001,14 +1020,14 @@ impl Render for FloatingView {
                 |_, _, _| {},
                 move |_, _, window, _| {
                     let down = pressed.clone();
-                    window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                    window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
                         if phase == DispatchPhase::Capture {
-                            let _ = down.update(cx, |this, _| this.pressed = Some(Instant::now()));
+                            let _ = down.update(cx, |this, cx| this.press_seen(window, cx));
                         }
                     });
-                    window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                    window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
                         if phase == DispatchPhase::Capture {
-                            let _ = pressed.update(cx, |this, _| this.pressed = Some(Instant::now()));
+                            let _ = pressed.update(cx, |this, cx| this.press_seen(window, cx));
                         }
                     });
                 },
@@ -1111,11 +1130,12 @@ mod tests {
     use crate::text_field::TextField;
 
     /// A panel with a field on top and a button that can have the focus
-    /// under it.
-    struct Panel(gpui::Entity<TextField>);
+    /// under it, then a list (120 px in all) the panel's own keys move
+    /// through.
+    struct Panel(gpui::Entity<TextField>, FocusHandle);
     impl Render for Panel {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(self.0.clone()).child(div().id("button").focusable().tab_index(0).w_full().h(px(60.0)))
+            div().size_full().child(div().h(px(130.0)).track_focus(&self.1).child(self.0.clone()).child(div().id("button").focusable().tab_index(0).w_full().h(px(60.0))))
         }
     }
 
@@ -1123,7 +1143,7 @@ mod tests {
         let _ = window;
         let field = cx.new(|cx| TextField::new(String::new(), "", true, std::rc::Rc::new(|_, _, _| {}), cx));
         let size = std::rc::Rc::new(std::cell::Cell::new(gpui::size(px(300.0), px(200.0))));
-        mandara_plugins::PluginInstance { bar: None, panel: Some(PanelSpec { view: cx.new(|_| Panel(field)).into(), size }), sidebar: None, on_click: None, on_secondary_click: None }
+        mandara_plugins::PluginInstance { bar: None, panel: Some(PanelSpec { view: cx.new(|cx| Panel(field, cx.focus_handle())).into(), size }), sidebar: None, on_click: None, on_secondary_click: None }
     }
 
     fn floating(cx: &App) -> WindowHandle<FloatingView> {
@@ -1185,7 +1205,30 @@ mod tests {
                 assert!(typing(cx));
                 press(150.0, cx);
             },
-            |cx| assert!(!typing(cx), "so does the card around them"),
+            |cx| {
+                assert!(!typing(cx), "so does the card around them");
+                // Focused already, as a game's board is when it opens.
+                press(12.0, cx);
+            },
+            |cx| {
+                let window = floating(cx);
+                AnyWindowHandle::from(window).update(cx, |_, window, cx| window.draw(cx).clear(cx)).expect("the surface");
+                window.update(cx, |v, _, _| v.keyboard = false).expect("the surface");
+                press(12.0, cx);
+            },
+            |cx| {
+                assert!(typing(cx), "a press on what has the focus already types too");
+                press(110.0, cx);
+            },
+            |cx| {
+                assert!(typing(cx), "a panel around the field types on into it");
+                press(70.0, cx);
+            },
+            |cx| {
+                assert!(!typing(cx));
+                press(110.0, cx);
+            },
+            |cx| assert!(!typing(cx), "but doesn't start it"),
         ]);
     }
 
