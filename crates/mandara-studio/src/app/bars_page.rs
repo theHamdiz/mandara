@@ -20,6 +20,7 @@ use crate::tokens::*;
 mod builder;
 mod buttons;
 mod item_look;
+mod main_menu;
 mod menus;
 pub(super) mod sidebars;
 
@@ -124,13 +125,11 @@ impl StudioView {
                     .child(self.edge_menu_editor(cfg, p, cx))
                     .into_any_element()
             }
-            _ => self.rows(
-                registry::in_section(Section::Bars)
-                    .filter(|setting| BarsTab::for_path(setting.path) == Some(tab)),
-                cfg,
-                p,
-                cx,
-            ),
+            _ => {
+                let settings = registry::in_section(Section::Bars).filter(|setting| BarsTab::for_path(setting.path) == Some(tab));
+                let rows = self.rows(settings, cfg, p, cx);
+                div().row().flex_col().gap(px(SPACE_22_PX)).child(rows).child(self.main_menu_editor(cfg, p, cx)).into_any_element()
+            }
         };
         div()
             .row()

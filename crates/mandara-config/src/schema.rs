@@ -108,6 +108,9 @@ pub struct ShellConfig {
     /// The bar's customizable right-click menu (`[bar_menu]`).
     #[serde(default)]
     pub bar_menu: crate::bar_menu::BarMenuConfig,
+    /// What the main menu's pages hold (`[main_menu]`).
+    #[serde(default)]
+    pub main_menu: crate::main_menu::MainMenuConfig,
     /// Buttons of your own (`[bar_buttons.<id>]`). Also kept while there are
     /// none, so that `mandara msg config set` finds it.
     #[serde(default)]

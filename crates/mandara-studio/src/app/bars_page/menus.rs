@@ -54,25 +54,7 @@ pub(super) fn menu_button(
 ) -> gpui::Stateful<gpui::Div> {
     super::super::keyboard::key_target(button(id, icon_name, label, filled, p), p)
 }
-pub(super) fn item_label(item: &BarMenuItem) -> String {
-    if !item.label.trim().is_empty() {
-        return item.label.trim().to_string();
-    }
-    if !item.profile.is_empty() {
-        return item.profile.clone();
-    }
-    match item.id {
-        BarMenuItemId::MainMenu => t("Main menu").into(),
-        BarMenuItemId::Studio => t("Mandara Studio").into(),
-        BarMenuItemId::Launcher => t("Launcher").into(),
-        BarMenuItemId::Screenshot => t("Screenshot").into(),
-        BarMenuItemId::Clipboard => t("Clipboard").into(),
-        BarMenuItemId::Wallpaper => t("Wallpaper").into(),
-        BarMenuItemId::NextWallpaper => t("Next wallpaper").into(),
-        BarMenuItemId::Profiles => t("Profiles").into(),
-        BarMenuItemId::Custom | BarMenuItemId::Unknown => t("Action").into(),
-    }
-}
+pub(super) use mandara_ui::bar_menu::label_of as item_label;
 
 /// First screen edge that does not already have a hover menu. Left is
 /// last so a new menu does not cover the sidebar reveal.

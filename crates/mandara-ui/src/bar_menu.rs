@@ -220,7 +220,8 @@ pub fn close(cx: &mut App) {
     mark_shown(cx, false);
 }
 
-fn label_of(item: &BarMenuItem) -> String {
+/// The words of `item`, its own if it has any.
+pub fn label_of(item: &BarMenuItem) -> String {
     if !item.label.trim().is_empty() {
         return item.label.trim().to_string();
     }
@@ -236,6 +237,9 @@ fn label_of(item: &BarMenuItem) -> String {
         BarMenuItemId::Wallpaper => t("Wallpaper").into(),
         BarMenuItemId::NextWallpaper => t("Next wallpaper").into(),
         BarMenuItemId::Profiles => t("Profiles").into(),
+        BarMenuItemId::Sidebar => t("Sidebar").into(),
+        BarMenuItemId::EditDesktop => t("Edit desktop").into(),
+        BarMenuItemId::ReloadConfig => t("Reload config").into(),
         BarMenuItemId::Custom | BarMenuItemId::Unknown => t("Action").into(),
     }
 }
@@ -253,6 +257,9 @@ pub fn glyph(item: &BarMenuItem) -> &'static str {
         BarMenuItemId::Clipboard => "clipboard",
         BarMenuItemId::Wallpaper | BarMenuItemId::NextWallpaper => "image",
         BarMenuItemId::Profiles => "layers",
+        BarMenuItemId::Sidebar => "sidebar",
+        BarMenuItemId::EditDesktop => "pencil",
+        BarMenuItemId::ReloadConfig => "refresh",
         BarMenuItemId::Custom | BarMenuItemId::Unknown => "package",
     }
 }
@@ -281,12 +288,19 @@ fn run_item(item: &BarMenuItem, output: &str, at: (f32, f32), vertical: bool, cx
         BarMenuItemId::NextWallpaper => crate::slideshow::advance_logged(cx),
         BarMenuItemId::Profiles if !item.profile.is_empty() => crate::plugins::profiles::apply(&item.profile, cx),
         BarMenuItemId::Profiles => crate::state::open_studio_at(Some("profiles".into()), cx),
+        BarMenuItemId::Sidebar => crate::state::shell(cx).update(cx, |s, cx| {
+            let open = !s.sidebar_visible();
+            s.set_sidebar(open, cx);
+        }),
+        BarMenuItemId::EditDesktop => crate::desktop_edit::enter(cx),
+        BarMenuItemId::ReloadConfig => crate::state::reload_config_from_disk(cx).detach(),
         BarMenuItemId::Custom => spawn(item),
         BarMenuItemId::Unknown => {}
     }
 }
 
-fn spawn(item: &BarMenuItem) {
+/// Starts the program of `item`, if it has one.
+pub(crate) fn spawn(item: &BarMenuItem) {
     if let Some((program, args)) = item.argv() {
         run_program(program, args);
     }
@@ -517,7 +531,7 @@ mod tests {
 
     #[test]
     fn every_shortcut_has_an_icon_that_exists() {
-        for item in BarMenuConfig::default().items() {
+        for item in BarMenuConfig::default().items().into_iter().chain(mandara_config::main_menu::MainMenuConfig::default().rows()) {
             let glyph = glyph(&item);
             assert!(crate::icons::ICON_NAMES.contains(&glyph), "{glyph}");
         }

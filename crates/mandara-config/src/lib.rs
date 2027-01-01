@@ -34,6 +34,7 @@ pub mod kwin;
 pub mod login_layout;
 pub mod look_maker;
 pub mod language;
+pub mod main_menu;
 pub mod looks;
 pub mod mango_keys;
 pub mod motion;

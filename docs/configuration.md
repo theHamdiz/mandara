@@ -1560,6 +1560,28 @@ its way up.
 Beside a panel no taller than its buttons it
 looks like the hugging rail.
 
+`[main_menu]` (Bars → Drop-down panels) decides what its pages hold:
+
+```toml
+[main_menu]
+hidden = ["volume"]   # Home cards left out: profile, media, clock, toggles, volume
+
+[[main_menu.tiles]]   # the Apps & tools page, in order
+id = "studio"         # launcher | wallpaper | sidebar | studio | screenshot | clipboard | edit-desktop | reload-config
+[[main_menu.tiles]]
+id = "launcher"
+enabled = false
+[[main_menu.tiles]]
+id = "custom"         # up to seven programs of your own, run without a shell
+label = "Files"
+icon = "folder"
+command = ["nautilus", "--new-window"]
+```
+
+Tiles you don't list follow in Mandara's own order, so a new one is never lost.
+The clock stays on Home while neither the toggles nor a playing song would fill
+the page, and the Studio tile stays while every other one is off.
+
 ## Looks
 
 `[looks]` remembers which one-click look is applied (`active`: a built-in

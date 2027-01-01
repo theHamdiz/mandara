@@ -236,7 +236,6 @@ pub struct ShellView {
     /// One frame has already seen the closed menu with the shell unhovered.
     /// A second such frame means the pointer left through the input mask.
     edge_hold_wait: bool,
-    /// Plugin ids that wear their own capsule on the primary bar.
     menu_anchor: f32,
     /// Last mouse press anywhere on this surface. Focus/activation changes
     /// shortly after one (e.g. pressing play makes the player window emit
@@ -1141,7 +1140,8 @@ impl ShellView {
                     && s.icon_scale == icon_scale
             })
         {
-            return Some(pool.remove(pos));
+            // Its new bar says how it looks there.
+            return Some(Slot { capsule: false, look: ItemLook::default(), ..pool.remove(pos) });
         }
         let panel_cx = base_cx.fork();
         // A plugin whose builder panics is skipped, not fatal.

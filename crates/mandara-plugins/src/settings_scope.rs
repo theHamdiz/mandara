@@ -307,7 +307,7 @@ pub const SIDE_EFFECTS: &[(&str, &str)] = &[
 /// privacy, integrations and accounts. (The allow-list leaves them out
 /// too; this makes a manifest that asks for them fail with a clear reason.)
 const DENIED_ROOTS: &[&str] = &[
-    "plugins", "hooks", "apps", "compositor", "lock", "general", "updates", "network", "bluetooth", "power", "idle", "session_menu/entries", "privacy", "integrations", "displays", "clipboard", "location", "calendar", "weather", "screen_time", "edges", "hot_corners", "bar_menu", "bar_buttons",
+    "plugins", "hooks", "apps", "compositor", "lock", "general", "updates", "network", "bluetooth", "power", "idle", "session_menu/entries", "privacy", "integrations", "displays", "clipboard", "location", "calendar", "weather", "screen_time", "edges", "hot_corners", "bar_menu", "bar_buttons", "main_menu",
     "launcher/commands", "launcher/skills", "launcher/providers", "launcher/agent", "launcher/launch", "studio", "looks",
 ];
 
@@ -1116,7 +1116,7 @@ mod tests {
             assert!(unreachable(pointer).is_some(), "{pointer}");
         }
         // What a click on the bar runs is yours alone to set.
-        for scope in ["/bar_buttons", "/bar_buttons/button-1/name", "/bar_menu", "/bar_menu/items"] {
+        for scope in ["/bar_buttons", "/bar_buttons/button-1/name", "/bar_menu", "/bar_menu/items", "/main_menu", "/main_menu/tiles"] {
             assert!(valid_scope(scope).is_err() && unreachable(scope).is_some(), "{scope}");
         }
         let mut cfg = ShellConfig::default();

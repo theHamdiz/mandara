@@ -4955,6 +4955,8 @@ Main display
 Main for nights, Dawn for mornings.
 Main menu
 Main menu in the bar's gaps
+Main menu's home page
+Main menu's tiles
 Mains
 Mains power
 Maintenance
@@ -9018,6 +9020,7 @@ The App Installer plugin is off: turn it on in Studio → Plugins
 The App templates plugin is off, so Mandara writes no app themes
 The Applications folder is off (Studio → Dock → Applications folder)
 The Applications folder: open or close its grid of apps
+The Apps & tools page, in order. Add your own programs at the end.
 The Arabic and the meanings are shown exactly as the dataset gives them, with its grades and graders. Where your language has no translation of a collection, the English one is shown and labelled.
 The Art of War III
 The Bluetooth icon with how many devices are connected, or the connected device's name (and its battery)
@@ -9142,6 +9145,7 @@ The cache location overlaps personal data. Cleanup is unavailable for this locat
 The calendar isn't running
 The card itself fills up, under a badge and a large number
 The cards always open in the middle of the screen
+The cards the main menu opens with. The clock stays while nothing else would fill the page.
 The carousel opened from the bar, the main menu or `mandara msg wallpaper picker toggle`
 The centre
 The change is still finishing with administrator rights. Its result shows as soon as it is known; start no other change before then.

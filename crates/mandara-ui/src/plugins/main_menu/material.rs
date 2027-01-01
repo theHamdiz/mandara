@@ -96,14 +96,14 @@ pub(super) fn profile(p: &MandaraPalette) -> gpui::AnyElement {
 }
 
 /// An action's card: its icon on a shape, its name and what it does.
-pub(super) fn action(id: (&'static str, usize), a: &Action, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+pub(super) fn action(id: (&'static str, usize), a: &MenuTile, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
     let tone = Tone::surface(p);
     let r = m3::corner(m3::CORNER_L_PLUS);
-    let plate = crate::components::badges::badge(crate::components::BadgeShape::Circle, a.icon, a.icon, p.primary, ACTION, p);
+    let plate = crate::components::badges::badge(crate::components::BadgeShape::Circle, a.key(), a.icon(), p.primary, ACTION, p);
     let card = div().id(id).relative().flex_1().min_w(px(0.0)).p(px(GAP)).rounded(r).bg(tone.bg.hsla()).hover(move |s| s.bg(tone.hovered().hsla())).cursor_pointer().flex().flex_col().justify_between();
     crate::components::ripple::feedback(card, id, f32::from(r), tone.fg)
         .child(div().row().children(plate))
-        .child(div().flex().flex_col().child(m3::line(tr(a.label), m3::TITLE_SMALL, p.on_surface)).when(!a.hint.is_empty(), |el| el.child(m3::line(tr(a.hint), m3::BODY_SMALL, p.on_surface_variant))))
+        .child(div().flex().flex_col().child(m3::line(a.label(), m3::TITLE_SMALL, p.on_surface)).when_some(a.hint(), |el, hint| el.child(m3::line(hint, m3::BODY_SMALL, p.on_surface_variant))))
 }
 
 #[expect(clippy::too_many_arguments, reason = "everything the menu keeps, as for the other design languages")]
@@ -112,6 +112,7 @@ pub(super) fn render(
     glow: &Rc<RefCell<Glow>>,
     cover: &Rc<RefCell<crate::plugins::media::CoverSlot>>,
     themes: &Rc<RefCell<theme_card::Catalog>>,
+    apps: &Rc<RefCell<Tiles>>,
     fit: &Rc<Cell<gpui::Size<gpui::Pixels>>>,
     sheet: &m3::Sheet,
     p: &MandaraPalette,
@@ -138,7 +139,7 @@ pub(super) fn render(
     ];
     let body = match now {
         Page::Home => home(p, panel, &tc, window, cx),
-        Page::Apps => tiles(apps(config(cx).read(cx).get()), p, panel, &tc, window),
+        Page::Apps => tiles(&apps.borrow_mut().of(config(cx).read(cx).get()), p, panel, &tc, window),
         Page::Look => look(p, panel, &tc, themes, window, cx),
     };
     // Home is as tall as what it holds; the other pages keep its height and

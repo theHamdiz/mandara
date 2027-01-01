@@ -41,6 +41,9 @@ instead of a terminal, and a display's adaptive sync stays the way you set it.
 - **One bar item can stand out, or step back.** Studio → Bars → Appearance →
   *Single items* gives any item a capsule color of its own, no capsule at all, or
   a larger or smaller icon. Also an idea from @lezer90.
+- **The main menu is yours to arrange.** Studio → Bars → Drop-down panels
+  reorders and hides the tiles of Apps & tools, adds your own programs to them,
+  and hides the Home cards you don't use. A third idea from @lezer90.
 - **Turn the bar's right-click off.** Studio → Bars → Behaviour → *Right-click on
   empty bar space* has a new choice, **Nothing**. The main menu then opens only
   from its button or your shortcut. Switching off every row of the shortcuts menu

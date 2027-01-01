@@ -29,6 +29,11 @@ pub enum BarMenuItemId {
     Wallpaper,
     NextWallpaper,
     Profiles,
+    /// These three are tiles of the main menu; a menu has them only when
+    /// they are written into it.
+    Sidebar,
+    EditDesktop,
+    ReloadConfig,
     Custom,
     #[serde(other)]
     Unknown,
