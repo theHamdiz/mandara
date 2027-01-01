@@ -18,10 +18,11 @@ use mandara_theme::{Color, MandaraPalette};
 use super::images::{Key, Request, Slot};
 use super::model::{self, Model, Page, Shared};
 use super::{Gate, Layout, Settings, current};
+use crate::components::notice::{Level, notice};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{alpha, icon_button, text, tokens};
-use crate::plugins::panel_fx::{CHIP_H_PX, EXPIRY_MARGIN, WASH_SOFT, empty_state, glass_card, header, pill_button, readable, redraw_in, section, wash};
+use crate::plugins::panel_fx::{chip_h_px, EXPIRY_MARGIN, WASH_SOFT, empty_state, glass_card, header, pill_button, readable, redraw_in, section, wash};
 use crate::text_field::TextField;
 
 /// A card's thumbnail, a compact row's, and the reader's picture width.
@@ -61,7 +62,7 @@ pub(super) struct Fields {
 }
 
 pub(super) fn search_field(cx: &mut App) -> Entity<TextField> {
-    cx.new(|cx| TextField::new(String::new(), t("Search this community"), false, Rc::new(|value, _, cx| search(&value, cx)), cx))
+    cx.new(|cx| TextField::new(String::new(), t("Search this community"), false, Rc::new(|value, _, cx| search(&value, cx)), cx).search())
 }
 
 pub(super) fn add_field(cx: &mut App) -> Entity<TextField> {
@@ -141,15 +142,15 @@ pub(super) fn hidden(post: &Post, settings: &Settings) -> bool { post.nsfw && se
 
 /// A small tinted badge (NSFW, Spoiler, flair, OP).
 pub(super) fn badge(icon_name: Option<&'static str>, label: impl Into<SharedString>, tint: Color, _palette: &MandaraPalette) -> gpui::Div {
-    div().h(px(CHIP_H_PX - tokens::SM)).px(px(BADGE_PAD_X_PX)).rounded_full().flex_none().row().items_center().gap(px(tokens::XS))
-        .bg(tint.with_alpha(alpha::SELECTED).hsla()).text_color(tint.hsla()).text_size(px(text::CAPTION)).font_weight(FontWeight::SEMIBOLD)
+    div().h(px(chip_h_px() - tokens::SM)).px(px(BADGE_PAD_X_PX)).rounded_full().flex_none().row().items_center().gap(px(tokens::XS))
+        .bg(tint.with_alpha(alpha::SELECTED).hsla()).text_color(tint.hsla()).text_size(px(text::caption())).font_weight(FontWeight::SEMIBOLD)
         .when_some(icon_name, |el, name| el.child(icon(name, BADGE_ICON_PX, tint)))
         .child(label.into())
 }
 
 /// A muted icon and number (score, comments).
 pub(super) fn stat(icon_name: &'static str, value: impl Into<SharedString>, p: &MandaraPalette) -> gpui::Div {
-    div().row().items_center().gap(px(tokens::XS)).flex_none().font_features(crate::fonts::tabular_nums()).text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla())
+    div().row().items_center().gap(px(tokens::XS)).flex_none().font_features(crate::fonts::tabular_nums()).text_size(px(text::label())).text_color(p.on_surface_variant.hsla())
         .child(icon(icon_name, BADGE_ICON_PX, p.on_surface_variant)).child(value.into())
 }
 
@@ -273,7 +274,7 @@ fn posts(shared: &Shared, settings: &Rc<Settings>, fields: &Fields, p: &MandaraP
     }
     column = column.child(communities(settings, query.as_ref(), p));
     if let Some(q) = &query { column = column.child(sorts(q, p)); }
-    if searching { column = column.child(div().h(px(crate::plugins::panel_fx::PILL_H_PX + tokens::SM)).child(fields.search.clone())); }
+    if searching { column = column.child(div().h(px(crate::plugins::panel_fx::pill_h_px() + tokens::SM)).child(fields.search.clone())); }
     let content = {
         let mut m = shared.borrow_mut();
         if m.feed.len() == 0 {
@@ -299,13 +300,13 @@ fn posts(shared: &Shared, settings: &Rc<Settings>, fields: &Fields, p: &MandaraP
 fn setup(p: &MandaraPalette) -> AnyElement {
     let accent = readable(p.primary, p);
     let step = |n: usize, line: &'static str| div().row().gap(px(tokens::SM)).items_start()
-        .child(div().size(px(CHIP_H_PX - tokens::XS)).flex_none().rounded_full().bg(accent.with_alpha(alpha::SELECTED).hsla()).flex().items_center().justify_center()
-            .text_size(px(text::CAPTION)).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(n.to_string()))
-        .child(div().flex_1().min_w_0().text_size(px(text::BODY_S)).child(crate::bidi::paragraph(tr(line))));
+        .child(div().size(px(chip_h_px() - tokens::XS)).flex_none().rounded_full().bg(accent.with_alpha(alpha::SELECTED).hsla()).flex().items_center().justify_center()
+            .text_size(px(text::caption())).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(n.to_string()))
+        .child(div().flex_1().min_w_0().text_size(px(text::body_s())).child(crate::bidi::paragraph(tr(line))));
     glass_card(p).p(px(tokens::LG)).flex().flex_col().gap(px(tokens::MD))
         .child(div().row().items_center().gap(px(tokens::SM)).child(icon("key", metrics_tile(), accent))
-            .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(t("Connect your own Reddit app"))))
-        .child(div().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("For scores, comment counts, reply threads and more requests, connect a free app you create. It stays on this computer and reads public posts only."))))
+            .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(t("Connect your own Reddit app"))))
+        .child(div().text_size(px(text::body_s())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("For scores, comment counts, reply threads and more requests, connect a free app you create. It stays on this computer and reads public posts only."))))
         .child(step(1, tk("Open Reddit's app page and choose “create another app”.")))
         .child(step(2, tk("Pick “installed app”, give it any name and use http://localhost as the redirect address.")))
         .child(step(3, tk("Copy the id under the app's name into Studio → Plugins → Reddit → Client id.")))
@@ -331,7 +332,7 @@ fn communities(settings: &Settings, query: Option<&Query>, p: &MandaraPalette) -
     let current = query.map(|q| q.subreddit.as_str());
     // "Add" leads, so it never scrolls out of reach behind a long list.
     let mut row = div().id("reddit-communities").overflow_x_scroll().row().gap(px(tokens::XS)).flex_none()
-        .child(div().id("reddit-sub-add").focusable().tab_index(0).rounded_full().flex_none().child(icon_button("reddit-sub-add-button", "plus", crate::plugins::panel_fx::PILL_H_PX, accent, Some(accent.with_alpha(alpha::SELECTED)), |_, cx| update(cx, |m| m.page = Page::Discover))));
+        .child(div().id("reddit-sub-add").focusable().tab_index(0).rounded_full().flex_none().child(icon_button("reddit-sub-add-button", "plus", crate::plugins::panel_fx::pill_h_px(), accent, Some(accent.with_alpha(alpha::SELECTED)), |_, cx| update(cx, |m| m.page = Page::Discover))));
     let mut shown_current = false;
     for (index, sub) in settings.subscriptions.iter().enumerate() {
         let selected = current.is_some_and(|name| sub.same(name));
@@ -378,26 +379,22 @@ fn sorts(query: &Query, p: &MandaraPalette) -> AnyElement {
 
 /// Limited mode explained, with the way to full mode one click away.
 fn banner(no_app: bool, open: bool, p: &MandaraPalette) -> AnyElement {
-    let amber = readable(p.warning_amber, p);
     let line = if no_app {
         t("Without your own Reddit app, Mandara reads Reddit's public feeds: one request a minute, and no scores, comment counts or reply threads.")
     } else {
         t("Reddit didn't accept your app just now, so Mandara is reading its public feeds: one request a minute, without scores or reply threads.")
     };
-    glass_card(p).flex_none().p(px(tokens::MD)).row().items_center().gap(px(tokens::MD))
-        .child(icon("info", crate::kit::metrics::TILE_ICON, amber))
-        .child(div().flex_1().min_w_0().flex().flex_col().gap(px(tokens::XS))
-            .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).text_color(amber.hsla()).child(t("Limited mode")))
-            .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(line))))
-        .child(pill_button("reddit-full-mode", Some(if open { "chevron-up" } else { "key" }), if open { t("Hide steps") } else { t("Set up full mode") }, readable(p.primary, p), p,
-            |_, cx| update(cx, |m| m.setup_open = !m.setup_open)).focusable().tab_index(0))
+    notice(Level::Info, line)
+        .title(t("Limited mode"))
+        .action("reddit-full-mode", if open { t("Hide steps") } else { t("Set up full mode") }, |_, cx| update(cx, |m| m.setup_open = !m.setup_open))
+        .draw(p)
         .into_any_element()
 }
 
 /// Limited mode's queue: when the waiting request goes out.
 fn waiting(m: &Model, p: &MandaraPalette) -> Option<AnyElement> {
     let left = m.waiting_until?.saturating_duration_since(std::time::Instant::now()).as_secs().max(1);
-    Some(div().row().items_center().gap(px(tokens::SM)).text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla())
+    Some(div().row().items_center().gap(px(tokens::SM)).text_size(px(text::label())).text_color(p.on_surface_variant.hsla())
         .child(icon("timer", BADGE_ICON_PX, p.on_surface_variant))
         .child(tf("Limited mode asks Reddit once a minute: next request in {seconds} s", &[("seconds", &left)]))
         .into_any_element())
@@ -461,11 +458,9 @@ fn post_list(m: &mut Model, shared: &Shared, settings: &Rc<Settings>, p: &Mandar
 pub(super) fn footer(m: &Model, p: &MandaraPalette) -> AnyElement {
     let accent = readable(p.primary, p);
     let content = if m.feed.loading {
-        waiting(m, p).unwrap_or_else(|| div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(t("Loading more posts…")).into_any_element())
+        waiting(m, p).unwrap_or_else(|| div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(t("Loading more posts…")).into_any_element())
     } else if let Some(error) = &m.feed.error {
-        div().flex().flex_col().items_center().gap(px(tokens::XS))
-            .child(div().text_size(px(text::LABEL)).text_color(readable(p.warning_amber, p).hsla()).child(error.to_string()))
-            .child(pill_button("reddit-more-retry", Some("refresh"), t("Try again"), accent, p, |_, cx| more(cx)).focusable().tab_index(0))
+        notice(Level::Error, error.to_string()).action("reddit-more-retry", t("Try again"), |_, cx| more(cx)).draw(p)
             .into_any_element()
     } else if m.feed.more() {
         pill_button("reddit-more", Some("chevron-down"), t("Load more"), accent, p, |_, cx| more(cx)).focusable().tab_index(0).into_any_element()
@@ -474,7 +469,7 @@ pub(super) fn footer(m: &Model, p: &MandaraPalette) -> AnyElement {
             if let Some(q) = model::model().borrow().feed.query.as_ref() { open_link(format!("https://www.reddit.com/r/{}/", q.subreddit.as_str())); }
         }).focusable().tab_index(0).into_any_element()
     } else {
-        div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(t("You're all caught up")).into_any_element()
+        div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(t("You're all caught up")).into_any_element()
     };
     div().w_full().py(px(tokens::MD)).flex().justify_center().child(content).into_any_element()
 }
@@ -493,7 +488,7 @@ fn card(m: &mut Model, post: &Post, settings: &Settings, revealed: bool, p: &Man
     let front = m.feed.query.as_ref().is_some_and(|q| FRONT_PAGES.iter().any(|name| q.subreddit.same(name)));
     let thumb_px = if compact { COMPACT_THUMB_PX } else { THUMB_PX };
     let thumb = post.thumb.as_ref().filter(|_| settings.images).map(|thumb| picture(m, &thumb.url, thumb_px, thumb_px, covered, scale, THUMB_RADIUS_PX, p));
-    let mut meta = div().row().items_center().gap(px(tokens::XS)).text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).min_w_0();
+    let mut meta = div().row().items_center().gap(px(tokens::XS)).text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).min_w_0();
     if front { meta = meta.child(div().font_weight(FontWeight::SEMIBOLD).flex_none().child(format!("r/{}", post.subreddit))).child("·"); }
     meta = meta.child(div().truncate().child(format!("u/{}", post.author))).child("·").child(div().flex_none().child(age(post.created, now)));
     let mut badges = div().row().items_center().gap(px(tokens::SM)).flex_wrap()
@@ -508,7 +503,7 @@ fn card(m: &mut Model, post: &Post, settings: &Settings, revealed: bool, p: &Man
         Kind::Link if !compact && !post.domain.is_empty() => badges = badges.child(badge(Some("external"), post.domain.to_string(), p.secondary, p)),
         _ => {}
     }
-    let title = div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).clamp_text(if compact { 2 } else { 3 }).child(crate::bidi::paragraph(post.title.to_string()));
+    let title = div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).clamp_text(if compact { 2 } else { 3 }).child(crate::bidi::paragraph(post.title.to_string()));
     let id = post.id.clone();
     let open = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
         let shared = model::model();
@@ -543,18 +538,18 @@ fn discover(shared: &Shared, settings: &Rc<Settings>, fields: &Fields, p: &Manda
     let subtitle = tf("{count} in your list", &[("count", &settings.subscriptions.len())]);
     let mut column = div().id("reddit-discover").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(tokens::MD))
         .child(div().row().items_center().gap(px(tokens::SM)).child(back).child(div().flex_1().min_w_0().child(header("globe", accent, t("Communities"), subtitle, p, None))))
-        .child(div().h(px(crate::plugins::panel_fx::PILL_H_PX + tokens::SM)).flex_none().child(fields.add.clone()));
+        .child(div().h(px(crate::plugins::panel_fx::pill_h_px() + tokens::SM)).flex_none().child(fields.add.clone()));
     let _ = shared;
     if !settings.subscriptions.is_empty() {
         column = column.child(section(tk("Your communities"), p, None));
         let last = settings.subscriptions.len() - 1;
         for (index, sub) in settings.subscriptions.iter().enumerate() {
             let (open, up, down, remove) = (sub.clone(), sub.clone(), sub.clone(), sub.clone());
-            column = column.child(div().id(SharedString::from(format!("reddit-mine-{index}"))).flex_none().h(px(crate::kit::metrics::ROW_H)).px(px(tokens::SM))
+            column = column.child(div().id(SharedString::from(format!("reddit-mine-{index}"))).flex_none().h(px(crate::kit::metrics::row_h())).px(px(tokens::SM))
                 .rounded(px(crate::style::radius(tokens::MD))).row().items_center().gap(px(tokens::XS))
                 .hover(|s| s.bg(p.on_surface.with_alpha(alpha::HOVER).hsla()))
                 .child(div().id(SharedString::from(format!("reddit-mine-open-{index}"))).flex_1().min_w_0().cursor_pointer().focusable().tab_index(0)
-                    .text_size(px(text::BODY)).truncate().child(sub.to_string()).on_click(move |_, _, cx| { let _ = super::open(open.as_str(), cx); }))
+                    .text_size(px(text::body())).truncate().child(sub.to_string()).on_click(move |_, _, cx| { let _ = super::open(open.as_str(), cx); }))
                 .when(index > 0, |el| el.child(icon_button(SharedString::from(format!("reddit-up-{index}")), "chevron-up", BUTTON_PX, p.on_surface_variant, None, move |_, cx| super::move_subscription(up.as_str(), -1, cx))))
                 .when(index < last, |el| el.child(icon_button(SharedString::from(format!("reddit-down-{index}")), "chevron-down", BUTTON_PX, p.on_surface_variant, None, move |_, cx| super::move_subscription(down.as_str(), 1, cx))))
                 .child(icon_button(SharedString::from(format!("reddit-remove-{index}")), "trash", BUTTON_PX, p.on_surface_variant, None, move |_, cx| super::unsubscribe(remove.as_str(), cx))));

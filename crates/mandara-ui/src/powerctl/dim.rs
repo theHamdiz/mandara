@@ -124,12 +124,12 @@ impl Render for DimView {
                     .px(px(HINT_PAD_X_PX))
                     .py(px(HINT_PAD_Y_PX))
                     .rounded_full()
-                    .bg(palette.surface_container_high.with_alpha(HINT_FILL_ALPHA * hint_alpha).hsla())
+                    .bg(palette.surface_container_high.fade(HINT_FILL_ALPHA * hint_alpha).hsla())
                     .border_1()
                     .border_color(palette.specular_rim_light.with_alpha(HINT_RIM_ALPHA * hint_alpha).hsla())
                     .opacity(hint_alpha)
                     .child(icon(glyph, HINT_ICON_PX, palette.primary))
-                    .child(div().text_size(px(text::BODY)).font_features(tabular_nums()).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface.hsla()).child(text_line)),
+                    .child(div().text_size(px(text::body())).font_features(tabular_nums()).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface.hsla()).child(text_line)),
             )
     }
 }

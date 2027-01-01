@@ -956,7 +956,7 @@ impl Render for JigsawView {
         if self.step_glide(Instant::now()) || model.read(cx).revealed(Instant::now()) < 1.0 {
             window.request_animation_frame();
         }
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = self.frame.palette(style, window, cx);
         let m = model.read(cx);
         let look = Look { p: &palette, accent: m.settings.accent.color(&palette), u: layout.u };
         let cell = if m.game.is_some() { need as f32 / scale } else { f32::MAX };
@@ -1168,7 +1168,7 @@ impl JigsawView {
                         .p(look.px(tokens::SM))
                         .flex()
                         .justify_center()
-                        .child(div().max_w_full().px(look.px(PAD)).py(look.px(tokens::XS)).rounded(look.px(BOARD_RADIUS)).bg(p.surface_container.hsla()).child(look.line(instead.message()))),
+                        .child(div().max_w_full().px(look.px(PAD)).py(look.px(tokens::XS)).rounded(look.px(BOARD_RADIUS)).bg(crate::glass::opaque(p.surface_container, p).hsla()).child(look.line(instead.message()))),
                 )
             })
             .when(g.won() && !covered, |el| el.child(self.finished(m, layout, tray_top, look, cx)))

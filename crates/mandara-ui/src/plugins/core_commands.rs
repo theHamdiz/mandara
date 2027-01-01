@@ -1703,6 +1703,9 @@ pub fn register(r: &mut PluginRegistry) {
                 let (set, level) = old_contrast(&ptr, new.clone());
                 let path = bar_pointer(&value, set);
                 set_pointer(&mut value, &path, level)?;
+                if path == "/lock/design" {
+                    set_pointer(&mut value, "/lock/design_picked", true.into())?;
+                }
                 let mut next: mandara_config::ShellConfig = serde_json::from_value(value)
                     .map_err(|e| format!("invalid value for {ptr}: {e}"))?;
                 // Keep bar order and map consistent so a later `bars style`

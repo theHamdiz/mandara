@@ -34,6 +34,7 @@ use serde_json::json;
 use zeroize::Zeroizing;
 
 use crate::bidi::Bidi as _;
+use crate::m3::dialog;
 use crate::first_frame::{self, FirstFrame};
 use crate::icons::icon;
 use crate::keyring_prompt::{flow_text, soft_shadow};
@@ -641,6 +642,7 @@ impl Render for KeepassDialog {
                     .bg(p.primary.with_alpha(alpha::DISC).hsla())
                     .border_1()
                     .border_color(p.primary.with_alpha(alpha::DISC_RIM).hsla())
+                    .map(|el| dialog::emblem(el, &p))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -673,7 +675,8 @@ impl Render for KeepassDialog {
                     .rounded(px(crate::style::radius(dim::ROW_RADIUS)))
                     .border_1()
                     .border_color(if selected { p.primary.with_alpha(alpha::SELECTED_RIM).hsla() } else { p.outline.with_alpha(0.0).hsla() })
-                    .bg(if selected { p.primary.with_alpha(alpha::SELECTED).hsla() } else { p.surface_container_high.with_alpha(alpha::ROW).hsla() })
+                    .bg(if selected { p.primary.with_alpha(alpha::SELECTED).hsla() } else { p.surface_container_high.fade(alpha::ROW).hsla() })
+                    .map(|el| dialog::pick(el, selected, &p))
                     .hover(|s| s.bg(p.on_surface.with_alpha(alpha::HOVER).hsla()))
                     .cursor_pointer()
                     .row()
@@ -731,10 +734,11 @@ impl Render for KeepassDialog {
                 .pad_start(px(dim::FIELD_PAD_L))
                 .pad_end(px(dim::FIELD_PAD_R))
                 .rounded(px(crate::style::radius(dim::FIELD_RADIUS)))
-                .bg(p.surface_container_high.with_alpha(alpha::FIELD).hsla())
+                .bg(p.surface_container_high.fade(alpha::FIELD).hsla())
                 .border_1()
                 .border_color(rim)
                 .shadow(shadows)
+                .map(|el| dialog::field(el, &p))
                 .row()
                 .items_center()
                 .gap(px(dim::GAP_M))
@@ -780,7 +784,7 @@ impl Render for KeepassDialog {
                 .flex()
                 .items_center()
                 .text_size(px(dim::SMALL_TEXT))
-                .bg(p.surface_container_high.with_alpha(alpha::SECONDARY).hsla())
+                .bg(p.surface_container_high.fade(alpha::SECONDARY).hsla())
                 .hover(|s| s.bg(p.surface_container_high.hsla()))
                 .cursor_pointer()
                 .child(label)
@@ -857,6 +861,7 @@ impl Render for KeepassDialog {
             .text_color(p.on_primary.hsla())
             .bg(mandara_core::oklab_gradient(BUTTON_GRADIENT_DEG, p.accent_gradient_start, p.accent_gradient_end))
             .shadow(vec![BoxShadow { color: p.primary_glow.with_alpha(alpha::GLOW).hsla(), offset: point(px(0.0), px(dim::GLOW_Y)), blur_radius: px(dim::GLOW_BLUR), spread_radius: px(0.0), inset: false }])
+            .map(|el| dialog::confirm(el, &p))
             .opacity(if ready || busy != Busy::Idle { 1.0 } else { alpha::DISABLED })
             .cursor_pointer()
             .child(primary_label)
@@ -872,9 +877,7 @@ impl Render for KeepassDialog {
             .flex()
             .items_center()
             .text_size(px(dim::BUTTON_TEXT))
-            .text_color(p.on_surface.hsla())
-            .bg(p.surface_container_high.with_alpha(alpha::SECONDARY).hsla())
-            .hover(|s| s.bg(p.surface_container_high.hsla()))
+            .map(|el| dialog::dismiss(el, &p, |el| el.text_color(p.on_surface.hsla()).bg(p.surface_container_high.fade(alpha::SECONDARY).hsla()).hover(|s| s.bg(p.surface_container_high.hsla()))))
             .cursor_pointer()
             .child(t("Cancel"))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx)));
@@ -890,10 +893,11 @@ impl Render for KeepassDialog {
             .opacity(shown)
             .p(px(dim::CARD_PAD))
             .rounded(px(crate::style::radius(dim::CARD_RADIUS)))
-            .bg(p.surface_container.with_alpha(alpha::CARD).hsla())
+            .bg(p.surface_container.fade(alpha::CARD).hsla())
             .border_1()
             .border_color(p.outline.with_alpha(alpha::CARD_RIM).hsla())
             .shadow(card_shadows)
+            .map(|el| dialog::dialog(el, &p))
             .flex()
             .flex_col()
             .gap(px(dim::CARD_GAP))

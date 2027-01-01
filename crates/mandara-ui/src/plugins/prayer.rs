@@ -52,7 +52,7 @@ use super::settings_cache::{ConfigSettings, SettingsCache};
 use crate::bidi::Bidi as _;
 use crate::style::DisplayText as _;
 use super::panel_fx::{
-    Cached, HEADER_CHIP_PX, HEADER_H, PanelShape, SMALL_ICON_PX, dot_ring, glass_card, glow, icon_chip, partner,
+    Cached, header_chip_px, header_h, PanelShape, SMALL_ICON_PX, dot_ring, glass_card, glow, icon_chip, partner,
     percent_text, readable, redraw_in, rim,
 };
 use crate::fonts::{fonts, tabular_nums};
@@ -81,14 +81,20 @@ const HEADER_EXTRA_GAP: f32 = 2.0;
 const TIMELINE_ROWS: usize = 6;
 
 /// The day browser's row (previous / next day) under the hero.
-const BROWSE_H: f32 = super::panel_fx::PILL_H_PX;
+fn browse_h() -> f32 {
+    super::panel_fx::pill_h_px()
+}
 
 /// Panel height: header, hero, the day browser, six timeline rows and the
 /// stats strip.
-const PANEL_H: f32 = PAD * 2.0 + HEADER_H + GAP + HEADER_EXTRA_GAP + HERO_H + GAP + BROWSE_H + GAP + ROW_H * TIMELINE_ROWS as f32 + GAP + STATS_H;
+fn panel_h() -> f32 {
+    PAD * 2.0 + header_h() + GAP + HEADER_EXTRA_GAP + HERO_H + GAP + browse_h() + GAP + ROW_H * TIMELINE_ROWS as f32 + GAP + STATS_H
+}
 /// The adhan's row (downloading, failed, or Stop while it plays), added
 /// under the stats while it has something to say.
-const ADHAN_ROW_H: f32 = super::panel_fx::PILL_H_PX;
+fn adhan_row_h() -> f32 {
+    super::panel_fx::pill_h_px()
+}
 
 /// Header: Arabic date size and gap.
 const HIJRI_AR_PX: f32 = 14.0;
@@ -149,6 +155,8 @@ const STATS_GAP_PX: f32 = tokens::SM;
 /// Longer values than these letters in the three cards together (Persian
 /// spells hours and minutes out) get smaller letters and less padding.
 const STATS_ROOMY_CHARS: usize = 32;
+/// The same for one card: Arabic spells the Qibla's direction out.
+const STAT_ROOMY_CHARS: usize = 10;
 const STAT_PAD_TIGHT_PX: f32 = 7.0;
 /// Bar chip / sidebar glyph sizes and the chip's gap.
 const BAR_ICON_PX: f32 = 14.0;
@@ -606,19 +614,19 @@ fn build_texts(day: &Day, s: &Settings, key: TextKey) -> Texts {
 fn header(txt: &Texts, palette: &MandaraPalette, arabic: SharedString) -> impl IntoElement {
     let accent = readable(palette.primary, palette);
     div()
-        .h(px(HEADER_H))
+        .h(px(header_h()))
         .row()
         .items_center()
         .gap(px(tokens::MD))
-        .child(icon_chip("crescent", accent, HEADER_CHIP_PX, palette))
+        .child(icon_chip("crescent", accent, header_chip_px(), palette))
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().child(t("Prayer times")))
-                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(txt.subtitle.clone())),
+                .child(div().text_size(px(text::title())).font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().child(t("Prayer times")))
+                .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(txt.subtitle.clone())),
         )
         .child(
             div()
@@ -641,7 +649,7 @@ fn header(txt: &Texts, palette: &MandaraPalette, arabic: SharedString) -> impl I
                 )
                 .child(
                     div()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .font_features(tabular_nums())
                         .text_color(palette.on_surface_variant.hsla())
                         .whitespace_nowrap()
@@ -671,7 +679,7 @@ fn hero(day: &Day, txt: &Texts, clock: SharedString, palette: &MandaraPalette, a
             let percent = div().font_features(tabular_nums()).child(percent_text(frac));
             let big = |el: gpui::Div| el.text_size(px(HERO_NAME_AR_PX)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface.hsla());
             if other_name_ar(next, txt.key.lang).is_some() {
-                el.child(big(div()).font_family(arabic).child(next.name_ar())).child(percent.text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()))
+                el.child(big(div()).font_family(arabic).child(next.name_ar())).child(percent.text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()))
             } else {
                 el.child(big(percent))
             }
@@ -702,7 +710,7 @@ fn hero(day: &Day, txt: &Texts, clock: SharedString, palette: &MandaraPalette, a
                         .flex()
                         .flex_col()
                         .gap(px(HERO_LINE_GAP_PX))
-                        .child(div().text_size(px(HERO_KICKER_PX)).font_weight(FontWeight::BOLD).text_color(accent.hsla()).child(t("NEXT PRAYER")))
+                        .child(div().text_size(px(HERO_KICKER_PX)).font_weight(FontWeight::BOLD).text_color(accent.hsla()).child(crate::m3::label(t("NEXT PRAYER"))))
                         .child(div().text_size(px(HERO_NAME_PX)).font_weight(FontWeight::SEMIBOLD).child(pname(next)))
                         .child(
                             div()
@@ -713,7 +721,7 @@ fn hero(day: &Day, txt: &Texts, clock: SharedString, palette: &MandaraPalette, a
                                 .text_color(palette.on_surface.hsla())
                                 .child(clock),
                         )
-                        .child(div().text_size(px(text::BODY_S)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(txt.at_line.clone())),
+                        .child(div().text_size(px(text::body_s())).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(txt.at_line.clone())),
                 ),
         )
 }
@@ -809,7 +817,7 @@ fn timeline(day: &Day, times_txt: &[SharedString], in_span: SharedString, live: 
                     .child(icon(prayer_icon(p), ROW_ICON_PX, if is_next { accent } else { palette.on_surface_variant.with_alpha(dim(ROW_ICON_ALPHA)) }))
                     .child(
                         div()
-                            .text_size(px(if marker { text::BODY_S } else { text::BODY }))
+                            .text_size(px(if marker { text::body_s() } else { text::body() }))
                             .font_weight(if is_next {
                                 FontWeight::SEMIBOLD
                             } else if marker {
@@ -852,7 +860,7 @@ fn timeline(day: &Day, times_txt: &[SharedString], in_span: SharedString, live: 
                             .row()
                             .justify_end()
                             .font_features(tabular_nums())
-                            .text_size(px(text::BODY))
+                            .text_size(px(text::body()))
                             .font_weight(if is_next { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                             .text_color(if past && !is_next { palette.on_surface_variant.with_alpha(ROW_TIME_PAST_ALPHA).hsla() } else { palette.on_surface.hsla() })
                             .child(times_txt.get(i).cloned().unwrap_or_default()),
@@ -862,9 +870,11 @@ fn timeline(day: &Day, times_txt: &[SharedString], in_span: SharedString, live: 
 }
 
 fn stat(icon_name: &'static str, label: &'static str, value: SharedString, tint: Color, palette: &MandaraPalette, radius: f32, tight: bool) -> impl IntoElement {
-    // As wide as the others unless its text needs more room.
+    // As wide as the others unless its text needs more room, and the three
+    // never wider than the panel.
     glass_card(palette)
         .flex_1()
+        .overflow_hidden()
         .h(px(STATS_H))
         .rounded(px(radius))
         .px(px(if tight { STAT_PAD_TIGHT_PX } else { STAT_PAD_PX }))
@@ -878,13 +888,14 @@ fn stat(icon_name: &'static str, label: &'static str, value: SharedString, tint:
                 .items_center()
                 .gap(px(STAT_ICON_GAP_PX))
                 .child(icon(icon_name, SMALL_ICON_PX, tint))
-                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(label)),
+                .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(label)),
         )
-        .child(div().text_size(px(if tight { text::BODY_S } else { text::BODY })).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).whitespace_nowrap().child(value))
+        .child(div().text_size(px(if tight { text::body_s() } else { text::body() })).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).truncate().child(value))
 }
 
 fn stats(txt: &Texts, palette: &MandaraPalette, r: f32) -> impl IntoElement {
-    let tight = txt.stats.iter().map(|value| value.chars().count()).sum::<usize>() > STATS_ROOMY_CHARS;
+    let letters = |value: &SharedString| value.chars().count();
+    let tight = txt.stats.iter().map(letters).sum::<usize>() > STATS_ROOMY_CHARS || txt.stats.iter().any(|value| letters(value) > STAT_ROOMY_CHARS);
     let [daylight, third, qibla] = txt.stats.clone();
     div()
         .row()
@@ -937,7 +948,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
             plugin_lang::peek_bar("prayer-day", offset, t("Today").into(), away, tk("Back to today"), (tk("Previous day"), tk("Next day")), readable(palette.primary, palette), palette, step)
         };
         let adhan_row = adhan::row(palette, cx);
-        let height = PANEL_H + if adhan_row.is_some() { ADHAN_ROW_H + GAP } else { 0.0 };
+        let height = panel_h() + if adhan_row.is_some() { adhan_row_h() + GAP } else { 0.0 };
         if (f32::from(size_cell.get().height) - height).abs() > f32::EPSILON {
             size_cell.set(size(px(PANEL_W), px(height)));
         }
@@ -972,7 +983,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
             ))
             .child(div().h(px(GAP)))
             .child(reveal(&p, 3, stats(&txt, palette, r)))
-            .when_some(adhan_row, |el, row| el.child(div().h(px(GAP))).child(div().h(px(ADHAN_ROW_H)).row().items_center().child(row)))
+            .when_some(adhan_row, |el, row| el.child(div().h(px(GAP))).child(div().h(px(adhan_row_h())).row().items_center().child(row)))
             .into_any_element()
     }
 }
@@ -1001,7 +1012,7 @@ pub fn register(r: &mut PluginRegistry) {
             window,
             cx,
         );
-        let panel_size = Rc::new(Cell::new(size(px(PANEL_W), px(PANEL_H))));
+        let panel_size = Rc::new(Cell::new(size(px(PANEL_W), px(panel_h()))));
         let panel = model_view(None, plugin_lang::in_language(own_lang, panel_view(panel_cx.clone(), panel_size.clone())), window, cx);
         let sidebar = model_view(
             None,
@@ -1023,8 +1034,8 @@ pub fn register(r: &mut PluginRegistry) {
                             .items_center()
                             .gap(px(tokens::SM))
                             .child(icon("crescent", SIDEBAR_ICON_PX, accent))
-                            .child(div().flex_1().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Prayer times")))
-                            .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(accent.hsla()).child(txt.sidebar.clone())),
+                            .child(div().flex_1().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Prayer times")))
+                            .child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(accent.hsla()).child(txt.sidebar.clone())),
                     )
                     .child(timeline(&day, &txt.times, txt.in_span.clone(), true, s.h24, palette, fonts(cx).arabic, SIDEBAR_ROW_H))
                     .into_any_element()
@@ -1240,6 +1251,6 @@ mod tests {
 
     #[test]
     fn panel_height_is_unchanged() {
-        assert_eq!(PANEL_H, 14.0 * 2.0 + 38.0 + 12.0 + 2.0 + 134.0 + 12.0 + 28.0 + 12.0 + 38.0 * 6.0 + 12.0 + 54.0);
+        assert_eq!(panel_h(), 14.0 * 2.0 + 38.0 + 12.0 + 2.0 + 134.0 + 12.0 + 28.0 + 12.0 + 38.0 * 6.0 + 12.0 + 54.0);
     }
 }

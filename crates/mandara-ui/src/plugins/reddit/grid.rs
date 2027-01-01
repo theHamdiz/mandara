@@ -77,7 +77,7 @@ fn tile_element(m: &mut Model, post: &Post, settings: &Settings, revealed: bool,
     if post.nsfw { marks = marks.child(badge(None, t("NSFW"), p.urgent_coral, p)); }
     if post.spoiler { marks = marks.child(badge(None, t("Spoiler"), p.warning_amber, p)); }
     if post.kind == Kind::Gallery { marks = marks.child(badge(Some("image"), post.media.len().to_string(), p.secondary, p)); }
-    let mut meta = div().row().items_center().gap(px(tokens::SM)).text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).min_w_0()
+    let mut meta = div().row().items_center().gap(px(tokens::SM)).text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).min_w_0()
         .child(div().truncate().min_w_0().child(format!("r/{}", post.subreddit)));
     if !post.limited {
         meta = meta.child(stat("arrow-up", count(post.score), p)).child(stat("message", count(post.comments as i64), p));
@@ -89,7 +89,7 @@ fn tile_element(m: &mut Model, post: &Post, settings: &Settings, revealed: bool,
         .w(px(width)).flex_none().flex().flex_col().gap(px(tokens::XS)).pb(px(tokens::SM))
         .hover(move |s| s.bg(hover)).focus_visible(move |s| s.bg(focus))
         .child(div().relative().child(shown).child(marks))
-        .child(div().px(px(tokens::SM)).text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).clamp_text(2).child(crate::bidi::paragraph(post.title.to_string())))
+        .child(div().px(px(tokens::SM)).text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).clamp_text(2).child(crate::bidi::paragraph(post.title.to_string())))
         .child(div().px(px(tokens::SM)).child(meta))
         .on_click(move |_, _, cx| {
             let shared = model::model();

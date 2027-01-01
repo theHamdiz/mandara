@@ -49,6 +49,21 @@ const IGNORE_ZONES: f32 = -1.0;
 /// Transparent room around a card for its soft shadow (outside the input
 /// region, so it never catches clicks).
 pub const SHADOW_PAD_PX: f32 = 14.0;
+/// The most a card's shadow drops.
+const SHADOW_DROP_PX: f32 = 3.0;
+/// How many of its blurs a shadow takes to fade out to the eye.
+const SHADOW_FADE: f32 = 2.6;
+
+/// The soft shadow under a card: a panel's, drawn in until it ends inside
+/// the [`SHADOW_PAD_PX`] around it. A longer one is cut off in a square.
+pub(crate) fn elevation(p: &mandara_theme::MandaraPalette) -> Vec<gpui::BoxShadow> {
+    let mut shadows = crate::plugins::panel_fx::elevation(p, 1.0);
+    for shadow in shadows.iter_mut().filter(|shadow| shadow.blur_radius > px(0.0)) {
+        shadow.offset.y = shadow.offset.y.min(px(SHADOW_DROP_PX));
+        shadow.blur_radius = shadow.blur_radius.min((px(SHADOW_PAD_PX) - shadow.offset.y - shadow.spread_radius) / SHADOW_FADE);
+    }
+    shadows
+}
 
 /// What a visible card needs from the media & audio state.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -323,16 +338,53 @@ struct Key {
 /// A card window's root: hosts the card view as a child so the card renders
 /// inside layout like every other view (GPUI's view-local helpers —
 /// redraw timers, image slots — need a view on the render stack).
-pub struct Root(gpui::AnyView);
+///
+/// Cards of liquid glass have their body from here, which knows where on the
+/// display the surface is.
+pub struct Root {
+    view: gpui::AnyView,
+    place: Key,
+    /// The card that fades, and its glass with it.
+    fades: Option<gpui::Entity<now_playing::NowPlayingView>>,
+}
+
+impl Root {
+    fn new(view: gpui::AnyView, place: Key) -> Self {
+        Self { view, place, fades: None }
+    }
+
+    /// The card's pane, if it stands on one and panels are glass.
+    fn pane(&self, window: &mut gpui::Window, cx: &mut App) -> Option<gpui::Div> {
+        use gpui::{ParentElement as _, Styled as _};
+        if !crate::style::glass_panels() || is_strip(&self.place.card) {
+            return None;
+        }
+        let palette = mandara_core::frame_palette(window, cx);
+        let (x, y, w, h) = self.place.rect;
+        let (scale, faded) = {
+            let cfg = crate::state::config(cx).read(cx).get();
+            let widget = cfg.desktop.widgets.get(&self.place.widget);
+            if dc::GAMES.contains(&self.place.card.as_str()) && widget.is_some_and(|w| card_opts::<dc::GameCardOptions>(w).style != dc::GameStyle::Glass) {
+                return None;
+            }
+            // (The box of bars fades with its bars; other cards don't.)
+            (widget.map_or(1.0, |w| w.place.scale()), widget.filter(|_| self.place.card == FRAMED_BARS).map_or(1.0, |w| w.place.opacity()))
+        };
+        let behind = crate::glass::behind(&self.place.output, (x as f32, y as f32), &palette, window, cx)?;
+        let shown = self.fades.as_ref().map_or(faded, |card| card.read(cx).shown());
+        let (w, h) = (w as f32 - 2.0 * SHADOW_PAD_PX, h as f32 - 2.0 * SHADOW_PAD_PX);
+        Some(gpui::div().absolute().left(px(SHADOW_PAD_PX)).top(px(SHADOW_PAD_PX)).w(px(w)).h(px(h)).opacity(shown).child(behind.pane(px(crate::style::card_radius() * scale))))
+    }
+}
 
 impl gpui::Render for Root {
     fn render(
         &mut self,
-        _window: &mut gpui::Window,
-        _cx: &mut gpui::Context<Self>,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         use gpui::{ParentElement as _, Styled as _};
-        gpui::div().size_full().child(self.0.clone())
+        gpui::div().relative().size_full().children(self.pane(window, cx)).child(self.view.clone())
     }
 }
 
@@ -561,7 +613,7 @@ fn reconcile(cx: &mut App) {
             KeyboardInteractivity::None
         };
         let opts = options(rect, display, keyboard);
-        let widget = key.widget.clone();
+        let (widget, place) = (key.widget.clone(), key.clone());
         let opened = match key.card.as_str() {
             NOW_PLAYING => {
                 let mut inner = None;
@@ -569,7 +621,7 @@ fn reconcile(cx: &mut App) {
                 cx.open_window(opts, move |window, cx| {
                     let view = cx.new(|cx| now_playing::NowPlayingView::new(widget, window, cx));
                     *slot = Some(view.clone());
-                    cx.new(|_| Root(view.into()))
+                    cx.new(|_| Root { view: view.clone().into(), place, fades: Some(view) })
                 })
                 .and_then(|h| {
                     inner
@@ -580,7 +632,7 @@ fn reconcile(cx: &mut App) {
             CALENDAR => cx
                 .open_window(opts, move |window, cx| {
                     let view = cx.new(|cx| calendar_card::CalendarView::new(widget, window, cx));
-                    cx.new(|_| Root(view.into()))
+                    cx.new(|_| Root::new(view.into(), place))
                 })
                 .map(Handle::Other),
             dc::SUDOKU => cx
@@ -594,7 +646,7 @@ fn reconcile(cx: &mut App) {
                             cx,
                         )
                     });
-                    cx.new(|_| Root(view.into()))
+                    cx.new(|_| Root::new(view.into(), place))
                 })
                 .map(Handle::Other),
             dc::TILES => cx
@@ -608,7 +660,7 @@ fn reconcile(cx: &mut App) {
                             cx,
                         )
                     });
-                    cx.new(|_| Root(view.into()))
+                    cx.new(|_| Root::new(view.into(), place))
                 })
                 .map(Handle::Other),
             dc::NUMBER_SLIDE => cx
@@ -622,7 +674,7 @@ fn reconcile(cx: &mut App) {
                             cx,
                         )
                     });
-                    cx.new(|_| Root(view.into()))
+                    cx.new(|_| Root::new(view.into(), place))
                 })
                 .map(Handle::Other),
             dc::MINESWEEPER => cx
@@ -637,7 +689,7 @@ fn reconcile(cx: &mut App) {
                             cx,
                         )
                     });
-                    cx.new(|_| Root(view.into()))
+                    cx.new(|_| Root::new(view.into(), place))
                 })
                 .map(Handle::Other),
             dc::PICTURE_PUZZLE => cx
@@ -651,7 +703,7 @@ fn reconcile(cx: &mut App) {
                             cx,
                         )
                     });
-                    cx.new(|_| Root(view.into()))
+                    cx.new(|_| Root::new(view.into(), place))
                 })
                 .map(Handle::Other),
             card if dc::parse_plugin_card(card).is_some() => {
@@ -667,7 +719,7 @@ fn reconcile(cx: &mut App) {
                         &card, widget, size, window, cx,
                     )
                     .unwrap_or_else(|| cx.new(|_| gpui::Empty).into());
-                    cx.new(|_| Root(view))
+                    cx.new(|_| Root::new(view, place))
                 })
                 .map(Handle::Other)
             }
@@ -676,7 +728,7 @@ fn reconcile(cx: &mut App) {
                 cx.open_window(opts, move |window, cx| {
                     let view =
                         cx.new(|cx| visualizer::VisualizerView::new(widget, kind, window, cx));
-                    cx.new(|_| Root(view.into()))
+                    cx.new(|_| Root::new(view.into(), place))
                 })
                 .map(Handle::Other)
             }
@@ -837,6 +889,15 @@ mod tests {
             width: w,
             height: h,
             mode: None,
+        }
+    }
+
+    #[test]
+    fn a_card_s_shadow_ends_inside_its_surface() {
+        for p in [true, false].map(mandara_theme::engine::default_palette) {
+            for shadow in elevation(&p).iter().filter(|shadow| shadow.blur_radius > px(0.0)) {
+                assert!(shadow.offset.y + shadow.spread_radius + shadow.blur_radius * SHADOW_FADE <= px(SHADOW_PAD_PX + 0.01), "{shadow:?}");
+            }
         }
     }
 

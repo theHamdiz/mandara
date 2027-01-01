@@ -440,7 +440,7 @@ impl Render for MinesView {
         }
         self.catch_up(cx);
         self.forget_choice(cx);
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = self.frame.palette(style, window, cx);
         let model = self.frame.model.clone();
         let m = model.read(cx);
         let look = Look { p: &palette, accent: m.settings.accent.color(&palette), u };
@@ -468,7 +468,7 @@ impl MinesView {
 
     fn field(&self, m: &Mines, g: &Game, look: Look, cx: &Context<Self>) -> AnyElement {
         let p = look.p;
-        let plate = p.surface_container_high;
+        let plate = crate::glass::opaque(p.surface_container_high, p);
         let (w, h) = self.layout.field();
         let mut faces = [Face::Closed; MAX_CELLS];
         for (c, face) in faces.iter_mut().enumerate().take(g.len()) {
@@ -602,7 +602,7 @@ impl MinesView {
             .child(div().p(look.px(FIELD_PAD)).rounded(look.px(FIELD_RADIUS)).when(!self.choosing, |el| el.bg(plate.hsla())).child(field))
             .when(m.preparing && !self.choosing, |el| {
                 // A quiet word over the field while it is worked out.
-                let word = div().px(look.px(PAD)).py(look.px(tokens::SM)).rounded_full().bg(p.surface_container.hsla()).child(look.line(t("Preparing…")));
+                let word = div().px(look.px(PAD)).py(look.px(tokens::SM)).rounded_full().bg(crate::glass::opaque(p.surface_container, p).hsla()).child(look.line(t("Preparing…")));
                 el.child(div().absolute().inset_0().flex().items_center().justify_center().child(word))
             })
             .children(over.map(|over| look.cover(over, &self.frame.focus, &self.picker)))

@@ -39,6 +39,7 @@ use serde_json::json;
 use crate::bar::gaps::Live;
 use crate::bar::layout::Metrics;
 use crate::bidi::Bidi as _;
+use crate::components::{badges, shapes::Shape};
 use crate::components::surfaces::{CardSurface as _, Fill, Surface as _};
 use crate::first_frame::{self, FirstFrame, Settle};
 use crate::fonts::{fonts, tabular_nums};
@@ -128,6 +129,36 @@ const CARD_SPRING: SpringConfig = SpringConfig::new(340.0, 21.0, 1.0);
 /// elevation (a share of the panels', only while shadows are on).
 const CARD_PLATE_ALPHA: f32 = 0.18;
 const CARD_ELEVATION: f32 = 0.55;
+
+/// An entry's corners pressed, resting and selected. Material's round
+/// buttons square as they are chosen.
+fn entry_radii(style: SessionMenuStyle) -> (f32, f32, f32) {
+    match (style, crate::m3::on()) {
+        (SessionMenuStyle::Cards, false) => (CARD_RADIUS_PRESSED_PX, CARD_RADIUS_REST_PX, CARD_RADIUS_FOCUSED_PX),
+        (_, false) => (RADIUS_PRESSED_PX, RADIUS_REST_PX, RADIUS_FOCUSED_PX),
+        (SessionMenuStyle::Dock, true) => (crate::m3::CORNER_M, BTN_PX / 2.0, crate::m3::CORNER_L_PLUS),
+        (_, true) => (crate::m3::CORNER_L, crate::m3::CORNER_XL, 40.0),
+    }
+}
+
+/// What an entry stands on and is drawn in. `card`: a surface of its own
+/// over the dimmed screen.
+fn entry_inks(focused: bool, destructive: bool, card: bool, p: &mandara_theme::MandaraPalette) -> (Color, Color) {
+    if focused && destructive {
+        return (p.urgent_coral, p.urgent_coral.best_on(Color::hex("#ffffff"), Color::hex("#1a0d0b")));
+    }
+    if focused {
+        return (p.primary, p.on_primary);
+    }
+    match (card, crate::m3::on()) {
+        (true, _) => (frame_color(p), p.on_surface),
+        (false, false) => (p.surface_container_high, p.on_surface),
+        (false, true) => {
+            let tone = if destructive { crate::m3::Tone::error_container(p) } else { crate::m3::Tone::secondary_container(p) };
+            (tone.bg, tone.fg)
+        }
+    }
+}
 
 /// The built-in name of an entry kind (English key; display with `t`).
 pub fn kind_label(kind: SessionEntryKind) -> &'static str {
@@ -407,6 +438,22 @@ fn bar_on_target(
     target.is_none_or(|o| cfg.bar_on_output(&o.name))
 }
 
+/// A label's pill: glass or its fill.
+fn label_body<E: gpui::Styled + ParentElement>(el: E, behind: Option<&crate::glass::Behind>, fill: gpui::Hsla) -> E {
+    match behind {
+        Some(behind) => el.child(behind.pane(px(LABEL_H_PX / 2.0))),
+        None => el.bg(fill),
+    }
+}
+
+/// A slab's body, `radius` px round: glass or its fill.
+fn bodied(el: gpui::Div, behind: Option<&crate::glass::Behind>, fill: gpui::Hsla, radius: f32) -> gpui::Div {
+    match behind {
+        Some(behind) => el.child(behind.pane(px(radius))),
+        None => el.bg(fill),
+    }
+}
+
 /// A flush drawer's `(x, width)` that keeps it on its screen edge: past the
 /// slide's end (spring overshoot) it stretches, rather than leave a gap.
 /// At rest it reaches 2 px past the edge (`x = -2` on the left).
@@ -471,7 +518,7 @@ fn badge(i: usize, fg: Color, inset: f32, rtl: bool) -> gpui::Div {
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .font_features(tabular_nums())
         .text_color(fg.with_alpha(0.8).hsla())
         .child(SharedString::new_static(DIGITS[i.min(DIGITS.len() - 1)]))
@@ -627,11 +674,7 @@ impl SessionView {
             |this, cx| this.close(cx),
         );
         let (entries, selected) = visible(&config(cx).read(cx).get().session_menu);
-        let rest = if config(cx).read(cx).get().session_menu.style == SessionMenuStyle::Cards {
-            CARD_RADIUS_REST_PX
-        } else {
-            RADIUS_REST_PX
-        };
+        let (_, rest, _) = entry_radii(config(cx).read(cx).get().session_menu.style);
         Self {
             last_press: None,
             deactivate_task: None,
@@ -799,7 +842,8 @@ impl Render for SessionView {
             }
             _ => {}
         }
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
+        let behind = crate::glass::behind(self.output.as_deref().unwrap_or_default(), (0.0, 0.0), &palette, window, cx);
         let f = fonts(cx);
         let cfg = config(cx).read(cx).snapshot();
         let menu = &cfg.session_menu;
@@ -814,15 +858,7 @@ impl Render for SessionView {
             OPEN_SPRING
         });
         self.slide.set_target(if self.closing { 0.0 } else { 1.0 });
-        let (pressed_r, rest_r, focused_r) = if cards {
-            (
-                CARD_RADIUS_PRESSED_PX,
-                CARD_RADIUS_REST_PX,
-                CARD_RADIUS_FOCUSED_PX,
-            )
-        } else {
-            (RADIUS_PRESSED_PX, RADIUS_REST_PX, RADIUS_FOCUSED_PX)
-        };
+        let (pressed_r, rest_r, focused_r) = entry_radii(menu.style);
         for (i, r) in self.radii.iter_mut().enumerate() {
             r.set_target(
                 if self.pressed == Some(i) || self.holding.is_some_and(|(h, _)| h == i) {
@@ -887,27 +923,14 @@ impl Render for SessionView {
         let button = |i: usize, entry: &SessionEntry, this: &Self| {
             let focused = this.selected == i;
             let destructive = entry.kind.is_destructive();
-            let (bg, fg) = if focused {
-                if destructive {
-                    (
-                        palette.urgent_coral,
-                        palette
-                            .urgent_coral
-                            .best_on(Color::hex("#ffffff"), Color::hex("#1a0d0b")),
-                    )
-                } else {
-                    (palette.primary, palette.on_primary)
-                }
-            } else {
-                (palette.surface_container_high, palette.on_surface)
-            };
+            let (bg, fg) = entry_inks(focused, destructive, false, &palette);
             let progress = this.hold_progress(i, hold);
             let side = if grid { TILE_PX } else { BTN_PX };
             let radius = this
                 .radii
                 .get(i)
                 .map(|r| r.value())
-                .unwrap_or(RADIUS_REST_PX);
+                .unwrap_or_else(|| entry_radii(menu.style).1);
             div()
                 .id(("session-entry", i))
                 .relative()
@@ -943,7 +966,7 @@ impl Render for SessionView {
                     el.child(
                         div()
                             .px(px(BADGE_INSET_PX))
-                            .text_size(px(text::BODY_S))
+                            .text_size(px(text::body_s()))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(fg.hsla())
                             .truncate()
@@ -1135,20 +1158,7 @@ impl Render for SessionView {
                 let r = g.rect(i, rtl);
                 let focused = self.selected == i;
                 let destructive = entry.kind.is_destructive();
-                let (bg, fg) = if focused {
-                    if destructive {
-                        (
-                            palette.urgent_coral,
-                            palette
-                                .urgent_coral
-                                .best_on(Color::hex("#ffffff"), Color::hex("#1a0d0b")),
-                        )
-                    } else {
-                        (palette.primary, palette.on_primary)
-                    }
-                } else {
-                    (frame_color(&palette), palette.on_surface)
-                };
+                let (bg, fg) = entry_inks(focused, destructive, true, &palette);
                 // The icon in a tonal plate: the entry's accent at rest.
                 let (plate, tint) = if focused {
                     (fg.with_alpha(CARD_PLATE_ALPHA), fg)
@@ -1163,10 +1173,9 @@ impl Render for SessionView {
                     )
                 };
                 let a = self.appear.get(i).map_or(1.0, |s| s.value());
-                let radius = self.radii.get(i).map_or(CARD_RADIUS_REST_PX, |s| s.value());
+                let radius = self.radii.get(i).map_or(rest_r, |s| s.value());
                 // Selected cards rise, pressed ones sink, following the corner morph.
-                let lift = ((radius - CARD_RADIUS_REST_PX)
-                    / (CARD_RADIUS_FOCUSED_PX - CARD_RADIUS_REST_PX))
+                let lift = ((radius - rest_r) / (focused_r - rest_r))
                     .clamp(-1.0, 1.0)
                     * CARD_LIFT_PX;
                 let y = r.y + (1.0 - a) * CARD_RISE_PX - lift;
@@ -1219,22 +1228,16 @@ impl Render for SessionView {
                                 ),
                         )
                     })
-                    .child(
-                        div()
-                            .size(px(CARD_PLATE_PX * fit))
-                            .flex_none()
-                            .rounded_full()
-                            .bg(plate.hsla())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(any_icon(&self.icons[i], CARD_ICON_PX * fit, tint)),
-                    )
+                    .child({
+                        let glyph = any_icon(&self.icons[i], CARD_ICON_PX * fit, tint);
+                        let shape = if crate::m3::on() { Shape::Cookie } else { Shape::Circle };
+                        badges::plate(shape, CARD_PLATE_PX * fit, plate, glyph)
+                    })
                     .child(
                         div()
                             .max_w(px((r.w - 2.0 * CARD_LABEL_PAD_PX * fit).max(0.0)))
                             .truncate()
-                            .text_size(px(text::BODY_S))
+                            .text_size(px(text::body_s()))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(fg.hsla())
                             .child(self.labels[i].clone()),
@@ -1262,7 +1265,8 @@ impl Render for SessionView {
                                 .occlude()
                                 .px(px(LABEL_PAD_X_PX))
                                 .rounded_full()
-                                .bg(fill)
+                                .relative()
+                                .map(|el| label_body(el, behind.as_ref(), fill))
                                 .flex()
                                 .items_center()
                                 .font_weight(FontWeight::MEDIUM)
@@ -1295,9 +1299,10 @@ impl Render for SessionView {
                         .w(px(w * scale))
                         .h(px(h * scale))
                         .rounded(px(crate::style::radius(GRID_RADIUS_PX)))
-                        .bg(fill)
-                        .border_1()
-                        .border_color(palette.specular_rim_light.with_alpha(0.12).hsla())
+                        .map(|el| match &behind {
+                            Some(behind) => el.child(behind.pane(px(crate::style::radius(GRID_RADIUS_PX)))),
+                            None => el.bg(fill).border_1().border_color(palette.specular_rim_light.with_alpha(0.12).hsla()),
+                        })
                         .opacity(p.min(1.0))
                         .occlude()
                         .p(px(GRID_PAD_PX * scale))
@@ -1374,8 +1379,10 @@ impl Render for SessionView {
                         .w(px(dock_w + 2.0))
                         .h(px(dock_h))
                         .rounded(px(radius))
-                        .bg(fill)
+                        .map(|el| bodied(el, behind.as_ref(), fill, radius))
                         .into_any_element()
+                } else if let Some(behind) = &behind {
+                    behind.drawer((drawer_x, y, drawer_w, dock_h), if on_left { Edge::Left } else { Edge::Right }, radius, flare).into_any_element()
                 } else {
                     edge_drawer_snapped(
                         if on_left { Edge::Left } else { Edge::Right },
@@ -1454,20 +1461,15 @@ impl Render for SessionView {
                         .w(px(rect.w))
                         .h(px(rect.h))
                         .rounded(px(radius))
-                        .bg(fill)
-                        .border(px(crate::plugins::panel_fx::edge_px()))
-                        .border_color(
-                            crate::plugins::panel_fx::surface_edge(
-                                &palette,
-                                cfg.theme.adjustments.rim_intensity,
-                            )
-                            .hsla(),
-                        )
                         .shadow(crate::plugins::panel_fx::elevation_scaled(
                             &palette,
                             open,
                             cfg.panels.shadow_strength,
                         ))
+                        .map(|el| match &behind {
+                            Some(behind) => el.child(behind.pane(px(radius))),
+                            None => el.bg(fill).border(px(crate::plugins::panel_fx::edge_px())).border_color(crate::plugins::panel_fx::surface_edge(&palette, cfg.theme.adjustments.rim_intensity).hsla()),
+                        })
                         .opacity(open)
                         .into_any_element();
                     (
@@ -1482,7 +1484,9 @@ impl Render for SessionView {
                     // from behind it.
                     let (shown, content_y) = hang_frame(rect, edge, p);
                     let flare = pl.flare;
-                    let drawer = if top {
+                    let drawer = if let Some(behind) = &behind {
+                        behind.drawer((shown.x, shown.y, shown.w, shown.h), if top { Edge::Top } else { Edge::Bottom }, radius, flare).into_any_element()
+                    } else if top {
                         edge_drawer_snapped(
                             Edge::Top,
                             shown.x,
@@ -1601,7 +1605,8 @@ impl Render for SessionView {
                         .occlude()
                         .px(px(LABEL_PAD_X_PX))
                         .rounded_full()
-                        .bg(fill)
+                        .relative()
+                        .map(|el| label_body(el, behind.as_ref(), fill))
                         .flex()
                         .items_center()
                         .font_weight(FontWeight::MEDIUM)

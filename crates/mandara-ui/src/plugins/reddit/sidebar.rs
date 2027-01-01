@@ -54,8 +54,8 @@ pub(super) fn render(p: &MandaraPalette, window: &mut Window, cx: &mut App) -> A
         .child(div().id("reddit-card-head").cursor_pointer().row().items_center().gap(px(tokens::SM))
             .child(icon_chip("messages", accent, CHIP_PX, p))
             .child(div().flex_1().min_w_0().flex().flex_col()
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(sub.to_string()))
-                .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(if limited { t("Limited mode").to_string() } else { tr_sort(settings.sort) })))
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).truncate().child(sub.to_string()))
+                .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(if limited { t("Limited mode").to_string() } else { tr_sort(settings.sort) })))
             .on_click(move |_, _, cx| { let _ = super::open(open_sub.as_str(), cx); }));
     let now = chrono::Utc::now().timestamp();
     match page {
@@ -63,14 +63,14 @@ pub(super) fn render(p: &MandaraPalette, window: &mut Window, cx: &mut App) -> A
             for (index, post) in shown(page, &settings).enumerate() {
                 // The click finds its post in the shared page; nothing is copied per frame.
                 let (page_ref, id) = (page.clone(), post.id.clone());
-                let mut meta = div().row().items_center().gap(px(tokens::SM)).text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla());
+                let mut meta = div().row().items_center().gap(px(tokens::SM)).text_size(px(text::label())).text_color(p.on_surface_variant.hsla());
                 if !post.limited { meta = meta.child(stat("arrow-up", count(post.score), p)).child(stat("message", count(post.comments as i64), p)); }
                 meta = meta.child(age(post.created, now));
                 column = column.child(div().id(SharedString::from(format!("reddit-card-{index}"))).focusable().tab_index(0).cursor_pointer()
                     .rounded(px(crate::style::radius(tokens::SM))).px(px(tokens::XS)).py(px(tokens::XS))
                     .hover(|s| s.bg(p.primary.with_alpha(alpha::HOVER).hsla()))
                     .flex().flex_col().gap(px(tokens::XS))
-                    .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).clamp_text(2).child(crate::bidi::paragraph(post.title.to_string())))
+                    .child(div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).clamp_text(2).child(crate::bidi::paragraph(post.title.to_string())))
                     .child(meta)
                     .on_click(move |_, _, cx| {
                         let shared = model::model();
@@ -86,10 +86,10 @@ pub(super) fn render(p: &MandaraPalette, window: &mut Window, cx: &mut App) -> A
                 (None, _) if m.waiting_until.is_some() => t("Waiting for Reddit's one-a-minute limit…").into(),
                 _ => t("Fetching posts…").into(),
             };
-            column = column.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(line));
+            column = column.child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(line));
         }
     }
-    column.when(limited, |el| el.child(div().text_size(px(text::CAPTION)).text_color(p.on_surface_variant.hsla())
+    column.when(limited, |el| el.child(div().text_size(px(text::caption())).text_color(p.on_surface_variant.hsla())
         .child(crate::bidi::paragraph(t("Scores and comment counts need your own Reddit app (Studio → Plugins → Reddit)"))))).into_any_element()
 }
 
@@ -100,8 +100,8 @@ fn no_community(p: &MandaraPalette) -> AnyElement {
     glass_card(p).p(px(tokens::MD)).flex().flex_col().gap(px(tokens::SM))
         .child(div().row().items_center().gap(px(tokens::SM))
             .child(icon_chip("messages", accent, CHIP_PX, p))
-            .child(div().flex_1().min_w_0().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(t("Reddit"))))
-        .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(t("Follow a community to see its top posts here")))
+            .child(div().flex_1().min_w_0().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).truncate().child(t("Reddit"))))
+        .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(t("Follow a community to see its top posts here")))
         // A tab stop: Tab reaches it, and Enter or Space clicks it once
         // (GPUI turns the key's release on a focused element into a click).
         // A ring in the accent shows keyboard focus; the transparent border

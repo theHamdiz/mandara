@@ -1132,11 +1132,11 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
         }
         "/lock/clock_style"
             if setting.control.has_value()
-                && cfg.lock.design != mandara_config::desktop::LockDesign::Mandara =>
+                && cfg.lock_design() != mandara_config::desktop::LockDesign::Mandara =>
         {
             Some(tk("This design sets its own clock layout."))
         }
-        "/lock/show_avatar" if cfg.lock.design == mandara_config::desktop::LockDesign::Meridian => {
+        "/lock/show_avatar" if cfg.lock_design() == mandara_config::desktop::LockDesign::Meridian => {
             Some(tk("Meridian has no profile picture."))
         }
         "/lock/password_shape_ms"
@@ -1147,12 +1147,12 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
                 "Applies when password symbols morph from shapes into dots.",
             ))
         }
-        "/lock/field_style" if cfg.lock.design == mandara_config::desktop::LockDesign::Meridian => {
+        "/lock/field_style" if cfg.lock_design() == mandara_config::desktop::LockDesign::Meridian => {
             Some(tk("Meridian draws a hairline underline instead of a box."))
         }
         "/lock/avatar_shape"
             if matches!(
-                cfg.lock.design,
+                cfg.lock_design(),
                 mandara_config::desktop::LockDesign::Meridian
                     | mandara_config::desktop::LockDesign::MaterialYou
             ) =>
@@ -5550,6 +5550,11 @@ pub fn set(cfg: &ShellConfig, setting: &Setting, value: Value) -> Result<ShellCo
         // The switch this replaced follows the choice, so a version from
         // before does as chosen.
         *older = Value::from(value == jannah_reminders::MORNING);
+    }
+    if setting.path == "/lock/design"
+        && let Some(picked) = root.pointer_mut("/lock/design_picked")
+    {
+        *picked = Value::from(true);
     }
     let path = config_path(&root, setting.path);
     let mut cursor = &mut root;

@@ -467,7 +467,7 @@ impl Render for KeyringDialog {
                     .gap(px(m::TITLE_GAP))
                     .min_w_0()
                     .child(div().text_size(px(m::TITLE)).font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_size(px(m::SUBTITLE)).text_color(p.on_surface_variant.hsla()).child(message)),
+                    .child(div().text_size(px(m::subtitle())).text_color(p.on_surface_variant.hsla()).child(message)),
             );
 
         let description = (!props.description.is_empty())
@@ -512,7 +512,7 @@ impl Render for KeyringDialog {
                 .pad_start(px(m::PILL_PAD))
                 .pad_end(px(REVEAL_PAD_END))
                 .rounded(px(crate::style::radius(m::PILL_RADIUS)))
-                .bg(p.surface_container_high.with_alpha(0.75).hsla())
+                .bg(p.surface_container_high.fade(0.75).hsla())
                 .border_1()
                 .border_color(rim)
                 .shadow(shadows)
@@ -586,7 +586,7 @@ impl Render for KeyringDialog {
                 .row()
                 .items_center()
                 .gap(px(HINT_GAP))
-                .text_size(px(m::SUBTITLE))
+                .text_size(px(m::subtitle()))
                 .text_color(p.warning_amber.hsla())
                 .child(icon("arrow-up", 13.0, p.warning_amber))
                 .child(t("Caps Lock is on"))
@@ -613,7 +613,7 @@ impl Render for KeyringDialog {
                         .rounded(px(crate::style::radius(CHECKBOX_RADIUS)))
                         .border_1()
                         .border_color(if on { p.primary.hsla() } else { p.outline.with_alpha(0.45).hsla() })
-                        .bg(if on { p.primary.hsla() } else { p.surface_container_high.with_alpha(0.6).hsla() })
+                        .bg(if on { p.primary.hsla() } else { p.surface_container_high.fade(0.6).hsla() })
                         .flex()
                         .items_center()
                         .justify_center()
@@ -673,7 +673,7 @@ impl Render for KeyringDialog {
             .items_center()
             .text_size(px(m::BUTTON_TEXT))
             .text_color(p.on_surface.hsla())
-            .bg(p.surface_container_high.with_alpha(0.55).hsla())
+            .bg(p.surface_container_high.fade(0.55).hsla())
             .hover(|s| s.bg(p.surface_container_high.hsla()))
             .cursor_pointer()
             .child(cancel_label)
@@ -689,7 +689,7 @@ impl Render for KeyringDialog {
             .opacity(shown)
             .p(px(m::CARD_PAD))
             .rounded(px(crate::style::radius(m::CARD_RADIUS)))
-            .bg(p.surface_container.with_alpha(0.94).hsla())
+            .bg(p.surface_container.fade(0.94).hsla())
             .border_1()
             .border_color(p.outline.with_alpha(0.14).hsla())
             .shadow(card_shadows)

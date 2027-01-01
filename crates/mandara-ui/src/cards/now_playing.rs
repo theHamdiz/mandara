@@ -191,7 +191,7 @@ pub(crate) fn glass(palette: &MandaraPalette, radius: f32, opacity: f32) -> gpui
     }
     let base = crate::shell::frame_color(palette);
     let rim = mandara_core::glass_rim(palette.specular_rim_light.with_alpha(RIM_LIGHT_ALPHA), palette.specular_rim_shadow.with_alpha(RIM_SHADOW_ALPHA));
-    let shadows: Vec<_> = crate::plugins::panel_fx::elevation(palette, 1.0).into_iter().chain(rim).collect();
+    let shadows: Vec<_> = super::elevation(palette).into_iter().chain(rim).collect();
     div()
         .rounded(px(radius))
         .bg(mandara_core::oklab_gradient(crate::plugins::panel_fx::ANGLE_DOWN_DEG, base.lighten(SHEEN.0).with_alpha(opacity), base.lighten(SHEEN.1).with_alpha(opacity)))

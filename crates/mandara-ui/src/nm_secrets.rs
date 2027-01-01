@@ -559,7 +559,7 @@ impl Render for SecretsDialog {
             .opacity(shown)
             .p(px(CARD_PAD_PX))
             .rounded(px(crate::style::radius(CARD_RADIUS_PX)))
-            .bg(p.surface_container.with_alpha(CARD_ALPHA).hsla())
+            .bg(p.surface_container.fade(CARD_ALPHA).hsla())
             .border_1()
             .border_color(p.outline.with_alpha(OUTLINE_ALPHA).hsla())
             .shadow(card_shadows)
