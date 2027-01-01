@@ -46,6 +46,24 @@ pub(crate) const CHIP_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("
 pub(crate) const PROGRESS_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("material", tk("Material")), ("wavy", tk("Wavy")), ("segmented", tk("Segmented")), ("dots", tk("Dots")), ("rail", tk("Thin rail"))];
 pub(crate) const SURFACE_CORNERS: &[(&str, &str)] = &[("rounded", tk("Rounded")), ("asymmetric", tk("Asymmetric")), ("square", tk("Square")), ("squircle", tk("Squircle")), ("cut", tk("Cut"))];
 pub(crate) const CARD_STYLE: &[(&str, &str)] = &[("tonal", tk("Tonal")), ("raised", tk("Raised")), ("outlined", tk("Outlined")), ("inset", tk("Inset"))];
+pub(crate) const LIST_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("grouped", tk("Grouped")), ("separated", tk("Separated"))];
+pub(crate) const TILE_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("morph", tk("Morphing"))];
+pub(crate) const BADGE_SHAPE: &[(&str, &str)] = &[
+    ("classic", tk("Classic")),
+    ("circle", tk("Circle")),
+    ("squircle", tk("Squircle")),
+    ("cookie", tk("Cookie")),
+    ("flower", tk("Flower")),
+    ("sunny", tk("Sunny")),
+    ("arch", tk("Arch")),
+    ("pill", tk("Pill")),
+    ("mixed", tk("Mixed")),
+];
+pub(crate) const PRESS_FEEDBACK: &[(&str, &str)] = &[("classic", tk("Classic")), ("ripple", tk("Ripple"))];
+/// `theme.adjustments.contrast`, in `Contrast::ALL`'s order.
+pub(crate) const CONTRAST: &[(&str, &str)] = &[("standard", tk("Standard")), ("medium", tk("Medium")), ("high", tk("High"))];
+/// `typography.display_weight`; 0 leaves every title its own.
+const DISPLAY_WEIGHTS: &[(&str, &str)] = &[("0", tk("Automatic")), ("300", tk("Light")), ("400", tk("Regular")), ("500", tk("Medium")), ("600", tk("Semibold")), ("700", tk("Bold"))];
 const INK_TEXTURE: &[(&str, &str)] = &[("none", tk("None")), ("halftone", tk("Halftone dots")), ("hatch", tk("Pen hatching"))];
 /// Themes' group of component designs (its own section on the page).
 pub(crate) const COMPONENTS: &str = tk("Components");
@@ -225,7 +243,7 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Wallpaper, tk("Video"), "/wallpaper/video/codec", tk("Codec"), tk("Auto plays a codec this GPU can decode in hardware, and converts only when it must"), Choice(VIDEO_CODEC)),
         s(Wallpaper, tk("Video"), "/wallpaper/video/decode", tk("Decode"), tk("Hardware decode uses the GPU when VA-API can; each frame is still painted on the CPU"), Choice(VIDEO_DECODE)),
         // Interface style
-        s(Themes, tk("Colors"), "/theme/adjustments/high_contrast", tk("High contrast"), tk("Pushes text and surfaces apart to WCAG AAA (7:1)"), Toggle),
+        s(Themes, tk("Colors"), "/theme/adjustments/contrast", tk("Contrast"), tk("How far text and surfaces stand apart. High reaches WCAG AAA (7:1)"), Choice(CONTRAST)),
         s(Themes, tk("Style"), "/style/radius_scale", tk("Corner roundness"), tk("Scales the radii of cards and tiles"), slider(0.0, 2.0, 0.05, "×")),
         s(Themes, tk("Style"), "/style/borders", tk("Panel borders"), tk("The outline and margin around floating panels, cards and popups. Off: album art and backgrounds reach the panel's edge"), Toggle),
         s(Themes, tk("Style"), "/theme/adjustments/rim_intensity", tk("Specular rim"), tk("Strength of glass edge highlights"), slider(0.0, 2.0, 0.05, "×")),
@@ -249,9 +267,15 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Themes, COMPONENTS, "/style/progress_design", tk("Progress design"), tk("How meters and progress bars are drawn"), Choice(PROGRESS_DESIGN)),
         s(Themes, COMPONENTS, "/style/surface_corners", tk("Card corners"), tk("The corner family of cards; Corner roundness still sets their size"), Choice(SURFACE_CORNERS)),
         s(Themes, COMPONENTS, "/style/card_style", tk("Card style"), tk("How cards stand off their panel: tonal, raised on a shadow, outlined or sunk into it"), Choice(CARD_STYLE)),
+        s(Themes, COMPONENTS, "/style/list_design", tk("List design"), tk("How rows look in the lists of panels: networks, devices, the agenda, updates and more"), Choice(LIST_DESIGN)),
+        s(Themes, COMPONENTS, "/style/tile_design", tk("Tile design"), tk("The shape of the quick settings tiles, off and on"), Choice(TILE_DESIGN)),
+        s(Themes, COMPONENTS, "/style/badge_shape", tk("Icon badges"), tk("The plate behind icons at the head of panels, in rows and tiles, on notifications and on-screen displays"), Choice(BADGE_SHAPE)),
+        s(Themes, COMPONENTS, "/style/press_feedback", tk("Press feedback"), tk("How buttons, tiles and rows answer a press; with reduced motion they keep the classic one"), Choice(PRESS_FEEDBACK)),
         s(Themes, COMPONENTS, "/theme/adjustments/flat_colors", tk("Flat colors (no gradients)"), tk("Fills widgets, cards and accents with one solid color instead of a gradient; soft fades at the end of lists and over pictures stay"), Toggle),
         s(Themes, COMPONENTS, "/looks/keep_components", tk("Keep my component designs when changing looks"), tk("Off: picking a look also brings its component designs, which you can change afterwards"), Toggle),
         s(Typography, tk("Size"), "/typography/weight", tk("Text weight"), tk("Weight of body text across the shell"), Choice(WEIGHTS)),
+        s(Typography, tk("Size"), "/typography/display_weight", tk("Large text weight"), tk("Weight of large titles and numbers, such as the temperature or a panel's clock. Automatic keeps the one each was designed with"), Choice(DISPLAY_WEIGHTS)),
+        s(Typography, tk("Size"), "/typography/display_scale", tk("Large text size"), tk("Scales large titles and numbers in panels and on-screen displays"), slider(f64::from(mandara_config::TypographyConfig::DISPLAY_SCALE.0), f64::from(mandara_config::TypographyConfig::DISPLAY_SCALE.1), 0.05, "×")),
         s(Motion, tk("Springs"), "/motion/speed", tk("Animation speed"), tk("Plays every animation faster or slower with the same feel"), slider(0.25, 3.0, 0.05, "×")),
         // Date & time
         s(DateTime, tk("Clock"), "/general/clock_24h", tk("24-hour clock"), tk("Off shows AM / PM"), Toggle),

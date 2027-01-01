@@ -128,7 +128,7 @@ fn appearance_controls_reshape_the_palette() {
     let no_rim = palette_of(&apply(&base, "/theme/adjustments/rim_intensity", Value::from(0.0)));
     assert_eq!(no_rim.specular_rim_light.alpha(), 0.0);
 
-    let hc = palette_of(&apply(&base, "/theme/adjustments/high_contrast", Value::from(true)));
+    let hc = palette_of(&apply(&base, "/theme/adjustments/contrast", Value::from("high")));
     for surface in [hc.surface_base, hc.surface_container, hc.surface_container_high] {
         assert!(hc.on_surface.contrast_ratio(surface) >= HC_MIN_CONTRAST, "high contrast reaches AAA");
     }
