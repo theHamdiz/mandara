@@ -32,7 +32,8 @@ fn main() {
     println!("ddc access: {access:?}");
     if access == ddc::Access::Ready {
         for m in ddc::monitors() {
-            println!("ddc {} on /dev/i2c-{}: {}/{} ({}%)", m.connector, m.bus, m.brightness, m.max, m.percent());
+            let through = m.bus.map_or("Plasma".to_string(), |bus| format!("/dev/i2c-{bus}"));
+            println!("ddc {} through {through}: {}/{} ({}%)", m.connector, m.brightness, m.max, m.percent());
         }
     }
     if std::env::args().any(|a| a == "--gamma-test") {
