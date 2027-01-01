@@ -292,11 +292,26 @@ pub fn quick_start(dev_dir: &std::path::Path) -> Vec<Step> {
     ]
 }
 
-/// The permissions a manifest may list (`net:<host>`, `settings:<pointer>`
-/// and `plugins.call:<id>` name their target).
+/// The permissions a manifest may list (`net:<host>`, `settings:<pointer>`,
+/// `shell.read:<area>`, `shell.control:<area>` and `plugins.call:<id>` name
+/// their target).
 pub const PERMISSIONS: &[&str] = &[
     PERMISSION_COMMANDS, "media.read", "media.control", "wallpaper.read", "wallpaper.set", "wallpaper.live", "files.folders", "files.read", "notifications.send", "windows.read", "windows.control", "windows.preview", "workspaces.read", "workspaces.control", "system.read", "clipboard.read", "clipboard.write",
-    "open.web", "osd.show", "theme.control", "events", "timers", "launcher.global", "net:<host>", "net.images", "settings:<pointer>", "plugins.call:<id>",
+    "open.web", "osd.show", "theme.control", "events", "timers", "launcher.global", "net:<host>", "net.images", "settings:<pointer>", "shell.read:<area>", "shell.control:<area>", "plugins.call:<id>",
+];
+
+/// How an example plugin in `plugins/examples` introduces itself.
+pub struct Example {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+}
+
+/// The examples in `plugins/examples`, for the check that tells a plugin
+/// from a republished copy ([`crate::vet`]).
+pub const EXAMPLES: &[Example] = &[
+    Example { id: "moon-phase", name: "Moon phase", description: "Tonight's moon: phase, illumination and days to the next full moon" },
+    Example { id: "quick-controls", name: "Quick controls", description: "Volume on any bar, with night light, do not disturb and restart in its panel" },
 ];
 
 /// Parses [`EXAMPLE_MANIFEST`] (always succeeds; tested).
@@ -308,6 +323,14 @@ pub fn example_manifest() -> ManifestFile {
 mod tests {
     use super::*;
     use crate::SettingKind;
+
+    #[test]
+    fn every_example_is_known_as_it_ships() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/examples");
+        let mut shipped: Vec<_> = std::fs::read_dir(folder).unwrap().flatten().filter_map(|e| std::fs::read_to_string(e.path().join("plugin.toml")).ok()).map(|s| ManifestFile::parse(&s).unwrap()).map(|m| (m.id, m.name, m.description)).collect();
+        shipped.sort();
+        assert_eq!(shipped, EXAMPLES.iter().map(|e| (e.id.to_string(), e.name.to_string(), e.description.to_string())).collect::<Vec<_>>());
+    }
 
     #[test]
     fn example_manifest_parses() {
@@ -370,6 +393,26 @@ mod tests {
         for p in PERMISSIONS {
             assert!(guide.contains(&format!("`{p}`")), "PLUGINS.md documents the {p} permission");
         }
+        // Every area of the shell, with the commands Mandara asks about.
+        use crate::shell_control::{self, Area, Level};
+        for area in Area::ALL {
+            let row = guide.lines().find(|l| l.starts_with(&format!("| `{}` | {} |", area.id(), area.label()))).unwrap_or_else(|| panic!("PLUGINS.md documents the {} area", area.id()));
+            for (_, _, lines) in shell_control::TABLE.iter().filter(|(a, level, _)| *a == area && *level == Level::Ask) {
+                for line in *lines {
+                    assert!(row.contains(&format!("`{line}`")), "PLUGINS.md says that `{line}` asks first");
+                }
+            }
+        }
+        // The website names each of them, but for the faith plugins, which
+        // have a place of their own in the guides.
+        let homepage = include_str!("../../../index.html");
+        for area in Area::ALL.into_iter().filter(|a| *a != Area::Faith) {
+            assert_eq!(homepage.matches(&format!("title=\"shell.control:{}\"", area.id())).count(), 1, "index.html lists the {} area", area.id());
+        }
+        for state in shell_control::WATCHED {
+            assert!(guide.replace('\n', " ").contains(&format!("`{state}`")), "PLUGINS.md says that `{state}` can be followed");
+        }
+        assert!(guide.contains(&format!("at most {}\nbytes", shell_control::MAX_ASK_BYTES)) || guide.contains(&format!("at most {} bytes", shell_control::MAX_ASK_BYTES)));
         // Each limit in the sentence that documents it, not just the number.
         use crate::extension as x;
         for phrase in [

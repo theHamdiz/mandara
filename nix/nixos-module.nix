@@ -25,6 +25,8 @@ let
     ;
   # The PAM service `mandara lock` uses (packaging/pam/mandara-lock).
   lockService = "mandara-lock";
+  # The one it checks fingerprints with (packaging/pam/mandara-lock-fingerprint).
+  fingerprintService = "mandara-lock-fingerprint";
   # Mandara Login's state (last user and session) and the folder each
   # session shares its wallpaper into (crates/mandara-greeter/src/install.rs,
   # crates/mandara-config/src/paths.rs).
@@ -127,9 +129,10 @@ in
         pkgs.xdg-utils
       ];
 
-      # `mandara lock`: its own PAM service (password, plus whatever
-      # `security.pam` adds, such as fingerprints when fprintd is on).
-      security.pam.services.${lockService} = { };
+      # `mandara lock`: its own PAM service for the password, plus whatever
+      # `security.pam` adds, but not fingerprints: PAM would keep a typed
+      # password waiting for the reader.
+      security.pam.services.${lockService}.fprintAuth = mkDefault false;
 
       # Mandara registers its own polkit authentication agent with the
       # session, so no other agent (polkit-gnome, lxqt-policykit, …) needs to
@@ -155,6 +158,14 @@ in
         "/share/icons"
       ];
     }
+
+    # Fingerprints, when fprintd is on, are a service of their own.
+    (mkIf config.services.fprintd.enable {
+      security.pam.services.${fingerprintService} = {
+        fprintAuth = mkDefault true;
+        unixAuth = mkDefault false;
+      };
+    })
 
     (mkIf cfg.fonts.enable {
       fonts.packages = with pkgs; [

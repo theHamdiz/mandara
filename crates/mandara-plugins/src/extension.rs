@@ -16,6 +16,7 @@ use std::time::Duration;
 use mandara_i18n::tk;
 use serde::{Deserialize, Serialize};
 
+use crate::shell_control::Area;
 use crate::wasm::{Kind, Node, View};
 
 /// The extension API level this host speaks (`platform.host-info.api`).
@@ -26,7 +27,7 @@ pub const API_LEVEL: u32 = 1;
 /// half-works on an older Mandara.
 pub const FEATURES: &[&str] = &[
     "ui.layout", "ui.input", "ui.toggle", "ui.slider", "ui.choice", "ui.grid", "ui.scroll", "ui.list", "ui.image", "ui.canvas", "ui.keys", "launcher", "studio-tabs", "broker", "plugin-calls", "files.read", "net.binary", "net.images", "launcher.async", "studio.live-wallpaper", "settings", "studio-pages", "net.public-images", "net.large-bodies",
-    "ui.pointer", "ui.item-panel", "ui.app-icon", "ui.window-preview",
+    "ui.pointer", "ui.item-panel", "ui.app-icon", "ui.window-preview", "ui.bar", "shell.control",
 ];
 
 /// Features a plugin asks for that this host lacks.
@@ -164,6 +165,13 @@ pub enum Capability {
     /// inside this config path ([`crate::settings_scope`]); changing one
     /// needs a click or key press in the plugin.
     Settings(String),
+    /// `shell.read:<area>`: run the shell's commands of one area that only
+    /// tell something ([`crate::shell_control`]).
+    ShellRead(Area),
+    /// `shell.control:<area>`: run every command of one area that plugins
+    /// can run, reading ones too; risky ones need a click, and the riskiest
+    /// make the shell ask the person first.
+    ShellControl(Area),
     /// `plugins.call:<id>`: call the operations plugin `<id>` serves.
     Call(String),
 }
@@ -206,6 +214,12 @@ impl Capability {
                 if let Some(host) = s.strip_prefix("net:") {
                     return valid_host(host).then(|| Self::Net(host.to_ascii_lowercase())).ok_or_else(|| format!("`{s}`: name one host, such as net:api.example.com (no scheme, path, port or wildcard)"));
                 }
+                if let Some(area) = s.strip_prefix("shell.read:") {
+                    return Area::parse(area).map(Self::ShellRead);
+                }
+                if let Some(area) = s.strip_prefix("shell.control:") {
+                    return Area::parse(area).map(Self::ShellControl);
+                }
                 if let Some(id) = s.strip_prefix("plugins.call:") {
                     return crate::wasm::valid_id(id).then(|| Self::Call(id.to_string())).ok_or_else(|| format!("`{s}`: name a plugin id after plugins.call:"));
                 }
@@ -222,7 +236,8 @@ impl Capability {
 
     /// Operations that only go ahead right after a click, key press, typed
     /// text, launcher choice or command in the plugin (user activation), so
-    /// a plugin can't do them on its own in the background.
+    /// a plugin can't do them on its own in the background. The shell's
+    /// commands decide it one by one ([`crate::shell_control::check`]).
     pub fn needs_activation(&self, operation: &str) -> bool {
         matches!((self, operation), (Self::ClipboardRead, "text") | (Self::OpenWeb, "open") | (Self::WallpaperSet, "apply") | (Self::WallpaperLive, "render") | (Self::WindowsControl, "close") | (Self::Folders, "choose") | (Self::Settings(_), "set"))
     }
@@ -259,6 +274,7 @@ impl Capability {
             Self::Net(_) => &["fetch", "fetch-binary", "fetch-image"],
             Self::NetImages => &["fetch-image"],
             Self::Settings(_) => &["get", "set"],
+            Self::ShellRead(_) | Self::ShellControl(_) => &["run", "subscribe"],
             // The callee's `serves` list decides.
             Self::Call(_) => &[],
         }
@@ -293,6 +309,8 @@ impl Capability {
             Self::Net(_) => tk("Connect to {host}"),
             Self::NetImages => tk("Load pictures from any public website (those sites see which pictures it asks for)"),
             Self::Settings(_) => tk("Read and change {setting}"),
+            Self::ShellRead(_) => tk("{area}: see only"),
+            Self::ShellControl(_) => tk("{area}: see and control"),
             Self::Call(_) => tk("Talk to the {plugin} plugin"),
         }
     }
@@ -303,6 +321,7 @@ impl Capability {
             Self::Net(host) => Some(("host", host)),
             Self::Call(id) => Some(("plugin", id)),
             Self::Settings(pointer) => Some(("setting", pointer)),
+            Self::ShellRead(area) | Self::ShellControl(area) => Some(("area", area.label())),
             _ => None,
         }
     }
@@ -329,13 +348,14 @@ impl Capability {
             Self::Net(_) => "globe",
             Self::NetImages => "image",
             Self::Settings(_) => "sliders",
+            Self::ShellRead(area) | Self::ShellControl(area) => area.icon(),
             Self::Call(_) => "plug",
         }
     }
 
     /// Whether a subscription operation (replies keep coming until cancelled).
     pub fn is_subscription(&self, operation: &str) -> bool {
-        matches!((self, operation), (Self::MediaRead, "subscribe") | (Self::Events, "subscribe") | (Self::Timers, "every"))
+        matches!((self, operation), (Self::MediaRead, "subscribe") | (Self::Events, "subscribe") | (Self::Timers, "every") | (Self::ShellRead(_) | Self::ShellControl(_), "subscribe"))
     }
 }
 
@@ -368,6 +388,8 @@ impl fmt::Display for Capability {
             Self::Net(host) => write!(f, "net:{host}"),
             Self::NetImages => f.write_str("net.images"),
             Self::Settings(pointer) => write!(f, "settings:{pointer}"),
+            Self::ShellRead(area) => write!(f, "shell.read:{}", area.id()),
+            Self::ShellControl(area) => write!(f, "shell.control:{}", area.id()),
             Self::Call(id) => write!(f, "plugins.call:{id}"),
         }
     }

@@ -26,7 +26,7 @@ Key facts:
 - Install: one command that downloads the signed release and runs `mandara install` (Arch, Debian/Ubuntu, Fedora, openSUSE, Void, Alpine, Gentoo, Solus, FreeBSD 14+ (14.4 and newer, 15 included) on amd64). Update from Studio → About → Update now.
 - Configuration: `~/.config/mandara/config.toml`, watched live. Mandara Studio (`mandara studio`) edits the same file, with 34 pages of settings.
 - Command line: almost everything the interface does is a documented command with JSON replies (`mandara msg <command>`, catalog via `mandara commands --json`), so scripts and AI agents can drive and inspect the desktop.
-- Plugins: 111 built-in plugins. Third-party plugins are written in Rust, compiled to a sandboxed WebAssembly component (`wasm32-wasip2`, WIT interface), hot-reloaded, and shared through a GitHub marketplace.
+- Plugins: 111 built-in plugins. Third-party plugins are written in Rust, compiled to a sandboxed WebAssembly component (`wasm32-wasip2`, WIT interface), hot-reloaded, and shared through a GitHub marketplace. With the user's permission they can run the shell's own commands, one area at a time (`shell.read:<area>`, `shell.control:<area>`: audio, displays, network, windows, session and 19 more); commands that can't be undone are confirmed by the shell each time, and passwords, permissions and other plugins stay out of reach.
 - Performance: historical release-profile frame builds were typically about 0.1 ms. These CPU timings do not establish a display refresh limit or a current memory ceiling. Local AI response time depends on CPU and storage, and active inference needs working memory. Models and their dependency thread pools are released when their worker exits. See docs/performance.md and docs/command-agent.md for scope and limits.
 - Design: spring-physics animation, Material You (HCT) palettes from the wallpaper, OKLCH color blending, light and dark themes, 21 interface languages including right-to-left Arabic, Persian and Urdu.
 
@@ -44,11 +44,13 @@ Key facts:
 - [Scripting, automation and agents](https://mandara.sh/docs/agent-ready.html): driving Mandara from scripts and AI agents
 - [Configuration](https://mandara.sh/docs/configuration.html): every setting in config.toml
 - [Performance](https://mandara.sh/docs/performance.html): how memory, video memory and CPU stay low
-- [All guides in one file](https://mandara.sh/llms-full.txt): every guide joined as plain Markdown
+- [All guides in one file](https://mandara.sh/llms-full.txt): every guide joined as plain Markdown, with the plugin interface (WIT) and the full source of an example plugin
 
 ## Developers
 
 - [Writing plugins](https://mandara.sh/PLUGINS.html): the WebAssembly plugin guide, WIT contract, marketplace and the design and quality standard every plugin (and every AI agent writing one) must meet
+- [Controlling the shell from a plugin](https://mandara.sh/PLUGINS.html#controlling-the-shell): every area a plugin can read or control, its `shell.read:<area>` and `shell.control:<area>` permissions, and which commands need a click or the person's yes; `mandara commands --json` says it for each command
+- [Example plugins](https://github.com/theHamdiz/mandara/tree/main/plugins/examples): `moon-phase` (panel, pictures, settings, Studio tab) and `quick-controls` (bar controls that drive the shell), both to copy from
 - [AGENTS.md](https://github.com/theHamdiz/mandara/blob/main/AGENTS.md): repository map, build and check commands, hard rules, for people and coding agents
 - [Building from source](https://mandara.sh/docs/building.html): crates, build options, the build fingerprint
 - [Development tools](https://mandara.sh/docs/development.html): the headless demo sandbox and resource checks

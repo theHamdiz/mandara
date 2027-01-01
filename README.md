@@ -102,7 +102,7 @@ and tick off tasks where they sit.
 | **Resources** | [Measurements and current limits](docs/performance.md); the 100 MiB startup and operation target remains open |
 | **Settings** | Live in Mandara Studio (`mandara studio`), saved to `~/.config/mandara/config.toml`; [thirteen colour launcher icons](docs/configuration.md#launcher-button-artwork) |
 | **Automation** | JSON replies through `mandara msg`; the full catalog in `mandara commands --json` |
-| **Plugins** | 111 built in, plus third-party Rust plugins in sandboxed WebAssembly |
+| **Plugins** | 111 built in, plus third-party Rust plugins in sandboxed WebAssembly that can control any part of the shell you let them |
 | **Widgets** | Mechanical, word and binary clocks, calendars and weather dials; passive widgets work on lock and login screens too |
 | **Languages** | 21, including right-to-left Arabic, Persian and Urdu |
 | **License** | GPL-3.0-or-later |

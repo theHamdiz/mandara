@@ -240,7 +240,9 @@ export!(MyPlugin);
 `net.public-images` (the `net.images` capability), `net.large-bodies`
 (the larger response limits below), `ui.pointer` and `ui.item-panel` (the
 pointer on one part of a view, and a panel that opens there), `ui.app-icon`
-(an app's own icon) and `ui.window-preview` (a window's live picture). Name the ones you rely on: an older
+(an app's own icon), `ui.window-preview` (a window's live picture), `ui.bar`
+(controls on a bar item, see [On a bar](#on-a-bar)) and `shell.control` (the
+shell's commands, see [Controlling the shell](#controlling-the-shell)). Name the ones you rely on: an older
 Mandara then says what it lacks instead of loading a plugin that half
 works, and plugins that don't name them load exactly as before.
 
@@ -268,14 +270,14 @@ tooltip or image description), `action`, `value`, `min`, `max`, `step`,
 | `group` | An inset grouped section: one quiet rounded surface whose children are rows separated by hairlines, the settings-list look. Prefer groups to cards in cards. |
 | `card` | A rounded card. |
 | `grid` | Children in `index` equal columns (1–12). |
-| `scroll` | A vertical scroll area, `style.height` tall. |
-| `list` | A virtual list: `index` rows of `style.min-height` each (default 36) in a `style.height` viewport. Send only the rows around what's visible as children (rows `value` .. `value + children`); scrolling elsewhere sends a `range(first, count)` event, and rows you haven't sent draw as placeholders. Mark rows `grow` to fill the width. |
+| `scroll` | A vertical scroll area, `style.height` tall. A slim scrollbar shows while it moves or the pointer is at its edge. |
+| `list` | A virtual list: `index` rows of `style.min-height` each (default 36) in a `style.height` viewport. Send only the rows around what's visible as children (rows `value` .. `value + children`); scrolling elsewhere sends a `range(first, count)` event, and rows you haven't sent draw as placeholders. It has the same scrollbar. Mark rows `grow` to fill the width. |
 | `text`, `icon` | A label; a bundled icon by name, or an app's own icon with `text` set to `app:` and its app id (`app:org.mozilla.firefox`), from the person's icon theme. |
 | `button` | `style.tone`: `accent` is your one filled primary action, `muted` a plain text button, anything else a quiet tinted button. Children (an icon) come before `text`. |
 | `meter`, `spacer`, `divider` | Progress (`value` 0–1), flexible space, a thin rule. |
 | `input` | A text field: `text` is its value, `hint` its placeholder; sends `text` while typing and `submit` on Enter. |
 | `toggle` | A switch (on when `value` ≥ 0.5) with `text` as its label; sends `checked`. |
-| `slider` | `min`..`max`, snapping to `step`; sends `number` once per value reached, not per pointer move. |
+| `slider` | `min`..`max`, snapping to `step`; sends `number` once per value reached, not per pointer move. It stands upright where its `style.height` is larger than a `style.width` you set, and on a side bar unless its `style.width` is larger than its `style.height`. |
 | `choice` | A segmented control: `options` (`value`, `label`), the chosen one at `index`, raised; sends `choice`. |
 | `image` | A host-issued image handle, drawn at `style.width` × `style.height` with `style.radius`. Pictures are decoded once at the size they're drawn by Mandara's bounded thumbnail worker, never full size. With `image` 0 and `text` set to `window:` and a window's id (from `windows.read`), a live picture of that window: see [Window pictures](#window-pictures). |
 | `canvas` | Vector `marks` (`rect`, `ellipse`, `line`) in fractions of the canvas, with a tone, opacity and corner radius: bars, rings, sparklines and charts. Without a width a canvas fills its parent. |
@@ -297,6 +299,7 @@ don't take: put it on the card, icon, button or image inside):
 | `hover` | an action | `checked(true)` when the pointer comes onto the part, `checked(false)` when it leaves. No user gesture. |
 | `secondary` | an action | `activate` on a right click. |
 | `middle` | an action | `activate` on a middle click. |
+| `scroll` | an action | `number(steps)` as the wheel turns: 1 up, -1 down, more for a fast wheel. A touchpad's small moves add up to steps. A slider takes it too (feature `ui.bar`). |
 | `panel` | `hover`, `secondary` or `click` | Your panel opens at this part on that gesture (feature `ui.item-panel`). List it once per gesture. |
 | `panel` | `none` | A click on this part doesn't open your panel. |
 
@@ -333,6 +336,70 @@ fn app_button(app: &App) -> Node {
     }
 }
 ```
+
+### On a bar
+
+Your bar item, your panel and your sidebar card come with every plugin: people
+place the item on any top, bottom or side bar and the card in the sidebar,
+in Studio → Bars and Studio → Sidebar, and one item can sit on several bars at
+once. A bar item isn't only a label: sliders, switches, buttons, segmented
+controls and progress bars work there too (feature `ui.bar`).
+
+- `context.instance` says how the bar runs, `horizontal` or `vertical`, and
+  `context.height` (or `context.width` on a vertical one) is the room across
+  it. The other is 0: your content decides it. Stack your parts in a column on
+  a vertical bar; content wider than it is cut off.
+- A slider is 96 px long unless you give it a `style.width`, or on a vertical
+  bar, where it stands upright, a `style.height`. Dragging it never opens your
+  panel.
+- A switch or a button on the item opens the panel as well when it is clicked.
+  Give it the option `panel` / `none` to stop that.
+- With the option `scroll` on the item, people turn the wheel over it to
+  change a value. Setting something this way is the person's own gesture, so a
+  `settings:` change is allowed.
+
+A night light item, for instance, needs the permission `settings:/night_light`:
+
+<!-- {% raw %} -->
+```rust
+fn bar_item(tree: &mut Tree, context: &Context, on: bool, kelvin: f32) -> u32 {
+    let lamp = tree.add(Kind::Icon, "moon");
+    tree.node(lamp).id = "lamp".into();
+    tree.node(lamp).action = "switch".into();
+    tree.node(lamp).options = vec![option("panel", "none")];
+    tree.node(lamp).style.tone = if on { Tone::Accent } else { Tone::Muted };
+
+    let warmth = tree.add(Kind::Slider, "");
+    let n = tree.node(warmth);
+    (n.id, n.action) = ("warmth".into(), "warmth".into());
+    // From cool to warm: fewer kelvins are warmer.
+    (n.min, n.max, n.step, n.value) = (0.0, 4000.0, 100.0, 6500.0 - kelvin);
+
+    let item = if context.instance == "vertical" { tree.column(6.0, &[warmth, lamp]) } else { tree.row(6.0, &[lamp, warmth]) };
+    tree.node(item).id = "item".into();
+    tree.node(item).options = vec![option("scroll", "step")];
+    item
+}
+
+fn on_event(event: Event) {
+    let (setting, value) = match (event.action.as_str(), event.value) {
+        ("switch", _) => ("enabled", toggle().to_string()),
+        ("warmth", Value::Number(v)) => ("night_temperature", set_kelvin(6500.0 - v).to_string()),
+        ("step", Value::Number(steps)) => ("night_temperature", set_kelvin(kelvin() - steps * 100.0).to_string()),
+        _ => return,
+    };
+    let payload = format!(r#"{{"pointer":"/night_light/{setting}","value":{value}}}"#);
+    let _ = broker::submit(&broker::Request { capability: "settings:/night_light".into(), operation: "set".into(), payload });
+}
+```
+<!-- {% endraw %} -->
+
+For anything else the shell can do, from the volume to workspaces, see
+[Controlling the shell](#controlling-the-shell).
+
+(`Tree` is the small builder in the moon-phase example, `option` makes an
+`OptionItem`, and `toggle`, `kelvin` and `set_kelvin` keep the plugin's own
+state, as whole kelvins.)
 
 ### Window pictures
 
@@ -499,6 +566,8 @@ the grant stop drawing. Ask only for what you use.
 | `osd.show` | `show {title, icon, level 0–100}`. |
 | `theme.control` | `mode {mode: "light" or "dark"}`. |
 | `settings:<pointer>` | Appearance settings at or inside a config path, such as `settings:/style`, `settings:/bar/height` (that key on every bar) or `settings:/wallpaper`: `get {pointer}` → `{pointer, value}`; `set {pointer, value}` → `{pointer, value}` as stored, or `set {changes: [{pointer, value}, …]}` (up to 16, all or none) → `{changes: [{pointer, value}, …]}` (needs a user gesture). `pointer` is a JSON pointer like `mandara msg config set` takes, inside the one you declared. See **Settings** below for what it can reach. |
+| `shell.read:<area>` | `run {command: [words]}` → the JSON of that `mandara msg` command, for the commands of one area that only tell something; `subscribe {command: [words]}` → the same, again whenever it changes. See [Controlling the shell](#controlling-the-shell). |
+| `shell.control:<area>` | The same, and every command of that area plugins can run: volume, brightness, displays, Wi-Fi, Bluetooth, power, bars, looks, apps, notes and the rest. Some need a user gesture, and for some Mandara asks the person first. |
 | `events` | `subscribe {topic}`: `theme`, `wallpaper`, and with their read capability `windows`, `workspaces` and `power`, and with `wallpaper.live` `live-wallpaper` (the `outputs` of `status`). Each change arrives as `{topic, value}`. |
 | `timers` | `after {ms}` (5 s to 1 day) or `every {ms}` (at least a minute): wake-ups arrive as replies. Needs no grant. |
 | `launcher.global` | Not a service: lets your `global` launcher providers see plain searches and add results to them (at most 2 plugins are asked per search). |
@@ -508,7 +577,8 @@ the grant stop drawing. Ask only for what you use.
 
 **User gestures.** Reading the clipboard, opening a page, setting a
 wallpaper, starting a live wallpaper, closing a window, changing a
-setting and opening the folder chooser only work while
+setting, opening the folder chooser and the shell commands marked
+`…-after-click` or `ask` only work while
 your plugin handles the person's own input: a click, key press or typed
 text in your view, or a launcher result or command they chose in the
 launcher (Enter or a click). A command run any other way (`mandara msg
@@ -559,7 +629,10 @@ and speed, grain, panels' look, the bars' and side bars' look, the dock's
 look, the sidebar, the launcher's look, notifications' and OSDs'
 placement and look, screen corners, the window switcher's and session
 menu's look, the wallpaper's fill, transition, desktop clock and depth
-split, and the desktop menu's look.
+split, the desktop menu's look, and the night light: `/night_light/enabled`,
+`/night_light/schedule` (`sun`, `fixed` or `always`) and
+`/night_light/night_temperature`. Declare `settings:/night_light` for a bar
+item that switches it and sets its warmth.
 It can never reach (Mandara refuses them whatever you declare, and checks
 again on every request): what runs or opens something (apps, commands,
 hooks, scripts, launcher commands, skills and providers, startup apps,
@@ -633,6 +706,112 @@ own outcome, so a newer one the shell refuses leaves it. At most 32
 requests wait across plugins.
 A plugin may declare at most 16 settings permissions.
 
+### Controlling the shell
+
+Anything the shell can do with a command, your plugin can do too, one area of
+the shell at a time. `mandara commands` lists every command, and
+`mandara commands --json` says for each what a plugin needs: its
+`plugin.permission` and `plugin.level`.
+
+```toml
+permissions = ["shell.control:audio", "shell.read:network"]
+```
+
+```rust
+broker::submit(&broker::Request {
+    capability: "shell.control:audio".into(),
+    operation: "run".into(),
+    payload: r#"{"command": ["audio", "volume", "set", "40"]}"#.into(),
+})
+```
+
+`command` is a list of words, not a line: a value with spaces is one word, and
+nothing is quoted. The answer is the JSON that `mandara msg` gets for the same
+command, or its error. `shell.control:<area>` includes
+reading, so you never need both for one area.
+
+| Area | What it covers | Asks the person first |
+|---|---|---|
+| `audio` | Volume, sound devices and equalizer | `equalizer export`, `equalizer import`, `sound import`, `sound install` |
+| `media` | Music, radio and soundscapes | `radio add` |
+| `display` | Displays, brightness and night light | nothing |
+| `appearance` | Themes, wallpapers, icons and fonts | `boot apply`, `boot import`, `boot install`, `boot restore`, `cursor import`, `cursor install`, `cursor remove`, `depth download`, `fonts install`, `fonts remove`, `fonts sources add`, `fonts sources remove`, `icons import`, `icons install`, `icons remove`, `look export`, `look import`, `theme apps enable`, `theme apps import`, `theme export`, `wallgen schedule` |
+| `layout` | Bars, dock, panels and desktop | `hotcorners trigger`, `profile apply`, `sidebar tab widget add` |
+| `network` | Wi-Fi, network and VPN | `network hotspot start`, `network ipv4 set`, `network saved forget`, `network vpn import`, `network vpn remove`, `tailscale exit-node` |
+| `bluetooth` | Bluetooth devices | `bluetooth forget`, `bluetooth pair`, `bluetooth trust` |
+| `power` | Battery, power profile and keep awake | nothing |
+| `session` | Lock, sleep, log out and shut down | `quit`, `restart`, `session do`, `session reboot-to`, `session run` |
+| `windows` | Windows, workspaces and compositor | `compositor dispatch`, `compositor fix`, `compositor install-include`, `compositor sync` |
+| `apps` | Apps, launcher and tray | `apps autostart add`, `apps autostart enable`, `apps default set`, `apps install`, `apps jobs trash-file`, `apps uninstall`, `launcher run` |
+| `notifications` | Notifications and progress | nothing |
+| `clipboard` | Clipboard history | `clipboard copy * paste`, `clipboard edit` |
+| `capture` | Screenshots, recording and color picker | `ocr`, `panel capture` |
+| `planner` | Notes, tasks, calendar and timers | `calendar add`, `notes export` |
+| `files` | Drives, shared files, shelves and backups | `backups cleanup confirm`, `backups cleanup locations`, `backups cleanup preview`, `backups cleanup review`, `backups init`, `backups restore`, `backups storage confirm`, `backups storage inspect`, `backups storage preview`, `dock trash`, `drives open`, `drives unlock`, `share clipboard`, `share file`, `share screenshot`, `share text` |
+| `system` | Processes, services and system details | `containers pause`, `containers restart`, `containers start`, `containers stop`, `containers unpause`, `hooks test`, `ports kill`, `processes kill`, `screentime reset`, `services disable`, `services enable`, `services restart`, `services start`, `services stop` |
+| `updates` | Software updates | `updates apply`, `updates nixos run`, `updates run` |
+| `devices` | Phone and smart home | `home action`, `phone action` |
+| `web` | Weather, feeds and online services | `feeds discover`, `feeds export`, `feeds import`, `feeds refresh *`, `feeds subscribe`, `git fetch`, `universe open` |
+| `ai` | AI chat, models and translation | `agent prepare`, `agent purge`, `models download`, `models remove` |
+| `location` | Your location and time zone | `time auto`, `time zone` |
+| `faith` | Prayer times, Quran and hadith | nothing |
+| `games` | Games | nothing |
+
+Each command has a level, whatever the person granted:
+
+| Level | What it means |
+|---|---|
+| `read` | Runs at once, from a timer too. `shell.read:<area>` is enough. |
+| `read-after-click` | Private (copied text, notifications, processes, logs, the launcher's results): needs a user gesture. `shell.read:<area>` is enough. |
+| `change` | Runs at once: volume, brightness, warmth, media, do not disturb, workspaces, looks. Sliders and schedules work with these. |
+| `change-after-click` | Needs a user gesture, one for each command: Wi-Fi and Bluetooth on or off, closing a window, deleting a note, unmuting the microphone, staying awake, locking the screen. |
+| `ask` | Needs a user gesture, and then Mandara asks the person in its own window, which names your plugin and shows the exact command. Refusing answers your request with the error `the person said no`. The command may have at most 400 bytes. |
+| `never` | Refused whatever is granted. |
+
+A `*` stands for any word, or the rest of one: `home action * toggle` needs a click, any other
+`home action` asks. `plugin.arguments` in the catalog lists these. A web
+address, a path to write to, a new trusted device or another plugin's card
+always asks, because a click in your plugin doesn't show where it leads. So
+does the Install button of one of Mandara's own notifications.
+
+`notifications send` posts under your plugin's name, and `launcher search`
+finds apps, sums, emoji and wallpapers; copied text, files and windows have
+areas of their own.
+
+These are `never`: passwords and one-time codes, Mandara's settings file
+(use `settings:<pointer>`), app permissions, installing or granting plugins
+and the `plugins` commands, pressing another plugin's buttons (use
+`plugins.call:<id>`), and previews that look like a real password prompt or
+lock screen. A command that is new in a release and not sorted yet is refused
+as well.
+
+`subscribe` follows the states the shell keeps anyway, so nothing polls:
+`audio status`, `bars list`, `bluetooth status`, `dock status`,
+`media status`, `network status`, `nightlight status`,
+`notifications status`, `privacy status`, `side-bars status`,
+`theme current`, `wallpaper current`, `weather`, `window active`,
+`window list`, `workspace list`.
+The first answer is the state now; later ones come only when it differs. When
+the person changes any of your permissions, every subscription ends with an
+error: ask again for the ones you may still have, as the example does.
+
+Up to 30 commands a second run for one plugin; more wait their turn. When a
+slider is dragged, a newer value replaces the ones still waiting, which are
+answered with `{"replaced": true}`, so the last value always lands and you may
+send every step. While the screen is locked, commands that need a gesture are
+refused, and while Mandara asks the person something, so are all that change
+anything. These run in the shell: in a Studio tab they answer with an error.
+
+Ask only for the areas you use: the person sees each of them, and an area that
+can only be read reads better than one that can be controlled. They may grant
+some and not others, and take one back at any time, so show what works and
+leave out the rest.
+
+[`plugins/examples/quick-controls`](plugins/examples/quick-controls) does all
+of this in a few hundred lines: a volume slider for any bar, switches that
+follow the shell, a button that asks first, and a view for the time before
+anything is granted.
+
 **Limits.** At most 8 requests wait or run per plugin and 8 subscriptions
 stay open; a request payload is at most 16384 bytes (16 KiB) of JSON and a
 reply at most 4 MiB (an answer from another plugin's `serves` at most
@@ -675,6 +854,12 @@ an error, never cut short.
   reinstalling from the same repository keeps them. A repository that was
   renamed or moved counts as another one. A copy someone put in the plugins
   folder by hand belongs to no repository: it has to be uninstalled first too.
+- Shell commands (`shell.read:<area>`, `shell.control:<area>`) are sorted one
+  by one into areas and levels, and an unsorted one is refused. The ones that
+  can't be taken back are confirmed in a window of the shell's own, where text
+  that hides or reorders characters is made visible, the safe answer is the
+  one Enter gives, and "Allow" takes clicks only after a moment. The grant is
+  checked again after the answer.
 - `host::command` also needs the capability a
   command stands for (media commands need `media.control`, `notifications
   send` needs `notifications.send`, and so on), so `commands` can't get
@@ -750,7 +935,8 @@ one filled `accent` button at most, a segmented `choice` for switching
 views, `caption`-sized muted text for context, tabular figures for numbers,
 and real artwork (images or canvas marks) rather than emoji used as art.
 Check light and dark themes and right-to-left languages before publishing.
-The moon-phase example shows each of these.
+The moon-phase example shows each of these; `quick-controls` shows a bar item
+that works on every edge and controls the shell.
 
 ## Walkthrough: the moon-phase example
 
@@ -1184,9 +1370,9 @@ A release that fails is classed as one of three:
 - **Malicious:** its id or name is a built-in plugin's, it imports
   interfaces beyond the plugin world and the empty WASI the host links, or
   it queues commands while loading or rendering, before any user event.
-- **Placeholder:** it's the unchanged template (`my-plugin`) or the
-  moon-phase example republished as it is, or its bar item, panel and
-  sidebar card all show nothing.
+- **Placeholder:** it's the unchanged template (`my-plugin`) or one of the
+  examples republished as it is, or its bar item, panel and sidebar card
+  all show nothing.
 
 A failing release doesn't install. Studio flags that version with the
 reason ("This version (v1.2) isn't recommended: …") and offers *Install

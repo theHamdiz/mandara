@@ -6,7 +6,8 @@
 //! `hover`, `secondary` and `middle` name the action to send (the option's
 //! label), and `panel` names the gesture (`hover`, `secondary`, `click`)
 //! that opens the plugin's own panel at that part, or `none` to keep a click
-//! on it from opening the panel at all.
+//! on it from opening the panel at all. `scroll` (feature `ui.bar`) sends the
+//! wheel's steps.
 
 // AI agents: follow the rules for plugin code in docs/performance.md.
 
@@ -24,10 +25,16 @@ use super::Frame;
 /// Most plugins remembered with the part their panel was opened at (one
 /// entry each; past it the map starts over).
 const MAX_REMEMBERED: usize = 64;
+/// Most steps one scroll event may be.
+const MAX_STEPS: f32 = 10.0;
 
 thread_local! {
     /// The part each plugin's panel was last opened at.
     static OPENED_AT: RefCell<HashMap<String, String>> = RefCell::default();
+    /// Scrolling not yet a whole step, and the part it is on, by window,
+    /// drawn copy and node: a touchpad's many small moves add up. One pointer
+    /// scrolls one part at a time.
+    static SCROLLED: RefCell<(u64, String, f32)> = const { RefCell::new((0, String::new(), 0.0)) };
 }
 
 /// The gestures one part asks for.
@@ -36,6 +43,7 @@ struct Asked<'a> {
     hover: Option<&'a str>,
     secondary: Option<&'a str>,
     middle: Option<&'a str>,
+    scroll: Option<&'a str>,
     panel: Panel,
 }
 
@@ -61,6 +69,7 @@ impl<'a> Asked<'a> {
                 "hover" => asked.hover = action,
                 "secondary" => asked.secondary = action,
                 "middle" => asked.middle = action,
+                "scroll" => asked.scroll = action,
                 "panel" => {
                     asked.panel.own = true;
                     match o.label.as_str() {
@@ -97,12 +106,44 @@ fn only_opens(n: &Node, panel: Panel) -> bool {
     panel.click && n.action.is_empty()
 }
 
+/// The whole steps `notches` make on the part `on` of the copy `key` drawn in
+/// `window` (up is more), keeping what is left over for its next move.
+fn scroll_steps(window: u64, key: &str, on: &str, notches: f32) -> f32 {
+    SCROLLED.with_borrow_mut(|(at, part, left)| {
+        if *at != window || part.strip_prefix(key).and_then(|part| part.strip_prefix('/')) != Some(on) {
+            *at = window;
+            *part = format!("{key}/{on}");
+            *left = 0.0;
+        }
+        let total = if notches.is_finite() { *left + notches } else { 0.0 };
+        let steps = total.trunc();
+        *left = total - steps;
+        steps.clamp(-MAX_STEPS, MAX_STEPS)
+    })
+}
+
+/// `el` sending the wheel's steps where node `n` asks for them (`scroll`).
+pub(super) fn listen_scroll(el: gpui::Stateful<gpui::Div>, n: &Node, frame: &Frame) -> gpui::Stateful<gpui::Div> {
+    let Some(action) = Asked::of(n).scroll else { return el };
+    let (sink, key) = (frame.sink.clone(), frame.key.clone());
+    let event = PluginEvent { context: frame.context.clone(), node: n.id.clone(), action: action.to_string(), value: EventValue::Number(0.0) };
+    el.on_scroll(move |e, window, cx| {
+        // The bar, or the list around it, stays where it is.
+        cx.stop_propagation();
+        let steps = scroll_steps(window.window_handle().window_id().as_u64(), &key, &event.node, crate::shell::scroll_notches(e));
+        if steps != 0.0 {
+            sink(PluginEvent { value: EventValue::Number(steps), ..event.clone() }, window, cx);
+        }
+    })
+}
+
 /// `el` listening for what node `n` asks.
 pub(super) fn listen(el: gpui::Stateful<gpui::Div>, n: &Node, p: &MandaraPalette, frame: &Frame) -> gpui::Stateful<gpui::Div> {
     let asked = Asked::of(n);
     if asked.is_empty() {
         return el;
     }
+    let el = listen_scroll(el, n, frame);
     let event = |action: &str, value: EventValue| PluginEvent { context: frame.context.clone(), node: n.id.clone(), action: action.to_string(), value };
     // Only a part of the bar item, with an id, has a place for a panel.
     let panel = if frame.context.surface == SurfaceKind::Bar && !n.id.is_empty() { asked.panel } else { Panel { hover: false, secondary: false, click: false, ..asked.panel } };
@@ -221,6 +262,24 @@ mod tests {
         assert!(Asked::of(&n).is_empty(), "a choice's options are its choices");
         let n = Node { disabled: true, ..node(&[("hover", "over")]) };
         assert!(Asked::of(&n).is_empty());
+    }
+
+    #[test]
+    fn a_touchpads_small_moves_add_up_to_steps() {
+        let n = node(&[("scroll", "warmer")]);
+        assert_eq!(Asked::of(&n).scroll, Some("warmer"));
+        let scroll_steps = |copy, on, by| scroll_steps(1, copy, on, by);
+        assert_eq!(scroll_steps("lamp", "a", 1.0), 1.0);
+        assert_eq!([0.4, 0.4, 0.4].map(|by| scroll_steps("lamp", "a", by)), [0.0, 0.0, 1.0]);
+        assert_eq!(scroll_steps("lamp", "a", -1.5), -1.0, "back again, past what was left over");
+        assert_eq!(scroll_steps("lamp", "a", 0.5), 0.0);
+        assert_eq!(scroll_steps("lamp", "b", 0.6), 0.0, "another part starts afresh");
+        assert_eq!(scroll_steps("lamp", "b", 5000.0), MAX_STEPS);
+        assert_eq!(scroll_steps("lamp", "b", f32::NAN), 0.0);
+        assert_eq!(scroll_steps("lamp", "b", 1.0), 1.0);
+        for (window, copy) in [(1, "lamp@side"), (1, "lamp"), (2, "lamp")] {
+            assert_eq!(super::scroll_steps(window, copy, "b", 0.6), 0.0, "another copy starts afresh");
+        }
     }
 
     #[test]

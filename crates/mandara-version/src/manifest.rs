@@ -428,13 +428,18 @@ pub enum Bump {
     Major,
 }
 
-/// `1.4.2` + Minor → `1.5.0`. Pre-1.0, a breaking change bumps the minor.
+/// The last pre-1.0 series: the feature release after `0.99.x` is `1.0.0`.
+const LAST_PRE_ONE_MINOR: u64 = 99;
+
+/// `1.4.2` + Minor → `1.5.0`. Pre-1.0, a breaking change bumps the minor, and
+/// after `0.99.x` both go to `1.0.0`; a patch stays in `0.99.x`.
 pub fn bump(version: &str, bump: Bump) -> String {
     let core = version.split(['-', '+']).next().unwrap_or("0.0.0");
     let mut parts: Vec<u64> = core.split('.').map(|p| p.parse().unwrap_or(0)).collect();
     parts.resize(3, 0);
     let (ma, mi, pa) = (parts[0], parts[1], parts[2]);
     match (bump, ma) {
+        (Bump::Major | Bump::Minor, 0) if mi >= LAST_PRE_ONE_MINOR => "1.0.0".into(),
         (Bump::Major, 0) => format!("0.{}.0", mi + 1),
         (Bump::Major, _) => format!("{}.0.0", ma + 1),
         (Bump::Minor, _) => format!("{ma}.{}.0", mi + 1),
@@ -470,6 +475,22 @@ mod tests {
         assert_eq!(bump("1.4.2", Bump::Major), "2.0.0");
         assert_eq!(bump("0.3.9", Bump::Major), "0.4.0");
         assert_eq!(bump("0.1.0-dev+abc", Bump::Patch), "0.1.1");
+    }
+
+    #[test]
+    fn the_feature_release_after_0_99_is_1_0() {
+        assert_eq!(bump("0.98.4", Bump::Minor), "0.99.0");
+        assert_eq!(bump("0.99.0", Bump::Patch), "0.99.1");
+        assert_eq!(bump("0.99.0", Bump::Minor), "1.0.0");
+        assert_eq!(bump("0.99.12", Bump::Minor), "1.0.0");
+        assert_eq!(bump("0.99.12", Bump::Major), "1.0.0");
+        // From there on it is plain semantic versioning.
+        assert_eq!(bump("1.0.0", Bump::Patch), "1.0.1");
+        assert_eq!(bump("1.0.1", Bump::Minor), "1.1.0");
+        assert_eq!(bump("1.0.0", Bump::Minor), "1.1.0");
+        assert_eq!(bump("1.1.0", Bump::Major), "2.0.0");
+        assert_eq!(bump("2.99.4", Bump::Major), "3.0.0");
+        assert_eq!(bump("1.99.3", Bump::Minor), "1.100.0");
     }
 
     #[test]

@@ -6,6 +6,99 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.83.0 — 2026-12-31
+
+Community plugins can now control anything the shell can do with a command, and
+you decide, one part of the shell at a time, which of them may.
+
+### New
+
+- **Community plugins can control the whole shell.** Anything Mandara can do with
+  a command is now open to plugin makers: volume, displays, Wi-Fi, Bluetooth,
+  bars, looks, windows, apps, power, notes and more. You stay in charge: each
+  part of the shell is its own permission in Studio, off until you switch it on.
+  Before a plugin turns off the computer, installs or removes software, runs a
+  program, opens files or goes to a web address it picked, Mandara shows you the
+  exact command and asks, every time. Passwords, permissions, other plugins and
+  Mandara's settings file stay out of reach.
+- **Plugin makers can see what each command needs.** `mandara commands --json`
+  names the permission and how careful Mandara is with it, and live states such
+  as the volume or the open windows arrive as they change. The new Quick
+  controls example, a volume slider with switches for a bar or a side bar, shows
+  how it all fits together. The website has a section on building plugins, and
+  one file for AI agents, [mandara.sh/llms-full.txt](https://mandara.sh/llms-full.txt),
+  holds every guide, the plugin interface and that example.
+
+## 0.82.0 — 2026-12-31
+
+The lock screen can open with your fingerprint, and community plugins can be
+real controls on any bar: sliders, scrolling and switches, for the night light
+too, with your permission. Your displays come back the way you set them up on
+labwc and other compositors that don't remember them, panels stay tidy in the
+looks you generate, and the shelf shared with file managers copes with drives
+that don't answer.
+
+### New
+
+- **Community plugins can put controls on any bar.** A plugin's bar item can now
+  hold a slider, upright on a side bar, and change a value as you scroll over
+  it. It knows which way its bar runs and how much room it has, so one plugin
+  fits the top bar, a side bar and the sidebar.
+- **Plugins can switch the night light and set its warmth**, if you grant them
+  the night light setting, so a bar item for it is possible. Your place and the
+  apps that pause it stay private.
+- **Unlock with your fingerprint.** The lock screen can show a fingerprint first:
+  its glass lines fill with your accent colours, like liquid, when it knows your
+  finger, and with red when it doesn't. A button under it switches to the
+  password and back, and a typed password no longer waits for the reader. NixOS
+  sets it up when fprintd is on; elsewhere it takes one small PAM file,
+  described in the lock screen guide. Thanks to @joskiiiiki.
+
+### Improved
+
+- **Long lists in community plugins show a scrollbar**, in their panels and
+  sidebar cards.
+- **The Network panel on a low screen** shortens the list of networks first, down
+  to three rows, before everything scrolls. Rows use their whole width again, and
+  make room for a scrollbar only while there is one.
+- **One file that can't be reached no longer holds back the others.** When a
+  file manager puts files on your shelf or renames them, each file is answered
+  for by itself: one on a network share whose server is gone waits, the rest
+  are on the shelf at once.
+
+### Fixed
+
+- **Your display settings return with the monitor** on labwc, River, dwl and the
+  other compositors that keep none themselves: after waking from suspend, or when
+  you plug a monitor in again, it gets the mode, place and scale you saved in
+  Studio, and one you switched off goes off again. Unplug the only one that's on
+  and another comes on.
+- **The Volume panel no longer goes blank at 100%** on a slim side bar. "100%"
+  was a little too wide for the bar, which hid the item and emptied the panel
+  hanging from it. Figures on a side bar now fit it, and an open panel stays as
+  it is whatever happens to its item.
+- **The main menu's switches line up with the cards beside them** in every theme
+  and look. Larger corners, outlines and some fonts made the cards taller than
+  the switches.
+- **The clipboard's search field** and the radio's station fields draw one frame
+  in every text field design, with the icon and the text inside it.
+- **The System panel fits its cards** with every font: the processor's speed and
+  temperature sit beside the load instead of running into the edge, narrow graphs
+  end inside their box, and *All processes* lines up with the rest.
+- **The battery level shows on side bars**, under the battery instead of beside
+  it.
+- **Saved displays are put back at login even while the monitors are still
+  starting up.** Mandara tried once and gave up if they changed meanwhile.
+- **The lock screen shows your profile picture** when it's a `~/.face` file, as
+  the menu already did. Thanks to @ZeLzzzz.
+
+### Under the hood
+
+- [The shelf on the bus](docs/plugins.md#the-shelf-on-the-bus) is called
+  `sh.mandara.Shelf1` now, `Add` and `Moved` answer for each file, and `List`
+  says when there are more files than it lists and leaves room for details to
+  come. No released file manager used the old name.
+
 ## 0.81.1 — 2026-12-31
 
 The changes in this release, taken from its commit history.

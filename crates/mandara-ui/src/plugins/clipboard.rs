@@ -126,7 +126,6 @@ const FIELD_PAD_L_PX: f32 = 12.0;
 const FIELD_PAD_R_PX: f32 = 4.0;
 const FIELD_ICON_PX: f32 = 14.0;
 const FIELD_BUTTON_PX: f32 = 26.0;
-const FIELD_GAP_PX: f32 = 6.0;
 // Filter chips.
 const CHIPS_H: f32 = 28.0;
 const CHIP_H_PX: f32 = 26.0;
@@ -1013,17 +1012,17 @@ fn chips_strip(ui: &Shared, name_field: &Entity<TextField>, entries: &[ClipEntry
     strip.with_chevrons("clip-chips-more", row, CHIPS_H, palette)
 }
 
-/// A rounded field row: leading icon, the text field, trailing buttons.
-fn field_row(lead_icon: &'static str, field: &Entity<TextField>, trailing: Vec<AnyElement>, palette: &MandaraPalette) -> AnyElement {
-    div()
+/// A field row: leading icon, the text field, trailing buttons, framed
+/// once in the input design picked under Themes → Components. The field is
+/// embedded ([`crate::components::inputs::embed`]).
+fn field_row(lead_icon: &'static str, field: &Entity<TextField>, trailing: Vec<AnyElement>, focused: bool, palette: &MandaraPalette) -> AnyElement {
+    crate::components::inputs::search_frame(div(), FIELD_RADIUS_PX, focused, palette)
         .h(px(FIELD_H))
         .pad_start(px(FIELD_PAD_L_PX))
         .pad_end(px(FIELD_PAD_R_PX))
-        .rounded(px(crate::style::radius(FIELD_RADIUS_PX)))
-        .bg(palette.surface_container_high.hsla())
         .row()
         .items_center()
-        .gap(px(FIELD_GAP_PX))
+        .gap(px(crate::components::inputs::SEARCH_GAP_PX))
         .child(icon(lead_icon, FIELD_ICON_PX, palette.on_surface_variant))
         .child(div().flex_1().min_w(px(0.0)).child(field.clone()))
         .children(trailing)
@@ -1177,6 +1176,8 @@ impl View {
             schedule_spilled_search(ui, &entries, &query, cx);
         }
         let spilled_pending = ui.borrow().search.as_ref().is_some_and(|c| c.spilled_pending);
+        let search_focused = crate::components::inputs::embed(&self.search, cx);
+        let name_focused = crate::components::inputs::embed(&self.name, cx);
         let cx: &App = cx;
         let mono = crate::fonts::fonts(cx).mono;
         let collections = &hub(cx).read(cx).clipboard.collections;
@@ -1231,7 +1232,7 @@ impl View {
                 })
                 .into_any_element()
             });
-            field_row("search", &self.search, clear.into_iter().collect(), palette)
+            field_row("search", &self.search, clear.into_iter().collect(), search_focused, palette)
         };
         let chips = chips_strip(ui, &self.name, &entries, collections, look.kind_chips, palette);
         let naming_row = naming.map(|nm| {
@@ -1247,7 +1248,7 @@ impl View {
             let ui_cancel = ui.clone();
             trailing.push(icon_button("clip-name-cancel", "close", FIELD_BUTTON_PX, palette.on_surface_variant, None, move |_, cx| update(&ui_cancel, cx, |u| u.naming = None)).into_any_element());
             let lead = if matches!(nm, Naming::Rename(_)) { "pencil" } else { "folder" };
-            field_row(lead, &self.name, trailing, palette)
+            field_row(lead, &self.name, trailing, name_focused, palette)
         });
 
         // The list.

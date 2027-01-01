@@ -613,6 +613,20 @@ pub fn show(event: OsdEvent, cx: &mut App) -> bool {
     true
 }
 
+/// Takes a pill that is up away at once: nothing may lie over what opens
+/// now.
+pub fn clear(cx: &mut App) {
+    let Some(entity) = osd(cx) else { return };
+    let window = entity.update(cx, |o, _| {
+        o.event = None;
+        o.fade_wake = None;
+        o.window.take()
+    });
+    if let Some(window) = window {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
 fn surface_spec(cfg: &ShellConfig, g: Geometry, cx: &App) -> LayerSurfaceSpec {
     let s = g.scale;
     let gap = (EDGE_GAP - MARGIN_Y) * s;

@@ -124,7 +124,7 @@ impl Live {
     }
 }
 
-fn pair(glyph: &'static str, value: SharedString, hot: bool, vertical: bool, palette: &MandaraPalette) -> AnyElement {
+fn pair(glyph: &'static str, value: SharedString, hot: bool, vertical: bool, palette: &MandaraPalette, window: &Window) -> AnyElement {
     let ink = if hot { palette.warning_amber } else { palette.on_surface };
     div()
         .row()
@@ -132,7 +132,7 @@ fn pair(glyph: &'static str, value: SharedString, hot: bool, vertical: bool, pal
         .items_center()
         .gap(px(PAIR_GAP_PX))
         .child(icon(glyph, crate::style::bar_icon(ICON_PX), palette.on_surface_variant))
-        .child(div().text_color(ink.hsla()).child(value))
+        .child(if vertical { crate::bar::column_figure(value, text::LABEL, window) } else { div().child(value) }.text_color(ink.hsla()))
         .into_any_element()
 }
 
@@ -163,15 +163,15 @@ fn view(live: &Rc<RefCell<Live>>, palette: &MandaraPalette, window: &mut Window,
     let vertical = crate::bar::vertical(cx);
     div()
         .row()
-        .when(vertical, |el| el.flex_col().text_size(px(text::LABEL)))
+        .when(vertical, |el| el.flex_col())
         .items_center()
         .gap(px(GAP_PX))
         .font_features(tabular_nums())
-        .child(pair("cpu", r.cpu.0, r.cpu.1, vertical, palette))
-        .child(pair("memory", r.mem.0, r.mem.1, vertical, palette))
-        .when(!vertical, |el| el.child(pair("arrow-down", r.net, false, vertical, palette)))
-        .when_some(r.temp, |el, (t, hot)| el.child(pair("thermometer", t, hot, vertical, palette)))
-        .when_some(r.battery, |el, (b, low)| el.child(pair("battery", b, low, vertical, palette)))
+        .child(pair("cpu", r.cpu.0, r.cpu.1, vertical, palette, window))
+        .child(pair("memory", r.mem.0, r.mem.1, vertical, palette, window))
+        .when(!vertical, |el| el.child(pair("arrow-down", r.net, false, vertical, palette, window)))
+        .when_some(r.temp, |el, (t, hot)| el.child(pair("thermometer", t, hot, vertical, palette, window)))
+        .when_some(r.battery, |el, (b, low)| el.child(pair("battery", b, low, vertical, palette, window)))
         .into_any_element()
 }
 

@@ -98,7 +98,9 @@ interface ui {
         /// A switch: on when `value` >= 0.5; sends `checked`.
         toggle,
         /// A slider over `min`..`max` (step `step`, 0 = continuous);
-        /// sends `number`.
+        /// sends `number`. Upright where its `style.height` is larger than
+        /// a `style.width` it sets, and on a vertical bar unless its
+        /// `style.width` is larger than its `style.height`.
         slider,
         /// A segmented control: `options`, the chosen one at `index`
         /// (raised); sends `choice` with the option's value. It spans its
@@ -130,9 +132,12 @@ interface ui {
         /// sidebar card; a `[[widgets]]` id on the desktop; a
         /// `[[studio-tabs]]` id in Studio.
         outlet: string,
-        /// This placed instance (desktop widgets can be placed twice).
+        /// This placed instance (desktop widgets can be placed twice). On
+        /// a bar, how the bar runs: "horizontal" or "vertical" (feature
+        /// `ui.bar`).
         instance: string,
-        /// The space it has now, logical px (0 = sized by content).
+        /// The space it has now, logical px (0 = sized by content). A bar
+        /// item has the room across its bar.
         width: f32,
         height: f32,
         /// On the desktop, the person's choices for the widget's text:
@@ -209,9 +214,9 @@ interface ui {
         children: list<u32>,
         style: style,
         /// A choice's options. On other nodes, pointer gestures: `hover`,
-        /// `secondary` or `middle` with the action to send, or `panel` with
-        /// the gesture that opens your panel there (features `ui.pointer`
-        /// and `ui.item-panel`).
+        /// `secondary`, `middle` or `scroll` with the action to send, or
+        /// `panel` with the gesture that opens your panel there (features
+        /// `ui.pointer`, `ui.item-panel` and, for `scroll`, `ui.bar`).
         options: list<option-item>,
         /// An image handle from the broker (0 = none).
         image: u64,
@@ -288,7 +293,7 @@ interface ui {
 interface broker {
     /// A request to a host service. `capability` names it ("media.read",
     /// "wallpaper.set", "net:api.example.com", "net.images",
-    /// "settings:/style", …): the plugin must declare it in plugin.toml
+    /// "settings:/style", "shell.control:audio", …): the plugin must declare it in plugin.toml
     /// and the person must have granted it. `payload` is a JSON object of
     /// at most 16 KiB; a reply is at most 4 MiB.
     record request { capability: string, operation: string, payload: string }
@@ -298,8 +303,9 @@ interface broker {
     /// capability isn't declared, granted or known, the payload is too
     /// large, too many requests are already waiting, or the operation needs
     /// a user gesture (reading the clipboard, opening a page, setting a
-    /// wallpaper, closing a window, changing a setting) and the plugin isn't handling a click,
-    /// key press, typed text, launcher choice or command right now.
+    /// wallpaper, closing a window, changing a setting, the shell commands
+    /// that ask for one) and the plugin isn't handling a click, key press,
+    /// typed text, launcher choice or command right now.
     submit: func(request: request) -> result<u64, string>;
     /// Ends a subscription or drops a waiting request.
     cancel: func(id: u64);

@@ -87,7 +87,7 @@
     <section class="hero" aria-labelledby="hero-title">
       <p class="hero-arabic" lang="ar" dir="rtl" aria-hidden="true">المندرة</p>
       <div class="hero-copy">
-        <p class="eyebrow"><span class="dot" aria-hidden="true"></span> <span><span class="eyebrow-detail">A </span>Wayland desktop<span class="eyebrow-detail">, written</span> in Rust</span> <a class="eyebrow-version" href="https://github.com/theHamdiz/mandara/releases/latest" aria-label="Latest release: v0.81.0">v0.81.0</a></p>
+        <p class="eyebrow"><span class="dot" aria-hidden="true"></span> <span><span class="eyebrow-detail">A </span>Wayland desktop<span class="eyebrow-detail">, written</span> in Rust</span> <a class="eyebrow-version" href="https://github.com/theHamdiz/mandara/releases/latest" aria-label="Latest release: v0.82.0">v0.82.0</a></p>
         <h1 id="hero-title" class="display">
           <span class="d-heavy">Your desktop,</span>
           <span class="d-thin">your</span>
@@ -734,7 +734,7 @@
     <section class="section shelf-section" id="plugins" aria-labelledby="plugins-title">
       <header class="section-head">
         <h2 id="plugins-title" class="display-2"><span class="d-heavy">111 plugins,</span> <em>one shelf.</em></h2>
-        <p>Switch on what you use. Write your own in Rust, compiled to sandboxed WebAssembly. <a class="text-link" href="docs/plugins.html">See every plugin</a></p>
+        <p>Switch on what you use. Write your own in Rust, compiled to sandboxed WebAssembly, and let it control the shell: every part is a permission you grant. <a class="text-link" href="docs/plugins.html">See every plugin</a></p>
       </header>
       <ul class="shelf">
         <li class="shelf-group"><h3 class="shelf-name">Bar<small>11</small></h3><ul class="chips">
@@ -866,6 +866,83 @@
         </ul></li>
         <li class="shelf-group shelf-more"><a class="spine spine-more" href="docs/plugins.html"><span>All 111, in the guide</span><small>More</small></a></li>
       </ul>
+    </section>
+
+    <!-- Building plugins: what they reach, who decides, and how to start. -->
+    <section class="section build" id="build-plugins" aria-labelledby="build-title">
+      <header class="section-head">
+        <h2 id="build-title" class="display-2"><span class="d-heavy">Build a plugin.</span> <em>Run the shell.</em></h2>
+        <p>A community plugin can draw in any bar, open a panel, add a sidebar card, sit on the desktop or answer in the launcher. With your permission it can also do what the shell’s own commands do. <a class="text-link" href="PLUGINS.html">Read the plugin guide</a></p>
+      </header>
+      <div class="build-grid">
+        <figure class="studio-shot build-shot">
+          <picture>
+            <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/plugin-controls-light.webp" />
+            <img src="docs/screenshots/plugin-controls.webp" width="2880" height="1620" loading="lazy" decoding="async" alt="The quick-controls example plugin: a volume slider on the top bar and upright on a side bar, and its panel with night light, do not disturb and restart." />
+          </picture>
+          <figcaption><b>Quick controls</b>, an example plugin to copy from. One slider fits the bar on top and the one on the side.</figcaption>
+        </figure>
+        <div class="build-rules">
+          <h3 class="display-3">You decide <em>what it may do.</em></h3>
+          <p>Each area of the shell has a switch in Studio, off until you turn it on. After that, the command itself decides:</p>
+          <dl>
+            <div><dt>At once</dt><dd>Volume, brightness, looks, workspaces</dd></div>
+            <div><dt>After your click</dt><dd>Private lists, Wi-Fi, closing a window</dd></div>
+            <div><dt>Asks every time</dt><dd>Restarting, installing, running a program</dd></div>
+            <div><dt>Never</dt><dd>Passwords, permissions, Mandara’s settings file</dd></div>
+          </dl>
+        </div>
+        <div class="build-code">
+          <h3 class="display-3">One permission, <em>one command.</em></h3>
+          <p>Plugins are Rust, compiled to WebAssembly. They run in a sandbox without files or network of their own, and reload as you rebuild.</p>
+          <pre tabindex="0" aria-label="A permission in plugin.toml and the Rust that uses it"><code><span class="code-note"># plugin.toml</span>
+permissions = ["shell.control:audio"]
+
+<span class="code-note">// src/lib.rs</span>
+broker::submit(&amp;broker::Request {
+    capability: "shell.control:audio".into(),
+    operation: "run".into(),
+    payload: r#"{"command": ["audio", "volume", "set", "40"]}"#.into(),
+})</code></pre>
+        </div>
+        <div class="build-start">
+          <h3 class="display-3">Start from <em>an example.</em></h3>
+          <ul>
+            <li><a class="text-link" href="https://github.com/theHamdiz/mandara/tree/main/plugins/examples/quick-controls">quick-controls</a> Bar controls that drive the shell</li>
+            <li><a class="text-link" href="https://github.com/theHamdiz/mandara/tree/main/plugins/examples/moon-phase">moon-phase</a> A panel, pictures, settings and a Studio tab</li>
+            <li><a class="text-link" href="PLUGINS.html#publishing-to-the-marketplace">Publish it</a> People install it in Studio → Plugins → Community</li>
+          </ul>
+          <p>Building with an AI agent? Give it <a href="llms-full.txt">llms-full.txt</a>: every guide, the plugin interface and a complete example in one file.</p>
+        </div>
+        <div class="build-areas">
+          <h3 class="display-3">A switch <em>for each area.</em></h3>
+          <ul class="chips">
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:audio">Sound</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:media">Media</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:display">Displays</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:appearance">Looks</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:layout">Bars and docks</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:network">Network</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:bluetooth">Bluetooth</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:power">Power</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:session">Session</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:windows">Windows</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:apps">Apps</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:notifications">Notifications</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:clipboard">Clipboard</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:capture">Screenshots</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:planner">Notes and to-dos</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:files">Files</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:system">System</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:updates">Updates</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:devices">Phone and home</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:web">Weather and feeds</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:ai">Local AI</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:location">Location</a></li>
+            <li><a class="chip" href="PLUGINS.html#controlling-the-shell" title="shell.control:games">Games</a></li>
+          </ul>
+        </div>
+      </div>
     </section>
 
     <!-- Keyboard shortcuts: Mandara's real defaults, searchable. -->
@@ -1100,6 +1177,7 @@
           <li><a href="docs/install.html">Install</a></li>
           <li><a href="docs/studio.html">Studio</a></li>
           <li><a href="docs/plugins.html">Plugins</a></li>
+          <li><a href="PLUGINS.html">Build a plugin</a></li>
           <li><a href="docs/commands.html">Commands</a></li>
           <li><a href="docs/configuration.html">Configuration</a></li>
           <li><a href="docs/faq.html">Questions</a></li>

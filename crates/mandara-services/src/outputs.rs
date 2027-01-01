@@ -147,14 +147,31 @@ fn links(heads: &[Head]) -> BTreeSet<Link> {
 /// Tells a monitor that came or went from a change to one that stayed (its
 /// mode, say).
 #[derive(Default)]
-struct Connected(Option<BTreeSet<Link>>);
+struct Connected {
+    links: Option<BTreeSet<Link>>,
+    /// The monitors announced so far, and how each looked last.
+    announced: u64,
+    heads: Vec<Head>,
+}
 
 impl Connected {
     fn changed(&mut self, heads: &[Head]) -> bool {
         let now = Some(links(heads));
-        let changed = self.0 != now;
-        self.0 = now;
+        let changed = self.links != now;
+        self.links = now;
         changed
+    }
+
+    /// Whether one left and came back in a single step, and not as it was:
+    /// `announced` counts the monitors the compositor ever announced. One
+    /// back just as it was needs nothing, so a compositor that announces
+    /// them anew after each change isn't followed round in circles.
+    fn returned(&mut self, announced: u64, heads: &[Head]) -> bool {
+        let anew = std::mem::replace(&mut self.announced, announced) != announced;
+        let returned = anew && heads.iter().any(|head| !self.heads.contains(head));
+        self.heads.clear();
+        self.heads.extend_from_slice(heads);
+        returned
     }
 }
 
@@ -299,6 +316,8 @@ struct State {
     manager: Option<manager::ZwlrOutputManagerV1>,
     callback_done: bool,
     heads: Vec<HeadState>,
+    /// `head` events received.
+    announced: u64,
     serial: Option<u32>,
     /// `done` events received.
     dones: u64,
@@ -350,7 +369,9 @@ impl Dispatch<wl_callback::WlCallback, ()> for State {
 impl Dispatch<manager::ZwlrOutputManagerV1, ()> for State {
     fn event(state: &mut Self, _: &manager::ZwlrOutputManagerV1, event: manager::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match event {
-            manager::Event::Head { head } => state.heads.push(HeadState {
+            manager::Event::Head { head } => {
+                state.announced += 1;
+                state.heads.push(HeadState {
                 proxy: head,
                 info: Head {
                     name: String::new(),
@@ -369,7 +390,8 @@ impl Dispatch<manager::ZwlrOutputManagerV1, ()> for State {
                     adaptive_sync: None,
                 },
                 modes: Vec::new(),
-            }),
+                });
+            }
             manager::Event::Done { serial } => {
                 state.serial = Some(serial);
                 state.dones += 1;
@@ -659,7 +681,7 @@ fn apply(configs: &[OutputConfig], first: &mut dyn FnMut(&[Head]) -> Result<(), 
     let deadline = std::time::Instant::now() + io::QUERY_TIMEOUT;
     while s.state.verdict.is_none() {
         // No answer isn't a no: it may be on its way still.
-        io::dispatch(&mut s.queue, &mut s.state, Some(deadline), None).map_err(|error| Unapplied { error, in_doubt: true })?;
+        io::dispatch(&mut s.queue, &mut s.state, Some(deadline), None).map_err(|error| Unapplied { error, in_doubt: true, outdated: false })?;
     }
     config.destroy();
     s.manager.stop();
@@ -667,8 +689,8 @@ fn apply(configs: &[OutputConfig], first: &mut dyn FnMut(&[Head]) -> Result<(), 
     match s.state.verdict {
         Some(Verdict::Succeeded) => Ok(before),
         Some(Verdict::Failed) => Err(mandara_i18n::t("The compositor rejected this display configuration").to_string().into()),
-        Some(Verdict::Cancelled) => Err(mandara_i18n::t("The displays changed meanwhile; try again").to_string().into()),
-        None => Err(Unapplied { error: mandara_i18n::t("The compositor did not answer").into(), in_doubt: true }),
+        Some(Verdict::Cancelled) => Err(Unapplied { error: mandara_i18n::t("The displays changed meanwhile; try again").into(), in_doubt: false, outdated: true }),
+        None => Err(Unapplied { error: mandara_i18n::t("The compositor did not answer").into(), in_doubt: true, outdated: false }),
     }
 }
 
@@ -875,6 +897,7 @@ pub fn watch_on(socket: Option<std::os::unix::net::UnixStream>, mut on_change: i
         let initial = s.state.snapshot();
             let mut connected = Connected::default();
             connected.changed(&initial);
+            connected.returned(s.state.announced, &initial);
             on_change(initial);
         while !cancel.load(Ordering::Acquire) && !s.state.finished {
             if io::dispatch(&mut s.queue, &mut s.state, None, Some(&reader)).is_err() {
@@ -884,7 +907,8 @@ pub fn watch_on(socket: Option<std::os::unix::net::UnixStream>, mut on_change: i
                 seen = s.state.dones;
                 let heads = s.state.snapshot();
                 // Only connection changes matter (mode tweaks also send `done`).
-                if connected.changed(&heads) {
+                // Both keep what they saw, so both are asked.
+                if connected.changed(&heads) | connected.returned(s.state.announced, &heads) {
                     on_change(heads);
                 }
             }

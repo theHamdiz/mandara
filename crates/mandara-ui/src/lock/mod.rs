@@ -23,6 +23,10 @@
 //! password shakes the pill (damped spring impulse) and flashes its rim
 //! coral; success fades everything up and away before unlocking.
 //!
+//! Where the fingerprint service is installed the screen starts on the
+//! fingerprint instead, with a button to the password and back
+//! ([`fingerprint`]).
+//!
 //! `mandara lock --demo` (or `mandara msg lock --demo`) previews the very
 //! same screen on overlay layer surfaces without locking anything: any
 //! non-empty password "unlocks", Esc closes it, and it closes itself after
@@ -32,6 +36,7 @@
 //! requests (`loginctl lock-session`, idle daemons, the session menu's Lock)
 //! do too while `general.lock_screen` is on.
 
+mod fingerprint;
 mod grace;
 pub mod look;
 mod material;
@@ -73,9 +78,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-#[cfg(test)]
 use mandara_config::desktop::LockBiometricTrigger;
-use mandara_core::session_lock::{AppControl, DisplayPower, KeyInput, KeyboardState, LockApp, LockMode, LockOutcome, SurfaceInfo};
+use mandara_core::session_lock::{AppControl, Cursor, DisplayPower, KeyInput, KeyboardState, LockApp, LockMode, LockOutcome, PointerInput, SurfaceInfo};
 use mandara_core::password_symbols::{self as symbols, Fades, Row, Symbol};
 use mandara_core::{FrameClock, SpringConfig, SpringValue};
 use mandara_i18n::{t, tk};
@@ -136,6 +140,7 @@ const SOFT_ALPHA_ENV: &str = "MANDARA_SOFT_BRIGHTNESS_ALPHA";
 /// Keysyms the lock screen reacts to (from `xkbcommon/xkbcommon-keysyms.h`).
 mod xkbcommon_keysyms {
     pub const BACKSPACE: u32 = 0xff08;
+    pub const TAB: u32 = 0xff09;
     pub const RETURN: u32 = 0xff0d;
     pub const KP_ENTER: u32 = 0xff8d;
     pub const ESCAPE: u32 = 0xff1b;
@@ -202,6 +207,9 @@ pub fn run(options: LockOptions) -> anyhow::Result<()> {
     if options.demo {
         let deadline = Instant::now() + options.timeout.unwrap_or(DEMO_TIMEOUT);
         let mut screen = build_screen(true, Some(deadline), false);
+        if pam::fingerprint_service(|p| p.exists()) {
+            screen.enable_finger(AuthWorker::new(|| Box::new(DemoAuthenticator { delay: DEMO_AUTH_DELAY })), false, Instant::now());
+        }
         log_outcome(mandara_core::session_lock::run(LockMode::Demo, &mut screen)?);
         return Ok(());
     }
@@ -365,13 +373,14 @@ impl LockApp for SessionLocker {
     fn locked(&mut self) {
         if self.screen.is_none() {
             let cfg = mandara_config::ConfigStore::open_default().map(|s| s.snapshot()).unwrap_or_default();
+            let finger = !self.minimal && pam::fingerprint_service(|p| p.exists());
             // Start observing logind/ConsoleKit `PrepareForSleep` before
             // `write_marker()` releases any sleep inhibitor, so locks started
             // outside `lock_before_sleep()` (lid close, `loginctl lock-session`,
             // external idle daemons) do not miss a fast suspend while the look
             // loads. Only spawned when wake mode is active so `Off` / `OnEnter`
             // / `minimal` keep zero background worker threads.
-            let sleep_observer = (!self.minimal && cfg.lock.biometric_trigger.allows_wake()).then(start_sleep_observer);
+            let sleep_observer = (!self.minimal && (cfg.lock.biometric_trigger.allows_wake() || finger && cfg.lock.biometric_trigger == LockBiometricTrigger::Auto)).then(start_sleep_observer);
             // Next, the marker: the shell holds a suspend back until it exists,
             // and theme/wallpaper/avatar loading below must not delay it.
             write_marker();
@@ -382,6 +391,10 @@ impl LockApp for SessionLocker {
                 if self.before_sleep {
                     screen.wake.on_event(wake::WakeEvent::Suspend, Instant::now());
                 }
+            }
+            if finger {
+                let worker = AuthWorker::new(|| Box::new(PamAuthenticator::fingerprint()));
+                screen.enable_finger(worker, self.before_sleep, Instant::now());
             }
             if let Some(state) = &self.keyboard {
                 screen.keyboard(state);
@@ -405,6 +418,16 @@ impl LockApp for SessionLocker {
         if let Some(screen) = &mut self.screen {
             screen.pointer_activity();
         }
+    }
+
+    fn pointer(&mut self, input: &PointerInput) {
+        if let Some(screen) = &mut self.screen {
+            screen.pointer(input);
+        }
+    }
+
+    fn cursor(&self) -> Cursor {
+        self.screen.as_ref().map_or(Cursor::Hidden, LockApp::cursor)
     }
 
     fn display_power(&mut self, power: DisplayPower) {
@@ -520,7 +543,8 @@ fn current_user() -> PasswdEntry {
 /// then `~/.face` (same order as the greeter).
 fn load_avatar(user: &PasswdEntry, size: u32) -> Option<Pixmap> {
     mandara_services::accounts::avatar_candidates(&user.name, Some(&user.home)).into_iter().find_map(|p| {
-        let img = image::open(&p).ok()?;
+        // By its contents: `~/.face` and AccountsService's have no extension.
+        let img = mandara_media::picture::open_image(&p).ok()?;
         let side = img.width().min(img.height());
         let square = img.crop_imm((img.width() - side) / 2, (img.height() - side) / 2, side, side);
         let rgba = square.resize_exact(size, size, image::imageops::FilterType::Lanczos3).to_rgba8();
@@ -678,6 +702,8 @@ pub struct LockScreen {
     /// Eventfd paired with `sleep_rx` so `PrepareForSleep` wakes the Wayland
     /// `poll` loop immediately without idle polling.
     wake_fd: Option<Arc<wake::WakeFd>>,
+    /// The fingerprint reader, where its PAM service is installed.
+    finger: Option<fingerprint::Finger>,
 }
 
 /// Size of the line under the clock, the room between its parts and what it
@@ -771,6 +797,7 @@ impl LockScreen {
             wake: wake::WakeGuard::new(),
             sleep_rx: None,
             wake_fd: None,
+            finger: None,
         }
     }
 
@@ -786,10 +813,14 @@ impl LockScreen {
     /// permits a wake scan, and the user is not already typing or answering
     /// an active PAM prompt.
     fn on_wake_event(&mut self, event: wake::WakeEvent, now: Instant) {
-        if self.demo || !self.look.cfg.biometric_trigger.allows_wake() {
+        if self.demo {
             return;
         }
-        if !self.wake.on_event(event, now) {
+        if self.finger.is_some() {
+            if !self.finger_wake(event, now) {
+                return;
+            }
+        } else if !self.look.cfg.biometric_trigger.allows_wake() || !self.wake.on_event(event, now) {
             return;
         }
         // Typing always wins: never interrupt an in-progress typed password,
@@ -886,7 +917,10 @@ impl LockScreen {
             return;
         }
         if self.password.is_empty() {
-            if self.look.cfg.biometric_trigger.allows_enter() {
+            if self.show_finger(Instant::now()) {
+                return;
+            }
+            if !self.finger_ready() && self.look.cfg.biometric_trigger.allows_enter() {
                 self.start_passwordless();
             } else {
                 self.reject(Note::Info(t("Type your password").into()));
@@ -1167,6 +1201,7 @@ impl LockScreen {
 
 impl LockApp for LockScreen {
     fn key(&mut self, key: KeyInput) {
+        self.finger_typing();
         // Esc leaves an attempt that will not finish; typing during a
         // passwordless check cancels it and starts a password instead. Other
         // keys wait for the check's answer.
@@ -1194,6 +1229,9 @@ impl LockApp for LockScreen {
             return;
         }
         if self.in_grace() {
+            return;
+        }
+        if self.finger_key(&key, Instant::now()) {
             return;
         }
         if self.active_prompt.is_some() {
@@ -1263,7 +1301,17 @@ impl LockApp for LockScreen {
     }
 
     fn pointer_activity(&mut self) {
-        self.in_grace();
+        if !self.in_grace() {
+            self.finger_poke(Instant::now());
+        }
+    }
+
+    fn pointer(&mut self, input: &PointerInput) {
+        self.finger_pointer(input, Instant::now());
+    }
+
+    fn cursor(&self) -> Cursor {
+        self.finger_cursor()
     }
 
     fn display_power(&mut self, power: DisplayPower) {
@@ -1318,6 +1366,7 @@ impl LockApp for LockScreen {
         if self.phase == Phase::Checking || self.active_prompt.is_some() {
             self.poll_attempt(now);
         }
+        self.update_finger(now);
         let stamp = crate::widgets::clock::local_stamp(&chrono::Local::now(), self.ticks_seconds());
         if stamp != self.stamp {
             self.stamp = stamp;
@@ -1336,6 +1385,12 @@ impl LockApp for LockScreen {
         }
         for s in [&mut self.reveal, &mut self.shake, &mut self.exit, &mut self.flash, &mut self.morph, &mut self.spin] {
             moving |= s.step(dt);
+        }
+        if let Some(finger) = &mut self.finger {
+            moving |= finger.step(dt, self.look.reduced_motion);
+            if self.phase == Phase::Unlocking && finger.filled() && self.exit.set_target(1.0) {
+                moving = true;
+            }
         }
         let animate = self.animate_symbols();
         let symbol_window = match self.look.cfg.password_symbols {
@@ -1387,6 +1442,15 @@ impl LockApp for LockScreen {
         }
         if self.look.cfg.widgets.items.iter().any(|w| w.enabled) {
             wait = wait.min(WIDGET_POLL);
+        }
+        if let Some(finger) = &self.finger {
+            if let Some(d) = finger.deadline() {
+                wait = wait.min(d.saturating_duration_since(now));
+            }
+            // Without the eventfd the scan's end has to be looked for.
+            if finger.scanning() && self.wake_fd.is_none() {
+                wait = wait.min(LOAD_POLL);
+            }
         }
         if let Some(d) = self.prompt_deadline {
             wait = wait.min(d.saturating_duration_since(now));
@@ -1681,7 +1745,6 @@ impl LockScreen {
     #[allow(clippy::type_complexity)]
     fn draw_lower(&mut self, info: &SurfaceInfo, pm: &mut PixmapMut<'_>, now: Instant, (fw, fh, cx, lift, alpha, presence, s, unit): (f32, f32, f32, f32, f32, f32, f32, f32)) {
         let p = self.palette.clone();
-        let _ = info;
 
         // Avatar with accent rim and glow.
         let show_avatar = self.look.cfg.show_avatar && self.look.cfg.design != mandara_config::desktop::LockDesign::Meridian;
@@ -1723,7 +1786,10 @@ impl LockScreen {
         let heading = self.look.resolved_greeting(&self.user.display);
         self.text.draw_centered(pm, &heading, &name_font, custom.map_or(cx, |layout| layout.name_x), name_y, p.on_surface, alpha);
 
-        // The password field.
+        // The password field, or the fingerprint in its place.
+        let whole = alpha;
+        let finger = self.finger_view();
+        let alpha = whole * (1.0 - finger);
         let pw = custom.map_or_else(
             || (self.look.cfg.field_width() * unit).min(fw - 48.0 * s).max(160.0 * s),
             |layout| layout.field_width,
@@ -1828,10 +1894,30 @@ impl LockScreen {
         // right-to-left languages), so typing never moves earlier symbols.
         self.draw_field_input(pm, (field_l, field_r, by), text_px, &p, alpha, now);
 
-        // Status line + Caps Lock.
-        let mut y = py + ph + 14.0 * s;
+        let alpha = whole;
+        let size = Self::finger_size(unit);
+        // Meridian's field stands on the horizon, and so does the fingerprint.
+        let meridian = self.look.cfg.design == mandara_config::desktop::LockDesign::Meridian;
         let ui = self.fonts.ui.clone();
         let note_font = Font { family: &ui, size: 14.0 * s, weight: 500, tabular: false, tracking: 0.0 };
+        let card_bottom = custom.and_then(|layout| design::card_bottom(self.look.cfg.design, &layout, unit, show_avatar)).map(|y| y + lift * 0.6);
+        let finger_y = if meridian {
+            py + ph - size / 2.0 - fingerprint::LINE_GAP * unit
+        } else if let Some(bottom) = card_bottom {
+            // On a card, the fingerprint and its line share the room under
+            // the name.
+            let top = name_y + L::NAME_LINE * unit;
+            let line = self.text.measure(self.finger_hint(), &note_font).1;
+            top + (bottom - top - fingerprint::LINE_GAP * s - line) / 2.0
+        } else {
+            by
+        };
+        self.draw_finger(pm, (px + pw / 2.0, finger_y), unit, &p, alpha);
+
+        // Status line + Caps Lock.
+        let field_end = py + ph + 14.0 * s;
+        let finger_end = if meridian { field_end } else { finger_y + size / 2.0 + fingerprint::LINE_GAP * s };
+        let mut y = field_end + (finger_end - field_end) * finger;
         let edge_room = (2.0 * (cx.min(fw - cx) - 24.0 * s)).max(0.0);
         let note_room = match custom {
             Some(layout) if self.look.cfg.design != mandara_config::desktop::LockDesign::Meridian => (layout.card_width - 24.0 * unit).max(pw).min(edge_room),
@@ -1840,7 +1926,7 @@ impl LockScreen {
         match &self.note {
             Some(Note::Error(m)) => {
                 let text = self.text.shortened(m.clone(), &note_font, note_room);
-                y += self.text.draw_centered(pm, &text, &note_font, cx, y, p.urgent_coral, alpha).1 + 6.0 * s;
+                y += self.text.draw_centered(pm, &text, &note_font, cx, y, self.error_ink(&p), alpha).1 + 6.0 * s;
             }
             Some(Note::Info(m)) => {
                 let text = self.text.shortened(m.clone(), &note_font, note_room);
@@ -1849,6 +1935,12 @@ impl LockScreen {
             None if self.phase == Phase::Checking => {
                 y += self.text.draw_centered(pm, t("Checking…"), &note_font, cx, y, p.on_surface_variant, alpha * 0.8).1 + 6.0 * s;
             }
+            None if self.finger_shown() => {
+                let hint = self.text.shortened(self.finger_hint().into(), &note_font, note_room);
+                y += self.text.draw_centered(pm, &hint, &note_font, cx, y, p.on_surface_variant, alpha * finger * self.finger_waiting()).1 + 6.0 * s;
+            }
+            // The switch button keeps its place when a note comes and goes.
+            None if self.finger.is_some() => y += self.text.measure(self.finger_hint(), &note_font).1 + 6.0 * s,
             None => {}
         }
         if self.keyboard.caps_lock {
@@ -1860,7 +1952,11 @@ impl LockScreen {
             paint::fill(pm, &chip, &paint::solid(p.warning_amber, 0.16 * alpha));
             paint::fill(pm, &paint::circle(cx - chip_w / 2.0 + 14.0 * s, y + chip_h / 2.0, 3.5 * s), &paint::solid(p.warning_amber, alpha));
             self.text.draw(pm, caps, &note_font, cx - chip_w / 2.0 + 24.0 * s, y + 4.0 * s, p.warning_amber, alpha);
+            y += chip_h + 6.0 * s;
         }
+        // Under a card the button keeps clear of its edge.
+        let button_y = y.max(card_bottom.unwrap_or(0.0)) + fingerprint::LINE_GAP * s;
+        self.draw_finger_button(info, pm, (cx, button_y), &p, alpha);
 
         // Footer: demo hint, keyboard layout.
         let foot = Font { family: &self.fonts.ui, size: 12.5 * s, weight: 450, tabular: false, tracking: 0.02 };
@@ -2465,6 +2561,7 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::pam::{Conversation, Prompt};
+    use mandara_core::session_lock::PointerKind;
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
@@ -2477,6 +2574,18 @@ mod tests {
             };
             AuthResult { ok: password.as_str() == "open sesame", error: Some("nope".into()), messages: vec![("Account locked for 10 minutes".into(), true)] }
         }
+    }
+
+    /// `~/.face` is a picture without an extension to go by.
+    #[test]
+    fn a_face_without_an_extension_is_shown() {
+        let home = tempfile::tempdir().unwrap();
+        let picture = image::RgbaImage::from_pixel(6, 4, image::Rgba([200, 30, 60, 255]));
+        picture.save_with_format(home.path().join(".face"), image::ImageFormat::Png).unwrap();
+        // (No account of this name has a picture of its own.)
+        let user = PasswdEntry { display: String::new(), name: "no-such-user-of-the-tests".into(), home: home.path().into() };
+        let avatar = load_avatar(&user, 8).expect("the picture");
+        assert_eq!((avatar.width(), avatar.height()), (8, 8));
     }
 
     /// A PAM module that never answers, until `release` is set.
@@ -3139,7 +3248,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let c = Arc::clone(&calls);
         let mut s = screen_with(false, move || Box::new(CountingPam(Arc::clone(&c))));
-        assert_eq!(s.look.cfg.biometric_trigger, LockBiometricTrigger::Off);
+        assert_eq!(s.look.cfg.biometric_trigger, LockBiometricTrigger::Auto);
         press(&mut s, keys::RETURN);
         assert_eq!(s.phase, Phase::Idle);
         assert_eq!(s.note, Some(Note::Info(t("Type your password").into())));
@@ -3352,6 +3461,392 @@ mod tests {
         hung_release.store(true, Ordering::Release);
         press(&mut s, keys::RETURN);
         assert_eq!(settle(&mut s), AppControl::Unlock);
+    }
+
+    /// What the scripted fingerprint reader does next.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Touch {
+        Match,
+        Miss,
+        /// The scan ends without a touch.
+        End,
+        /// The service asks for a password.
+        Ask,
+    }
+
+    /// A fingerprint service run by a script; it reports that it waits for a
+    /// finger unless `absent`.
+    struct Reader {
+        touches: Arc<Mutex<std::sync::mpsc::Receiver<Touch>>>,
+        scans: Arc<AtomicUsize>,
+        absent: bool,
+    }
+
+    impl Authenticator for Reader {
+        fn authenticate(&mut self, _: &str, conv: &mut dyn Conversation) -> AuthResult {
+            self.scans.fetch_add(1, Ordering::AcqRel);
+            let failed = || AuthResult { ok: false, error: Some("no finger".into()), messages: Vec::new() };
+            if self.absent {
+                return failed();
+            }
+            let _ = conv.answer(Prompt::Info("Place your finger on the reader"));
+            loop {
+                match self.touches.lock().unwrap().recv() {
+                    Ok(Touch::Match) => return AuthResult { ok: true, error: None, messages: Vec::new() },
+                    Ok(Touch::Miss) => {
+                        let _ = conv.answer(Prompt::Error("Failed to match fingerprint"));
+                    }
+                    Ok(Touch::Ask) => return AuthResult { ok: conv.answer(Prompt::Secret("Password: ")).is_ok(), error: None, messages: Vec::new() },
+                    Ok(Touch::End) | Err(_) => return failed(),
+                }
+            }
+        }
+    }
+
+    /// A screen with a scripted reader, its touches and its scan count.
+    fn screen_with_reader(trigger: LockBiometricTrigger, absent: bool) -> (LockScreen, std::sync::mpsc::Sender<Touch>, Arc<AtomicUsize>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (touches, scans) = (Arc::new(Mutex::new(rx)), Arc::new(AtomicUsize::new(0)));
+        let mut s = screen(false);
+        s.look.cfg.biometric_trigger = trigger;
+        let count = Arc::clone(&scans);
+        let worker = AuthWorker::new(move || Box::new(Reader { touches: Arc::clone(&touches), scans: Arc::clone(&count), absent }));
+        s.enable_finger(worker, false, Instant::now());
+        (s, tx, scans)
+    }
+
+    #[test]
+    fn the_fingerprint_comes_first_and_a_match_fills_it_before_the_screen_opens() {
+        let (mut s, touch, _) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        assert!(s.finger_shown());
+        touch.send(Touch::Match).unwrap();
+        pump_until(&mut s, |s| s.phase == Phase::Unlocking);
+        assert!(s.exit.target() < 0.5, "the match is shown first");
+        assert_eq!(settle(&mut s), AppControl::Unlock);
+    }
+
+    #[test]
+    fn a_miss_shows_and_running_out_of_tries_brings_the_password_field() {
+        let (mut s, touch, _) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        touch.send(Touch::Miss).unwrap();
+        pump_until(&mut s, |s| s.note == Some(Note::Error("Failed to match fingerprint".into())));
+        assert!(s.finger_shown());
+        touch.send(Touch::Miss).unwrap();
+        touch.send(Touch::End).unwrap();
+        pump_until(&mut s, |s| !s.finger_shown());
+        assert_eq!(s.phase, Phase::Idle);
+        type_text(&mut s, "open sesame");
+        press(&mut s, keys::RETURN);
+        assert_eq!(settle(&mut s), AppControl::Unlock);
+    }
+
+    /// The scan now running, as the reader's worker sees it.
+    fn scans_reach(s: &mut LockScreen, scans: &AtomicUsize, wanted: usize, now: Instant) {
+        let start = Instant::now();
+        while scans.load(Ordering::Acquire) < wanted || s.finger.as_ref().is_some_and(|f| f.silent_for_now()) {
+            assert!(start.elapsed() < Duration::from_secs(5), "{} of {wanted} scans", scans.load(Ordering::Acquire));
+            s.update(now);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_miss_and_then_no_touch_leaves_the_tries_that_remain() {
+        let (mut s, touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        let mut now = Instant::now();
+        touch.send(Touch::Miss).unwrap();
+        pump_until(&mut s, |s| s.note.is_some());
+        now += Duration::from_secs(30);
+        s.update(now);
+        touch.send(Touch::End).unwrap();
+        scans_reach(&mut s, &scans, 2, now);
+        assert!(s.finger_shown(), "still scanning");
+    }
+
+    #[test]
+    fn the_reader_goes_on_behind_the_password_until_its_tries_are_used_up() {
+        let (mut s, touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        let mut now = Instant::now();
+        scans_reach(&mut s, &scans, 1, now);
+        press(&mut s, keys::TAB);
+        now += Duration::from_secs(30);
+        touch.send(Touch::End).unwrap();
+        scans_reach(&mut s, &scans, 2, now);
+        assert!(!s.finger_shown());
+        touch.send(Touch::Miss).unwrap();
+        touch.send(Touch::End).unwrap();
+        pump_until(&mut s, |s| s.finger.as_ref().is_some_and(|f| !f.scanning()));
+        s.finger_poke(now);
+        pass_time(&mut s, &mut now, 100);
+        assert_eq!(scans.load(Ordering::Acquire), 2, "out of tries, it isn't started unseen");
+        press(&mut s, keys::TAB);
+        scans_reach(&mut s, &scans, 3, now);
+    }
+
+    #[test]
+    fn typing_wakes_a_reader_that_rests_in_either_view() {
+        for behind in [false, true] {
+            let (mut s, touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, false);
+            let mut now = Instant::now();
+            scans_reach(&mut s, &scans, 1, now);
+            if behind {
+                press(&mut s, keys::TAB);
+            }
+            // Quiet scans until the reader rests.
+            let mut ended = 0;
+            loop {
+                now += Duration::from_secs(30);
+                ended += 1;
+                assert!(ended < 100, "it never rests");
+                touch.send(Touch::End).unwrap();
+                let start = Instant::now();
+                let rests = |s: &LockScreen| s.finger.as_ref().is_some_and(|f| !f.scanning());
+                while !rests(&s) && scans.load(Ordering::Acquire) == ended {
+                    assert!(start.elapsed() < Duration::from_secs(5), "scan {ended} doesn't end");
+                    s.update(now);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                if rests(&s) {
+                    break;
+                }
+                scans_reach(&mut s, &scans, ended + 1, now);
+            }
+            assert!(ended > 5, "it rested after {ended} scans");
+            type_text(&mut s, "a");
+            assert!(s.finger.as_ref().is_some_and(|f| f.scanning()), "behind the password: {behind}");
+            assert!(!s.finger_shown());
+            assert_eq!(s.password.chars().count(), 1);
+        }
+    }
+
+    #[test]
+    fn a_reader_that_says_nothing_is_given_up_on() {
+        struct Mute(Arc<Mutex<std::sync::mpsc::Receiver<()>>>);
+        impl Authenticator for Mute {
+            fn authenticate(&mut self, _: &str, _: &mut dyn Conversation) -> AuthResult {
+                let _ = self.0.lock().unwrap().recv();
+                AuthResult { ok: true, error: None, messages: Vec::new() }
+            }
+        }
+        let (free, hung) = std::sync::mpsc::channel();
+        let hung = Arc::new(Mutex::new(hung));
+        let mut s = screen(false);
+        s.look.cfg.biometric_trigger = LockBiometricTrigger::Auto;
+        let now = Instant::now();
+        s.enable_finger(AuthWorker::new(move || Box::new(Mute(Arc::clone(&hung)))), false, now);
+        s.update(now + Duration::from_secs(29));
+        assert!(s.finger_shown());
+        let deadline = s.finger.as_ref().and_then(|f| f.deadline()).expect("the screen wakes for it");
+        s.update(deadline);
+        assert!(!s.finger_shown() && !s.finger_ready());
+        assert!(s.finger.as_ref().is_some_and(|f| f.deadline().is_none() && !f.scanning()));
+        free.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        s.update(deadline + Duration::from_secs(1));
+        assert_eq!(s.phase, Phase::Idle, "its late answer counts for nothing");
+    }
+
+    #[test]
+    fn a_late_answer_with_the_displays_off_waits_for_them() {
+        let (mut s, touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        let now = Instant::now();
+        while scans.load(Ordering::Acquire) == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // Its last scan failed, and this one hasn't been heard yet.
+        s.finger.as_mut().unwrap().seem_away();
+        s.on_wake_event(wake::WakeEvent::DisplayOff, now);
+        scans_reach(&mut s, &scans, 1, now);
+        assert!(!s.finger_shown());
+        touch.send(Touch::End).unwrap();
+        let mut later = now;
+        pass_time(&mut s, &mut later, 100);
+        assert_eq!(scans.load(Ordering::Acquire), 1, "no scan while the displays are off");
+        s.on_wake_event(wake::WakeEvent::DisplayOn, later);
+        assert!(s.finger_shown());
+    }
+
+    #[test]
+    fn typing_goes_to_the_password_which_never_waits_for_the_reader() {
+        let (mut s, _touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        type_text(&mut s, "open sesame");
+        assert!(!s.finger_shown());
+        assert_eq!(s.password.as_str(), "open sesame");
+        press(&mut s, keys::RETURN);
+        assert_eq!(settle(&mut s), AppControl::Unlock);
+        assert!(scans.load(Ordering::Acquire) <= 1);
+    }
+
+    #[test]
+    fn tab_and_the_button_switch_both_ways_and_keep_one_scan() {
+        let (mut s, touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        s.reveal.snap_to(1.0);
+        press(&mut s, keys::TAB);
+        assert!(!s.finger_shown());
+        press(&mut s, keys::TAB);
+        assert!(s.finger_shown());
+        for design in mandara_config::desktop::LockDesign::ALL {
+            s.look.cfg.design = design;
+            for shown in [false, true] {
+                let info = SurfaceInfo { output: "TEST-1".into(), width: 1280, height: 800, scale: 1.5, focused: true };
+                let mut pm = Pixmap::new(1920, 1200).unwrap();
+                s.draw(&info, &mut pm.as_mut(), Instant::now());
+                // Finds the button from what the pointer sees.
+                let at = |x: u32, y: u32, kind| PointerInput { kind, output: "TEST-1".into(), x: x as f32, y: y as f32 };
+                let spot = (0..800).step_by(8).flat_map(|y| (0..1280).step_by(8).map(move |x| (x, y))).find(|(x, y)| {
+                    s.pointer(&at(*x, *y, PointerKind::Moved));
+                    s.cursor() == Cursor::Hand
+                });
+                let (x, y) = spot.unwrap_or_else(|| panic!("{design:?} has no button"));
+                s.pointer(&at(x, y, PointerKind::Pressed));
+                assert_eq!(s.finger_shown(), shown, "{design:?}");
+            }
+        }
+        press(&mut s, keys::TAB);
+        assert_eq!(s.cursor(), Cursor::Hidden, "a key hides the cursor");
+        // The scan goes on behind the password field, and unlocks there too.
+        assert!(!s.finger_shown());
+        touch.send(Touch::Match).unwrap();
+        assert_eq!(wait_for_unlock_of(&mut s), AppControl::Unlock);
+        assert_eq!(scans.load(Ordering::Acquire), 1);
+    }
+
+    fn wait_for_unlock_of(s: &mut LockScreen) -> AppControl {
+        pump_until(s, |s| s.phase == Phase::Unlocking);
+        settle(s)
+    }
+
+    #[test]
+    fn a_reader_that_never_answers_leaves_the_password_alone() {
+        let (mut s, _touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, true);
+        pump_until(&mut s, |s| !s.finger_shown());
+        assert!(!s.show_finger(Instant::now()), "no button to a reader that isn't there");
+        // A few more tries, then it stops.
+        let mut now = Instant::now();
+        for _ in 0..400 {
+            now += Duration::from_millis(50);
+            s.update(now);
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        assert_eq!(scans.load(Ordering::Acquire), 4);
+        assert!(!s.finger_shown() && s.note.is_none());
+    }
+
+    /// Lets the reader answer while `steps` of 50 ms pass on the screen.
+    fn pass_time(s: &mut LockScreen, now: &mut Instant, steps: usize) {
+        for _ in 0..steps {
+            *now += Duration::from_millis(50);
+            s.update(*now);
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    }
+
+    #[test]
+    fn a_reader_that_asks_and_then_fails_at_once_is_not_asked_forever() {
+        let (mut s, touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        (0..50).for_each(|_| touch.send(Touch::End).unwrap());
+        let mut now = Instant::now();
+        pass_time(&mut s, &mut now, 600);
+        assert_eq!(scans.load(Ordering::Acquire), 4);
+        assert!(!s.finger_shown(), "the password field takes over");
+        assert!(s.show_finger(now), "the button asks it again");
+    }
+
+    #[test]
+    fn no_retry_starts_while_the_displays_are_off() {
+        let (mut s, _touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, true);
+        let mut now = Instant::now();
+        pump_until(&mut s, |s| !s.finger_shown());
+        let before = scans.load(Ordering::Acquire);
+        s.on_wake_event(wake::WakeEvent::DisplayOff, now);
+        assert!(s.finger.as_ref().is_some_and(|f| f.deadline().is_none()), "nothing wakes the screen for it");
+        pass_time(&mut s, &mut now, 100);
+        assert_eq!(scans.load(Ordering::Acquire), before);
+        s.on_wake_event(wake::WakeEvent::DisplayOn, now);
+        pass_time(&mut s, &mut now, 5);
+        assert!(scans.load(Ordering::Acquire) > before, "waking tries again");
+    }
+
+    #[test]
+    fn without_the_reader_enter_and_waking_use_the_passwords_service() {
+        for trigger in [LockBiometricTrigger::OnEnter, LockBiometricTrigger::OnWake] {
+            let (mut s, _touch, scans) = screen_with_reader(trigger, true);
+            press(&mut s, keys::RETURN);
+            pump_until(&mut s, |s| !s.finger_shown());
+            assert_eq!((scans.load(Ordering::Acquire) > 0, s.attempts), (true, 0));
+            if trigger == LockBiometricTrigger::OnEnter {
+                press(&mut s, keys::RETURN);
+            } else {
+                s.on_wake_event(wake::WakeEvent::DisplayOff, Instant::now());
+                s.on_wake_event(wake::WakeEvent::DisplayOn, Instant::now());
+            }
+            assert_eq!(s.attempt_kind, Some(AttemptKind::Passwordless), "{trigger:?}");
+        }
+    }
+
+    #[test]
+    fn quiet_scans_repeat_only_while_someone_can_see_the_screen() {
+        let (mut s, touch, scans) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        let mut now = Instant::now();
+        let mut quiet_end = |s: &mut LockScreen| {
+            touch.send(Touch::End).unwrap();
+            now += Duration::from_secs(30);
+            std::thread::sleep(Duration::from_millis(20));
+            s.update(now);
+            std::thread::sleep(Duration::from_millis(20));
+            now
+        };
+        quiet_end(&mut s);
+        assert_eq!(scans.load(Ordering::Acquire), 2);
+        assert!(s.finger_shown());
+        s.on_wake_event(wake::WakeEvent::DisplayOff, Instant::now());
+        let now = quiet_end(&mut s);
+        assert_eq!(scans.load(Ordering::Acquire), 2, "no scan while the displays are off");
+        s.on_wake_event(wake::WakeEvent::DisplayOn, now);
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(scans.load(Ordering::Acquire), 3);
+        assert!(s.finger_shown());
+    }
+
+    #[test]
+    fn a_fingerprint_service_that_asks_for_a_password_gets_none() {
+        let (mut s, touch, _) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        touch.send(Touch::Ask).unwrap();
+        pump_until(&mut s, |s| !s.finger_shown());
+        assert!(s.active_prompt.is_none());
+        assert_eq!(s.phase, Phase::Idle);
+    }
+
+    #[test]
+    fn a_waiting_fingerprint_is_still_and_its_answer_wakes_the_screen() {
+        let (mut s, touch, _) = screen_with_reader(LockBiometricTrigger::Auto, false);
+        still_face(&mut s);
+        let mut now = Instant::now();
+        std::thread::sleep(Duration::from_millis(20));
+        for _ in 0..500 {
+            now += Duration::from_millis(16);
+            s.update(now);
+        }
+        assert!(!s.animating);
+        assert!(s.next_wakeup(now) > ANIMATION_TICK);
+        let fd = s.wake_fd().expect("eventfd").try_clone_to_owned().unwrap();
+        touch.send(Touch::Match).unwrap();
+        let mut fds = [rustix::event::PollFd::new(&fd, rustix::event::PollFlags::IN)];
+        let limit = rustix::event::Timespec { tv_sec: 2, tv_nsec: 0 };
+        assert_eq!(rustix::event::poll(&mut fds, Some(&limit)).unwrap(), 1);
+    }
+
+    #[test]
+    fn off_and_on_enter_start_with_the_password() {
+        let (s, _touch, _) = screen_with_reader(LockBiometricTrigger::Off, false);
+        assert!(s.finger.is_none());
+        let (mut s, touch, scans) = screen_with_reader(LockBiometricTrigger::OnEnter, false);
+        assert!(!s.finger_shown());
+        assert_eq!(scans.load(Ordering::Acquire), 0);
+        press(&mut s, keys::RETURN);
+        assert!(s.finger_shown());
+        touch.send(Touch::Match).unwrap();
+        assert_eq!(wait_for_unlock_of(&mut s), AppControl::Unlock);
     }
 
     #[test]
@@ -3828,6 +4323,32 @@ mod tests {
                 s.rtl = rtl;
                 type_text(&mut s, "secret");
                 save(&mut s, &format!("{}{}", design.id(), if rtl { "-rtl" } else { "" }));
+            }
+        }
+        // The fingerprint: waiting, a miss, a match on its way, and the
+        // password field with the way back.
+        for dark in [true, false] {
+            for design in mandara_config::desktop::LockDesign::ALL {
+                let (mut s, _touch, _) = screen_with_reader(LockBiometricTrigger::Auto, false);
+                s.palette = mandara_theme::engine::default_palette(dark);
+                let mut look = look::LockLook::default();
+                look.cfg.design = design;
+                look.cfg.background = mandara_config::desktop::LockBackground::Color;
+                look.cfg.show_battery = false;
+                s.set_look(look, None);
+                s.reveal.snap_to(1.0);
+                let name = format!("finger-{}-{}", design.id(), if dark { "dark" } else { "light" });
+                save(&mut s, &format!("{name}-wait"));
+                for (state, values) in [("flow", (0.3, 0.0, 0.0)), ("match", (0.6, 0.0, 0.0)), ("matched", (1.0, 0.0, 0.0)), ("miss", (0.0, 1.0, 1.0))] {
+                    if state == "miss" {
+                        s.note = Some(Note::Error("Failed to match fingerprint".into()));
+                    }
+                    s.finger.as_mut().unwrap().pose(values);
+                    save(&mut s, &format!("{name}-{state}"));
+                }
+                press(&mut s, keys::TAB);
+                s.finger.as_mut().unwrap().step(1.0, true);
+                save(&mut s, &format!("{name}-password"));
             }
         }
         for (rtl, dots, tag) in [(false, false, ""), (true, false, "-rtl"), (false, true, "-dots")] {

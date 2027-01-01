@@ -165,6 +165,17 @@ plugin on; switching a plugin off hides its card, which stays on its tab
 and comes back when you switch the plugin on again. Switching a plugin on
 by itself doesn't add its card to a tab, so you choose where it goes.
 
+Community plugins can control the shell itself: volume, displays, Wi-Fi,
+bars, looks, power and everything else `mandara msg` can do. Each part of the
+shell is its own permission, off until you switch it on under *Studio → Plugins
+→ the plugin → Permissions*, and you can switch it off again at any time.
+Before a plugin turns off or restarts the computer, installs or removes
+software, runs a program, opens files or goes to a web address it picked,
+Mandara shows you the exact command and asks. Smaller changes, such as deleting
+a note or closing a window, need only a click in the plugin. Passwords,
+permissions, other plugins and Mandara's settings file are never open to them
+([how plugin authors use it](../PLUGINS.md#controlling-the-shell)).
+
 Every Mandara plugin can be **switched off**, which stops everything it
 runs (bar item, sidebar card, launcher entries and any background polling),
 or **removed**: taken out of the bar and sidebar and parked under
@@ -351,47 +362,65 @@ open shelves without asking.
 
 While Stash is on, Mandara serves the files on its open shelves on the session
 bus, so that a file manager's own shelf can be the same one. The name and the
-interface are `org.mandara.Shelf1`, the object `/org/mandara/Shelf1`; nothing
-is there while Stash is off. Another desktop may serve the same interface.
+interface are `sh.mandara.Shelf1`, the object `/sh/mandara/Shelf1`; nothing is
+there while Stash is off. Another desktop may serve the same interface.
 
 | Method | In | Out |
 | --- | --- | --- |
-| `List` | | `t` revision, `a(tba(tsb))` shelves |
-| `Add` | `t` shelf, `as` URIs | `t` revision, `t` the shelf they're on |
+| `List` | | `t` revision, `b` cut short, `a(tba{sv}a(tsba{sv}))` shelves |
+| `Add` | `t` shelf, `as` URIs | `t` revision, `a(stt)` files: what became of each, its shelf and its item |
 | `Remove` | `at` items | `t` revision |
-| `Moved` | `a(ss)` files: the URI each had, and has | `t` revision |
+| `Moved` | `a(ss)` files: the URI each had, and has | `t` revision, `as` files: what became of each |
 | signal `Changed` | | `t` revision |
 
 - `List` gives every open shelf, oldest first: its id, whether it is
-  minimized, and its files as id, `file://` URI and whether it is a folder.
-  Anything else on a shelf isn't listed, nor is what the user drops past 5,000
-  files in all.
+  minimized, what else there is to say of it, and its files as id, `file://`
+  URI, whether it is a folder, and what else there is to say. Nothing else is
+  said yet: both dictionaries are empty, and a reader passes over the names it
+  doesn't know. Anything on a shelf that isn't a file isn't listed.
+- A list holds 5,000 files at most. Where the shelves have more, since the user
+  can drop more, it is cut short and says so (`true`): a file that isn't in such
+  a list may still be on a shelf, so don't take it for one taken off.
+- `Add` and `Moved` answer for each file, in the order they were named. One that
+  can't be done never keeps the others from it:
+
+  | Answer | From | What became of the file |
+  | --- | --- | --- |
+  | `added` | `Add` | It is on that shelf now, as that item. |
+  | `held` | `Add` | It was on that shelf already, as that item. |
+  | `full` | `Add` | Left out: shelves share 5,000 files at most. |
+  | `moved` | `Moved` | Its items are at its new place. |
+  | `unheld` | `Moved` | No shelf has it where it was. |
+  | `missing` | both | Nothing is there: left out, or left where it was. |
+  | `unreachable` | both | Its drive didn't answer. Nothing was done, then or later; ask again after a while. |
+  | `invalid` | both | Not the `file://` URI of a file on this computer. |
+
+  Take an answer you don't know for one that wasn't done. Where a file is on no
+  shelf, `Add` says shelf `0` and item `0`.
 - `Add` keeps files by reference, also pictures while *Copy dropped picture
   files* is on. Shelf `0` is the newest open one, left minimized if it is; where
-  none is open, one opens at the side of the screen. A file already on a shelf,
-  one that isn't there, and one past the 5,000 files shelves share are left
-  out. The answer names the shelf the new files are on, or where none is new
-  the one that has them already (`0`: none has).
+  none is open, one opens at the side of the screen once there is a file for it.
 - `Remove` takes items off by id, whatever shelf they're on, and ignores ids
-  that aren't there. The files themselves are never touched.
+  that aren't there. It looks at no file, so it works while a drive doesn't
+  answer. The files themselves are never touched.
 - `Moved` puts each item of a moved file at its new place, all at once, closed
-  shelves included. A file that isn't at its new place is left as it was. For a
-  folder that moved, name the items inside it one by one.
+  shelves included. For a folder that moved, name the items inside it one by
+  one. Files that take each other's names go together: where one of them stays,
+  the one that takes its name stays too, with the same answer. Name each file
+  once; said to be somewhere else too, the second is `invalid`.
 - A call takes at most 500 files to add and 5,000 to remove or move
-  (`LimitsExceeded` past that), and only absolute `file://` URIs of this
-  computer, without `.` or `..` and never `/` itself; one that isn't fails the
-  whole call
-  (`InvalidArgs`), and so does a shelf that isn't open.
+  (`LimitsExceeded` past that). A URI is absolute, of this computer, without `.`
+  or `..`, never `/` itself, and 12 KiB long at most. A shelf that isn't open
+  fails the whole call (`InvalidArgs`).
 - Calls are done in the order they come, each before the next begins, `List`
   among them: a list shows everything asked before it, and nothing asked before
   it happens after it. Where an answer was lost, ask for the list before telling
   anything again: a second `Moved` could follow another file that has the old
   name by now.
-- A call that fails isn't done, then or later. Files are looked at for three
-  seconds at most: on a drive that doesn't answer, `Add` and `Moved` then fail
-  (`Failed`), and so does each later one, at once, until the drive answers.
-  `List` and `Remove` look at no files, but wait for the calls before them, each
-  of which may take those three seconds. The rest of Mandara doesn't wait at all.
+- Files are looked at for a second each and three seconds in all. One that takes
+  longer is `unreachable`, and until its drive answers so is every other file on
+  it, at once; files elsewhere are done as ever. `List` and `Remove` wait only
+  for the calls before them. The rest of Mandara doesn't wait at all.
 - The same `Add` or `Moved` again, while the first still waits and nothing else
   was to change since, is that one. Up to 16 calls wait; more are refused
   (`LimitsExceeded`).
@@ -401,7 +430,9 @@ is there while Stash is off. Another desktop may serve the same interface.
 
 A program that follows the shelf shouldn't answer a change with a change:
 compare what `List` says with what it said last, and send only what differs
-because of your own user.
+because of your own user. It shouldn't name files the shelf would show where
+they shouldn't be seen, like those on an encrypted drive: the shelf keeps their
+names once the drive is locked.
 
 ## Games
 

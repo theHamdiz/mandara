@@ -87,10 +87,10 @@
     "crop": [
       2,
       2,
-      574,
-      847
+      766,
+      1140
     ],
-    "radius": 39
+    "radius": 52
   },
   {
     "id": "resources",
@@ -224,10 +224,10 @@
     "crop": [
       2,
       2,
-      646,
-      885
+      862,
+      1181
     ],
-    "radius": 39
+    "radius": 52
   },
   {
     "id": "wallpaper",
@@ -277,10 +277,10 @@
     "crop": [
       2,
       2,
-      622,
-      850
+      830,
+      1144
     ],
-    "radius": 39
+    "radius": 52
   },
   {
     "id": "net-speed",
@@ -959,6 +959,14 @@
     "palette": "obsidian",
     "motif": "peers",
     "angle": 5,
+    "panel": null
+  },
+  {
+    "id": "quick-controls",
+    "name": "Quick controls",
+    "palette": "corniche",
+    "motif": "keys",
+    "angle": -5,
     "panel": null
   }
 ]

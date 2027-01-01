@@ -20,6 +20,7 @@ pub mod lifecycle;
 pub mod live_wallpaper;
 pub mod plugin;
 pub mod settings_scope;
+pub mod shell_control;
 pub mod vet;
 pub mod wasm;
 
