@@ -394,7 +394,7 @@ pub enum Pill<'a> {
 
 impl Pill<'_> {
     /// Changes with how it looks.
-    pub fn key(&self) -> ([u64; 11], [[u8; 4]; 2]) {
+    pub fn key(&self) -> ([u64; 12], [[u8; 4]; 2]) {
         match self {
             Self::Own => Default::default(),
             Self::Glass(glass, ink) => (glass.key(), [ink.to_rgba8(); 2]),
