@@ -172,3 +172,26 @@ fn distribution_packages_ship_every_companion_beside_the_shell() {
     }
     assert!(deb.iter().any(|(s, _)| s.ends_with("gemma.LICENSE")) && rpm.iter().any(|(s, _)| s.ends_with("gemma.LICENSE")));
 }
+
+/// Every distribution package gives the old login screen back before its
+/// `/usr/bin/mandara`, which greetd runs, is gone; an update doesn't.
+#[test]
+fn removing_a_package_brings_the_old_login_screen_back() {
+    const COMMAND: &str = "/usr/bin/mandara greeter uninstall --apply";
+    let read = |path: &str| std::fs::read_to_string(crate::root().join(path)).unwrap();
+    let manifest: toml::Value = toml::from_str(&read("crates/mandara-app/Cargo.toml")).unwrap();
+    let metadata = &manifest["package"]["metadata"];
+    assert_eq!(metadata["deb"]["maintainer-scripts"].as_str(), Some("../../packaging/deb"));
+    let prerm = read("packaging/deb/prerm");
+    assert!(prerm.contains(COMMAND) && prerm.contains("[ \"$1\" = remove ]"), "{prerm}");
+    let rpm = metadata["generate-rpm"]["pre_uninstall_script"].as_str().unwrap();
+    assert!(rpm.contains(COMMAND) && rpm.contains("[ \"$1\" = 0 ]"), "{rpm}");
+    let hook = read("packaging/arch/mandara-login.hook");
+    for line in ["Operation = Remove", "Type = Path", "Target = usr/bin/mandara", "When = PreTransaction", &format!("Exec = {COMMAND}")] {
+        assert!(hook.lines().any(|l| l == line), "{line}: {hook}");
+    }
+    // (The -bin recipe in the AUR is made from PKGBUILD.in at each release.)
+    for recipe in ["packaging/arch/PKGBUILD.in", "packaging/aur/mandara-shell/PKGBUILD", "packaging/aur/mandara-shell-git/PKGBUILD"] {
+        assert!(read(recipe).contains("mandara-login.hook -t \"$pkgdir/usr/share/libalpm/hooks/\""), "{recipe}");
+    }
+}

@@ -13019,3 +13019,7 @@
 "{compositor} isn't installed." = "{compositor} 未安装。"
 "{compositor} isn't installed. Install it now ({package}, from your distribution's repositories)?" = "{compositor} 未安装。现在安装吗（{package}，来自你的发行版仓库）？"
 "{system}'s own repositories don't have {compositor}." = "{system} 的官方仓库中没有 {compositor}。"
+"Mandara Login stays, as you asked. To remove it later: {command}" = "已按你的要求保留 Mandara Login。以后要移除它，请运行：{command}"
+"Mandara Login is removed too, and the login screen you used before comes back. This needs your administrator password." = "Mandara Login 也会被移除，并恢复你之前使用的登录界面。这需要管理员密码。"
+"Your login screen is back. You'll see it at the next restart." = "已恢复你之前的登录界面，下次重启时就会看到。"
+"The login screen couldn't be changed back, so Mandara wasn't uninstalled. Run the uninstall again, or keep Mandara Login with {option}." = "无法恢复之前的登录界面，因此没有卸载 Mandara。请再次运行卸载，或使用 {option} 保留 Mandara Login。"

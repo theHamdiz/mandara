@@ -4931,7 +4931,9 @@ Manage compositor drop-in
 Manage the desktop in COSMIC Settings, or edit its native bindings in Keyboard shortcuts → Compositor. Default bindings become personal overrides; packaged defaults stay intact. To start Mandara with COSMIC, add it in COSMIC Settings → Applications → Startup applications.
 Mandara
 Mandara Corniche
+Mandara Login is removed too, and the login screen you used before comes back. This needs your administrator password.
 Mandara Login shows your wallpaper when your account is picked (a copy goes to /var/lib/mandara-login)
+Mandara Login stays, as you asked. To remove it later: {command}
 Mandara Login's packages arrive with the next boot: {packages}. After restarting, switch to it in Studio → Login & Lock Screens → Login → Login manager, or run: {command}
 Mandara Looks
 Mandara Obsidian
@@ -9244,6 +9246,7 @@ The local agent could not compile this command
 The location you add here is public and allows weather requests on this screen. Studio previews do not contact the weather service.
 The lock screen did not confirm that the session is locked
 The lock screen's text
+The login screen couldn't be changed back, so Mandara wasn't uninstalled. Run the uninstall again, or keep Mandara Login with {option}.
 The login screen is up to date
 The login screen isn't allowed to do this ({error}). See {doc}
 The login screen runs an older copy of Mandara
@@ -10922,6 +10925,7 @@ Your latest changes are not saved yet ({error}).
 Your local repositories at a glance: branch, uncommitted changes, unpushed commits
 Your location
 Your location and time zone
+Your login screen is back. You'll see it at the next restart.
 Your logo or picture at boot
 Your looks
 Your machine at a glance, screen time, the next prayer, a search field, your GitHub year, exchange rates, AI usage and your games

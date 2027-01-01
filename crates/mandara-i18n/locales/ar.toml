@@ -13116,3 +13116,7 @@
 "{compositor} isn't installed." = "‏{compositor} غير مثبّت."
 "{compositor} isn't installed. Install it now ({package}, from your distribution's repositories)?" = "‏{compositor} غير مثبّت. هل تريد تثبيته الآن ({package}، من مستودعات توزيعتك)؟"
 "{system}'s own repositories don't have {compositor}." = "لا تحتوي مستودعات {system} الرسمية على {compositor}."
+"Mandara Login stays, as you asked. To remove it later: {command}" = "يبقى Mandara Login كما طلبت. لإزالته لاحقًا: {command}"
+"Mandara Login is removed too, and the login screen you used before comes back. This needs your administrator password." = "يُزال Mandara Login أيضًا، وتعود شاشة الدخول التي كنت تستخدمها من قبل. يحتاج هذا إلى كلمة مرور المسؤول."
+"Your login screen is back. You'll see it at the next restart." = "عادت شاشة الدخول السابقة. ستراها عند إعادة التشغيل القادمة."
+"The login screen couldn't be changed back, so Mandara wasn't uninstalled. Run the uninstall again, or keep Mandara Login with {option}." = "تعذّرت إعادة شاشة الدخول السابقة، لذلك لم تُزل المندرة. أعد محاولة الإزالة، أو أبقِ Mandara Login باستخدام {option}."

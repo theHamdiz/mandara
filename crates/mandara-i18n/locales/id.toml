@@ -12785,3 +12785,7 @@
 "{compositor} isn't installed." = "{compositor} tidak terpasang."
 "{compositor} isn't installed. Install it now ({package}, from your distribution's repositories)?" = "{compositor} tidak terpasang. Pasang sekarang ({package}, dari repositori distribusi Anda)?"
 "{system}'s own repositories don't have {compositor}." = "Repositori resmi {system} tidak memiliki {compositor}."
+"Mandara Login stays, as you asked. To remove it later: {command}" = "Mandara Login tetap ada, sesuai permintaan Anda. Untuk menghapusnya nanti: {command}"
+"Mandara Login is removed too, and the login screen you used before comes back. This needs your administrator password." = "Mandara Login juga dihapus, dan layar masuk yang Anda pakai sebelumnya kembali. Ini memerlukan kata sandi administrator Anda."
+"Your login screen is back. You'll see it at the next restart." = "Layar masuk Anda yang lama sudah kembali. Anda akan melihatnya saat komputer dimulai ulang."
+"The login screen couldn't be changed back, so Mandara wasn't uninstalled. Run the uninstall again, or keep Mandara Login with {option}." = "Layar masuk yang lama tidak dapat dikembalikan, jadi Mandara tidak dihapus. Jalankan penghapusan lagi, atau pertahankan Mandara Login dengan {option}."

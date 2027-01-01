@@ -12683,3 +12683,7 @@
 "{compositor} isn't installed." = "{compositor} non è installato."
 "{compositor} isn't installed. Install it now ({package}, from your distribution's repositories)?" = "{compositor} non è installato. Installarlo adesso ({package}, dai repository della tua distribuzione)?"
 "{system}'s own repositories don't have {compositor}." = "I repository ufficiali di {system} non contengono {compositor}."
+"Mandara Login stays, as you asked. To remove it later: {command}" = "Mandara Login resta, come hai chiesto. Per rimuoverlo in seguito: {command}"
+"Mandara Login is removed too, and the login screen you used before comes back. This needs your administrator password." = "Viene rimosso anche Mandara Login e torna la schermata di accesso che usavi prima. Serve la tua password di amministratore."
+"Your login screen is back. You'll see it at the next restart." = "La tua schermata di accesso precedente è tornata. La vedrai al prossimo riavvio."
+"The login screen couldn't be changed back, so Mandara wasn't uninstalled. Run the uninstall again, or keep Mandara Login with {option}." = "Non è stato possibile ripristinare la schermata di accesso precedente, quindi Mandara non è stato disinstallato. Riprova la disinstallazione o mantieni Mandara Login con {option}."

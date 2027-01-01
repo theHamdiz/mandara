@@ -69,8 +69,8 @@ pub const DEFAULT_GREETER_USER: &str = "greeter";
 pub const FREEBSD_GREETD_DOC: &str = "https://github.com/theHamdiz/mandara/blob/main/docs/login-manager.md#freebsd";
 /// Id of Mandara Login in [`MANAGERS`]: the default choice everywhere.
 pub const MANDARA: &str = "mandara";
-const GREETD: &str = "greetd";
-const GREETD_UNIT: &str = "greetd.service";
+pub(crate) const GREETD: &str = "greetd";
+pub(crate) const GREETD_UNIT: &str = "greetd.service";
 const CAGE: &str = "cage";
 const UNIT_SUFFIX: &str = ".service";
 /// Marks a plan that only refreshes Mandara Login's installed copy (the
@@ -78,11 +78,11 @@ const UNIT_SUFFIX: &str = ".service";
 pub const OUTDATED: &str = "out of date";
 const BACKUP_ID_FORMAT: &str = "%Y%m%d-%H%M%S";
 /// Header comment of a greetd config written from scratch.
-const FRESH_CONFIG_HEADER: &str = "# Written by `mandara greeter use`.";
+pub(crate) const FRESH_CONFIG_HEADER: &str = "# Written by `mandara greeter use`.";
 /// VT greetd runs on in a config written from scratch.
-const FRESH_CONFIG_VT: i64 = 1;
+pub(crate) const FRESH_CONFIG_VT: i64 = 1;
 /// FreeBSD: `/dev/ttyv8`, past the eight gettys of `/etc/ttys`.
-const FREEBSD_FRESH_CONFIG_VT: i64 = 8;
+pub(crate) const FREEBSD_FRESH_CONFIG_VT: i64 = 8;
 /// Where FreeBSD's rc scripts live (ports, then base).
 pub const RC_DIRS: [&str; 2] = ["/usr/local/etc/rc.d", "/etc/rc.d"];
 /// rc.conf files, in the order rc.subr reads them (later wins); a
@@ -494,7 +494,7 @@ pub fn runs_mandara(command: &str) -> bool {
 /// Splits a greetd command into the arguments `sh` would pass: quotes keep
 /// an argument together, and a backslash escapes the next character, so
 /// `--greeting foo=bar\ mandara.real\ greeter` is one argument.
-fn command_words(command: &str) -> Vec<String> {
+pub(crate) fn command_words(command: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut quote = None;
@@ -654,7 +654,7 @@ fn is_env_assignment(word: &str) -> bool {
 }
 
 /// The manager whose unit is `dm` (`gdm3` → GDM, `ly@tty2` → Ly).
-fn manager_for_unit(dm: &str) -> Option<&'static LoginManager> {
+pub(crate) fn manager_for_unit(dm: &str) -> Option<&'static LoginManager> {
     let stem = dm.split('@').next().unwrap_or(dm);
     MANAGERS.iter().find(|m| m.kind == Kind::DisplayManager && (m.id == stem || m.units.iter().any(|u| u.trim_end_matches(UNIT_SUFFIX) == stem)))
 }
@@ -671,7 +671,7 @@ pub fn missing_for(root: &SysRoot, m: &LoginManager, kiosk: Kiosk, family: Famil
 
 /// [`missing_for`] with the command greetd runs now: the programs it names
 /// by their full path are there for that greeter, wherever they are.
-fn missing_with(root: &SysRoot, m: &LoginManager, kiosk: Kiosk, family: Family, command: Option<&str>) -> Vec<Missing> {
+pub(crate) fn missing_with(root: &SysRoot, m: &LoginManager, kiosk: Kiosk, family: Family, command: Option<&str>) -> Vec<Missing> {
     let running = command.filter(|c| greeter_in_command(c) == Some(m.id)).map(command_words).unwrap_or_default();
     let has = |name: &str| root.has_binary(name) || running.iter().any(|w| w.starts_with('/') && w.rsplit('/').next() == Some(name) && root.path(w).is_file());
     let mut out = Vec::new();
@@ -745,7 +745,7 @@ pub fn detect(root: &SysRoot) -> Detection {
 
 /// Where to change a login screen the system chooses itself
 /// ([`Detection::fixed`]).
-fn fixed_note(d: &Detection) -> String {
+pub(crate) fn fixed_note(d: &Detection) -> String {
     if d.family == Family::NixOS {
         return "NixOS chooses the login screen in its own configuration (Mandara Login: programs.mandara.greeter.enable = true;). Change it there, then rebuild.".into();
     }
@@ -820,7 +820,7 @@ pub fn set_default_session_command(existing: Option<&str>, command: &str, defaul
 }
 
 /// [`set_default_session_command`] with the VT a fresh config uses.
-fn set_default_session_command_on(existing: Option<&str>, command: &str, default_user: &str, fresh_vt: i64) -> String {
+pub(crate) fn set_default_session_command_on(existing: Option<&str>, command: &str, default_user: &str, fresh_vt: i64) -> String {
     let cmd_line = format!("command = {}", toml_string(command));
     let Some(text) = existing.filter(|t| !t.trim().is_empty()) else {
         return format!("{FRESH_CONFIG_HEADER}\n\n[terminal]\nvt = {fresh_vt}\n\n[default_session]\n{cmd_line}\nuser = {}\n", toml_string(default_user));
@@ -1006,7 +1006,7 @@ pub fn rc_yes(value: &str) -> bool {
 }
 
 /// The unit name for display manager `dm` (`sddm` → `sddm.service`).
-fn unit_of(dm: &str) -> String {
+pub(crate) fn unit_of(dm: &str) -> String {
     if dm.ends_with(UNIT_SUFFIX) { dm.to_string() } else { format!("{dm}{UNIT_SUFFIX}") }
 }
 
@@ -1458,7 +1458,7 @@ const SWITCH_LOCK: &str = "/var/lib/mandara-greeter-switch.lock";
 
 /// Takes [`SWITCH_LOCK`] under `root`, waiting for another holder; released
 /// when the file closes.
-fn switch_lock(root: &SysRoot) -> Result<std::fs::File, String> {
+pub(crate) fn switch_lock(root: &SysRoot) -> Result<std::fs::File, String> {
     use std::os::fd::AsRawFd as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     let path = root.path(SWITCH_LOCK);
@@ -1632,7 +1632,7 @@ pub fn backups(root: &SysRoot) -> Vec<String> {
 
 /// Backups under `root` and their folders, oldest first: those in
 /// [`BACKUP_DIR`], then trusted ones left in [`LEGACY_BACKUP_DIR`].
-fn backup_dirs(root: &SysRoot) -> Vec<(String, PathBuf)> {
+pub(crate) fn backup_dirs(root: &SysRoot) -> Vec<(String, PathBuf)> {
     let mut found: Vec<(String, PathBuf)> = Vec::new();
     for (base, legacy) in [(root.path(BACKUP_DIR), false), (root.path(LEGACY_BACKUP_DIR), true)] {
         if legacy && !owned_by_us(&base) {
@@ -1663,7 +1663,7 @@ pub(crate) fn owned_by_us(path: &Path) -> bool {
 
 /// A unit name a switch can record: `<name>.service` in systemd's unit
 /// name alphabet, no path and no leading `-` (never read as an option).
-fn plain_unit(unit: &str) -> bool {
+pub(crate) fn plain_unit(unit: &str) -> bool {
     unit.strip_suffix(UNIT_SUFFIX).is_some_and(plain_unit_stem)
 }
 
@@ -1726,7 +1726,7 @@ fn open_trusted(dir: Option<&std::fs::File>, name: &Path, folder: bool) -> Resul
 
 /// A backup's manifest and copies, read whole through verified handles
 /// (see [`open_trusted`]) from the folder `base`/`id`.
-fn read_backup(base: &Path, id: &str) -> Result<(Manifest, Vec<Option<String>>), String> {
+pub(crate) fn read_backup(base: &Path, id: &str) -> Result<(Manifest, Vec<Option<String>>), String> {
     use std::io::Read as _;
     let read = |dir: &std::fs::File, name: &str| -> Result<String, String> {
         // One plain name inside the backup, never a path out of it.
@@ -1892,6 +1892,10 @@ impl RestorePlan {
             return Err("the login screen changed while this was being prepared (another switch or restore?): nothing was changed, try again".into());
         }
         let mut log = put_back(root, &self.manifest, &self.copies)?;
+        // Back to Mandara Login after an uninstall: its files stay.
+        if GreetdConfig::read(root).command.as_deref().is_some_and(runs_mandara) {
+            crate::uninstall::keep_files(root.base())?;
+        }
         if apply {
             for c in &self.commands {
                 runner.run(c)?;

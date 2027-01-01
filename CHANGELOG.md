@@ -6,8 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The installer now makes sure Mandara can run on your system before it changes
-anything.
+Installing and uninstalling Mandara are both safer: the installer makes sure
+Mandara can run on your system before it changes anything, and uninstalling
+gives you your old login screen back.
 
 ### Improved
 
@@ -21,6 +22,16 @@ anything.
 - **It tells you where to go next.** Installing from GNOME, Cinnamon or another
   desktop Mandara can't run on? The last line now says which session to choose on
   your login screen, instead of a command that wouldn't work there.
+
+### Fixed
+
+- **Uninstalling Mandara brings your old login screen back.** If Mandara Login
+  was your login screen, uninstalling left it behind, and removing a package
+  could leave no working login screen at all. Now the one you used before (SDDM,
+  GDM, LightDM, another greetd greeter or the text login) comes back first. If
+  it isn't installed any more, another one you have takes over. The `.deb`,
+  `.rpm` and Arch packages do the same when you remove them. Want to keep Mandara
+  Login? Use `mandara uninstall --keep-login-screen`.
 
 ## 0.83.0 — 2026-12-31
 

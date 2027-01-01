@@ -12682,3 +12682,7 @@
 "{compositor} isn't installed." = "Chưa cài {compositor}."
 "{compositor} isn't installed. Install it now ({package}, from your distribution's repositories)?" = "Chưa cài {compositor}. Cài ngay bây giờ ({package}, từ kho của bản phân phối)?"
 "{system}'s own repositories don't have {compositor}." = "Kho chính thức của {system} không có {compositor}."
+"Mandara Login stays, as you asked. To remove it later: {command}" = "Mandara Login được giữ lại như bạn yêu cầu. Để gỡ sau này: {command}"
+"Mandara Login is removed too, and the login screen you used before comes back. This needs your administrator password." = "Mandara Login cũng được gỡ, và màn hình đăng nhập bạn dùng trước đây sẽ trở lại. Việc này cần mật khẩu quản trị của bạn."
+"Your login screen is back. You'll see it at the next restart." = "Màn hình đăng nhập trước đây đã trở lại. Bạn sẽ thấy nó ở lần khởi động lại tiếp theo."
+"The login screen couldn't be changed back, so Mandara wasn't uninstalled. Run the uninstall again, or keep Mandara Login with {option}." = "Không thể khôi phục màn hình đăng nhập trước đây nên Mandara chưa được gỡ. Hãy chạy gỡ cài đặt lần nữa, hoặc giữ Mandara Login bằng {option}."

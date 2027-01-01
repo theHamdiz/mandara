@@ -3,10 +3,11 @@
 use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
 
-use crate::install::{InstallPlan, Kiosk, UninstallPlan};
+use crate::install::{InstallPlan, Kiosk};
 use crate::keyring_pam::{Action, KeyringPlan};
 use crate::manager::{self, RestorePlan, Runner as _, SwitchPlan, SysRoot, SystemRunner};
 use crate::power_rule::PowerRulePlan;
+use crate::uninstall::UninstallPlan;
 
 #[derive(Args, Debug, Clone)]
 pub struct GreeterArgs {
@@ -94,11 +95,17 @@ pub enum GreeterAction {
         #[arg(long)]
         from: Option<std::path::PathBuf>,
     },
-    /// Restore the previous greetd config and print how to re-enable the
-    /// previous display manager (--apply runs it).
+    /// Remove Mandara Login and go back to the login screen used before it
+    /// (another installed one, or the text login, when that one is gone).
+    /// Prints the plan; --apply carries it out (root only). Nothing is
+    /// started or stopped: it takes effect at the next boot.
     Uninstall {
+        /// Go back and remove Mandara Login.
         #[arg(long)]
         apply: bool,
+        /// Only print the plan.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Show the active login screen and every one you can switch to.
     List,
@@ -219,10 +226,18 @@ pub fn main(args: GreeterArgs) -> Result<()> {
             println!("{msg}");
             Ok(())
         }
-        Some(GreeterAction::Uninstall { apply }) => {
-            let plan = UninstallPlan::build();
+        Some(GreeterAction::Uninstall { apply, dry_run }) => {
+            let root = SysRoot::system();
+            let plan = UninstallPlan::build(&root);
             println!("{}", plan.describe());
-            plan.execute(apply).map_err(anyhow::Error::msg)
+            if dry_run || manager::forced_dry_run() || !apply {
+                if !apply && !dry_run && plan.changes() {
+                    println!("Run with --apply (as root) to make this change.");
+                }
+                return if plan.errors.is_empty() { Ok(()) } else { bail!("Mandara Login can't be removed this way (see above)") };
+            }
+            println!("{}", plan.execute(&root, &mut SystemRunner).map_err(anyhow::Error::msg)?);
+            Ok(())
         }
         Some(GreeterAction::List) => {
             print!("{}", manager::describe_list(&manager::detect(&SysRoot::system())));

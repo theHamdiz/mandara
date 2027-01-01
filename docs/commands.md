@@ -381,7 +381,8 @@ mandara greeter use tuigreet --dry-run     # use <name> [--apply] [--install] [-
 sudo mandara greeter restore latest --apply # undo a switch from its backup, the display manager included
 sudo mandara greeter keyring-unlock --apply  # unlock GNOME Keyring / KWallet at a password login (--remove undoes it)
 sudo mandara greeter power-rule --apply     # FreeBSD: the login screen's power buttons through ConsoleKit2, a polkit rule for greetd's user alone (--remove undoes it)
-mandara greeter --demo                     # preview Mandara Login; install, apply-config, uninstall
+sudo mandara greeter uninstall --apply     # remove Mandara Login: back to the login screen you had before (without --apply: print the plan)
+mandara greeter --demo                     # preview Mandara Login; install, apply-config
 ```
 
 ## Network and Bluetooth

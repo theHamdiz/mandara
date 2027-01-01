@@ -13023,3 +13023,7 @@
 "{compositor} isn't installed." = "{compositor} kurulu değil."
 "{compositor} isn't installed. Install it now ({package}, from your distribution's repositories)?" = "{compositor} kurulu değil. Şimdi kurulsun mu ({package}, dağıtımınızın depolarından)?"
 "{system}'s own repositories don't have {compositor}." = "{system} resmî depolarında {compositor} yok."
+"Mandara Login stays, as you asked. To remove it later: {command}" = "İstediğiniz gibi Mandara Login kalıyor. Daha sonra kaldırmak için: {command}"
+"Mandara Login is removed too, and the login screen you used before comes back. This needs your administrator password." = "Mandara Login de kaldırılıyor ve önceden kullandığınız giriş ekranı geri geliyor. Bunun için yönetici parolanız gerekiyor."
+"Your login screen is back. You'll see it at the next restart." = "Önceki giriş ekranınız geri geldi. Bir sonraki yeniden başlatmada göreceksiniz."
+"The login screen couldn't be changed back, so Mandara wasn't uninstalled. Run the uninstall again, or keep Mandara Login with {option}." = "Önceki giriş ekranı geri getirilemedi, bu yüzden Mandara kaldırılmadı. Kaldırmayı yeniden çalıştırın ya da {option} ile Mandara Login'i koruyun."

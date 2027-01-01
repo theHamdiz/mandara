@@ -76,6 +76,8 @@ package() {
   install -Dm644 packaging/org.mandara.studio.desktop -t "$pkgdir/usr/share/applications/"
   install -Dm644 packaging/org.mandara.studio.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
   install -Dm644 packaging/pam/mandara-lock "$pkgdir/etc/pam.d/mandara-lock"
+  # Removing the package brings back the login screen used before.
+  install -Dm644 packaging/arch/mandara-login.hook -t "$pkgdir/usr/share/libalpm/hooks/"
   install -d "$pkgdir/usr/share/mandara/locales"
   cp -r --no-preserve=ownership target/langpacks/. "$pkgdir/usr/share/mandara/locales/"
   install -Dm644 README.md PLUGINS.md -t "$pkgdir/usr/share/doc/$pkgname/"

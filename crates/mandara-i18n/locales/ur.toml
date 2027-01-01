@@ -12785,3 +12785,7 @@
 "{compositor} isn't installed." = "{compositor} نصب نہیں ہے۔"
 "{compositor} isn't installed. Install it now ({package}, from your distribution's repositories)?" = "{compositor} نصب نہیں ہے۔ ابھی نصب کریں ({package}، آپ کی ڈسٹری بیوشن کے ذخیروں سے)؟"
 "{system}'s own repositories don't have {compositor}." = "{system} کے اپنے ذخیروں میں {compositor} نہیں ہے۔"
+"Mandara Login stays, as you asked. To remove it later: {command}" = "آپ کے کہنے کے مطابق Mandara Login برقرار ہے۔ بعد میں ہٹانے کے لیے: {command}"
+"Mandara Login is removed too, and the login screen you used before comes back. This needs your administrator password." = "Mandara Login بھی ہٹایا جا رہا ہے اور آپ کی پچھلی لاگ اِن اسکرین واپس آ رہی ہے۔ اس کے لیے آپ کا ایڈمنسٹریٹر پاس ورڈ درکار ہے۔"
+"Your login screen is back. You'll see it at the next restart." = "آپ کی پچھلی لاگ اِن اسکرین واپس آ گئی ہے۔ یہ اگلی بار ری اسٹارٹ پر نظر آئے گی۔"
+"The login screen couldn't be changed back, so Mandara wasn't uninstalled. Run the uninstall again, or keep Mandara Login with {option}." = "پچھلی لاگ اِن اسکرین واپس نہیں لائی جا سکی، اس لیے ماندارا اَن انسٹال نہیں ہوا۔ اَن انسٹال دوبارہ چلائیں، یا {option} کے ساتھ Mandara Login برقرار رکھیں۔"

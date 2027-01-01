@@ -1,0 +1,12 @@
+# Removing Mandara brings back the login screen used before Mandara Login:
+# greetd runs /usr/bin/mandara, and would have nothing to show without it.
+# (A Path target: replacing one Mandara package with another is an upgrade.)
+[Trigger]
+Operation = Remove
+Type = Path
+Target = usr/bin/mandara
+
+[Action]
+Description = Bringing back the login screen used before Mandara Login...
+When = PreTransaction
+Exec = /usr/bin/mandara greeter uninstall --apply

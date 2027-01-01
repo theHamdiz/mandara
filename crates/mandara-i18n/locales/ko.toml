@@ -12784,3 +12784,7 @@
 "{compositor} isn't installed." = "{compositor}이(가) 설치되어 있지 않습니다."
 "{compositor} isn't installed. Install it now ({package}, from your distribution's repositories)?" = "{compositor}이(가) 설치되어 있지 않습니다. 지금 설치할까요({package}, 배포판 저장소에서)?"
 "{system}'s own repositories don't have {compositor}." = "{system}의 공식 저장소에는 {compositor}이(가) 없습니다."
+"Mandara Login stays, as you asked. To remove it later: {command}" = "요청하신 대로 Mandara Login을 그대로 둡니다. 나중에 제거하려면: {command}"
+"Mandara Login is removed too, and the login screen you used before comes back. This needs your administrator password." = "Mandara Login도 제거하고 이전에 쓰던 로그인 화면으로 되돌립니다. 관리자 암호가 필요합니다."
+"Your login screen is back. You'll see it at the next restart." = "이전 로그인 화면으로 돌아왔습니다. 다음에 다시 시작하면 표시됩니다."
+"The login screen couldn't be changed back, so Mandara wasn't uninstalled. Run the uninstall again, or keep Mandara Login with {option}." = "이전 로그인 화면으로 되돌리지 못해 Mandara를 제거하지 않았습니다. 제거를 다시 실행하거나 {option} 옵션으로 Mandara Login을 유지하세요."

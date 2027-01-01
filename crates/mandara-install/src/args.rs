@@ -124,6 +124,10 @@ pub struct UninstallArgs {
     /// Show what would be removed; change nothing.
     #[arg(long)]
     pub dry_run: bool,
+    /// Leave Mandara Login as the login screen. Without this, the login
+    /// screen used before it comes back.
+    #[arg(long)]
+    pub keep_login_screen: bool,
 }
 
 impl InstallArgs {
@@ -141,6 +145,7 @@ impl From<&InstallArgs> for UninstallArgs {
         UninstallArgs {
             prefix: a.prefix.clone(),
             dry_run: a.dry_run,
+            keep_login_screen: a.no_greeter,
         }
     }
 }
@@ -239,9 +244,9 @@ mod tests {
     #[test]
     fn uninstall_args() {
         let cli =
-            Cli::try_parse_from(["mandara", "uninstall", "--dry-run", "--prefix", "/p"]).unwrap();
+            Cli::try_parse_from(["mandara", "uninstall", "--dry-run", "--keep-login-screen", "--prefix", "/p"]).unwrap();
         let Cmd::Uninstall(u) = cli.cmd else { panic!() };
-        assert!(u.dry_run);
+        assert!(u.dry_run && u.keep_login_screen);
         assert_eq!(u.prefix.as_deref(), Some(std::path::Path::new("/p")));
         let from = UninstallArgs::from(&InstallArgs {
             uninstall: true,

@@ -57,6 +57,8 @@ priority = "optional"
 depends = "libc6, libxkbcommon0, libwayland-client0, libvulkan1, libfontconfig1, libfreetype6, libpam0g"
 recommends = "mesa-vulkan-drivers, xdg-desktop-portal, fonts-noto-core"
 suggests = "fonts-inter, fonts-noto-cjk, pipewire-pulse"
+# prerm: brings back the login screen used before Mandara Login.
+maintainer-scripts = "../../packaging/deb"
 assets = [
     ["target/release/mandara", "usr/bin/", "755"],
     # Companions (built by `cargo xtask build`), beside the shell, always
@@ -80,6 +82,14 @@ assets = [
 [package.metadata.generate-rpm]
 name = "mandara"
 summary = "Design-first Wayland desktop shell"
+# Removing Mandara (not updating it: $1 is 0 then) brings back the login
+# screen used before Mandara Login; greetd would run a missing program.
+pre_uninstall_script = """
+if [ "$1" = 0 ] && [ -x /usr/bin/mandara ]; then
+  /usr/bin/mandara greeter uninstall --apply || echo "mandara: the login screen couldn't be changed back; choose another one before you restart (docs/login-manager.md)." >&2
+fi
+exit 0
+"""
 assets = [
     { source = "target/release/mandara", dest = "/usr/bin/mandara", mode = "755" },
     { source = "target/release/mandara-agent", dest = "/usr/bin/mandara-agent", mode = "755" },

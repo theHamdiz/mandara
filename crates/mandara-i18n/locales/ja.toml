@@ -13025,3 +13025,7 @@
 "{compositor} isn't installed." = "{compositor} はインストールされていません。"
 "{compositor} isn't installed. Install it now ({package}, from your distribution's repositories)?" = "{compositor} はインストールされていません。今インストールしますか（{package}、お使いのディストリビューションのリポジトリから）？"
 "{system}'s own repositories don't have {compositor}." = "{system} の公式リポジトリに {compositor} はありません。"
+"Mandara Login stays, as you asked. To remove it later: {command}" = "ご希望どおり Mandara Login を残します。あとで削除するには: {command}"
+"Mandara Login is removed too, and the login screen you used before comes back. This needs your administrator password." = "Mandara Login も削除し、以前のログイン画面に戻します。管理者パスワードが必要です。"
+"Your login screen is back. You'll see it at the next restart." = "以前のログイン画面に戻しました。次に再起動すると表示されます。"
+"The login screen couldn't be changed back, so Mandara wasn't uninstalled. Run the uninstall again, or keep Mandara Login with {option}." = "以前のログイン画面に戻せなかったため、Mandara はアンインストールされていません。もう一度アンインストールを実行するか、{option} で Mandara Login を残してください。"

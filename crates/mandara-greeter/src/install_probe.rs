@@ -7,12 +7,13 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use mandara_install::LoginProbe;
+use mandara_install::{LoginProbe, LoginRemoval};
 
 use crate::install::Kiosk;
 use crate::keyring_pam::{Action, KeyringPlan};
 use crate::manager::{self, MANDARA, SwitchPlan, SysRoot};
 use crate::power_rule::PowerRulePlan;
+use crate::uninstall::UninstallPlan;
 
 /// greetd's unit name without `.service`, as `display-manager.service`
 /// points to it.
@@ -93,6 +94,16 @@ impl LoginProbe for InstallerProbe {
             return Err(plan.errors.join(" "));
         }
         Ok(plan.changes().then(|| plan.describe()))
+    }
+
+    fn removal(&self) -> LoginRemoval {
+        let plan = UninstallPlan::build(&SysRoot::system());
+        match (plan.errors.is_empty(), plan.fixed) {
+            (false, true) => LoginRemoval::System(plan.errors.join(" ")),
+            (false, false) => LoginRemoval::Blocked(plan.errors.join(" ")),
+            (true, _) if plan.changes() => LoginRemoval::Ready(plan.describe()),
+            (true, _) => LoginRemoval::Nothing,
+        }
     }
 
     fn restore_desktop(&self) -> Result<Option<String>, String> {
