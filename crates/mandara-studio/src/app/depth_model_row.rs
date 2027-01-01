@@ -18,6 +18,7 @@ use mandara_core::ToGpui as _;
 use mandara_i18n::{t, tf};
 use mandara_services::{depth_model, models};
 use mandara_theme::MandaraPalette;
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use serde_json::Value;
 
@@ -210,9 +211,7 @@ impl StudioView {
                 .child(
                     div()
                         .max_w(px(BAR_W_PX * 1.6))
-                        .text_size(px(TEXT_11_5_PX))
-                        .text_color(p.urgent_coral.hsla())
-                        .child(mandara_ui::bidi::paragraph(tf("Download failed: {error}", &[("error", &why)]))),
+                        .child(notice(Level::Error, tf("Download failed: {error}", &[("error", &why)])).draw(p)),
                 )
                 .child(button("depth-model-retry", "Retry").on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.depth_model_download(cx))))
                 .into_any_element(),

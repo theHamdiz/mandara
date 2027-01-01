@@ -69,7 +69,7 @@ impl StudioView {
                 .collect()
         }).clone();
         let (fit, thumb_w, thumb_h) = greeter_page::look_grid(self.page.column_w - 2.0 * SPACE_10_PX);
-        let current = cfg.lock.design;
+        let current = cfg.lock_design();
         let cards = LOOKS.iter().zip(designs.iter()).enumerate().map(|(i, ((id, name, summary), (probe, pal)))| {
             let design = AuthDesign::parse(id).unwrap_or_default();
             greeter_page::look_card(("lock-design", i), greeter_page::look_thumb::thumb(probe, pal, thumb_w, thumb_h), design == current, tr(name), t("In use").into(), tr(summary), p)

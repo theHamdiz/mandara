@@ -782,7 +782,7 @@ impl StudioView {
                     .items_center()
                     .gap(px(SPACE_10_PX))
                     .cursor_pointer()
-                    .bg(if on { p.primary.with_alpha(ALPHA_14).hsla() } else { p.surface_container_high.with_alpha(ALPHA_60).hsla() })
+                    .bg(if on { p.primary.with_alpha(ALPHA_14).hsla() } else { p.surface_container_high.fade(ALPHA_60).hsla() })
                     .border_1()
                     .border_color(if on { p.primary.with_alpha(ALPHA_55).hsla() } else { gpui::transparent_black() })
                     .when(!on, |el| {

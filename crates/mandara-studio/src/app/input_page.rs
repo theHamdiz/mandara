@@ -235,7 +235,7 @@ impl StudioView {
             );
         }
         // Add a layout: search, then pick a variant.
-        let search = form::input(SEARCH_KEY, t("Add a layout: search “arabic”, “german”, “dvorak”…"), false, cx);
+        let search = form::search(SEARCH_KEY, t("Add a layout: search “arabic”, “german”, “dvorak”…"), cx);
         let q = form::value(SEARCH_KEY, cx).to_lowercase();
         let picking = st(cx).picking.clone();
         let mut results = div().row().flex_col().gap(px(SPACE_4_PX));

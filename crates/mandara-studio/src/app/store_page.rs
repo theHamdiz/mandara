@@ -24,6 +24,7 @@
 //! showing in a visible window, and its crossfade only requests frames
 //! while it moves.
 
+use mandara_ui::m3;
 use mandara_ui::bidi::Bidi as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -604,6 +605,10 @@ pub(super) enum Tone {
 pub(super) fn pill(id: impl Into<SharedString>, glyph: Option<&'static str>, label: impl Into<SharedString>, tone: Tone, size: ButtonSize, p: &MandaraPalette) -> Stateful<Div> {
     let (bg, fg) = match tone {
         Tone::Primary => (p.primary, p.on_primary),
+        Tone::Tonal | Tone::Glass if m3::on() => {
+            let tonal = if tone == Tone::Tonal { m3::Tone::secondary_container(p) } else { m3::Tone::surface_highest(p) };
+            (tonal.bg, tonal.fg)
+        }
         Tone::Tonal => (p.primary.with_alpha(ALPHA_16), p.primary),
         Tone::Glass => (p.surface_container_high, p.on_surface),
     };
@@ -619,7 +624,7 @@ pub(super) fn pill(id: impl Into<SharedString>, glyph: Option<&'static str>, lab
     designed(el, id, h, false, Ink { bg: Some(bg), hover, outline: None }, Some(p), |el| {
         el.rounded_full()
             .bg(bg.hsla())
-            .when(tone != Tone::Tonal, |el| el.shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow)))
+            .when(tone != Tone::Tonal && !mandara_ui::style::glass_controls(), |el| el.shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow)))
             .hover(move |s| s.bg(hover.hsla()))
     })
         .row()
@@ -628,8 +633,7 @@ pub(super) fn pill(id: impl Into<SharedString>, glyph: Option<&'static str>, lab
         .gap(px(SPACE_6_PX))
         .cursor_pointer()
         .text_color(fg.hsla())
-        .text_size(px(text))
-        .font_weight(FontWeight::SEMIBOLD)
+        .map(|el| if m3::on() { m3::set(el, m3::LABEL_LARGE) } else { el.text_size(px(text)).font_weight(FontWeight::SEMIBOLD) })
         .when_some(glyph, |el, g| el.child(icon(g, glyph_px, fg)))
         .child(div().min_w(px(0.0)).truncate().child(label.into()))
 }
@@ -680,8 +684,8 @@ pub(super) fn shelf_head(title: SharedString, line: SharedString, see_all: Optio
                 .row()
                 .flex_col()
                 .gap(px(SPACE_3_PX))
-                .child(div().text_size(px(TEXT_18_PX)).font_weight(FontWeight::SEMIBOLD).child(title))
-                .child(div().text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).truncate().child(line)),
+                .child(if m3::on() { m3::set(div(), m3::TITLE_LARGE) } else { div().text_size(px(TEXT_18_PX)).font_weight(FontWeight::SEMIBOLD) }.child(title))
+                .child(crate::app::grouped::captioned(div(), p).when(!m3::on(), |el| el.text_size(px(TEXT_12_5_PX))).truncate().child(line)),
         )
         .children(see_all)
 }
@@ -728,7 +732,7 @@ fn section_head(glyph: &'static str, title: impl Into<SharedString>, count: usiz
                         .row()
                         .items_center()
                         .gap(px(SPACE_8_PX))
-                        .child(div().text_size(px(TEXT_17_PX)).font_weight(FontWeight::SEMIBOLD).child(title.into()))
+                        .child(if m3::on() { m3::set(div(), m3::TITLE_LARGE) } else { div().text_size(px(TEXT_17_PX)).font_weight(FontWeight::SEMIBOLD) }.child(title.into()))
                         .child(div().px(px(SPACE_8_PX)).h(px(DIM_22_PX)).rounded_full().row().items_center().bg(p.surface_container_high.hsla()).text_size(px(TEXT_12_PX)).font_weight(FontWeight::MEDIUM).font_features(mandara_ui::fonts::tabular_nums()).child(count.to_string())),
                 )
                 .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(line.into())),
@@ -929,8 +933,8 @@ impl StudioView {
                 }),
                 cx,
             )
-            // The toolbar draws the search's shape.
-            .bare()
+            .search()
+            .height(SEARCH_FIELD_H_PX)
         });
         self.store.search = Some(field.clone());
         field
@@ -955,52 +959,9 @@ impl StudioView {
             PluginsTab::Discover => None,
         };
         let nav = page_tabs::bar_with_counts("plugins-tabs", &PluginsTab::ALL, current, count, p, |view: &mut Self, tab, _, _, cx| view.store_tab(tab, cx), window, cx);
-        // The search field with a clear button; the categories sit right
-        // under it.
+        // The categories sit right under the search field.
         let searchable = !matches!(current, PluginsTab::Local | PluginsTab::Updates);
-        let query = self.store.query.trim().to_string();
-        let search = searchable.then(|| {
-            let field = self.store_search(cx);
-            let clear = (!query.is_empty()).then(|| {
-                div()
-                    .id("store-search-clear")
-                    .flex_none()
-                    .size(px(DIM_24_PX))
-                    .rounded_full()
-                    .row()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .bg(p.on_surface.with_alpha(ALPHA_8).hsla())
-                    .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_14).hsla()))
-                    .tooltip(super::compositor_page::tip(t("Clear"), p))
-                    .child(icon("close", ICON_12_PX, p.on_surface_variant))
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.store.query.clear();
-                        if let Some(field) = &this.store.search {
-                            field.update(cx, |f, _| f.set(""));
-                        }
-                        if this.plugins_tab == PluginsTab::Marketplace {
-                            this.market_follow_query(String::new(), true, cx);
-                        }
-                        cx.notify();
-                    }))
-            });
-            div()
-                .w_full()
-                .h(px(SEARCH_FIELD_H_PX))
-                .px(px(SPACE_14_PX))
-                .rounded_full()
-                .bg(p.surface_container.hsla())
-                .border_1()
-                .border_color(super::grouped::hairline(p))
-                .row()
-                .items_center()
-                .gap(px(SPACE_10_PX))
-                .child(icon("search", ICON_15_PX, p.on_surface_variant))
-                .child(div().flex_1().min_w(px(0.0)).child(field))
-                .children(clear)
-        });
+        let search = searchable.then(|| self.store_search(cx));
         // The tabs line up with every other page's; what narrows the list
         // sits under them, on the page itself.
         div()

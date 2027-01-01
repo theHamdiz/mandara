@@ -115,7 +115,7 @@ impl StudioView {
                     });
                 }),
                 cx,
-            )
+            ).search()
         });
         self.sidebar_tabs.search = Some(field.clone());
         field

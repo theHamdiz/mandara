@@ -92,12 +92,12 @@ fn sync(cx: &mut App) {
         && let Some(studio) = config.studio.as_deref()
     {
         let duration = duration(&config);
-        if *engine.read(cx).adjustments() != studio.theme.adjustments
+        if *engine.read(cx).adjustments() != studio.palette_adjustments()
             || cx.global::<Presentation>().duration != duration
         {
             engine.update(cx, |engine, cx| {
                 engine.set_duration(duration);
-                engine.set_adjustments(studio.theme.adjustments, false, Instant::now());
+                engine.set_adjustments(studio.palette_adjustments(), false, Instant::now());
                 cx.notify();
             });
             cx.global_mut::<Presentation>().duration = duration;
@@ -132,7 +132,7 @@ fn drive(cx: &mut App) {
                                 engine.update(cx, |engine, cx| {
                                     engine.set_duration(duration);
                                     engine.set_adjustments(
-                                        studio.theme.adjustments,
+                                        studio.palette_adjustments(),
                                         false,
                                         Instant::now(),
                                     );
@@ -145,7 +145,7 @@ fn drive(cx: &mut App) {
                                     let mut engine = ThemeEngine::from_resolved(
                                         source,
                                         dark,
-                                        studio.theme.adjustments,
+                                        studio.palette_adjustments(),
                                         resolved,
                                     );
                                     engine.set_duration(duration);

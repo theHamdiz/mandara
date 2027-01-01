@@ -13,6 +13,7 @@ use mandara_services::self_update::{
     Progress,
     companions::{self, Companion, Ownership, State, Status},
 };
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 
 pub(super) struct CompanionCard {
@@ -127,7 +128,7 @@ fn availability(companion: &Companion, status: &Status) -> Result<(), String> {
 
 impl Render for CompanionCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = mandara_core::frame_palette(window, cx);
+        let p = mandara_ui::glass::surface_palette(window, cx);
         let id = self.companion.id;
         let mut badges = div().row().flex_wrap().gap(px(SPACE_8_PX));
         let mut actions = div().row().flex_wrap().gap(px(SPACE_8_PX));
@@ -167,7 +168,7 @@ impl Render for CompanionCard {
             .child(badges)
             .children(note.map(|n| div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(n)))
             .child(actions)
-            .children(self.error.clone().map(|e| div().text_size(px(TEXT_12_PX)).text_color(p.urgent_coral.hsla()).child(e)))
+            .children(self.error.clone().map(|e| notice(Level::Error, e).draw(&p)))
     }
 }
 

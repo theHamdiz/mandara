@@ -73,6 +73,14 @@ pub(super) fn note(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'st
 
 /// Only settings used inside Studio are mirrored; desktop-only controls stay out.
 const MIRRORS: &[(&str, &str)] = &[
+    ("/style/language", "/studio/style/language"),
+    ("/style/glass/controls", "/studio/style/glass/controls"),
+    ("/style/glass/panels", "/studio/style/glass/panels"),
+    ("/style/glass/bend", "/studio/style/glass/bend"),
+    ("/style/glass/dispersion", "/studio/style/glass/dispersion"),
+    ("/style/glass/light", "/studio/style/glass/light"),
+    ("/style/glass/tint", "/studio/style/glass/tint"),
+    ("/style/glass/blur", "/studio/style/glass/blur"),
     ("/style/radius_scale", "/studio/style/radius_scale"),
     ("/style/shadows", "/studio/style/shadows"),
     ("/style/ink/outline", "/studio/style/ink/outline"),

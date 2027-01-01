@@ -13,6 +13,7 @@ use mandara_core::ToGpui as _;
 use mandara_i18n::{t, tf, tr};
 use mandara_services::recording::backend::{self, BackendStatus, Installed};
 use mandara_theme::MandaraPalette;
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use serde_json::Value;
 
@@ -289,7 +290,7 @@ impl StudioView {
                     let note = if failed { t("Couldn't read which codecs your graphics card encodes, so all of them are offered") } else { t("Checking which codecs your graphics card encodes…") };
                     el.child(div().text_size(px(TEXT_11_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(note)))
                 })
-                .when(s.backend == backend::Backend::WfRecorder && s.installed && settings.audio == RecordAudio::Both, |el| el.child(div().text_size(px(TEXT_11_PX)).text_color(p.warning_amber.hsla()).child(tr(backend::audio_reason(s.backend, RecordAudio::Both).unwrap_or_default()))))
+                .when(s.backend == backend::Backend::WfRecorder && s.installed && settings.audio == RecordAudio::Both, |el| el.child(notice(Level::Warning, tr(backend::audio_reason(s.backend, RecordAudio::Both).unwrap_or_default())).draw(p)))
         });
         div().max_w(px(BACKENDS_W_PX)).row().flex_col().gap(px(SPACE_10_PX)).children(rows).into_any_element()
     }

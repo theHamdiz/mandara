@@ -200,8 +200,8 @@ pub(super) fn section_head(title: impl Into<SharedString>, detail: impl Into<Sha
                 .flex_col()
                 .cross_start()
                 .gap(px(SPACE_3_PX))
-                .child(div().font_family(display).text_size(px(TEXT_18_PX)).font_weight(FontWeight::MEDIUM).child(title.into()))
-                .when(!detail.is_empty(), |el| el.child(div().text_size(px(TEXT_12_5_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(detail)))),
+                .child(if mandara_ui::m3::on() { mandara_ui::m3::set(div(), mandara_ui::m3::TITLE_LARGE) } else { div().text_size(px(TEXT_18_PX)).font_weight(FontWeight::MEDIUM) }.font_family(display).child(title.into()))
+                .when(!detail.is_empty(), |el| el.child(if mandara_ui::m3::on() { super::grouped::captioned(div(), p) } else { div().text_size(px(TEXT_12_5_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()) }.child(mandara_ui::bidi::paragraph(detail)))),
         )
         .children(trailing)
         .into_any_element()
@@ -428,7 +428,7 @@ impl StudioView {
             .children(mode);
         div()
             .rounded(px(RADIUS_26_PX))
-            .bg(mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container, p.surface_container.mix(p.primary_container, ALPHA_35)))
+            .bg(mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container, p.surface_container.tinted(p.primary_container, ALPHA_35)))
             .p(px(SPACE_16_PX))
             .row()
             .when(!split, |el| el.flex_col())

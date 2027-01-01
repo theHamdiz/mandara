@@ -20,6 +20,7 @@ use mandara_services::self_update::{
     Progress,
     companions::{self, AGENT, Ownership, State},
 };
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::{
     bidi::Bidi as _,
     progress_fill::{self as fill, Observed, ProgressFill},
@@ -241,7 +242,7 @@ impl AgentPage {
             .child(badges)
             .children(note.map(|n| div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(n)))
             .child(actions)
-            .children(c.error.clone().map(|e| div().text_size(px(TEXT_12_PX)).text_color(p.urgent_coral.hsla()).child(e)))
+            .children(c.error.clone().map(|e| notice(Level::Error, e).draw(p)))
     }
 
     /// Cancel this bench request and release its displayed matches and payload.
@@ -532,7 +533,7 @@ impl Render for AgentPage {
                 });
             }));
         }
-        let p = mandara_core::frame_palette(window, cx);
+        let p = mandara_ui::glass::surface_palette(window, cx);
         let cfg = config(cx).read(cx).snapshot();
         let count = cx.global::<mandara_plugins::PluginRegistry>().commands.all().len();
         let status = if self.download.is_some() {
@@ -636,7 +637,7 @@ impl Render for AgentPage {
                 .child(div().text_size(px(TEXT_12_PX)).child(self.preview.clone())),
         );
         if let Some(error) = &self.error {
-            body = body.child(div().text_color(p.urgent_coral.hsla()).child(error.clone()));
+            body = body.child(notice(Level::Error, error.clone()).draw(&p));
         }
         body
     }

@@ -400,7 +400,7 @@ impl StudioView {
                 div()
                     .p(px(SPACE_10_PX))
                     .rounded(px(RADIUS_14_PX))
-                    .bg(p.surface_container_high.with_alpha(ALPHA_50).hsla())
+                    .bg(p.surface_container_high.fade(ALPHA_50).hsla())
                     .row()
                     .when(self.stack_rows, |el| el.flex_col())
                     .items_center()

@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, FontWeight, ImageSource,
-    InteractiveElement as _, IntoElement, MouseButton, ObjectFit, ParentElement, Pixels, RenderImage,
+    IntoElement, ObjectFit, ParentElement, Pixels, RenderImage,
     SharedString, StatefulInteractiveElement as _, Styled, StyledImage as _, WeakEntity, Window,
     canvas, div, img, px,
 };
@@ -185,7 +185,8 @@ impl StudioView {
                 }),
                 cx,
             )
-            .bare()
+            .search()
+            .height(SEARCH_H_PX)
         });
         self.contributors.search = Some(field.clone());
         field
@@ -257,21 +258,7 @@ impl StudioView {
                 .flex_col()
                 .gap(px(SPACE_16_PX))
                 .child(
-                    div()
-                        .h(px(SEARCH_H_PX))
-                        .px(px(SPACE_12_PX))
-                        .rounded(px(RADIUS_12_PX))
-                        .bg(p.surface_container_high.with_alpha(ALPHA_70).hsla())
-                        .row()
-                        .items_center()
-                        .gap(px(SPACE_8_PX))
-                        .on_mouse_down(MouseButton::Left, super::keyboard::focus_field(&search))
-                        .child(mandara_ui::icons::icon(
-                            "search",
-                            ICON_14_PX,
-                            p.on_surface_variant,
-                        ))
-                        .child(div().flex_1().min_w(px(0.0)).child(search)),
+                    search,
                 )
                 .child(people)
                 .into_any_element()

@@ -135,7 +135,7 @@ pub fn surface(width: f32, p: &MandaraPalette) -> gpui::Div {
     div()
         .w(px(width))
         .rounded(px(RADIUS_16_PX))
-        .bg(p.surface_container_high.hsla())
+        .bg(mandara_ui::glass::opaque(p.surface_container_high, p).hsla())
         .border_1()
         .border_color(p.on_surface.with_alpha(ALPHA_10).hsla())
         .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(ALPHA_35), offset: point(px(0.0), px(SHADOW_Y_PX)), blur_radius: px(SHADOW_BLUR_PX), spread_radius: px(0.0), inset: false }])

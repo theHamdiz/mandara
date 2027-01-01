@@ -266,7 +266,7 @@ impl StudioView {
             }
             "sounds" => {
                 body.push(self.tab_rows(tab, cfg, p, cx));
-                body.push(self.fold("Listen", super::fold::FoldHead { title: t("Listen").into(), preview: t(LISTEN_HELP).to_string(), badge: None, trailing: None, closed: true }, p, cx, |this, cx| this.sound_previews(p, cx)));
+                body.push(self.fold("Listen", super::fold::FoldHead { title: t("Listen").into(), preview: t(LISTEN_HELP).to_string(), badge: None, trailing: None, segments: false, closed: true }, p, cx, |this, cx| this.sound_previews(p, cx)));
             }
             _ => {}
         }
@@ -445,7 +445,7 @@ impl StudioView {
                 div()
                     .p(px(SPACE_10_PX))
                     .rounded(px(RADIUS_14_PX))
-                    .bg(p.surface_container_high.with_alpha(ALPHA_50).hsla())
+                    .bg(p.surface_container_high.fade(ALPHA_50).hsla())
                     .row()
                     .flex_col()
                     .gap(px(SPACE_8_PX))

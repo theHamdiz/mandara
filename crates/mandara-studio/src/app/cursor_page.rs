@@ -37,6 +37,7 @@ use mandara_i18n::{t, tf, tk, tr};
 use mandara_services::cursors::catalog::{CATALOG, CursorTheme, CursorVariant};
 use mandara_services::cursors::{self, Role, install, xcursor};
 use mandara_theme::{Color, MandaraPalette};
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::icons::icon;
 use mandara_ui::state::update_config;
@@ -464,7 +465,7 @@ impl StudioView {
             p,
         );
         let yours = self.cursor_yours(cfg, p, cx);
-        let search = self.gallery_search(ImportKind::Cursors, t("Search cursor themes…").to_string(), p, cx);
+        let search = self.gallery_search(ImportKind::Cursors, t("Search cursor themes…").to_string(), cx);
         let tone = st(cx).tone;
         let tones = self.filter_chips("cursor-tone", TONES.iter().map(|l| tr(l)).collect(), tone, set_tone, p, cx);
         let toolbar = div().row().flex_wrap().items_center().gap(px(SPACE_12_PX)).child(tones).child(div().flex_1()).child(search);
@@ -549,7 +550,7 @@ impl StudioView {
             .flex_1()
             .min_w(px(0.0))
             .rounded(px(RADIUS_22_PX))
-            .bg(mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container, p.surface_container.mix(p.primary_container, ALPHA_35)))
+            .bg(mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container, p.surface_container.tinted(p.primary_container, ALPHA_35)))
             .shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow))
             .p(px(SPACE_16_PX))
             .row()
@@ -575,7 +576,7 @@ impl StudioView {
             .child(rows_of_tiles)
             .child(size_chips)
             .child(div().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(status)))
-            .children(note.map(|n| div().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.warning_amber.hsla()).child(mandara_ui::bidi::paragraph(n))));
+            .children(note.map(|n| notice(Level::Warning, n).draw(p)));
         let rows = self.rows(registry::in_section(Section::Themes).filter(|s| s.group == CURSOR && s.path != CURSOR_THEME_PATH), cfg, p, cx);
         let split = self.page.column_w >= SPLIT_MIN_W_PX && !self.stack_rows;
         let panel_w = ((self.page.column_w - SPACE_16_PX) * PANEL_SHARE).floor();

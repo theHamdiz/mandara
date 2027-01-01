@@ -142,7 +142,7 @@ impl StudioView {
             div()
                 .p(px(SPACE_16_PX))
                 .rounded(px(RADIUS_18_PX))
-                .bg(p.surface_container_high.with_alpha(ALPHA_60).hsla())
+                .bg(p.surface_container_high.fade(ALPHA_60).hsla())
                 .row()
                 .flex_col()
                 .gap(px(SPACE_10_PX))

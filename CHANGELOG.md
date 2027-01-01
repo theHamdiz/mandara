@@ -6,11 +6,54 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Mandara now speaks three design languages: its own, liquid glass and Material 3.
+Each covers bars, the dock, panels, the launcher, menus, notifications, desktop
+widgets, Studio and every plugin. Messages in panels are easier to read in all
+three, and the weather's clouds are softer. Nothing else changes until you pick
+one.
+
 Uninstalling now cleans up after itself. Folders open in your file manager
 instead of a terminal, and a display's adaptive sync stays the way you set it.
 
+### New
+
+- **A design language for everything.** Studio → Themes opens with a choice of
+  what everything Mandara draws is made of: its own surfaces, liquid glass or
+  Material 3. Plugins follow it too, yours and the ones that come with Mandara.
+  Switching back leaves your other choices as they were.
+- **Material 3.** Tonal surfaces, smooth shapes, sliding tabs, connected buttons,
+  Material's switches, sliders, lists, menus and dialogs, with Google Sans Flex
+  and Material Symbols built in. It takes its colors from your theme or your
+  wallpaper, light and dark.
+- **Liquid glass.** Bars, the dock, panels, the launcher, menus, notifications
+  and Studio can be clear glass over your wallpaper, with a rim that bends it
+  and catches the light. Desktop widgets and the desktop's own menu follow. The
+  mark of a tab or a choice becomes a drop that flows to the one you pick, and
+  slider knobs and switches lift off while they move and bend what they pass
+  over. Text stays readable on any wallpaper. Choose how far it bends, splits
+  colors, shines and frosts under the choice. Some of the looks Mandara makes
+  for you now use it.
+
 ### Improved
 
+- **Messages you can read and act on.** When something goes wrong in a panel or
+  in Studio, a calm card says what happened in plain words, with a button to try
+  again where that helps. A server that isn't running or a missing keyring is
+  named as such.
+- **Softer weather.** Clouds are round and soft, and the sky is a little darker
+  behind its words.
+- **Smooth shapes.** Cookies, flowers, suns and arches behind icons are drawn as
+  one clean outline, also on a see-through bar.
+- **Choosing a language in Translator** is clearer: from on one side, to on the
+  other.
+- **One search field everywhere.** Searching your applications, notes, fonts,
+  plugins, icons and more now happens in the same field: a magnifier, a button
+  that clears it, and a hint that stays until you type. The applications folder's
+  search box had no frame at all.
+- **Progress rings drawn anew.** Rings have round ends and a small gap before the
+  part that is left, and the *Wavy* ones carry an even wave.
+- **Whole messages in Studio.** A long answer from a tool, a compiler say, is no
+  longer cut after a few lines.
 - **A clean goodbye.** `mandara uninstall` also removes its cache, its admin
   helper, its `PATH` lines and what it set in other apps, which get back the
   colors, icons, fonts and sounds they had before. It asks whether to delete your
@@ -35,6 +78,13 @@ instead of a terminal, and a display's adaptive sync stays the way you set it.
 - **Network rows keep Connect on the right edge.** Long network names no longer
   push the Connect control off the row; every row's control lines up on the
   same trailing edge, clear of the panel's scrollbars. Thanks to @tekwiz99.
+
+### Under the hood
+
+- Windows that show the same large picture share one copy of it in video memory.
+- Measured at 2560×1440: the new designs leave Mandara's own look as light as it
+  was. Liquid glass takes about 6 MB more memory and 20 MB more video memory, only
+  while it is on.
 
 ## 0.85.1 — 2027-01-01
 

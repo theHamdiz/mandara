@@ -1132,11 +1132,11 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
         }
         "/lock/clock_style"
             if setting.control.has_value()
-                && cfg.lock.design != mandara_config::desktop::LockDesign::Mandara =>
+                && cfg.lock_design() != mandara_config::desktop::LockDesign::Mandara =>
         {
             Some(tk("This design sets its own clock layout."))
         }
-        "/lock/show_avatar" if cfg.lock.design == mandara_config::desktop::LockDesign::Meridian => {
+        "/lock/show_avatar" if cfg.lock_design() == mandara_config::desktop::LockDesign::Meridian => {
             Some(tk("Meridian has no profile picture."))
         }
         "/lock/password_shape_ms"
@@ -1147,18 +1147,21 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
                 "Applies when password symbols morph from shapes into dots.",
             ))
         }
-        "/lock/field_style" if cfg.lock.design == mandara_config::desktop::LockDesign::Meridian => {
+        "/lock/field_style" if cfg.lock_design() == mandara_config::desktop::LockDesign::Meridian => {
             Some(tk("Meridian draws a hairline underline instead of a box."))
         }
         "/lock/avatar_shape"
             if matches!(
-                cfg.lock.design,
+                cfg.lock_design(),
                 mandara_config::desktop::LockDesign::Meridian
                     | mandara_config::desktop::LockDesign::MaterialYou
             ) =>
         {
             Some(tk("This design uses its own avatar silhouette."))
         }
+        path if path.starts_with("/style/glass/") && cfg.style.language != mandara_config::desktop::DesignLanguage::LiquidGlass => Some(tk("Choose Liquid glass as the design language first")),
+        path if path.starts_with("/studio/style/glass/") && cfg.studio.as_deref().is_some_and(|studio| studio.style.language != mandara_config::desktop::DesignLanguage::LiquidGlass) => Some(tk("Choose Liquid glass as the design language first")),
+        "/style/glass/bend" | "/style/glass/dispersion" | "/style/glass/light" | "/style/glass/tint" | "/style/glass/blur" if !cfg.style.glass.any() => Some(tk("Turn on glass controls, bars or panels first")),
         "/style/slider_visualizer_style" | "/style/slider_visualizer_rate" | "/style/slider_visualizer_sensitivity" | "/style/slider_visualizer_smoothing"
             if cfg.style.slider_visualizer == mandara_config::desktop::SliderVisualizer::Off =>
         {
@@ -1273,6 +1276,9 @@ fn jannah_mode(cfg: &ShellConfig) -> Option<&'static str> {
 /// the slider handle while the thick sliders' design
 /// draws no handle (it still shapes the thin sliders, so it stays editable).
 pub fn note(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
+    if as_material(setting, cfg).is_some() {
+        return Some(tk("Material 3 uses this one until you pick another design"));
+    }
     match setting.path {
         "/style/slider_handle" if !cfg.style.slider_design.uses_handle() => Some(tk(
             "Only the thin sliders use it now: the Pill and Segmented designs mark the value without a handle",
@@ -5447,6 +5453,29 @@ fn resolve<'a>(root: &'a Value, setting: &'a Setting) -> &'a Value {
         .unwrap_or(&NULL)
 }
 
+/// What the Material design language draws `setting` as, where that isn't
+/// what is set: a choice of your own always wins.
+fn as_material(setting: &Setting, cfg: &ShellConfig) -> Option<Value> {
+    thread_local! {
+        /// The last style asked about and what Material draws it as: a page
+        /// of galleries asks about one style many times a frame.
+        static DRAWN: RefCell<Option<(mandara_config::desktop::StyleConfig, Value)>> = const { RefCell::new(None) };
+    }
+    let key = setting.path.strip_prefix("/style/").filter(|key| cfg.style.language.is_material() && !key.contains('/'))?;
+    DRAWN.with_borrow_mut(|last| {
+        if last.as_ref().is_none_or(|(style, _)| *style != cfg.style) {
+            *last = Some((cfg.style.clone(), serde_json::to_value(&*cfg.style.drawn()).ok()?));
+        }
+        let drawn = last.as_ref()?.1.get(key)?;
+        (drawn != resolve(&json_of(cfg), setting)).then(|| drawn.clone())
+    })
+}
+
+/// [`get`], as the design language in use draws it.
+pub fn shown(cfg: &ShellConfig, setting: &Setting) -> Value {
+    as_material(setting, cfg).unwrap_or_else(|| get(cfg, setting))
+}
+
 /// Reads a setting's current value.
 pub fn get(cfg: &ShellConfig, setting: &Setting) -> Value {
     resolve(&json_of(cfg), setting).clone()
@@ -5650,6 +5679,23 @@ pub fn choice_value(raw: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
+    /// A gallery marks what is drawn: Material's own design where none was
+    /// picked, yours where one was.
+    #[test]
+    fn galleries_mark_the_design_in_use() {
+        use mandara_config::desktop::{ButtonDesign, DesignLanguage};
+        let button = by_path("/style/button_design").unwrap();
+        let mut cfg = ShellConfig::default();
+        assert_eq!(shown(&cfg, button), get(&cfg, button));
+        assert_eq!(note(button, &cfg), None);
+        cfg.style.language = DesignLanguage::Material;
+        assert_eq!(shown(&cfg, button), serde_json::to_value(ButtonDesign::Expressive).unwrap());
+        assert!(note(button, &cfg).is_some());
+        cfg.style.button_design = ButtonDesign::Glass;
+        assert_eq!(shown(&cfg, button), serde_json::to_value(ButtonDesign::Glass).unwrap());
+        assert_eq!(note(button, &cfg), None);
+    }
+
     #[test]
     fn scroll_locks_only_what_it_cannot_do() {
         use super::{SCROLL_LACKS, SWAY_LACKS, scroll_locked};

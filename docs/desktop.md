@@ -170,6 +170,16 @@ names stay as you wrote them.
   many as you like, from a few friendly questions or from the style you set
   yourself. Try one on, put your desktop back with one click, and press
   *Save* to keep it; nothing is saved before that.
+- **Design languages:** everything Mandara draws can be its own surfaces,
+  liquid glass or Material 3, plugins included. Pick one at the top of Studio →
+  Themes. [What each one does](configuration.md#design-languages)
+- **Material 3:** tonal panels, smooth shapes, sliding tabs, connected buttons
+  and Google Sans Flex, in the colours of your theme or your wallpaper.
+- **Liquid glass:** bars, the dock, panels, the launcher, menus, notifications
+  and Studio can be clear glass over your wallpaper, and the tabs, sliders,
+  switches and buttons on them drops that flow, lift off and bend what they
+  pass over.
+  [Settings](configuration.md#liquid-glass)
 - **Cursor themes** (opt-in plugin, `cursors`): switched off, Mandara
   leaves your cursor configuration alone entirely and Studio → Themes →
   Cursors shows what it does with one button to turn it on. Switched on,

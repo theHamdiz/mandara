@@ -660,7 +660,7 @@ impl StudioView {
         // Grain: one group per surface (a fold each), off until a style is picked.
         let grain = self.rows(registry::settings().iter().filter(|s| registry::grain_settings::GROUPS.contains(&s.group)), cfg, p, cx);
         let section = section.child(super::grouped::section(super::grouped::header(t("Grain"), Some(t("A fine texture for Studio, cards, bars, the launcher and panels. Each surface has its own; all stay subtle.").into()), Vec::new(), p), grain));
-        let head = super::fold::FoldHead { title: t("Studio design").into(), preview: t("Fine-tune your Studio Look").to_string(), badge: None, trailing: None, closed: true };
+        let head = super::fold::FoldHead { title: t("Studio design").into(), preview: t("Fine-tune your Studio Look").to_string(), badge: None, trailing: None, segments: false, closed: true };
         section.child(self.fold("Studio design", head, p, cx, |this, cx| this.rows(registry::settings().iter().filter(|s| s.group == registry::studio_settings::GROUP), cfg, p, cx))).into_any_element()
     }
 
@@ -668,7 +668,7 @@ impl StudioView {
     /// button, switch and meter; a click sets every design.
     fn presets_card(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let inner = (self.page.column_w - 2.0 * SPACE_18_PX).max(0.0);
-        let current = ComponentPreset::current(&cfg.style);
+        let current = ComponentPreset::current(&cfg.style.drawn());
         let to = mandara_ui::plugins::panel_fx::partner(p.primary).with_lightness(p.primary.lightness());
         let tiles = ComponentPreset::ALL.into_iter().zip(PRESETS).enumerate().map(|(i, (preset, (name, line)))| {
             let d = preset.designs();
@@ -733,7 +733,7 @@ impl StudioView {
     /// `width` wide, each with a live preview; a click on a tile picks it.
     pub(super) fn design_picker(&mut self, component: &'static Component, setting: &Setting, width: f32, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let Control::Choice(choices) = setting.control else { return div().into_any_element() };
-        let current = super::choice_current(&registry::get(cfg, setting));
+        let current = super::choice_current(&registry::shown(cfg, setting));
         let mut tiles = Vec::with_capacity(choices.len());
         for (i, (raw, label)) in choices.iter().enumerate() {
             let on = *raw == current;

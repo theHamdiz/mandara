@@ -23,6 +23,7 @@ use mandara_core::ToGpui as _;
 use mandara_i18n::{t, tf, tk};
 use mandara_services::app_themes::{catalog::Entry, jobs, manifest::Manifest, paths::Locations};
 use mandara_theme::MandaraPalette;
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::state::update_config;
 
@@ -609,10 +610,7 @@ impl StudioView {
             .or(automatic_error.as_ref())
         {
             content = content.child(
-                div()
-                    .text_size(px(TEXT_12_PX))
-                    .text_color(p.urgent_coral.hsla())
-                    .child(error.clone()),
+                notice(Level::Error, error.clone()).draw(p),
             );
         }
         match panel {
@@ -636,7 +634,7 @@ impl StudioView {
                                 });
                             }),
                             cx,
-                        )
+                        ).search()
                     }));
                 }
                 content = content.child(
@@ -1245,7 +1243,7 @@ mod tests {
     #[test]
     fn every_catalog_card_is_as_tall_whatever_its_text() {
         let cfg = ShellConfig::default();
-        let p = mandara_theme::ThemeEngine::new(cfg.theme.source.clone(), cfg.theme.mode.is_dark(), cfg.theme.adjustments)
+        let p = mandara_theme::ThemeEngine::new(cfg.theme.source.clone(), cfg.theme.mode.is_dark(), cfg.palette_adjustments())
             .target()
             .clone();
         let short = Row::new(entry("bat", "bat", &[], "terminal"));

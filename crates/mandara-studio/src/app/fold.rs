@@ -35,6 +35,9 @@ pub(super) struct FoldHead {
     pub badge: Option<String>,
     /// Right-aligned extras (the group's Reset).
     pub trailing: Option<AnyElement>,
+    /// Its body is a Material list's segments already, drawn to follow the
+    /// header's ([`super::grouped::segment`]).
+    pub segments: bool,
     /// Closed until opened, even as the page's first fold (bespoke
     /// sections; the first settings group opens instead).
     pub closed: bool,
@@ -95,6 +98,9 @@ impl StudioView {
     /// decides the first-open default and the expand/collapse toolbar targets.
     pub(super) fn fold_at(&mut self, key: String, head: FoldHead, p: &MandaraPalette, cx: &mut Context<Self>, body: impl FnOnce(&mut Self, &mut Context<Self>) -> AnyElement) -> AnyElement {
         let fold = self.fold_row(key, head, p, cx, body);
+        if mandara_ui::m3::on() {
+            return fold.into_any_element();
+        }
         // Shaped and lifted in the card designs of Themes → Components.
         div().clipped_card_surface(RADIUS_20_PX, Fill(p.surface_container, None), Vec::new(), p).child(fold).into_any_element()
     }
@@ -105,20 +111,22 @@ impl StudioView {
         let first_group = self.opens_unasked(head.closed);
         self.fold_keys.push((key.clone(), first_group));
         let open = self.fold_open(&key);
+        let material = mandara_ui::m3::on();
+        let (min_h, pad_x) = if material { (MATERIAL_ROW_MIN_H_PX, GROUP_ROW_PAD_X_PX) } else { (DIM_52_PX, FOLD_PAD_X_PX) };
         let toggle_key = key.clone();
         // A tab stop: Space or Enter opens and closes it, so the settings
         // inside are reachable from the keyboard.
         let header = super::keyboard::key_target(div().id(SharedString::from(format!("fold-{key}"))), p)
             .role(gpui::Role::Button)
             .aria_expanded(open)
-            .min_h(px(DIM_52_PX))
-            .px(px(FOLD_PAD_X_PX))
+            .min_h(px(min_h))
+            .px(px(pad_x))
             .py(px(SPACE_12_PX))
             .row()
             .items_center()
             .gap(px(SPACE_14_PX))
             .cursor_pointer()
-            .surface_corners(RADIUS_20_PX)
+            .when(!material, |el| el.surface_corners(RADIUS_20_PX))
             .hover(|el| el.bg(p.on_surface.with_alpha(ALPHA_3_5).hsla()))
             .child(
                 div()
@@ -127,8 +135,8 @@ impl StudioView {
                     .row()
                     .flex_col()
                     .gap(px(SPACE_3_PX))
-                    .child(div().text_size(px(TEXT_14_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface.hsla()).child(mandara_ui::bidi::paragraph(head.title)))
-                    .when(!open && !head.preview.is_empty(), |el| el.child(div().truncate().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(head.preview)))),
+                    .child(if material { mandara_ui::m3::set(div(), mandara_ui::m3::TITLE_MEDIUM) } else { div().text_size(px(TEXT_14_PX)).font_weight(FontWeight::SEMIBOLD) }.text_color(p.on_surface.hsla()).child(mandara_ui::bidi::paragraph(head.title)))
+                    .when(!open && !head.preview.is_empty(), |el| el.child(super::grouped::captioned(div(), p).truncate().child(mandara_ui::bidi::paragraph(head.preview)))),
             )
             .children(head.trailing)
             .children(head.badge.map(|b| {
@@ -147,6 +155,13 @@ impl StudioView {
                 cx.notify();
             }));
         let content = open.then(|| body(self, cx));
+        if material {
+            use super::grouped::{SEGMENT_GAP_PX, segment};
+            // The header opens the list its settings go on with: how many
+            // follow doesn't change its corners, only that some do.
+            let list = div().w_full().row().flex_col().gap(px(SEGMENT_GAP_PX)).child(segment(header, 0, if open { 2 } else { 1 }, p));
+            return list.children(content.map(|c| if head.segments { c } else { segment(div().p(px(FOLD_BODY_PAD_PX)).child(c), 1, 2, p).into_any_element() }));
+        }
         div()
             .w_full()
             .row()
@@ -173,7 +188,7 @@ impl StudioView {
                 .items_center()
                 .text_size(px(TEXT_12_5_PX))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(if enabled { p.on_surface.hsla() } else { p.on_surface_variant.with_alpha(ALPHA_50).hsla() })
+                .text_color(if enabled && mandara_ui::m3::on() { p.primary.hsla() } else if enabled { p.on_surface.hsla() } else { p.on_surface_variant.with_alpha(ALPHA_50).hsla() })
                 .when(enabled, |el| super::keyboard::key_target(el, p).cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())))
                 .child(label)
         };

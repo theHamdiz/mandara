@@ -410,7 +410,7 @@ impl StudioView {
     /// actions.
     fn wp_hero(&mut self, cfg: &ShellConfig, shown: Option<&PathBuf>, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let fonts = mandara_ui::fonts::fonts(cx);
-        let card = div().rounded(px(RADIUS_26_PX)).bg(mandara_core::oklab_gradient(WASH_DEG, p.surface_container, p.surface_container.mix(p.primary_container, ALPHA_35))).p(px(HERO_PAD_PX));
+        let card = div().rounded(px(RADIUS_26_PX)).bg(mandara_core::oklab_gradient(WASH_DEG, p.surface_container, p.surface_container.tinted(p.primary_container, ALPHA_35))).p(px(HERO_PAD_PX));
         let Some(path) = shown.cloned() else {
             return card
                 .row()
@@ -617,7 +617,7 @@ impl StudioView {
         self.wp_load_listing(&dir, false, cx);
         let display = mandara_ui::fonts::fonts(cx).display.clone();
         let listing = st(cx).listing.clone().filter(|(d, _)| *d == dir).map(|(_, l)| l);
-        let search = form::input("wallpaper-search", t("Filter by name"), false, cx);
+        let search = form::search("wallpaper-search", t("Filter by name"), cx);
         let query = form::value("wallpaper-search", cx).to_lowercase();
         if st(cx).query != query {
             let page = st(cx);
@@ -687,7 +687,7 @@ impl StudioView {
                 None => t("Reading the folder…").to_string(),
             },
             vec![
-                div().w(px(SEARCH_W_PX)).h(px(DIM_34_PX)).px(px(SPACE_10_PX)).rounded_full().bg(p.surface_container.hsla()).row().items_center().gap(px(SPACE_6_PX)).child(icon("search", ICON_13_PX, p.on_surface_variant)).child(div().flex_1().min_w(px(0.0)).child(search)).into_any_element(),
+                div().w(px(SEARCH_W_PX)).child(search).into_any_element(),
                 div()
                     .id("wp-refresh")
                     .size(px(DIM_34_PX))
@@ -1136,7 +1136,7 @@ impl StudioView {
         let label = |text: &'static str| div().text_size(px(TEXT_11_5_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface_variant.hsla()).child(t(text));
         div()
             .rounded(px(RADIUS_26_PX))
-            .bg(mandara_core::oklab_gradient(WASH_DEG, p.surface_container, p.surface_container.mix(p.primary_container, ALPHA_35)))
+            .bg(mandara_core::oklab_gradient(WASH_DEG, p.surface_container, p.surface_container.tinted(p.primary_container, ALPHA_35)))
             .p(px(SPACE_18_PX))
             .row()
             .flex_col()

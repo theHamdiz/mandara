@@ -40,6 +40,7 @@ use mandara_services::boot::plan::{Approved, LimineStyle, Plan, Request, SplashC
 use mandara_services::boot::stage::{self, FromImage};
 use mandara_services::boot::theme::Kind;
 use mandara_theme::{Color, MandaraPalette};
+use mandara_ui::components::notice::{ERROR_LINES, Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::icons::icon;
 use mandara_ui::plugins::boot_look::{DEFAULT_SCREEN, ID};
@@ -902,7 +903,7 @@ impl StudioView {
         let companion = self.boot_companion(cx);
         let failed = st(cx).failed.clone();
         let lead = failed.is_some() || !companion.read(cx).settled();
-        let card = div().row().flex_col().gap(px(SPACE_8_PX)).child(companion).children(failed.map(|e| div().px(px(SPACE_4_PX)).text_size(px(TEXT_12_PX)).text_color(p.urgent_coral.hsla()).child(mandara_ui::bidi::paragraph(e))));
+        let card = div().row().flex_col().gap(px(SPACE_8_PX)).child(companion).children(failed.map(|e| notice(Level::Error, e).draw(p)));
         let (first, last) = if lead { (Some(card), None) } else { (None, Some(card)) };
         let Some(det) = det else {
             let looking = st(cx).detecting.then(|| div().p(px(SPACE_16_PX)).text_size(px(TEXT_13_PX)).text_color(p.on_surface_variant.hsla()).child(t("Looking at how this machine boots…")));
@@ -1047,7 +1048,7 @@ impl StudioView {
         div()
             .rounded(px(RADIUS_22_PX))
             .p(px(SPACE_16_PX))
-            .bg(mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container, p.surface_container.mix(p.primary_container, ALPHA_35)))
+            .bg(mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container, p.surface_container.tinted(p.primary_container, ALPHA_35)))
             .border_1()
             .border_color(p.specular_rim_light.with_alpha(ALPHA_12).hsla())
             .row()
@@ -1073,7 +1074,7 @@ impl StudioView {
             )
             .children(thumbs)
             .child(div().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).child(tf("Found by: {evidence}", &[("evidence", &det.evidence)])))
-            .children(warn.map(|w| div().row().items_start().gap(px(SPACE_8_PX)).child(icon("alert", ICON_13_PX, p.warning_amber)).child(div().flex_1().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.warning_amber.hsla()).child(mandara_ui::bidi::paragraph(w)))))
+            .children(warn.map(|w| notice(Level::Warning, w).draw(p)))
             .into_any_element()
     }
 
@@ -1310,7 +1311,7 @@ impl StudioView {
             .child(icon("external", ICON_14_PX, p.on_surface_variant))
             .on_click(move |_: &ClickEvent, _, _| super::open_link(theme.homepage));
         let progress = job.map(|pm| div().h(px(PROGRESS_H_PX)).w_full().rounded_full().bg(p.surface_container_high.hsla()).child(div().h_full().w(gpui::relative((pm.min(PERMILLE as u32) as f32 / PERMILLE).max(PROGRESS_MIN))).rounded_full().bg(mandara_core::oklab_gradient(HORIZONTAL_DEG, p.accent_gradient_start, p.accent_gradient_end))));
-        let error_row = error.map(|e| div().row().items_start().gap(px(SPACE_6_PX)).child(icon("alert", ICON_13_PX, p.urgent_coral)).child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.urgent_coral.hsla()).child(mandara_ui::bidi::paragraph(e))));
+        let error_row = error.map(|e| notice(Level::Error, e).draw(p));
         div()
             .id(SharedString::from(format!("boot-card-{}", theme.id)))
             .flex_1()
@@ -1634,7 +1635,7 @@ impl StudioView {
             .child(div().row().flex_col().gap(px(SPACE_6_PX)).child(label(t("Spinner").to_string())).child(spinners))
             .child(div().row().flex_col().gap(px(SPACE_6_PX)).child(label(t("Size").to_string())).child(sizes))
             .child(div().row().flex_col().gap(px(SPACE_6_PX)).child(label(t("Position").to_string())).child(positions))
-            .children(error.map(|e| div().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.urgent_coral.hsla()).child(mandara_ui::bidi::paragraph(e))))
+            .children(error.map(|e| notice(Level::Error, e).draw(p)))
             .child(div().row().flex_wrap().items_center().gap(px(SPACE_8_PX)).child(pick).children(apply));
         div()
             .rounded(px(RADIUS_22_PX))
@@ -1690,20 +1691,20 @@ impl StudioView {
             (DialogState::Review(Ok(plan)), None) => {
                 can_apply = true;
                 body.extend(plan.steps.iter().map(step_row));
-                body.extend(plan.notes.iter().map(|n| note(tr(n.text()).to_string(), p.warning_amber)));
+                body.extend(plan.notes.iter().map(|n| notice(Level::Warning, tr(n.text())).draw(p).into_any_element()));
                 body.push(note(t("You'll be asked for an administrator password. Every file is backed up first, and Restore on this page puts it back.").to_string(), p.on_surface_variant));
             }
-            (DialogState::Review(Err(e)), None) => body.push(note(e.clone(), p.urgent_coral)),
+            (DialogState::Review(Err(e)), None) => body.push(notice(Level::Error, e.clone()).draw(p).into_any_element()),
             (DialogState::Running, _) => body.push(div().py(px(SPACE_16_PX)).row().items_center().gap(px(SPACE_10_PX)).child(icon("refresh", ICON_16_PX, p.primary)).child(div().text_size(px(TEXT_13_PX)).child(mandara_ui::bidi::paragraph(t("Waiting for approval, then applying… Rebuilding an initramfs can take a minute.")))).into_any_element()),
             (DialogState::Finishing { message, .. }, _) => body.push(div().py(px(SPACE_16_PX)).row().items_center().gap(px(SPACE_10_PX)).child(icon("refresh", ICON_16_PX, p.primary)).child(div().text_size(px(TEXT_13_PX)).child(mandara_ui::bidi::paragraph(message.clone()))).into_any_element()),
             (DialogState::Done(o), _) => {
-                body.push(note(o.message.clone(), p.success_emerald));
+                body.push(notice(Level::Success, o.message.clone()).draw(p).into_any_element());
                 if let Some(id) = &o.backup {
                     body.push(div().text_size(px(TEXT_11_5_PX)).font_family(fonts.mono.clone()).text_color(p.on_surface_variant.hsla()).child(tf("Backup: {id}", &[("id", id)])).into_any_element());
                 }
             }
             (DialogState::Failed(msg, plan), _) => {
-                body.push(note(msg.clone(), p.urgent_coral));
+                body.push(notice(Level::Error, msg.clone()).lines(ERROR_LINES).draw(p).into_any_element());
                 if let Some(plan) = plan {
                     can_apply = true;
                     body.push(div().pt(px(SPACE_8_PX)).text_size(px(TEXT_12_PX)).font_weight(FontWeight::SEMIBOLD).child(t("The plan with administrator rights")).into_any_element());
@@ -1746,7 +1747,7 @@ impl StudioView {
                                 .w(px(w))
                                 .max_h(px(h))
                                 .rounded(px(RADIUS_26_PX))
-                                .bg(p.surface_container_low.hsla())
+                                .bg(mandara_ui::glass::opaque(p.surface_container_low, p).hsla())
                                 .border_1()
                                 .border_color(p.specular_rim_light.with_alpha(ALPHA_14).hsla())
                                 .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(ALPHA_35), offset: point(px(0.0), px(DIALOG_SHADOW_Y_PX)), blur_radius: px(DIALOG_SHADOW_BLUR_PX), spread_radius: px(0.0), inset: false }])
@@ -1771,7 +1772,7 @@ fn state_badge(active: bool, installed: bool, p: &MandaraPalette) -> Option<gpui
     if !active && !installed {
         return None;
     }
-    let (bg, fg, label) = if active { (p.primary, p.on_primary, t("Active")) } else { (p.surface_container_high.with_alpha(ALPHA_88), p.on_surface, t("Installed")) };
+    let (bg, fg, label) = if active { (p.primary, p.on_primary, t("Active")) } else { (mandara_ui::glass::opaque(p.surface_container_high, p).with_alpha(ALPHA_88), p.on_surface, t("Installed")) };
     Some(div()
         .absolute()
         .top(px(SPACE_8_PX))

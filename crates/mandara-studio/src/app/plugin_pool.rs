@@ -342,7 +342,7 @@ impl StudioView {
                     });
                 }),
                 cx,
-            )
+            ).search()
         });
         self.designer.search = Some(field.clone());
         field
