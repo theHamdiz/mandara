@@ -339,7 +339,7 @@ impl MandaraPalette {
 
     /// `c` moved away from `surfaces` in small steps until it has `target`
     /// contrast on each of them, or no lightness is left.
-    fn stepped(&self, c: Color, surfaces: &[Color], target: f32) -> Color {
+    pub fn stepped(&self, c: Color, surfaces: &[Color], target: f32) -> Color {
         let step = if self.is_dark { HC_STEP } else { -HC_STEP };
         let worst = |c: Color| surfaces.iter().map(|s| c.contrast_ratio(*s)).fold(f32::INFINITY, f32::min);
         let mut c = c;
@@ -356,8 +356,20 @@ impl MandaraPalette {
         self.on_surface = self.stepped(self.on_surface, &ladder, MC_MIN_CONTRAST);
         self.on_surface_variant = self.stepped(self.on_surface_variant, &ladder, MC_VARIANT_CONTRAST);
         self.outline = self.stepped(self.outline, &ladder, MC_OUTLINE_CONTRAST);
-        self.primary = self.stepped(self.primary, &ladder[1..2], HC_ACCENT_CONTRAST);
-        self.rederive_accents();
+        let primary = self.stepped(self.primary, &ladder[1..2], HC_ACCENT_CONTRAST);
+        if primary != self.primary {
+            self.primary = primary;
+            self.rederive_accents();
+        }
+        self.keep_on_primary_readable();
+    }
+
+    /// Ink on the primary that is under WCAG AA becomes plain white or black:
+    /// one of them always reaches it.
+    fn keep_on_primary_readable(&mut self) {
+        if self.on_primary.contrast_ratio(self.primary) < HC_ACCENT_CONTRAST {
+            self.on_primary = self.primary.best_on(Color::oklch(1.0, 0.0, 0.0), Color::oklch(0.0, 0.0, 0.0));
+        }
     }
 
     /// Separates surfaces and content until every text token reaches
@@ -384,6 +396,7 @@ impl MandaraPalette {
         // Accents must stay readable as text / icons on the base surface.
         self.primary = self.stepped(self.primary, &ladder[1..2], HC_ACCENT_CONTRAST);
         self.rederive_accents();
+        self.keep_on_primary_readable();
     }
 
     /// `(token_name, color)` pairs in declaration order.
@@ -515,7 +528,35 @@ mod tests {
                     assert!(p.outline.contrast_ratio(s) >= MC_OUTLINE_CONTRAST - 0.05, "{} dark={dark}: outline {}", p.name, p.outline.contrast_ratio(s));
                 }
                 assert!(p.primary.contrast_ratio(p.surface_base) >= HC_ACCENT_CONTRAST, "{} dark={dark}: primary {}", p.name, p.primary.contrast_ratio(p.surface_base));
-                assert!(p.on_primary.contrast_ratio(p.primary) >= HC_ACCENT_CONTRAST - 0.3, "{} dark={dark}: on_primary {}", p.name, p.on_primary.contrast_ratio(p.primary));
+                assert!(p.on_primary.contrast_ratio(p.primary) >= HC_ACCENT_CONTRAST, "{} dark={dark}: on_primary {}", p.name, p.on_primary.contrast_ratio(p.primary));
+            }
+        }
+    }
+
+    /// A primary that is clear enough keeps its ink and its gradient, as the
+    /// theme chose them; any other ink on it ends up readable.
+    #[test]
+    fn more_contrast_never_costs_the_ink_on_the_primary() {
+        let hex = |h: &str| Color::from_hex(h).unwrap();
+        let with = |primary: &str, on_primary: &str| {
+            let mut p = catalog::find("mandara-obsidian").unwrap().palette(true);
+            for (token, c) in [("surface_dim", "#000000"), ("surface_base", "#000000"), ("primary", primary), ("on_primary", on_primary), ("accent_gradient_end", "#3366ff")] {
+                assert!(p.set_token(token, hex(c)));
+            }
+            p
+        };
+        let adjusted = |p: &MandaraPalette, contrast| p.adjusted(&PaletteAdjustments { contrast, ..Default::default() });
+        let plain = with("#767676", "#ffffff");
+        let p = adjusted(&plain, Contrast::Medium);
+        for token in ["primary", "on_primary", "accent_gradient_end", "primary_glow"] {
+            assert_eq!(p.token(token).unwrap().to_hex(), plain.token(token).unwrap().to_hex(), "{token}");
+        }
+        for grey in 0u8..=255 {
+            let g = format!("#{grey:02x}{grey:02x}{grey:02x}");
+            for contrast in [Contrast::Medium, Contrast::High] {
+                let p = adjusted(&with(&g, &g), contrast);
+                let ratio = p.on_primary.contrast_ratio(p.primary);
+                assert!(ratio >= HC_ACCENT_CONTRAST, "{g} {contrast:?}: {ratio:.2}");
             }
         }
     }
