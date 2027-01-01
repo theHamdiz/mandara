@@ -127,7 +127,7 @@ fn inherits(dir: &Path) -> Vec<String> {
 }
 
 static FILE_REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static CHAINS: OnceLock<Mutex<HashMap<(u64, String), std::sync::Arc<[PathBuf]>>>> = OnceLock::new();
+static CHAINS: OnceLock<Mutex<HashMap<(u64, String), std::sync::Arc<[ThemeDir]>>>> = OnceLock::new();
 static ICON_CACHE: OnceLock<Mutex<ResolveCache>> = OnceLock::new();
 
 /// Installed applications can add icons and theme directories together.
@@ -144,13 +144,13 @@ pub(crate) fn file_revision() -> u64 {
 
 /// [`search_chain`], computed once per theme (it reads every ancestor's
 /// `index.theme`; icon misses used to repeat that for each name).
-fn cached_chain(theme: &str) -> std::sync::Arc<[PathBuf]> {
+fn cached_chain(theme: &str) -> std::sync::Arc<[ThemeDir]> {
     let chains = CHAINS.get_or_init(Default::default);
     let key = (file_revision(), theme.to_string());
     if let Some(hit) = chains.lock().ok().and_then(|c| c.get(&key).cloned()) {
         return hit;
     }
-    let chain: std::sync::Arc<[PathBuf]> = search_chain(theme).into();
+    let chain: std::sync::Arc<[ThemeDir]> = theme_chain(search_chain(theme));
     if let Ok(mut c) = chains.lock() {
         c.insert(key, chain.clone());
     }
@@ -211,104 +211,237 @@ pub fn search_chain(theme: &str) -> Vec<PathBuf> {
     chain
 }
 
+/// [`search_chain`] ready to search. A theme's directories share its one
+/// `index.theme`, wherever that lies.
+fn theme_chain(dirs: Vec<PathBuf>) -> std::sync::Arc<[ThemeDir]> {
+    let index = |dir: &Path| dirs.iter().filter(|other| other.file_name() == dir.file_name()).map(|d| d.join("index.theme")).find(|index| index.is_file());
+    let indexes: Vec<_> = dirs.iter().map(|dir| index(dir)).collect();
+    dirs.into_iter().zip(indexes).map(|(path, index)| ThemeDir { path, index, folders: OnceLock::new() }).collect()
+}
+
+/// The sizes looked at first, and the order of the others' kinds.
 const SIZES: [&str; 8] = ["scalable", "256", "128", "96", "64", "48", "32", "24"];
-/// Where icons live in a theme (`mimetypes` last: file-type icons for the
-/// dock's stacks).
+const SYMBOLIC_SIZES: [&str; 5] = ["scalable", "16", "22", "24", "32"];
+/// Where most icons live in a theme (`mimetypes` last: file-type icons for
+/// the dock's stacks). Folders of any other kind come after these.
 const CATEGORIES: [&str; 5] = ["apps", "places", "devices", "status", "mimetypes"];
 
-fn lookup_in(dir: &Path, name: &str, symbolic: bool) -> Option<PathBuf> {
-    if symbolic {
-        let file = format!("{name}-symbolic.svg");
-        let mut candidates = vec![dir.join("symbolic/apps").join(&file)];
-        for size in ["scalable", "16", "22", "24", "32"] {
-            for cat in CATEGORIES {
-                candidates.push(dir.join(size).join(cat).join(&file));
-                candidates.push(dir.join(cat).join(size).join(&file));
-            }
-        }
-        return candidates.into_iter().find(|p| p.exists());
-    }
-    for size in SIZES {
-        for cat in CATEGORIES {
-            for ext in ["svg", "png"] {
-                for p in [dir.join(size).join(cat).join(format!("{name}.{ext}")), dir.join(cat).join(size).join(format!("{name}.{ext}"))] {
-                    if p.exists() {
-                        return Some(p);
-                    }
-                }
-            }
-        }
-        // hicolor-style "256x256" directories.
-        if size != "scalable" {
-            let sized = format!("{size}x{size}");
-            for ext in ["png", "svg"] {
-                let p = dir.join(&sized).join("apps").join(format!("{name}.{ext}"));
-                if p.exists() {
-                    return Some(p);
-                }
-            }
-        }
-    }
-    lookup_any_size(dir, name)
+/// One directory of a theme and the folders of icons in it.
+struct ThemeDir {
+    path: PathBuf,
+    /// Its theme's `index.theme`, here or under another icon root.
+    index: Option<PathBuf>,
+    /// Listed at the first lookup: whatever layout a theme has, only folders
+    /// with something in them are looked into.
+    folders: OnceLock<Folders>,
 }
 
-/// Pixel size the any-size fallback aims for: the largest size the common
-/// list tries, so big launcher and dock icons stay sharp.
+struct Folders {
+    all: Box<[Folder]>,
+    /// Places in `all`, in the order a plain icon is looked for.
+    plain: Box<[u16]>,
+    /// The same for a symbolic one.
+    symbolic: Box<[u16]>,
+}
+
+struct Folder {
+    /// Below the theme's directory.
+    path: Box<str>,
+    /// hicolor's `256x256/apps` hold pictures first.
+    png_first: bool,
+}
+
+/// A folder's place in a search order; lower comes first.
+type Order = (u8, usize, u32, usize, u32);
+
+/// The size a folder's icons are drawn for (`u32::MAX`: scalable), and the
+/// display scale they are meant for.
+type Size = (u32, u32);
+
+impl ThemeDir {
+    fn lookup(&self, name: &str, symbolic: bool) -> Option<PathBuf> {
+        let folders = self.folders.get_or_init(|| Folders::list(&self.path, self.index.as_deref()));
+        let mut at = std::ffi::OsString::with_capacity(self.path.as_os_str().len() + name.len() + FOLDER_ROOM);
+        let mut there = |folder: &Folder, end: &str| {
+            at.clear();
+            at.push(&self.path);
+            for part in ["/", &folder.path, "/", name, end] {
+                at.push(part);
+            }
+            Path::new(&at).exists().then(|| PathBuf::from(&at))
+        };
+        if symbolic {
+            return folders.symbolic.iter().find_map(|i| there(&folders.all[usize::from(*i)], "-symbolic.svg"));
+        }
+        folders.plain.iter().find_map(|i| {
+            let f = &folders.all[usize::from(*i)];
+            let [first, second] = if f.png_first { [".png", ".svg"] } else { [".svg", ".png"] };
+            there(f, first).or_else(|| there(f, second))
+        })
+    }
+}
+
+/// Room for a folder's name and an ending in a path.
+const FOLDER_ROOM: usize = 48;
+
+impl Folders {
+    /// Every folder of icons in `dir`: those its theme declares, and those
+    /// laid out like one (an app's own directory has no index, and some
+    /// indexes are behind their theme).
+    fn list(dir: &Path, index: Option<&Path>) -> Self {
+        let mut found: Vec<(String, Size)> = index.and_then(|index| std::fs::read_to_string(index).ok()).map(|text| declared(&text)).unwrap_or_default();
+        let mut known: std::collections::HashSet<String> = found.iter().map(|(path, _)| path.clone()).collect();
+        for outer in subfolders(dir) {
+            let size = dir_size(&outer);
+            for inner in subfolders(&dir.join(&outer)) {
+                let Some(size) = size.or_else(|| dir_size(&inner)).or_else(|| (outer == "symbolic").then_some((u32::MAX, 1))) else { continue };
+                let path = format!("{outer}/{inner}");
+                if known.insert(path.clone()) {
+                    found.push((path, size));
+                }
+            }
+        }
+        // Most of the folders hicolor declares hold nothing at all. One that
+        // can't be listed may still open what is in it.
+        let found: Vec<(String, Size, (u64, u64))> = found
+            .into_iter()
+            .filter_map(|(path, size)| {
+                use std::os::unix::fs::MetadataExt as _;
+                let at = dir.join(&path);
+                let meta = std::fs::metadata(&at).ok().filter(std::fs::Metadata::is_dir)?;
+                let empty = std::fs::read_dir(at).is_ok_and(|mut entries| entries.next().is_none());
+                (!empty).then(|| (path, size, (meta.dev(), meta.ino())))
+            })
+            .take(usize::from(u16::MAX))
+            .collect();
+        // `24x24@2x` is often a link to `24x24`: one visit is enough, under
+        // the name that comes first in the order.
+        let places = |order: fn(&str, Size) -> Order, holds: fn(&str, Size) -> bool| -> Box<[u16]> {
+            let mut places: Vec<u16> = (0..).zip(&found).filter(|(_, (path, size, _))| holds(path, *size)).map(|(i, _)| i).collect();
+            places.sort_by_cached_key(|i| order(&found[usize::from(*i)].0, found[usize::from(*i)].1));
+            let mut seen = std::collections::HashSet::new();
+            places.retain(|i| seen.insert(found[usize::from(*i)].2));
+            places.into()
+        };
+        let (plain, symbolic) = (places(plain_order, |_, _| true), places(symbolic_order, holds_symbolic));
+        let all = found.into_iter().map(|(path, ..)| Folder { png_first: sized_apps(&path).is_some(), path: path.into() }).collect();
+        Self { all, plain, symbolic }
+    }
+}
+
+fn subfolders(dir: &Path) -> impl Iterator<Item = String> + use<> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir() || t.is_symlink())).filter_map(|e| e.file_name().into_string().ok())
+}
+
+/// The folders an `index.theme` declares, each with its size.
+fn declared(index: &str) -> Vec<(String, Size)> {
+    let mut list: Vec<&str> = Vec::new();
+    let mut sizes: HashMap<&str, (u32, u32, bool)> = HashMap::new();
+    let mut section = "";
+    for line in index.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name;
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim())) else { continue };
+        if section == "Icon Theme" {
+            if matches!(key, "Directories" | "ScaledDirectories") {
+                list.extend(value.split(',').map(str::trim).filter(|folder| !folder.is_empty()));
+            }
+            continue;
+        }
+        let size = sizes.entry(section).or_insert((0, 1, false));
+        match key {
+            "Size" => size.0 = value.parse().unwrap_or_default(),
+            "Scale" => size.1 = value.parse().unwrap_or(1),
+            "Type" => size.2 = value == "Scalable",
+            _ => {}
+        }
+    }
+    list.into_iter()
+        // Folders of the theme, never a way out of it.
+        .filter(|folder| Path::new(folder).components().all(|part| matches!(part, std::path::Component::Normal(_))))
+        .map(|folder| {
+            let (size, scale, scalable) = sizes.get(folder).copied().unwrap_or((0, 1, false));
+            (folder.to_string(), (if scalable { u32::MAX } else { size }, scale))
+        })
+        .collect()
+}
+
+/// Where `path` stands in `sizes` and [`CATEGORIES`], `24/apps` or
+/// `apps/24`, when both are among them.
+fn common(path: &str, sizes: &[&str]) -> Option<(usize, usize, u32)> {
+    let (outer, inner) = path.split_once('/')?;
+    let place = |size: &str, category: &str| Some((sizes.iter().position(|s| *s == size)?, CATEGORIES.iter().position(|c| *c == category)?));
+    place(outer, inner).map(|(s, c)| (s, c, 0)).or_else(|| place(inner, outer).map(|(s, c)| (s, c, 1)))
+}
+
+/// The size of a hicolor-style `256x256/apps`, by its place in [`SIZES`].
+fn sized_apps(path: &str) -> Option<usize> {
+    let (width, height) = path.strip_suffix("/apps")?.split_once('x')?;
+    (width == height).then(|| SIZES.iter().position(|s| *s == width))?
+}
+
+/// The common sizes of the common kinds, then any size of those, then every
+/// other folder.
+fn plain_order(path: &str, (pixels, scale): Size) -> Order {
+    if let Some((size, category, layout)) = common(path, &SIZES) {
+        return (0, size, 0, category, layout);
+    }
+    if let Some(size) = sized_apps(path) {
+        return (0, size, 1, 0, 0);
+    }
+    let category = path.split('/').find_map(|part| CATEGORIES.iter().position(|c| *c == part));
+    let (group, distance) = size_rank(pixels, PREFERRED_PIXELS);
+    (if category.is_some() { 1 } else { 2 }, usize::from(group), distance, category.unwrap_or_default(), scale)
+}
+
+/// The same for symbolic icons, whose own folders come first.
+fn symbolic_order(path: &str, (pixels, scale): Size) -> Order {
+    if path == "symbolic/apps" {
+        return (0, 0, 0, 0, 0);
+    }
+    if let Some((size, category, layout)) = common(path, &SYMBOLIC_SIZES) {
+        return (1, size, 0, category, layout);
+    }
+    let (group, distance) = size_rank(pixels, SYMBOLIC_PIXELS);
+    (if has_symbolic_name(path) { 2 } else { 3 }, usize::from(group), distance, 0, scale)
+}
+
+fn has_symbolic_name(path: &str) -> bool {
+    path.split('/').any(|part| part == "symbolic")
+}
+
+/// Symbolic icons lie in folders of their own or among small ones; the big
+/// folders and the copies for dense displays are left out of their search.
+fn holds_symbolic(path: &str, (pixels, scale): Size) -> bool {
+    scale == 1 && (has_symbolic_name(path) || pixels == u32::MAX || pixels <= 48)
+}
+
+/// Pixel sizes aimed for past the common list: the largest size that tries,
+/// so big launcher and dock icons stay sharp, and a bar's for symbolic ones.
 const PREFERRED_PIXELS: u32 = 256;
+const SYMBOLIC_PIXELS: u32 = 16;
 
-/// Pixel size of a theme size directory (`512x512`, `512x512@2`, `512`,
+/// Size of a theme's size directory (`512x512`, `512x512@2`, `512`,
 /// `scalable`), or `None` for anything else.
-fn dir_pixels(dir: &str) -> Option<u32> {
+fn dir_size(dir: &str) -> Option<Size> {
     if dir == "scalable" {
-        return Some(u32::MAX);
+        return Some((u32::MAX, 1));
     }
-    let (size, scale) = dir.split_once('@').map_or((dir, "1"), |(s, k)| (s, k));
+    let (size, scale) = dir.split_once('@').map_or((dir, "1"), |(s, k)| (s, k.trim_end_matches('x')));
     let side = size.split_once('x').map_or(size, |(w, _)| w);
-    Some(side.parse::<u32>().ok()?.saturating_mul(scale.parse().ok()?))
+    Some((side.parse().ok()?, scale.parse().ok()?))
 }
 
-/// Lower is better: scalable, then the smallest size at or above
-/// [`PREFERRED_PIXELS`], then the largest below it.
-fn size_rank(pixels: u32) -> (u8, u32) {
+/// Lower is better: scalable, then the smallest size at or above `wanted`,
+/// then the largest below it.
+fn size_rank(pixels: u32, wanted: u32) -> (u8, u32) {
     match pixels {
         u32::MAX => (0, 0),
-        p if p >= PREFERRED_PIXELS => (1, p),
+        p if p >= wanted => (1, p),
         p => (2, u32::MAX - p),
     }
-}
-
-/// Every size a theme has, not only [`SIZES`] (icon theme spec: a theme's
-/// directories are whatever it declares). Apps that ship one unusual size,
-/// such as Flatpaks with only `512x512`, resolve here. Runs only after the
-/// common sizes miss, and results are cached by [`resolve`].
-fn lookup_any_size(dir: &Path, name: &str) -> Option<PathBuf> {
-    let mut best: Option<((u8, u32), PathBuf)> = None;
-    let mut consider = |pixels: u32, folder: PathBuf| {
-        let rank = size_rank(pixels);
-        if best.as_ref().is_some_and(|(r, _)| *r <= rank) {
-            return;
-        }
-        if let Some(p) = ["svg", "png"].iter().map(|ext| folder.join(format!("{name}.{ext}"))).find(|p| p.exists()) {
-            best = Some((rank, p));
-        }
-    };
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        let entry_name = entry.file_name();
-        let Some(entry_name) = entry_name.to_str() else { continue };
-        if let Some(pixels) = dir_pixels(entry_name) {
-            for cat in CATEGORIES {
-                consider(pixels, entry.path().join(cat));
-            }
-        } else if CATEGORIES.contains(&entry_name) {
-            // `apps/512`-style themes.
-            for sized in std::fs::read_dir(entry.path()).into_iter().flatten().flatten() {
-                if let Some(pixels) = sized.file_name().to_str().and_then(dir_pixels) {
-                    consider(pixels, sized.path());
-                }
-            }
-        }
-    }
-    best.map(|(_, p)| p)
 }
 
 /// Resolves an icon name in `theme` (or the user's GTK theme). With
@@ -336,9 +469,9 @@ pub fn resolve(name: &str, theme: Option<&str>, prefer_symbolic: bool) -> Option
     }
     let chain = cached_chain(&theme);
     let found = (prefer_symbolic)
-        .then(|| chain.iter().find_map(|d| lookup_in(d, name, true)).map(|path| ResolvedIcon { path, symbolic: true }))
+        .then(|| chain.iter().find_map(|d| d.lookup(name, true)).map(|path| ResolvedIcon { path, symbolic: true }))
         .flatten()
-        .or_else(|| chain.iter().find_map(|d| lookup_in(d, name, false)).map(|path| ResolvedIcon { path, symbolic: false }))
+        .or_else(|| chain.iter().find_map(|d| d.lookup(name, false)).map(|path| ResolvedIcon { path, symbolic: false }))
         // Unthemed icons: directly in each icon base directory, then pixmaps
         // (freedesktop icon theme spec, "Icon Lookup").
         .or_else(|| {
@@ -479,6 +612,71 @@ mod tests {
         assert!(resolve(name, None, false).is_none());
     }
 
+    /// A lookup in the one directory `dir`, listed anew.
+    fn lookup_in(dir: &Path, name: &str, symbolic: bool) -> Option<PathBuf> {
+        theme_chain(vec![dir.to_path_buf()])[0].lookup(name, symbolic)
+    }
+
+    fn icon(dir: &Path, path: &str) -> PathBuf {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"<svg/>").unwrap();
+        path
+    }
+
+    /// Every folder a theme has or declares is searched, also of a kind
+    /// Mandara doesn't know, and the common ones still come first.
+    #[test]
+    fn every_folder_of_a_theme_is_searched() {
+        let dir = tempfile::tempdir().unwrap();
+        let theme = dir.path();
+        let panel = icon(theme, "24x24/panel/keyboard-brightness.svg");
+        icon(theme, "16x16/panel/keyboard-brightness.svg");
+        for symbolic in [false, true] {
+            let found = lookup_in(theme, "keyboard-brightness", symbolic);
+            assert_eq!(found, (!symbolic).then(|| panel.clone()), "a plain icon is not a symbolic one");
+        }
+        let app = icon(theme, "24x24/apps/keyboard-brightness.svg");
+        assert_eq!(lookup_in(theme, "keyboard-brightness", false), Some(app));
+        // Symbolic ones in any layout: their own folder first, then the
+        // size next to a bar's.
+        let sized = icon(theme, "16x16/panel/night-light-symbolic.svg");
+        icon(theme, "48x48/panel/night-light-symbolic.svg");
+        assert_eq!(lookup_in(theme, "night-light", true), Some(sized));
+        let own = icon(theme, "symbolic/status/night-light-symbolic.svg");
+        assert_eq!(lookup_in(theme, "night-light", true), Some(own));
+        // The symbolic folder may be a link to one of the big ones.
+        let linked = tempfile::tempdir().unwrap();
+        icon(linked.path(), "64/apps/pen-symbolic.svg");
+        std::fs::create_dir(linked.path().join("symbolic")).unwrap();
+        std::os::unix::fs::symlink("../64/apps", linked.path().join("symbolic/apps")).unwrap();
+        assert_eq!(lookup_in(linked.path(), "pen", true), Some(linked.path().join("symbolic/apps/pen-symbolic.svg")));
+        // A layout only the index explains.
+        let deep = icon(theme, "panel/small/round/eye.svg");
+        assert_eq!(lookup_in(theme, "eye", false), None);
+        std::fs::write(theme.join("index.theme"), "[Icon Theme]\nDirectories=panel/small/round,missing,../outside\n\n[panel/small/round]\nSize=22\nType=Fixed\n").unwrap();
+        assert_eq!(lookup_in(theme, "eye", false), Some(deep));
+        // A copy for dense displays only when there is no other.
+        let dense = icon(theme, "24x24@2x/panel/dense.svg");
+        assert_eq!(lookup_in(theme, "dense", false), Some(dense));
+        let usual = icon(theme, "24x24/panel/dense.svg");
+        assert_eq!(lookup_in(theme, "dense", false), Some(usual));
+        // Another root's part of the theme goes by the same index.
+        let other = tempfile::tempdir().unwrap();
+        let (here, there) = (other.path().join("a/Fixture"), other.path().join("b/Fixture"));
+        let eye = icon(&here, "panel/small/round/eye.svg");
+        std::fs::create_dir_all(&there).unwrap();
+        std::fs::copy(theme.join("index.theme"), there.join("index.theme")).unwrap();
+        assert_eq!(theme_chain(vec![here, there])[0].lookup("eye", false), Some(eye));
+    }
+
+    #[test]
+    fn an_index_gives_folders_their_size() {
+        let index = "[Icon Theme]\nName=F\nDirectories=16x16/panel, up-to-32/status,\nScaledDirectories=16x16@2x/panel\n[16x16/panel]\nSize=16\n[up-to-32/status]\nSize=16\nType=Scalable\n[16x16@2x/panel]\nSize=16\nScale=2\n";
+        assert_eq!(declared(index), [("16x16/panel".to_string(), (16, 1)), ("up-to-32/status".to_string(), (u32::MAX, 1)), ("16x16@2x/panel".to_string(), (16, 2))]);
+        assert!(declared("[Icon Theme]\nDirectories=/etc,../x\n").is_empty());
+    }
+
     #[test]
     fn icons_shipped_only_at_uncommon_sizes_resolve() {
         let dir = tempfile::tempdir().unwrap();
@@ -495,7 +693,8 @@ mod tests {
         std::fs::write(theme.join("apps/16/tiny.svg"), b"svg").unwrap();
         assert_eq!(lookup_in(theme, "tiny", false), Some(theme.join("apps/16/tiny.svg")));
         assert_eq!(lookup_in(theme, "missing", false), None);
-        assert_eq!(dir_pixels("256x256@2"), Some(512));
-        assert_eq!(dir_pixels("symbolic"), None);
+        assert_eq!(dir_size("256x256@2"), Some((256, 2)));
+        assert_eq!(dir_size("24@2x"), Some((24, 2)));
+        assert_eq!(dir_size("symbolic"), None);
     }
 }

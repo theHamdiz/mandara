@@ -198,7 +198,7 @@ impl Render for DockPicker {
                     .cursor_pointer()
                     .when(checked, |el| el.bg(accent.with_alpha(SELECTED_ALPHA).hsla()))
                     .hover(|s| s.bg(hover))
-                    .child(crate::plugins::workspaces::app_icon(a.wm_class.as_deref().unwrap_or(&a.id), TILE_ICON, palette.on_surface, false, &palette))
+                    .child(crate::plugins::workspaces::app_icon(&a.id, TILE_ICON, palette.on_surface, false, &palette))
                     .child(div().w_full().px(px(GAP / 2.0)).text_center().truncate().text_size(px(text::label())).child(crate::kit::ellipsize(&a.name, NAME_CHARS)))
                     .child(
                         div()

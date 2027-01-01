@@ -328,7 +328,7 @@ impl AppsGrid {
     fn item(&self, i: usize, cx: &App) -> Option<Item> {
         let a = self.apps.get(i)?.clone();
         let pinned = config(cx).read(cx).get().dock.is_pinned(&a.id);
-        Some(Item { key: a.id.clone(), icon_id: a.wm_class.clone().unwrap_or_else(|| a.id.clone()), name: a.name.clone(), desktop: Some(a), windows: Vec::new(), pinned, recent: false, kind: Kind::App })
+        Some(Item { key: a.id.clone(), icon_id: a.id.clone(), name: a.name.clone(), desktop: Some(a), windows: Vec::new(), pinned, recent: false, kind: Kind::App })
     }
 
     fn menu_rows(&self, i: usize, cx: &App) -> Vec<MenuRow> {
@@ -441,7 +441,7 @@ impl AppsGrid {
             let mut line = div().row();
             for &i in &row.apps {
                 let a = &self.apps[i];
-                let icon_id = a.wm_class.clone().unwrap_or_else(|| a.id.clone());
+                let icon_id = a.id.clone();
                 if !self.seen.contains(&icon_id) {
                     self.seen.push(icon_id.clone());
                 }
@@ -508,12 +508,14 @@ impl AppsGrid {
     /// The raster icon files of the apps the grid laid out (minus the
     /// ones the dock itself shows) and the grid's two icon sizes.
     fn icon_paths(&mut self, cx: &mut App) -> (Vec<PathBuf>, [f32; 2]) {
-        let keep = super::dock_icon_ids(cx);
+        // (By file: a running app's tile goes by its window's id.)
+        let file = |id: &String| crate::apps::icon_for_app_id(id, false).filter(|r| !r.symbolic).map(|r| r.path);
+        let keep: Vec<PathBuf> = super::dock_icon_ids(cx).iter().filter_map(file).collect();
         let grid_px = config(cx).read(cx).get().dock_sanitized().applications.icon_size;
         let paths = std::mem::take(&mut self.seen)
-            .into_iter()
-            .filter(|id| !keep.iter().any(|k| k.eq_ignore_ascii_case(id)))
-            .filter_map(|id| crate::apps::icon_for_app_id(&id, false).filter(|r| !r.symbolic).map(|r| r.path))
+            .iter()
+            .filter_map(file)
+            .filter(|path| !keep.contains(path))
             .collect();
         (paths, [grid_px, LIST_ICON])
     }

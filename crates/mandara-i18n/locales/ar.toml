@@ -8566,6 +8566,7 @@
 "The recording ended by itself" = "انتهى التسجيل من تلقاء نفسه"
 "The screen recorded; Focused display follows the focused window" = "الشاشة المسجَّلة؛ «الشاشة المُركَّز عليها» تتبع النافذة المُركَّز عليها"
 "There is no display named {name}" = "لا توجد شاشة باسم {name}"
+"The compositor doesn't say where this window is. Record a region or the whole screen instead." = "لا يُفصح المُركِّب عن موضع هذه النافذة. سجّل منطقة أو الشاشة كاملة بدلًا من ذلك."
 "This recorder can't write that format here" = "لا يستطيع هذا المسجّل كتابة هذا التنسيق هنا"
 "This recording has no microphone" = "لا ميكروفون في هذا التسجيل"
 "Unmute mic" = "إلغاء كتم الميكروفون"

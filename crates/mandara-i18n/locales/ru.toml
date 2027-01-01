@@ -8536,6 +8536,7 @@
 "The recording ended by itself" = "Запись завершилась сама"
 "The screen recorded; Focused display follows the focused window" = "Записываемый экран; «Активный дисплей» следует за активным окном"
 "There is no display named {name}" = "Нет дисплея с именем {name}"
+"The compositor doesn't say where this window is. Record a region or the whole screen instead." = "Композитор не сообщает, где находится это окно. Запишите область или весь экран."
 "This recorder can't write that format here" = "Эта программа записи не может писать этот формат здесь"
 "This recording has no microphone" = "В этой записи нет микрофона"
 "Unmute mic" = "Вкл. микрофон"

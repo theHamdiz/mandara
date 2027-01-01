@@ -155,8 +155,7 @@ pub fn slots(
             continue;
         }
         let icon = entry
-            .and_then(|e| e.wm_class.clone())
-            .filter(|_| mine.is_empty())
+            .map(|e| e.id.clone())
             .or_else(|| mine.first().map(|w| w.app_id.clone()))
             .unwrap_or_else(|| p.clone());
         out.push(Slot {

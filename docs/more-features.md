@@ -204,10 +204,12 @@ the plugin off stops its watcher even when nothing is being copied.
   the bar shows a red dot and the time (a pause sign while paused): click
   it to stop, right-click it for pause / resume and muting the microphone
   (GPU Screen Recorder and the built-in encoder can pause, wf-recorder
-  can't). The panel lists your last recordings with their length and size
-  to play, show in the folder or move to the Trash. Every action is a
-  command (`record toggle`, `record pause-toggle`, `record window`, …) you
-  can bind to keys in Studio → Keyboard shortcuts.
+  can't). Niri says where floating and fullscreen windows are, but not
+  tiled ones: record a region or the screen for those. The panel lists your
+  last recordings with their length and size to play, show in the folder or
+  move to the Trash. Every action is a command (`record toggle`,
+  `record pause-toggle`, `record window`, …) you can bind to keys in
+  Studio → Keyboard shortcuts.
 - **Color picker**: an eyedropper over a frozen frame of the screen with a
   magnifier loupe (pixel grid, crosshair, live HEX; arrows nudge a pixel,
   scroll zooms). Picked colors keep a history of swatches with HEX, RGB,

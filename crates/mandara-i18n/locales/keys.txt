@@ -9189,6 +9189,7 @@ The compositor defines this action. Change its shortcut here.
 The compositor did not answer
 The compositor did not read these shortcut values as intended.
 The compositor did not respond in time
+The compositor doesn't say where this window is. Record a region or the whole screen instead.
 The compositor has too many shortcuts to edit at once.
 The compositor rejected the theme; previous settings were kept.
 The compositor rejected these shortcuts.

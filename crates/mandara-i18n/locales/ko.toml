@@ -8274,6 +8274,7 @@
 "The recording ended by itself" = "녹화가 저절로 끝났습니다"
 "The screen recorded; Focused display follows the focused window" = "녹화할 화면. ‘포커스된 디스플레이’는 포커스된 창을 따라갑니다"
 "There is no display named {name}" = "{name}(이)라는 디스플레이가 없습니다"
+"The compositor doesn't say where this window is. Record a region or the whole screen instead." = "컴포지터가 이 창의 위치를 알려주지 않습니다. 대신 영역이나 전체 화면을 녹화하세요."
 "This recorder can't write that format here" = "이 녹화 도구는 여기서 그 형식을 쓸 수 없습니다"
 "This recording has no microphone" = "이 녹화에는 마이크가 없습니다"
 "Unmute mic" = "마이크 음소거 해제"

@@ -8275,6 +8275,7 @@
 "The recording ended by itself" = "ضبط خودبه‌خود پایان یافت"
 "The screen recorded; Focused display follows the focused window" = "صفحه‌ای که ضبط می‌شود؛ «نمایشگر فعال» از پنجرهٔ فعال پیروی می‌کند"
 "There is no display named {name}" = "نمایشگری به نام {name} وجود ندارد"
+"The compositor doesn't say where this window is. Record a region or the whole screen instead." = "کامپوزیتور نمی‌گوید این پنجره کجاست. به‌جای آن یک ناحیه یا کل صفحه را ضبط کنید."
 "This recorder can't write that format here" = "این ضبط‌کننده نمی‌تواند آن قالب را اینجا بنویسد"
 "This recording has no microphone" = "این ضبط میکروفون ندارد"
 "Unmute mic" = "صدادار کردن میکروفون"

@@ -8361,6 +8361,7 @@
 "The recording ended by itself" = "రికార్డింగ్ తనంతట తాను ముగిసింది"
 "The screen recorded; Focused display follows the focused window" = "స్క్రీన్ రికార్డ్ అయింది; ఫోకస్ ఉన్న డిస్‌ప్లే ఫోకస్ ఉన్న విండోను అనుసరిస్తుంది"
 "There is no display named {name}" = "{name} పేరుతో డిస్‌ప్లే లేదు"
+"The compositor doesn't say where this window is. Record a region or the whole screen instead." = "ఈ విండో ఎక్కడ ఉందో కంపోజిటర్ చెప్పదు. బదులుగా ఒక ప్రాంతాన్ని లేదా మొత్తం స్క్రీన్‌ను రికార్డ్ చేయండి."
 "This recorder can't write that format here" = "ఈ రికార్డర్ ఆ ఫార్మాట్ ఇక్కడ రాయలేదు"
 "This recording has no microphone" = "ఈ రికార్డింగ్‌కు మైక్రోఫోన్ లేదు"
 "Unmute mic" = "మైక్ అన్‌మ్యూట్"

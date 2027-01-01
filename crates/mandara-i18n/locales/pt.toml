@@ -8361,6 +8361,7 @@
 "The recording ended by itself" = "A gravação terminou sozinha"
 "The screen recorded; Focused display follows the focused window" = "A tela gravada; Tela em foco segue a janela em foco"
 "There is no display named {name}" = "Não há tela chamada {name}"
+"The compositor doesn't say where this window is. Record a region or the whole screen instead." = "O compositor não informa onde está esta janela. Grave uma região ou a tela inteira."
 "This recorder can't write that format here" = "Este gravador não consegue gravar esse formato aqui"
 "This recording has no microphone" = "Esta gravação não tem microfone"
 "Unmute mic" = "Reativar o microfone"

@@ -52,8 +52,9 @@
   surface, close the gap smoothly when one leaves, pause while you hover them
   and draw a thin countdown line. Swipe a card sideways to send it away:
   it leaves the screen but stays in the notification center (× dismisses it
-  for good). Only the cards take clicks; the rest of the surface passes them
-  through to your windows.
+  for good). There a click and its buttons still reach the app that sent it,
+  until you or the app end it; if that app has quit, a click opens it. Only the
+  cards take clicks; the rest of the surface passes them through to your windows.
 - **Joined to the bar** (Studio → Notifications → Popups → **Join the
   bar**, `notifications.joined`, off by default): the cards drop out of the
   bar in one drawer of the bar's own colour, with curved corners where it
