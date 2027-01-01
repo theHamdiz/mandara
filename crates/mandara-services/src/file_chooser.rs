@@ -1,5 +1,5 @@
-//! Native "Open file" dialogs through the XDG desktop portal
-//! (`org.freedesktop.portal.FileChooser.OpenFile`): whichever portal
+//! Native "Open file" and "Save file" dialogs through the XDG desktop portal
+//! (`org.freedesktop.portal.FileChooser`): whichever portal
 //! backend the desktop runs (GTK, GNOME, KDE, termfilechooser…) shows its
 //! own picker, and the chosen file comes back as a URI.
 //!
@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use futures::StreamExt as _;
+use futures::future::Either;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 const PORTAL_DEST: &str = "org.freedesktop.portal.Desktop";
@@ -35,26 +36,39 @@ const FILTER_GLOB: u32 = 0;
 /// Shows the portal's file picker; `Ok(None)` when the user cancels.
 pub fn open_file(title: &str, filters: &[Filter<'_>], start_dir: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
     let list = filters.iter().map(|f| (f.name.to_string(), f.mime_types.iter().map(|m| (FILTER_MIME, m.to_string())).collect())).collect();
-    crate::runtime::block_on(open_file_async(title, list, start_dir, false, false)).map(|v| v.into_iter().next()).map_err(|e| e.to_string())
+    crate::runtime::block_on(dialog(title, Ask::Open { filters: list, multiple: false, directory: false }, start_dir)).map(|v| v.into_iter().next()).map_err(|e| e.to_string())
 }
 
 /// Picks one or more files matching MIME types or glob patterns (one
 /// named filter); empty when the user cancels.
 pub fn open_files(title: &str, filter_name: &str, mime_types: &[&str], globs: &[&str], start_dir: Option<PathBuf>) -> Result<Vec<PathBuf>, String> {
     let entries = globs.iter().map(|g| (FILTER_GLOB, g.to_string())).chain(mime_types.iter().map(|m| (FILTER_MIME, m.to_string()))).collect();
-    crate::runtime::block_on(open_file_async(title, vec![(filter_name.to_string(), entries)], start_dir, true, false)).map_err(|e| e.to_string())
+    crate::runtime::block_on(dialog(title, Ask::Open { filters: vec![(filter_name.to_string(), entries)], multiple: true, directory: false }, start_dir)).map_err(|e| e.to_string())
+}
+
+/// Picks a file, or several, of the types in `filter` (its name, and MIME
+/// types or `*.ext` patterns; any without one); empty when the user cancels.
+pub fn pick_files(title: &str, filter: Option<(String, Vec<String>)>, multiple: bool) -> Result<Vec<PathBuf>, String> {
+    let filters = filter.map(|(name, kinds)| (name, kinds.into_iter().map(|k| (if k.contains('/') { FILTER_MIME } else { FILTER_GLOB }, k)).collect())).into_iter().collect();
+    crate::runtime::block_on(dialog(title, Ask::Open { filters, multiple, directory: false }, None)).map_err(|e| e.to_string())
+}
+
+/// Asks where to save a file, `name` being the suggestion; `Ok(None)` when
+/// the user cancels. The dialog itself asks before one is replaced.
+pub fn save_file(title: &str, name: &str) -> Result<Option<PathBuf>, String> {
+    crate::runtime::block_on(dialog(title, Ask::Save { name: name.to_string() }, None)).map(|v| v.into_iter().next()).map_err(|e| e.to_string())
 }
 
 /// Picks one folder (portals from version 3 on); `Ok(None)` when the user
 /// cancels.
 pub fn pick_folder(title: &str, start_dir: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
-    crate::runtime::block_on(open_file_async(title, Vec::new(), start_dir, false, true)).map(|v| v.into_iter().next()).map_err(|e| e.to_string())
+    crate::runtime::block_on(dialog(title, Ask::Open { filters: Vec::new(), multiple: false, directory: true }, start_dir)).map(|v| v.into_iter().next()).map_err(|e| e.to_string())
 }
 
 /// Picks one folder (the portal's `directory` mode); `Ok(None)` when the
 /// user cancels.
 pub fn open_folder(title: &str, start_dir: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
-    crate::runtime::block_on(open_file_async(title, Vec::new(), start_dir, false, true)).map(|v| v.into_iter().next()).map_err(|e| e.to_string())
+    crate::runtime::block_on(dialog(title, Ask::Open { filters: Vec::new(), multiple: false, directory: true }, start_dir)).map(|v| v.into_iter().next()).map_err(|e| e.to_string())
 }
 
 /// Archive types a theme can come in (portal filter).
@@ -77,7 +91,13 @@ fn request_path(unique_name: &str, token: &str) -> String {
 /// Portal filters: `(name, [(kind, pattern)])`.
 type FilterList = Vec<(String, Vec<(u32, String)>)>;
 
-async fn open_file_async(title: &str, filter_list: FilterList, start_dir: Option<PathBuf>, multiple: bool, directory: bool) -> zbus::Result<Vec<PathBuf>> {
+/// What a dialog is for.
+enum Ask {
+    Open { filters: FilterList, multiple: bool, directory: bool },
+    Save { name: String },
+}
+
+async fn dialog(title: &str, ask: Ask, start_dir: Option<PathBuf>) -> zbus::Result<Vec<PathBuf>> {
     // Private connection: the response stream lives only for this dialog.
     let conn = crate::runtime::connect(zbus::connection::Builder::session()?).await?;
     let unique = conn.unique_name().map(|n| n.to_string()).unwrap_or_default();
@@ -97,13 +117,22 @@ async fn open_file_async(title: &str, filter_list: FilterList, start_dir: Option
     let mut options: HashMap<&str, Value<'_>> = HashMap::new();
     options.insert("handle_token", Value::from(token.as_str()));
     options.insert("modal", Value::from(true));
-    options.insert("multiple", Value::from(multiple));
-    if directory {
-        options.insert("directory", Value::from(true));
-    }
-    if !filter_list.is_empty() {
-        options.insert("filters", Value::from(filter_list.clone()));
-    }
+    let method = match ask {
+        Ask::Open { filters, multiple, directory } => {
+            options.insert("multiple", Value::from(multiple));
+            if directory {
+                options.insert("directory", Value::from(true));
+            }
+            if !filters.is_empty() {
+                options.insert("filters", Value::from(filters));
+            }
+            "OpenFile"
+        }
+        Ask::Save { name } => {
+            options.insert("current_name", Value::from(name));
+            "SaveFile"
+        }
+    };
     if let Some(dir) = start_dir {
         // `ay`, NUL-terminated.
         let mut bytes = dir.to_string_lossy().into_owned().into_bytes();
@@ -117,7 +146,7 @@ async fn open_file_async(title: &str, filter_list: FilterList, start_dir: Option
         .cache_properties(zbus::proxy::CacheProperties::No)
         .build()
         .await?;
-    let handle: OwnedObjectPath = chooser.call("OpenFile", &("", title, options)).await?;
+    let handle: OwnedObjectPath = chooser.call(method, &("", title, options)).await?;
     // Older portals ignore handle_token; follow the returned handle then.
     if handle.as_str() != path {
         let rule = zbus::MatchRule::builder()
@@ -128,7 +157,16 @@ async fn open_file_async(title: &str, filter_list: FilterList, start_dir: Option
             .build();
         responses = zbus::MessageStream::for_match_rule(rule, &conn, None).await?;
     }
-    let Some(msg) = responses.next().await else { return Ok(Vec::new()) };
+    // The portal can end with its dialog open: nobody answers then.
+    let mut owner = chooser.receive_owner_changed().await?;
+    let msg = loop {
+        match futures::future::select(responses.next(), owner.next()).await {
+            Either::Left((msg, _)) => break msg,
+            Either::Right((Some(Some(_)), _)) => {}
+            Either::Right(_) => return Err(zbus::Error::Failure("the file dialog closed".into())),
+        }
+    };
+    let Some(msg) = msg else { return Ok(Vec::new()) };
     let (code, results): (u32, HashMap<String, OwnedValue>) = msg?.body().deserialize()?;
     if code != RESPONSE_OK {
         return Ok(Vec::new());

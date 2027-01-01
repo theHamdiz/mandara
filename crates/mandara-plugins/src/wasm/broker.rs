@@ -10,6 +10,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::extension::{self, Access, Capability};
 use crate::shell_control;
@@ -69,6 +70,49 @@ pub enum ImageOrigin {
     PublicWeb,
     /// The playing track's cover (`media.read`).
     MediaArt,
+    /// A file, and the same one as a picture, that the person chose for the
+    /// plugin in a file dialog (`files.pick`).
+    PickedFile,
+    PickedPicture,
+    /// A picture made for the plugin with this capability, which goes with
+    /// its last handle.
+    Private(Capability, Arc<PrivatePicture>),
+}
+
+/// A picture made for one plugin alone: a part of the screen, a camera's, a
+/// copied one or its own. Its file is in the session's memory
+/// (`$XDG_RUNTIME_DIR`), is readable by the person only, and is deleted when
+/// nothing holds it any more: the handle was released, the plugin unloaded.
+#[derive(Debug)]
+pub struct PrivatePicture {
+    path: PathBuf,
+    bytes: u64,
+}
+
+impl PrivatePicture {
+    /// Takes over `path`, a file of `bytes` bytes.
+    pub fn new(path: PathBuf, bytes: u64) -> Arc<Self> {
+        Arc::new(Self { path, bytes })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl PartialEq for PrivatePicture {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
+}
+impl Eq for PrivatePicture {}
+
+impl Drop for PrivatePicture {
+    fn drop(&mut self) {
+        if let Err(e) = std::fs::remove_file(&self.path) {
+            tracing::warn!("a plugin's picture stays until you log out: {e}");
+        }
+    }
 }
 
 impl ImageOrigin {
@@ -82,12 +126,27 @@ impl ImageOrigin {
             Self::Network(host) => Some(Capability::Net(host.clone())),
             Self::PublicWeb => Some(Capability::NetImages),
             Self::MediaArt => Some(Capability::MediaRead),
+            Self::PickedFile | Self::PickedPicture => Some(Capability::FilesPick),
+            Self::Private(made_with, _) => Some(made_with.clone()),
         }
     }
 
     /// Whether the handle is a picture (a project handle isn't drawn).
     pub fn is_picture(&self) -> bool {
-        !matches!(self, Self::Project(_) | Self::Directory(_) | Self::File(_))
+        !matches!(self, Self::Project(_) | Self::Directory(_) | Self::File(_) | Self::PickedFile)
+    }
+
+    /// Whether a small copy of the picture may stay in the thumbnail cache on
+    /// disk: not of what the person handed over, nor of their screen.
+    pub fn is_cached(&self) -> bool {
+        !matches!(self, Self::PickedPicture | Self::Private(..))
+    }
+
+    /// Whether the plugin may have what is in the picture (its pixels, the
+    /// codes on it), not only show it: the person handed it over, or it is
+    /// the plugin's own.
+    pub fn is_open_to_plugin(&self) -> bool {
+        matches!(self, Self::Asset | Self::PickedPicture | Self::Private(..))
     }
 }
 
@@ -259,8 +318,9 @@ impl Broker {
         if let Some(why) = access.refuse_now(&capability, &operation, activated) {
             return Err(why);
         }
-        if payload.len() > extension::MAX_PAYLOAD_BYTES {
-            return Err(format!("the payload is {} bytes (at most {})", payload.len(), extension::MAX_PAYLOAD_BYTES));
+        let most = capability.max_payload(&operation);
+        if payload.len() > most {
+            return Err(format!("the payload is {} bytes (at most {most})", payload.len()));
         }
         let payload = match payload.trim() {
             "" => serde_json::Map::new(),
@@ -460,7 +520,25 @@ impl Broker {
             self.images.pop_front();
         }
         self.images.push_back((id, entry));
+        self.trim_private();
         Some(id)
+    }
+
+    /// Lets go of the oldest private pictures past their number and bytes
+    /// (never of the newest: it was just asked for).
+    fn trim_private(&mut self) {
+        let size = |entry: &ImageEntry| match &entry.origin {
+            ImageOrigin::Private(_, picture) => Some(picture.bytes),
+            _ => None,
+        };
+        loop {
+            let (count, bytes) = self.images.iter().filter_map(|(_, e)| size(e)).fold((0, 0), |(n, sum), b| (n + 1, sum + b));
+            if count <= 1 || (count <= extension::MAX_PRIVATE_PICTURES && bytes <= extension::MAX_PRIVATE_PICTURE_BYTES) {
+                return;
+            }
+            let Some(oldest) = self.images.iter().position(|(_, e)| size(e).is_some()) else { return };
+            self.images.remove(oldest);
+        }
     }
 
     pub fn image(&self, handle: u64) -> Option<&ImageEntry> {
@@ -528,6 +606,64 @@ mod tests {
         assert_eq!(broker.take_cancelled(), [listing]);
         assert!(broker.take_requests().is_empty());
         assert!(!broker.deliver(&access, listing, Ok("late bytes after regrant".into())));
+    }
+
+    /// A file that is a plugin's private picture, and its entry.
+    fn private(dir: &Path, name: &str, bytes: u64) -> (PathBuf, ImageEntry) {
+        let path = dir.join(name);
+        std::fs::write(&path, b"picture").unwrap();
+        (path.clone(), ImageEntry { path: path.clone(), origin: ImageOrigin::Private(Capability::ScreenCapture, PrivatePicture::new(path, bytes)) })
+    }
+
+    #[test]
+    fn a_private_picture_is_deleted_with_its_last_handle() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = Broker::default();
+        let (first, entry) = private(dir.path(), "first", 10);
+        let handle = b.issue_image(entry).unwrap();
+        // Someone still drawing it keeps it, and only as long as they do.
+        let drawing = b.image(handle).cloned();
+        b.release_images(|_| false);
+        assert!(b.image(handle).is_none() && first.exists());
+        drop(drawing);
+        assert!(!first.exists());
+        let (second, entry) = private(dir.path(), "second", 10);
+        b.issue_image(entry).unwrap();
+        drop(b);
+        assert!(!second.exists(), "an unloaded plugin leaves none");
+    }
+
+    #[test]
+    fn private_pictures_are_few_and_the_newest_always_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = Broker::default();
+        let asset = b.issue_image(ImageEntry { path: "asset.png".into(), origin: ImageOrigin::Asset }).unwrap();
+        let made: Vec<_> = (0..=extension::MAX_PRIVATE_PICTURES).map(|i| private(dir.path(), &i.to_string(), 10)).collect();
+        let (paths, entries): (Vec<_>, Vec<_>) = made.into_iter().unzip();
+        entries.into_iter().for_each(|e| assert!(b.issue_image(e).is_some()));
+        assert_eq!(paths.iter().filter(|p| p.exists()).count(), extension::MAX_PRIVATE_PICTURES);
+        assert!(!paths[0].exists() && b.image(asset).is_some(), "the oldest private one goes");
+        let (big, entry) = private(dir.path(), "big", extension::MAX_PRIVATE_PICTURE_BYTES + 1);
+        let handle = b.issue_image(entry).unwrap();
+        assert!(big.exists() && b.image(handle).is_some() && !paths.iter().any(|p| p.exists()));
+    }
+
+    #[test]
+    fn only_what_carries_a_file_may_be_large_and_dialogs_need_a_click() {
+        let all: Vec<String> = ["files.pick", "pictures", "screen.capture", "camera.use", "clipboard.image"].map(String::from).into();
+        let access = Access::new(&all, &all);
+        let large = serde_json::json!({ "text": "x".repeat(200 * 1024) }).to_string();
+        let mut b = Broker::default();
+        assert!(b.submit(&access, true, "files.pick", "save".into(), &large).is_ok());
+        assert!(b.submit(&access, false, "pictures", "make".into(), &large).is_ok());
+        assert!(b.submit(&access, true, "files.pick", "open".into(), &large).unwrap_err().contains("bytes"));
+        assert!(b.submit(&access, false, "pictures", "codes".into(), &large).is_err());
+        for (capability, operation) in [("files.pick", "open"), ("files.pick", "save"), ("screen.capture", "region"), ("camera.use", "start"), ("clipboard.image", "picture")] {
+            assert!(b.submit(&access, false, capability, operation.into(), "{}").unwrap_err().contains("click"), "{capability} {operation}");
+        }
+        assert!(b.submit(&access, false, "camera.use", "stop".into(), "{}").is_ok());
+        let ungranted = Access::new(&all, &[]);
+        assert!(ungranted.allows(&Capability::Pictures) && !ungranted.allows(&Capability::ScreenCapture) && !ungranted.allows(&Capability::Camera));
     }
 
     fn command(words: &[&str]) -> String {

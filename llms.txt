@@ -50,7 +50,8 @@ Key facts:
 
 - [Writing plugins](https://mandara.sh/PLUGINS.html): the WebAssembly plugin guide, WIT contract, marketplace and the design and quality standard every plugin (and every AI agent writing one) must meet
 - [Controlling the shell from a plugin](https://mandara.sh/PLUGINS.html#controlling-the-shell): every area a plugin can read or control, its `shell.read:<area>` and `shell.control:<area>` permissions, and which commands need a click or the person's yes; `mandara commands --json` says it for each command
-- [Example plugins](https://github.com/theHamdiz/mandara/tree/main/plugins/examples): `moon-phase` (panel, pictures, settings, Studio tab) and `quick-controls` (bar controls that drive the shell), both to copy from
+- [What the person hands a plugin](https://mandara.sh/PLUGINS.html#what-the-person-hands-you): files they pick or save (`files.pick`), a part of the screen they select (`screen.capture`), the camera while it is shown (`camera.use`), a copied picture (`clipboard.image`), and reading QR codes and colours in those pictures (`pictures`)
+- [Example plugins](https://github.com/theHamdiz/mandara/tree/main/plugins/examples): `moon-phase` (panel, pictures, settings, Studio tab) `quick-controls` (bar controls that drive the shell) and `code-scanner` (screen, files, camera, clipboard and a checked text field), all to copy from
 - [AGENTS.md](https://github.com/theHamdiz/mandara/blob/main/AGENTS.md): repository map, build and check commands, hard rules, for people and coding agents
 - [Building from source](https://mandara.sh/docs/building.html): crates, build options, the build fingerprint
 - [Development tools](https://mandara.sh/docs/development.html): the headless demo sandbox and resource checks

@@ -15,7 +15,7 @@ use std::rc::Rc;
 use gpui::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, FocusHandle,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ParentElement, Pixels, Point, Render, Styled, UTF16Selection, Window, canvas, div, fill,
+    ParentElement, Pixels, Point, Render, StatefulInteractiveElement as _, Styled, UTF16Selection, Window, canvas, div, fill,
     point, prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::ToGpui;
@@ -37,10 +37,22 @@ const SELECTION_ALPHA: f32 = 0.3;
 fn designed_pad_x_px() -> f32 {
     crate::m3::or(12.0, 16.0)
 }
+/// Where a field's text starts, from its side.
+pub fn pad_x_px() -> f32 {
+    match crate::style::input_design() {
+        crate::components::InputDesign::Classic => CLASSIC_PAD_X_PX,
+        _ => designed_pad_x_px(),
+    }
+}
+/// The classic field's side padding.
+const CLASSIC_PAD_X_PX: f32 = 12.0;
 /// A single-line field's height, unless [`TextField::height`] says more.
 fn field_h_px() -> f32 {
     crate::m3::or(32.0, 44.0)
 }
+/// A multi-line field: its line height, and the space above and below.
+pub const LINE_PX: f32 = 19.0;
+const MULTILINE_PAD_PX: f32 = 8.0;
 /// The classic field's corner (before the corner scale).
 const CLASSIC_RADIUS_PX: f32 = 10.0;
 /// A search field ([`TextField::search`]): its magnifier, the button that
@@ -113,6 +125,23 @@ pub struct TextField {
     /// frame follows it).
     shown_focus: bool,
     max_bytes: Option<usize>,
+    /// Typing stops at this many characters.
+    max_chars: Option<usize>,
+    /// The text was refused: drawn in the error colour.
+    invalid: bool,
+    /// Rows a multi-line field shows: at least, and at most before it
+    /// scrolls (`None`: a minimum height, and as tall as its text).
+    rows: Option<(u8, u8)>,
+    scroll: gpui::ScrollHandle,
+}
+
+/// The part of `text` a field of `value` has room for when it replaces
+/// `replaced` and holds at most `max` characters.
+fn fit_chars<'a>(text: &'a str, value: &str, replaced: Option<Range<usize>>, max: Option<usize>) -> &'a str {
+    let Some(max) = max else { return text };
+    let gone = replaced.and_then(|r| value.get(r)).map_or(0, |s| s.chars().count());
+    let room = max.saturating_sub(value.chars().count() - gone);
+    text.char_indices().nth(room).map_or(text, |(end, _)| &text[..end])
 }
 
 impl TextField {
@@ -156,6 +185,10 @@ impl TextField {
             design: None,
             shown_focus: false,
             max_bytes: None,
+            max_chars: None,
+            invalid: false,
+            rows: None,
+            scroll: gpui::ScrollHandle::new(),
         }
     }
 
@@ -265,6 +298,29 @@ impl TextField {
     pub fn submits_on_enter(mut self, submit: OnSubmit) -> Self {
         self.on_submit = Some(submit);
         self
+    }
+
+    /// Draws the field as refused (its edge and label in the error colour).
+    pub fn set_invalid(&mut self, invalid: bool) {
+        self.invalid = invalid;
+    }
+
+    /// Stops typing at `max` characters (text already there is kept).
+    pub fn set_max_chars(&mut self, max: Option<usize>) {
+        self.max_chars = max;
+    }
+
+    /// Several lines, from `rows.0` to `rows.1` of them before the text
+    /// scrolls, with Enter submitting when `submit` is given; or one line.
+    pub fn set_rows(&mut self, rows: Option<(u8, u8)>, submit: Option<OnSubmit>) {
+        self.multiline = rows.is_some();
+        self.rows = rows;
+        self.on_submit = submit;
+    }
+
+    fn selected_range(&self) -> Option<Range<usize>> {
+        let anchor = self.anchor?;
+        (anchor != self.caret).then(|| anchor.min(self.caret)..anchor.max(self.caret))
     }
 
     /// Bound an editor before copying pasted text into its retained buffer.
@@ -405,6 +461,21 @@ impl TextField {
             self.commit(window, cx);
         }
     }
+}
+
+/// Scrolls so that `caret` (as painted) is in sight; whether it moved.
+fn reveal(scroll: &gpui::ScrollHandle, caret: Bounds<Pixels>) -> bool {
+    let view = scroll.bounds();
+    let by = if caret.top() < view.top() {
+        view.top() - caret.top()
+    } else if caret.bottom() > view.bottom() {
+        view.bottom() - caret.bottom()
+    } else {
+        return false;
+    };
+    let at = scroll.offset();
+    scroll.set_offset(point(at.x, (at.y + by).min(px(0.0))));
+    true
 }
 
 /// Whether Enter submits: only in a submitting field, and never with Shift
@@ -892,7 +963,8 @@ impl TextField {
                     } else {
                         crate::ime::sanitize_single_line(&text)
                     };
-                    ed.insert_limited(&text, self.max_bytes);
+                    let text = fit_chars(&text, &ed.text, ed.selection(), self.max_chars);
+                    ed.insert_limited(text, self.max_bytes);
                     edited = true;
                 }
             }
@@ -911,7 +983,8 @@ impl TextField {
             }
             "enter" if self.multiline && !ctrl => {
                 unmark(&mut ed, &mut self.marked_range);
-                ed.insert_limited("\n", self.max_bytes);
+                let line = fit_chars("\n", &ed.text, ed.selection(), self.max_chars);
+                ed.insert_limited(line, self.max_bytes);
                 edited = true;
             }
             "enter" => {
@@ -964,7 +1037,8 @@ impl TextField {
                         ed.anchor = Some(marked.start);
                         ed.caret = marked.end;
                     }
-                    ed.insert_limited(&clean, self.max_bytes);
+                    let clean = fit_chars(&clean, &ed.text, ed.selection(), self.max_chars);
+                    ed.insert_limited(clean, self.max_bytes);
                     edited = true;
                     // Stop propagation so GPUI's Wayland fallback does not
                     // insert the same `key_char` a second time through
@@ -1061,6 +1135,9 @@ impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = crate::glass::surface_palette(window, cx);
         let focused = self.focus.is_focused(window);
+        if focused {
+            crate::floating::note_takes_keys(&self.focus);
+        }
         if focused != self.shown_focus {
             self.shown_focus = focused;
             if focused {
@@ -1122,6 +1199,7 @@ impl Render for TextField {
             let entity = cx.entity();
             let masked = self.masked;
             let ime_bounds_dirty = self.ime_bounds_dirty.clone();
+            let scroll = self.rows.is_some().then(|| self.scroll.clone());
             let (caret_color, sel_color, preedit_bg, preedit_underline) = (
                 palette.primary.hsla(),
                 palette.primary.with_alpha(SELECTION_ALPHA).hsla(),
@@ -1143,6 +1221,9 @@ impl Render for TextField {
                                     cx,
                                 );
                                 if ime_bounds_dirty.replace(false) {
+                                    if let Some(caret) = layout.caret_bounds(caret_d, px(CARET_W_PX)) && scroll.as_ref().is_some_and(|s| reveal(s, caret)) {
+                                        window.request_animation_frame();
+                                    }
                                     window.invalidate_character_coordinates();
                                 }
                             }
@@ -1185,23 +1266,26 @@ impl Render for TextField {
             .min_w(px(self.min_w_px))
             .when(!multiline, |el| el.h(px(self.height_px.unwrap_or_else(field_h_px))).row().items_center())
             .when(multiline, |el| {
-                el.min_h(px(96.0)).py(px(8.0)).line_height(px(19.0))
+                el.when(self.rows.is_none(), |el| el.min_h(px(96.0))).py(px(MULTILINE_PAD_PX)).line_height(px(LINE_PX))
             });
         let el = if bare {
             el
         } else if classic {
-            el.px(px(12.0))
+            el.px(px(CLASSIC_PAD_X_PX))
                 .rounded(px(crate::style::radius(CLASSIC_RADIUS_PX)))
                 .bg(palette.surface_container_high.hsla())
                 .border_1()
-                .border_color(if focused {
+                .border_color(if self.invalid {
+                    crate::components::inputs::invalid_ink(&palette).hsla()
+                } else if focused {
                     palette.primary.hsla()
                 } else {
                     palette.surface_container_high.hsla()
                 })
                 .when(crate::style::glass_controls(), |el| el.relative().lit(px(crate::style::radius(CLASSIC_RADIUS_PX))))
         } else {
-            crate::components::inputs::dress_labelled(
+            let dress = if self.invalid { crate::components::inputs::dress_invalid } else { crate::components::inputs::dress_labelled };
+            dress(
                 el.relative().px(px(designed_pad_x_px())),
                 design,
                 focused,
@@ -1241,7 +1325,18 @@ impl Render for TextField {
                     })
                     .when(rtl, |el| el.text_right())
                     .when(!rtl, |el| el.text_left())
-                    .child(text_el),
+                    .map(|el| match self.rows {
+                        Some((least, most)) => el.child(
+                            div()
+                                .id("text-rows")
+                                .min_h(px(f32::from(least) * LINE_PX))
+                                .max_h(px(f32::from(most.max(least)) * LINE_PX))
+                                .overflow_y_scroll()
+                                .track_scroll(&self.scroll)
+                                .child(text_el),
+                        ),
+                        None => el.child(text_el),
+                    }),
             )
             // Over the field's own press, which places the caret.
             .when_some(clear, |el, clear| el.child(div().flex_none().cursor_pointer().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(clear)))
@@ -1348,13 +1443,15 @@ impl EntityInputHandler for TextField {
         } else {
             crate::ime::sanitize_single_line(text)
         };
+        let replaced = self.marked_range.clone().or_else(|| self.selected_range());
+        let clean = fit_chars(&clean, &self.value, replaced, self.max_chars);
         crate::ime::apply_commit(
             &mut self.value,
             &mut self.caret,
             &mut self.anchor,
             &mut self.marked_range,
             range_utf16,
-            &clean,
+            clean,
             self.max_bytes,
         );
         self.ime_bounds_dirty.set(true);
@@ -1378,13 +1475,15 @@ impl EntityInputHandler for TextField {
         } else {
             crate::ime::sanitize_single_line(new_text)
         };
+        let replaced = self.marked_range.clone().or_else(|| self.selected_range());
+        let clean = fit_chars(&clean, &self.value, replaced, self.max_chars);
         crate::ime::apply_preedit(
             &mut self.value,
             &mut self.caret,
             &mut self.anchor,
             &mut self.marked_range,
             range_utf16,
-            &clean,
+            clean,
             new_selected_range,
             self.max_bytes,
         );
@@ -1549,6 +1648,15 @@ mod tests {
         assert_eq!(edit.text, "مرحب");
         edit.insert_limited("!", Some(8));
         assert_eq!(edit.text, "مرحب");
+    }
+
+    #[test]
+    fn a_character_limit_counts_characters_and_what_is_replaced() {
+        assert_eq!(fit_chars("abcdef", "xy", None, Some(5)), "abc");
+        assert_eq!(fit_chars("مرحبا", "xy", None, Some(4)), "مر");
+        assert_eq!(fit_chars("abc", "hello", Some(1..4), Some(5)), "abc");
+        assert_eq!(fit_chars("abc", "hello", None, Some(3)), "", "text already too long stays, and nothing joins it");
+        assert_eq!(fit_chars("abc", "hello", None, None), "abc");
     }
 
     #[test]

@@ -335,6 +335,13 @@ fn run_waiting(now: Instant, cx: &mut App) {
 /// Longest name the question shows; a sentence for a name would reword it.
 const MAX_NAME_CHARS: usize = 32;
 
+/// The name the person knows plugin `id` by, in their language, short enough
+/// for a sentence.
+pub(super) fn known_name(id: &str, cx: &App) -> String {
+    let shown = cx.global::<PluginRegistry>().get(id).map(|f| f.manifest.display_name()).or_else(|| discovered(id).map(|d| d.name.clone()));
+    short_name(&shell_control::plain(&shown.unwrap_or_else(|| id.to_string())))
+}
+
 fn short_name(name: &str) -> String {
     let name = name.trim();
     if name.chars().count() <= MAX_NAME_CHARS { name.to_string() } else { name.chars().take(MAX_NAME_CHARS - 1).chain(['…']).collect() }
@@ -365,11 +372,8 @@ fn ask(job: Job, summary: &'static str, cx: &mut App) -> Option<Result<Value, St
     if !free {
         return Some(Err("the person is still being asked about this plugin's last request".into()));
     }
-    // The name the person knows it by, in their language.
-    let shown = cx.global::<PluginRegistry>().get(&job.plugin).map(|f| f.manifest.display_name()).or_else(|| discovered(&job.plugin).map(|d| d.name.clone()));
-    let name = shell_control::plain(&shown.unwrap_or_else(|| job.plugin.clone()));
     let summary = session_action(&job.words).unwrap_or(summary);
-    let answer = crate::plugin_question::ask(crate::plugin_question::Question { plugin: job.plugin.clone(), request: job.id, name: short_name(&name), command, summary }, cx);
+    let answer = crate::plugin_question::ask(crate::plugin_question::Question { plugin: job.plugin.clone(), request: job.id, name: known_name(&job.plugin, cx), command, summary }, cx);
     cx.spawn(async move |cx| {
         // Closed without an answer is a no.
         let yes = answer.recv().await.unwrap_or(false);

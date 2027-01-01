@@ -1,0 +1,23 @@
+[package]
+name = "code-scanner"
+version = "0.1.0"
+edition = "2024"
+description = "Example Mandara plugin: reads QR codes from the screen, a picture or the camera, and makes them"
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Only what the generated bindings need: the `generate!` macro, the
+# canonical-ABI `cabi_realloc` export and std (no async, flags or futures).
+wit-bindgen = { version = "0.63", default-features = false, features = ["macros", "realloc", "std"] }
+# The broker's requests and answers.
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+# What a code of some text looks like. (Reading one is the host's work.)
+qrcodegen = "1.8"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

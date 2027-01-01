@@ -492,6 +492,9 @@ impl Render for PassField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = crate::glass::surface_palette(window, cx);
         let focused = self.focus.is_focused(window);
+        if focused {
+            crate::floating::note_takes_keys(&self.focus);
+        }
         let count = self.value.chars().count();
         let accent = readable(palette.primary, &palette);
         let shown = if count == 0 && !focused {

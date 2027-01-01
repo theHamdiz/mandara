@@ -946,6 +946,14 @@ changes; nothing runs at idle and nothing polls. Measurements are in
   window and changing a setting only work right after you click or type in
   the plugin, or choose it in the launcher: a plugin command a shortcut, a
   hook, a script or an agent runs never counts as your click.
+- **You hand it things, one at a time.** A plugin with your permission can
+  ask for a file or where to save one, for a part of the screen, or for the
+  picture you copied, each time after your click. You pick the file in your
+  desktop's own dialog, and drag over the part of the screen you mean: the
+  plugin sees that and nothing around it, and never where the file is. The
+  camera is on only while the plugin's panel shows you what the camera sees.
+  Close the panel, lock the screen or stop it, and it is off. Mandara can read
+  QR codes and colors in those pictures for the plugin, on your computer.
 - **Appearance settings, never the rest.** A settings permission (such as
   "Read and change Bars › Height") lets a theme switcher or a bar tuner
   change how Mandara looks, live, the way Studio does. It reaches

@@ -151,6 +151,9 @@ assets/plugins/clipboard/icon.svg
 assets/plugins/clock/cover.png
 assets/plugins/clock/icon.png
 assets/plugins/clock/icon.svg
+assets/plugins/code-scanner/cover.png
+assets/plugins/code-scanner/icon.png
+assets/plugins/code-scanner/icon.svg
 assets/plugins/color-picker/cover.png
 assets/plugins/color-picker/icon.png
 assets/plugins/color-picker/icon.svg

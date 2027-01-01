@@ -10,9 +10,9 @@ name: Audit
 on:
   push:
     branches: [main]
-    paths: [Cargo.lock, tools/mandara-delta/Cargo.lock, plugins/examples/moon-phase/Cargo.lock, plugins/examples/quick-controls/Cargo.lock, .github/workflows/audit.yml]
+    paths: [Cargo.lock, tools/mandara-delta/Cargo.lock, plugins/examples/moon-phase/Cargo.lock, plugins/examples/quick-controls/Cargo.lock, plugins/examples/code-scanner/Cargo.lock, .github/workflows/audit.yml]
   pull_request:
-    paths: [Cargo.lock, tools/mandara-delta/Cargo.lock, plugins/examples/moon-phase/Cargo.lock, plugins/examples/quick-controls/Cargo.lock, .github/workflows/audit.yml]
+    paths: [Cargo.lock, tools/mandara-delta/Cargo.lock, plugins/examples/moon-phase/Cargo.lock, plugins/examples/quick-controls/Cargo.lock, plugins/examples/code-scanner/Cargo.lock, .github/workflows/audit.yml]
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
@@ -48,3 +48,7 @@ jobs:
       - name: Quick controls example
         if: ${{ !cancelled() }}
         run: cargo audit --file plugins/examples/quick-controls/Cargo.lock
+
+      - name: Code scanner example
+        if: ${{ !cancelled() }}
+        run: cargo audit --file plugins/examples/code-scanner/Cargo.lock

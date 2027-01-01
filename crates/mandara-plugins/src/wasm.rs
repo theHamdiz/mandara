@@ -23,7 +23,7 @@ mod broker;
 mod catalogs;
 mod limits;
 mod storage;
-pub use broker::{DROPPED_REPLY, ImageEntry, ImageOrigin, Request, asset_path, is_image};
+pub use broker::{DROPPED_REPLY, ImageEntry, ImageOrigin, PrivatePicture, Request, asset_path, is_image};
 pub use catalogs::PluginCatalogs;
 pub use storage::write_snapshot as write_storage;
 

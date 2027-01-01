@@ -434,14 +434,6 @@ pub(crate) mod testing {
         });
     }
 
-    /// One font for everything, the same on every machine.
-    fn font(cx: &mut App) {
-        const FILE: &[u8] = include_bytes!("../../../../vendor/gpui_wgpu/test_data/NotoSansDevanagari-Regular.ttf");
-        cx.text_system().add_fonts(vec![FILE.into()]).expect("a font");
-        let f = || gpui::SharedString::from("Noto Sans Devanagari");
-        cx.set_global(crate::fonts::Fonts { ui: f(), display: f(), arabic: f(), mono: f(), fallbacks: Vec::new(), bar: f(), panels: f(), studio: f(), widgets: f(), scripture: f(), hadith: f(), emoji: None });
-    }
-
     /// A sidebar card in a window of its own, for real clicks and keys.
     pub struct Shown<V: 'static> {
         window: WindowHandle<V>,
@@ -453,7 +445,7 @@ pub(crate) mod testing {
 
         pub fn new(cx: &AsyncApp, view: impl FnOnce(&mut Window, &mut Context<V>) -> V) -> Self {
             let cx = cx.clone();
-            cx.update(font);
+            cx.update(crate::test_app::font);
             let bounds = gpui::Bounds { origin: point(px(0.0), px(0.0)), size: size(px(Self::SIZE.0), px(Self::SIZE.1)) };
             let window = cx.update(|cx| cx.open_window(WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() }, |window, cx| cx.new(|cx| view(window, cx)))).expect("a window");
             let mut shown = Self { window, cx };

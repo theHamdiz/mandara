@@ -78,7 +78,7 @@ Zed's GPU-accelerated UI framework.
 | `vendor/zbus` | zbus 5.19, vendored with the fix of RUSTSEC-2026-0724 (unknown header fields and flags are ignored), which upstream released only for 6. GPUI's libraries need 5. Patch notes in `vendor/zbus/MANDARA-PATCHES.md` |
 | `xtask` | `cargo xtask`: versioning, fingerprinted builds, packaging, artwork, delta updates, the resource budget and the demo sandbox. |
 | `tools/mandara-delta` | The delta-update format and CLI, outside the workspace so plugin authors can `cargo install` it alone. |
-| `plugins/examples` | Example third-party plugins (`moon-phase`, `quick-controls`), built on their own for `wasm32-wasip2`. |
+| `plugins/examples` | Example third-party plugins (`moon-phase`, `quick-controls`, `code-scanner`), built on their own for `wasm32-wasip2`. |
 | `docs` | Guides: [Studio](docs/studio.md), [commands](docs/commands.md), [configuration](docs/configuration.md), [login manager](docs/login-manager.md), [releasing](docs/releasing.md), [development](docs/development.md), and `screenshots/`. |
 | `assets` | Brand marks, plugin icons and covers, `catalog.json` and the artwork index ([`assets/README.md`](assets/README.md)). |
 | `packaging` | The desktop entry and icon, the PAM file, the Arch `PKGBUILD` template and AUR recipes. |
@@ -523,10 +523,21 @@ a click or the person's yes. Run it with `broker::submit` and follow a state
 with `subscribe` instead of polling. The areas, levels and limits are in
 [Controlling the shell](PLUGINS.md#controlling-the-shell).
 
+What only the person can hand over has a permission each: a file they pick or
+save (`files.pick`), a part of the screen they drag over (`screen.capture`),
+the camera while its picture is shown (`camera.use`) and a copied picture
+(`clipboard.image`). Each needs their click, and the plugin gets a picture
+handle or the codes read in it, never a path or a way to look by itself.
+Text fields can have several lines, a limit, a counter and an error. See
+[What the person hands you](PLUGINS.md#what-the-person-hands-you) and
+[Text fields](PLUGINS.md#text-fields).
+
 Start from [`plugins/examples/moon-phase`](plugins/examples/moon-phase) (a
-panel, pictures, settings, a Studio tab) or
+panel, pictures, settings, a Studio tab),
 [`plugins/examples/quick-controls`](plugins/examples/quick-controls) (a bar
-item for every edge that controls the shell). Studio →
+item for every edge that controls the shell) or
+[`plugins/examples/code-scanner`](plugins/examples/code-scanner) (the screen,
+files, the camera, the clipboard and a field that checks what is typed). Studio →
 Plugins → Develop (`mandara studio plugins --tab develop`) shows your
 folders, the contract of your build and a validator. Publishing is a
 public GitHub repository with the `mandara-plugin` topic and a release

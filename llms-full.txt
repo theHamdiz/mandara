@@ -139,7 +139,7 @@ layout: null
 
 # The plugin interface and a complete example
 
-The WebAssembly interface every plugin is built against, then the source of the `quick-controls` example: a volume slider for any bar, live switches and a button Mandara asks about.
+The WebAssembly interface every plugin is built against, then the source of the `quick-controls` example: a volume slider for any bar, live switches and a button Mandara asks about. Last, the `code-scanner` example: what the person hands a plugin (a part of the screen, a file, the camera, a copied picture) and a text field that checks what is typed; its `tree.rs` is the one above, without `group`.
 
 <!-- Source: https://github.com/theHamdiz/mandara/blob/main/crates/mandara-plugins/wit/plugin.wit -->
 
@@ -175,4 +175,16 @@ The WebAssembly interface every plugin is built against, then the source of the 
 
 ```rust
 {% include_relative plugins/examples/quick-controls/src/json.rs %}
+```
+
+<!-- Source: https://github.com/theHamdiz/mandara/blob/main/plugins/examples/code-scanner/plugin.toml -->
+
+```toml
+{% include_relative plugins/examples/code-scanner/plugin.toml %}
+```
+
+<!-- Source: https://github.com/theHamdiz/mandara/blob/main/plugins/examples/code-scanner/src/lib.rs -->
+
+```rust
+{% include_relative plugins/examples/code-scanner/src/lib.rs %}
 ```
