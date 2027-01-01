@@ -71,6 +71,7 @@ changes; an empty collection starts no painter or weather service.
 - **Your login screen by default**: the installer asks once, installs
   greetd and cage, and switches to Mandara Login with a backup
   (`--no-greeter` skips it; undo with `sudo mandara greeter restore latest --apply`).
+  `mandara uninstall` brings back the login screen you had before.
 - **Switch login screens any time**: Studio → Login & Lock Screens → Login → **Login
   manager** lists Mandara Login, tuigreet, ReGreet, gtkgreet, nwg-hello,
   QtGreet, agreety, SDDM, GDM, LightDM, Ly and LXDM. One that isn't installed

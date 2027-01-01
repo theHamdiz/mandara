@@ -152,7 +152,9 @@ or Ctrl-C leaves it without changing anything.
 `mandara uninstall` removes the binary, its companions and the desktop entry
 and empties the compositor drop-ins; your settings are kept. If Mandara
 installed skwir, Playhead or con, it asks about each whether to remove that too
-(the answer is no unless you say yes).
+(the answer is no unless you say yes). If Mandara Login is your login screen,
+the one you used before comes back first
+([how](login-manager.md#uninstall)); `--keep-login-screen` leaves it.
 
 The on-device AI agent is an optional [companion](command-agent.md#companions),
 `mandara-agent`, kept out of the main binary. Install it later from **Studio →

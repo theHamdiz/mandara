@@ -14,7 +14,7 @@ mandara greeter use [NAME]       # switch the login screen (default: Mandara Log
 mandara greeter restore latest --apply   # undo the last switch (sudo)
 mandara greeter install          # register it as the login manager (sudo)
 mandara greeter apply-config     # install your Studio draft system-wide (sudo)
-mandara greeter uninstall        # restore the previous setup (sudo)
+mandara greeter uninstall        # back to the login screen you had before (sudo)
 ```
 
 ## Try it without logging out
@@ -217,13 +217,49 @@ without `start-hyprland` (greetd launches the compositor directly).
 ### Uninstall
 
 ```sh
-sudo mandara greeter uninstall           # restore the greetd config, remove the binary
-sudo mandara greeter uninstall --apply   # …and re-enable the previous display manager
+mandara greeter uninstall                # print the plan; changes nothing
+sudo mandara greeter uninstall --apply   # go back to the login screen you had before
 ```
 
-The previous display manager is recorded at install time in
-`/var/lib/mandara-greeter/previous-dm`. Without it, re-enable yours by hand,
-e.g. `sudo systemctl disable greetd && sudo systemctl enable sddm`.
+`mandara uninstall` does this too, before it removes anything else, and so do
+the `.deb`, `.rpm` and Arch packages when you remove them (not when you update
+them). To keep Mandara Login without the shell, run
+`mandara uninstall --keep-login-screen`.
+
+What comes back, in this order:
+
+1. The login screen you used right before Mandara Login: SDDM, GDM, LightDM,
+   another greetd greeter with its own settings, or the text login if you had
+   no login manager.
+2. If that one isn't installed any more, another one that is.
+3. If there is none, the text login.
+
+greetd's settings get their old command back, and anything else you changed in
+them stays. Mandara's keyring lines, the power-button rule and the console
+drop-in go as well. Your login screen's look (`/etc/mandara/greeter.toml`) and
+the backups stay. If a service can't be switched, everything is rolled back,
+Mandara Login keeps working, and `mandara uninstall` stops without removing the
+shell. It prints where its backup is; until you restart,
+`sudo mandara greeter restore <the folder's name> --apply` undoes the change.
+
+Nothing is started or stopped, so your session goes on, and the old login
+screen appears at the next boot. Until then greetd still runs Mandara Login
+when you log out, so its own files are removed while the system boots
+(`/etc/tmpfiles.d/mandara-login-uninstalled.conf`, which removes itself too).
+Without systemd, the command to remove them after the restart is printed.
+
+**After removing a package, restart instead of logging out.** With the `.deb`,
+`.rpm` and Arch packages greetd runs the package's own `/usr/bin/mandara`,
+which goes at once: logging out before the restart would leave you without a
+login screen until you restart (a text console, Ctrl+Alt+F2 or F3, still
+works).
+
+To remove the login screen you used before as well, take its `.deb` or `.rpm`
+away first and Mandara after it, so Mandara doesn't bring it back. On Arch both
+can go in one `pacman -R`: Mandara sees what else is leaving.
+
+On NixOS, and wherever the system starts greetd with settings of its own, your
+system configuration chooses the login screen: remove Mandara Login there.
 
 ## FreeBSD
 

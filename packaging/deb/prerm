@@ -1,0 +1,11 @@
+#!/bin/sh
+# Removing Mandara brings back the login screen used before Mandara Login:
+# greetd runs /usr/bin/mandara, and would have nothing to show without it.
+# Not for `upgrade`, nor for `remove in-favour <package> <version>`, where
+# another Mandara package takes its place. Never stops the removal: Mandara
+# itself says, in the user's language, what went wrong.
+set -e
+if [ "$1" = remove ] && [ -z "$2" ] && [ -x /usr/bin/mandara ]; then
+  /usr/bin/mandara greeter uninstall --apply --package || true
+fi
+exit 0

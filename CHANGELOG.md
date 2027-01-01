@@ -8,9 +8,9 @@ About → What's new shows it too.
 
 Your desktop can look bolder now. Lists, tiles, icon badges, notifications and
 on-screen displays each have new designs to pick in Studio, and the look maker
-knows how to put them together. Nothing changes until you pick one. On Plasma,
-monitor brightness works with HDR on, and your bars stay where they are when you
-peek at the desktop.
+knows how to put them together. Nothing changes until you pick one. Uninstalling
+Mandara gives you your old login screen back. On Plasma, monitor brightness works
+with HDR on, and your bars stay where they are when you peek at the desktop.
 
 ### New
 
@@ -43,6 +43,14 @@ peek at the desktop.
 
 ### Fixed
 
+- **Uninstalling Mandara brings your old login screen back.** If Mandara Login
+  was your login screen, uninstalling left it behind, and removing a package
+  could leave no working login screen at all. Now the one you used before (SDDM,
+  GDM, LightDM, another greetd greeter or the text login) comes back first. If
+  it isn't installed any more, another one you have takes over. The `.deb`,
+  `.rpm` and Arch packages do the same when you remove them; restart afterwards
+  instead of logging out. Want to keep Mandara Login? Use
+  `mandara uninstall --keep-login-screen`.
 - **Brightness works with HDR on Plasma.** Many monitors ignore brightness
   commands while HDR is on, so Mandara's slider and keys did nothing there. On
   Plasma, Mandara now asks Plasma to change the brightness of your monitors,
