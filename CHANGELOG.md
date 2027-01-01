@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.87.0 — 2027-01-01
+
 Mandara now speaks three design languages: its own, liquid glass and Material 3.
 Each covers bars, the dock, panels, the launcher, menus, notifications, desktop
 widgets, Studio and every plugin. Messages in panels are easier to read in all
