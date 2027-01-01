@@ -15,21 +15,21 @@ const QUALITY: u8 = 92;
 
 fn file_of(key: &Key) -> PathBuf {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
-    key.0.hash(&mut hash);
-    std::fs::metadata(&key.0).and_then(|meta| meta.modified()).ok().hash(&mut hash);
+    (&key.path, key.ground).hash(&mut hash);
+    std::fs::metadata(&key.path).and_then(|meta| meta.modified()).ok().hash(&mut hash);
     COPY_EDGE.hash(&mut hash);
     mandara_config::paths::cache_dir().join("glass").join(format!("{:016x}.jpg", hash.finish()))
 }
 
 /// Reads (or makes) the copy. Off the UI thread.
 pub(crate) fn glass_copy(key: &Key) -> Result<Picture, String> {
-    let source = still(&key.0)?;
+    let source = still(&key.path)?;
     let size = picture::dimensions(&source).map_err(|e| format!("{}: {e}", source.display()))?;
     let file = file_of(key);
     let copy = match picture::open_image(&file) {
         Ok(copy) => copy.into_rgb8(),
         Err(_) => {
-            let copy = picture::small(&source, COPY_EDGE).map_err(|e| format!("{}: {e}", source.display()))?.into_rgb8();
+            let copy = over(picture::small(&source, COPY_EDGE).map_err(|e| format!("{}: {e}", source.display()))?, key.ground);
             // (A cache that can't be written only makes the next start slower.)
             let saved = cache::write(&file, |writer| image::codecs::jpeg::JpegEncoder::new_with_quality(writer, QUALITY).encode_image(&copy).map_err(|e| e.to_string()));
             match saved {
@@ -40,6 +40,20 @@ pub(crate) fn glass_copy(key: &Key) -> Result<Picture, String> {
         }
     };
     Ok(Picture { copy: mandara_glass::Copy::new(&copy), size })
+}
+
+/// `picture` as it looks on `ground`, which shows where it is see-through.
+fn over(picture: image::DynamicImage, ground: [u8; 3]) -> image::RgbImage {
+    if !picture.color().has_alpha() {
+        return picture.into_rgb8();
+    }
+    let picture = picture.into_rgba8();
+    image::RgbImage::from_fn(picture.width(), picture.height(), |x, y| {
+        let [r, g, b, a] = picture.get_pixel(x, y).0;
+        let a = u16::from(a);
+        let mix = |c: u8, under: u8| ((u16::from(c) * a + u16::from(under) * (255 - a) + 127) / 255) as u8;
+        image::Rgb([mix(r, ground[0]), mix(g, ground[1]), mix(b, ground[2])])
+    })
 }
 
 fn drop_oldest(new: &Path) {
@@ -59,6 +73,13 @@ fn drop_oldest(new: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn see_through_parts_show_the_wallpaper_s_ground() {
+        let clear = image::RgbaImage::from_fn(3, 1, |x, _| image::Rgba([0, 100, 200, [0, 128, 255][x as usize]]));
+        let over = over(clear.into(), [255, 255, 255]);
+        assert_eq!([0, 1, 2].map(|x| over.get_pixel(x, 0).0), [[255; 3], [127, 177, 227], [0, 100, 200]]);
+    }
 
     #[test]
     fn only_the_newest_copies_stay() {

@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use gpui::{App, AppContext as _, Bounds, Corners, Div, Entity, Global, ParentElement as _, Pixels, Styled as _, Window, div, point, px, size};
 use mandara_config::ShellConfig;
 use mandara_config::desktop::WallpaperFill;
+use mandara_config::outputs::{DisplaysConfig, SurfaceKind, assignment};
 use mandara_config::schema::BarPosition;
 use gpui::layer_shell::Anchor;
 use mandara_core::{BlurLayer, DrawerEnd, Edge, FlareCenter, LayerSurfaceSpec};
@@ -38,9 +39,13 @@ const RETRY: Duration = Duration::from_secs(30);
 /// How much of its own colour the milkiest glass has.
 const TINT: f32 = 0.9;
 
-/// Which copy: the wallpaper it is of.
+/// Which copy: the wallpaper it is of, and the colour its see-through parts
+/// lie on.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Key(pub(crate) PathBuf);
+pub(crate) struct Key {
+    pub(crate) path: PathBuf,
+    pub(crate) ground: [u8; 3],
+}
 
 /// A finished copy.
 pub(crate) struct Picture {
@@ -114,12 +119,12 @@ fn refresh(store: &Entity<Store>, cx: &mut App) {
     }
     let cfg = crate::state::config(cx).read(cx).snapshot();
     let gone = |name: &str| cx.try_global::<crate::overlays::Outputs>().is_some_and(|there| !name.is_empty() && !there.0.iter().any(|output| output.name == name));
-    let gone: Vec<bool> = store.read(cx).outputs.iter().map(|output| gone(&output.name)).collect();
+    let found: Vec<Option<Option<Key>>> = store.read(cx).outputs.iter().map(|output| (!gone(&output.name)).then(|| key_of(&cfg, &output.name, cx))).collect();
     store.update(cx, |store, cx| {
-        let mut gone = gone.into_iter();
-        store.outputs.retain(|_| !gone.next().unwrap_or(false));
-        for output in &mut store.outputs {
-            (output.settings, output.key) = (Arc::downgrade(&cfg), key_of(&cfg, &output.name));
+        let mut keys = found.iter();
+        store.outputs.retain(|_| keys.next().is_some_and(Option::is_some));
+        for (output, key) in store.outputs.iter_mut().zip(found.into_iter().flatten()) {
+            (output.settings, output.key) = (Arc::downgrade(&cfg), key);
         }
         // (Most settings have nothing to do with it.)
         if store.settle() {
@@ -139,9 +144,20 @@ pub fn release(cx: &mut App) {
 }
 
 /// The wallpaper of `monitor`, if Mandara draws one there.
-fn key_of(cfg: &ShellConfig, monitor: &str) -> Option<Key> {
+fn key_of(cfg: &ShellConfig, monitor: &str, cx: &App) -> Option<Key> {
     let w = &cfg.wallpaper;
-    w.enabled.then(|| mandara_config::desktop::effective_wallpaper(w.path.as_ref(), &w.variants, Some(monitor), cfg.theme.mode.is_dark())).flatten().map(Key)
+    // (Studio's has no name.)
+    let there = w.enabled && (monitor.is_empty() || crate::outputs::with_geometries(cx, |all| has_wallpaper(&cfg.displays, monitor, all.iter().map(|output| output.name.as_str()))));
+    let path = there.then(|| mandara_config::desktop::effective_wallpaper(w.path.as_ref(), &w.variants, Some(monitor), cfg.theme.mode.is_dark())).flatten()?;
+    let [r, g, b, _] = crate::wallpaper_fill::fill_color(&w.fill_color).to_rgba8();
+    Some(Key { path, ground: [r, g, b] })
+}
+
+/// Whether the wallpaper is meant for `monitor`, one of `all`. Displays can also be chosen by make and model, which aren't known
+/// here: where no connector fits the choice, every display counts.
+fn has_wallpaper<'a>(displays: &DisplaysConfig, monitor: &str, mut all: impl Iterator<Item = &'a str>) -> bool {
+    let chosen = |name: &str| assignment(displays, SurfaceKind::Wallpaper, name);
+    chosen(monitor) || !all.any(chosen)
 }
 
 /// A wallpaper that couldn't be read may be readable now.
@@ -265,7 +281,7 @@ fn look(monitor: &str, cx: &mut App) -> Option<(Rc<Picture>, WallpaperFill, Arc<
     let settings = Arc::downgrade(&cfg);
     let known = store.read(cx).outputs.iter().any(|output| output.name == monitor && output.settings.ptr_eq(&settings));
     if !known {
-        let key = key_of(&cfg, monitor);
+        let key = key_of(&cfg, monitor, cx);
         store.update(cx, |store, _| {
             match store.outputs.iter_mut().find(|output| output.name == monitor) {
                 Some(output) => (output.settings, output.key) = (settings, key),
@@ -278,7 +294,7 @@ fn look(monitor: &str, cx: &mut App) -> Option<(Rc<Picture>, WallpaperFill, Arc<
         make(&store, cx);
     }
     let output = store.read(cx).outputs.iter().find(|output| output.name == monitor)?;
-    let fill = crate::backdrop::video::effective_fill(&output.key.as_ref()?.0, cfg.wallpaper.fill);
+    let fill = crate::backdrop::video::effective_fill(&output.key.as_ref()?.path, cfg.wallpaper.fill);
     (fill != WallpaperFill::Tile).then(|| output.shown.clone()).flatten().map(|picture| (picture, fill, cfg))
 }
 
@@ -441,11 +457,25 @@ fn spec_origin(spec: &LayerSurfaceSpec, output: (f32, f32), kept: [f32; 4]) -> (
     )
 }
 
-/// The frame's palette for what lies on panels, [`on_glass`] while they (or
-/// the bars) are made of it and there is a wallpaper to show through.
+/// The frame's palette for what lies on panels, [`on_glass`] while they are
+/// made of it and there is a wallpaper to show through.
 pub fn surface_palette(window: &mut Window, cx: &mut App) -> MandaraPalette {
+    palette_on(crate::style::glass_panels(), window, cx)
+}
+
+/// The same for the shell's own view: its bars, and the panels' frames.
+pub(crate) fn shell_palette(window: &mut Window, cx: &mut App) -> MandaraPalette {
+    palette_on(wanted(), window, cx)
+}
+
+fn palette_on(glass: bool, window: &mut Window, cx: &mut App) -> MandaraPalette {
     let palette = mandara_core::frame_palette(window, cx);
-    if wanted() && showing(window, cx) { on_glass(palette) } else { palette }
+    if glass && showing(window, cx) { on_glass(palette) } else { palette }
+}
+
+/// A raised part of a bar of glass: nothing where the bar isn't one.
+pub(crate) fn on_bar(palette: &MandaraPalette, window: &Window, cx: &mut App) -> Option<Color> {
+    (crate::style::glass_bars() && showing(window, cx)).then(|| on_glass(palette.clone()).surface_container)
 }
 
 /// For Studio, which knows no display: put it on a [`Stage`].
@@ -503,6 +533,7 @@ pub fn on_glass(mut palette: MandaraPalette) -> MandaraPalette {
     palette.on_surface_variant = (0..INK_STEPS).map(|i| faint.mix(strong, i as f32 / INK_STEPS as f32)).find(|ink| contrast(*ink) >= FAINT_READABLE).unwrap_or(strong);
     palette
 }
+
 /// Whether `palette` is for what lies on panels of glass.
 pub(crate) fn lies_on_glass(palette: &MandaraPalette) -> bool {
     crate::style::glass_panels() && palette.surface_container.alpha() < 1.0
@@ -534,6 +565,16 @@ pub(crate) fn join(fillet: f32) -> f32 {
     fillet.max(JOIN_PX)
 }
 
+/// The share of a full shadow a glass surface casts, by its own settings.
+pub(crate) fn cast(on: bool, strength: f32) -> f32 {
+    match crate::style::ink_shadow() > 0.0 {
+        // (Every inked surface stands on the same hard one.)
+        true => 1.0,
+        false if on => mandara_config::surfaces::ranges::INTENSITY.clamp(strength, 1.0),
+        false => 0.0,
+    }
+}
+
 /// Where the bar's shapes are registered while it is drawn: for the
 /// compositor to blur behind, or as parts of the bar's own sheet of glass.
 /// Both are told the same geometry.
@@ -548,6 +589,8 @@ pub(crate) struct Clear {
     pub(crate) sheets: Sheets,
     pub(crate) tint: Tint,
     pub(crate) opacity: f32,
+    /// How strong its shadow is: see [`cast`].
+    pub(crate) shadow: f32,
     /// The surface, logical px.
     pub(crate) surface: (f32, f32),
     /// How far a drawer goes on behind the edge it hangs from: through the
@@ -631,7 +674,7 @@ impl Layer {
 
 impl Clear {
     fn add(&self, bounds: Bounds<Pixels>, corners: Corners<Pixels>) {
-        self.sheets.add(bounds, corners, self.tint, self.opacity);
+        self.sheets.add(bounds, corners, self.tint, self.opacity, self.shadow);
     }
 }
 
@@ -681,8 +724,14 @@ fn screen_side((x, y, r): (f32, f32, f32), (w, h): (f32, f32)) -> Option<Bounds<
 mod tests {
     use super::*;
 
+    use mandara_config::outputs::ScreenChoice;
+
+    fn key(wallpaper: &str) -> Key {
+        Key { path: wallpaper.into(), ground: [0; 3] }
+    }
+
     fn output(name: &str, wallpaper: &str) -> Output {
-        Output { name: name.into(), settings: Weak::new(), key: Some(Key(wallpaper.into())), shown: None }
+        Output { name: name.into(), settings: Weak::new(), key: Some(key(wallpaper)), shown: None }
     }
 
     fn picture() -> Picture {
@@ -710,6 +759,19 @@ mod tests {
     }
 
     #[test]
+    fn glass_shows_a_wallpaper_only_where_there_is_one() {
+        let mut displays = DisplaysConfig::default();
+        let on = |displays: &DisplaysConfig, monitor: &str| has_wallpaper(displays, monitor, ["DP-1", "HDMI-A-1"].into_iter());
+        assert!(on(&displays, "DP-1") && on(&displays, "HDMI-A-1"));
+        let set = displays.surfaces.get_mut(SurfaceKind::Wallpaper);
+        (set.show_on, set.outputs) = (ScreenChoice::Selected, vec!["DP-1".into()]);
+        assert!(on(&displays, "DP-1") && !on(&displays, "HDMI-A-1"));
+        // By make and model: nobody can tell which one it is.
+        displays.surfaces.get_mut(SurfaceKind::Wallpaper).outputs = vec!["LG Electronics LG HDR 4K 1".into()];
+        assert!(on(&displays, "DP-1") && on(&displays, "HDMI-A-1"));
+    }
+
+    #[test]
     fn cards_on_glass_let_it_through_and_text_stays() {
         for dark in [true, false] {
             let solid = mandara_theme::engine::default_palette(dark);
@@ -724,7 +786,7 @@ mod tests {
     #[test]
     fn displays_share_a_copy_and_keep_the_last_until_the_next_is_ready() {
         let mut store = Store { outputs: vec![output("A", "/one"), output("B", "/one")], ..Store::default() };
-        assert_eq!(store.next(), Some(Key("/one".into())));
+        assert_eq!(store.next(), Some(key("/one")));
         assert_eq!(store.next(), None, "one at a time");
         store.finish(Ok(picture()));
         let shown = |store: &Store| store.outputs.iter().map(|o| o.shown.as_ref().map(|p| p.copy.id())).collect::<Vec<_>>();
@@ -732,7 +794,7 @@ mod tests {
         assert!(first[0].is_some() && first[0] == first[1]);
         assert_eq!(store.next(), None, "both have it");
         // Display B gets another wallpaper.
-        store.outputs[1].key = Some(Key("/two".into()));
+        store.outputs[1].key = Some(key("/two"));
         store.settle();
         assert_eq!(shown(&store), first, "the old one stays meanwhile");
         store.next().unwrap();
@@ -744,7 +806,7 @@ mod tests {
         store.settle();
         assert_eq!(store.ready.len(), 1);
         // One that can't be read isn't tried again, and shows nothing.
-        store.outputs[0].key = Some(Key("/broken".into()));
+        store.outputs[0].key = Some(key("/broken"));
         store.settle();
         store.next().unwrap();
         store.finish(Err("no".into()));
@@ -754,7 +816,7 @@ mod tests {
         assert!(!store.rested());
         store.failed[0].1 -= RETRY;
         assert!(store.rested());
-        assert_eq!(store.next(), Some(Key("/broken".into())));
+        assert_eq!(store.next(), Some(key("/broken")));
         store.finish(Err("no".into()));
         store.outputs[0].key = None;
         store.settle();
@@ -791,7 +853,7 @@ mod tests {
     fn a_drawer_hangs_from_the_bar_or_brings_its_own_edge() {
         let count = |alone: bool, y: f32| {
             let sheets = Sheets::default();
-            let clear = Clear { sheets: sheets.clone(), tint: [0.1; 4], opacity: 1.0, surface: (1920.0, 600.0), behind: 32.0, alone };
+            let clear = Clear { sheets: sheets.clone(), tint: [0.1; 4], opacity: 1.0, shadow: 1.0, surface: (1920.0, 600.0), behind: 32.0, alone };
             Layer::Clear(clear).drawer(Edge::Top, (100.0, y, 400.0, 300.0), DrawerEnd::flared(16.0, 16.0), DrawerEnd::flared(16.0, 16.0), 1.0);
             sheets.len()
         };

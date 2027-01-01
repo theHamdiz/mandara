@@ -783,10 +783,10 @@ pub fn chip(
     palette: &MandaraPalette,
 ) -> Div {
     use crate::components::ChipDesign;
-    if crate::m3::on() {
+    let design = crate::style::chip_design();
+    if crate::m3::on() && design == ChipDesign::Connected {
         return crate::m3::chip(icon_name, value, tint, palette);
     }
-    let design = crate::style::chip_design();
     let classic = design == ChipDesign::Classic;
     let tabs = design == ChipDesign::Tabs;
     div()

@@ -743,7 +743,9 @@ impl SidebarTabs {
         let mut items: Vec<AnyElement> = Vec::with_capacity(total);
         // Held by the first tab drawn, so that it scrolls with them; tabs that
         // fade at the strip's ends carry a still one of their own.
-        let first = if rtl { total.saturating_sub(1) } else { 0 };
+        // (A tab being renamed is a field and holds nothing.)
+        let renamed = self.renaming.as_ref().and_then(|(id, _)| sc.tabs.iter().position(|tab| tab.id == *id));
+        let first = first_held(total, renamed, rtl);
         let mut bar = (crate::m3::on() && !too_many).then(|| glass::underline(glass::mark_id("sidebar-tabs"), palette.primary.hsla(), px(crate::m3::BAR)));
         let mut tab_button = |key: Sel, ic: &str, label: String, badge: usize, ix: usize, cx: &mut Context<V>| -> AnyElement {
             let active = *sel == key;
@@ -1503,9 +1505,21 @@ pub fn register(r: &mut PluginRegistry) {
     );
 }
 
+/// The tab drawn first of `total` that is one: `renamed` is a field.
+fn first_held(total: usize, renamed: Option<usize>, rtl: bool) -> usize {
+    let (first, next) = if rtl { (total.saturating_sub(1), total.saturating_sub(2)) } else { (0, 1) };
+    if renamed == Some(first) { next } else { first }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_line_under_the_tabs_stays_while_one_is_renamed() {
+        assert_eq!([None, Some(0), Some(2)].map(|renamed| first_held(3, renamed, false)), [0, 1, 0]);
+        assert_eq!([None, Some(0), Some(2)].map(|renamed| first_held(3, renamed, true)), [2, 2, 1]);
+    }
 
     fn layout(tabs: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
         tabs.iter().map(|(t, ids)| ((*t).to_string(), ids.iter().map(|i| (*i).to_string()).collect())).collect()
