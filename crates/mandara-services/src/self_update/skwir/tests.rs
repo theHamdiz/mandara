@@ -603,6 +603,21 @@ fn copies_with_read_only_folders_are_replaced_and_removed_whole() {
     assert!(!stuck.exists());
 }
 
+/// Folders opened in a terminal once the app that was their default was
+/// gone: removing Mandara's copy takes its own default along, no other.
+#[test]
+fn a_removed_copy_is_no_default_any_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path());
+    let (path, sums) = published(dir.path(), "1.0.0", &release_tarball("1.0.0", ELF));
+    install_archive(&path, &sums, &release("1.0.0"), &l, &quiet).unwrap();
+    let list = l.portals.config_home.join("mimeapps.list");
+    std::fs::create_dir_all(&l.portals.config_home).unwrap();
+    std::fs::write(&list, format!("[Default Applications]\ninode/directory={};\ntext/html=firefox.desktop\n", DESKTOP_ENTRIES[0])).unwrap();
+    remove(&l).unwrap();
+    assert_eq!(std::fs::read_to_string(&list).unwrap(), "[Default Applications]\ntext/html=firefox.desktop\n");
+}
+
 #[test]
 fn repair_writes_the_integration_again() {
     let dir = tempfile::tempdir().unwrap();

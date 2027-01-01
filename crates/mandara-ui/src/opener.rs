@@ -105,6 +105,12 @@ fn start(cx: &mut App, open: impl FnOnce(&str, &LaunchOptions) -> Result<(), Fai
     .detach();
 }
 
+/// Opens `path` as [`open_path`] does, on this thread, and says why it
+/// didn't.
+pub(crate) fn open_now(path: &Path, file_manager: &str, options: &LaunchOptions) -> Result<(), String> {
+    run(&Job::Path(path.to_path_buf()), file_manager, options).map_err(|failure| tf("Can't open {file}", &[("file", &failure.what)]) + ": " + &failure.why)
+}
+
 /// Decides and launches (blocking: it reads the MIME and app lists).
 fn run(job: &Job, file_manager: &str, options: &LaunchOptions) -> Result<(), Failure> {
     let env = OpenEnv::system(crate::apps::application_dirs());

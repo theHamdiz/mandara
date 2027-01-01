@@ -164,20 +164,26 @@ fn init_autostart(cx: &mut App) {
     });
 }
 
-/// Keeps the browser / file manager Mandara opens links and folders with in
-/// step with `[apps]` (the shell, and Studio for the links it opens).
+/// Keeps what Mandara opens links, files and folders with in step with the
+/// settings (the shell, and Studio for the ones it opens).
 pub fn init_openers(cx: &mut App) {
-    let apply = |cx: &App| {
-        let a = config(cx).read(cx).get().apps.clone();
-        let resolve = |v: &str| apps::resolve_command(v).unwrap_or_default();
-        mandara_services::session::set_preferred_openers(&resolve(&a.browser), &resolve(&a.file_manager));
-        crate::apps::set_app_id_aliases(a.id_map.clone());
-        a
+    let wanted = |cx: &App| {
+        let cfg = config(cx).read(cx).get();
+        (cfg.apps.clone(), cfg.launch_options())
+    };
+    let apply = move |cx: &App| {
+        let now = wanted(cx);
+        let (a, options) = now.clone();
+        let browser = apps::resolve_command(&a.browser).unwrap_or_default();
+        mandara_services::session::set_openers(&browser, std::sync::Arc::new(move |path| crate::opener::open_now(path, &a.file_manager, &options)));
+        crate::apps::set_app_id_aliases(now.0.id_map.clone());
+        now
     };
     let last = std::cell::RefCell::new(apply(cx));
     let store = config(cx);
     cx.observe(&store, move |_, cx| {
-        if config(cx).read(cx).get().apps != *last.borrow() {
+        let cfg = config(cx).read(cx).get();
+        if cfg.apps != last.borrow().0 || cfg.launch_options() != last.borrow().1 {
             *last.borrow_mut() = apply(cx);
         }
     })
@@ -502,9 +508,9 @@ fn register_apps(r: &mut PluginRegistry) {
     r.command(
         DEFAULT_APPS,
         CommandSpec::new("apps defaults", tk("Default apps per category (from mimeapps.list)"), |_, _| {
-            let file = apps::mimeapps_file();
+            let defaults = apps::defaults_for(&apps::APP_CATEGORIES.iter().map(|c| c.mime_types[0]).collect::<Vec<_>>());
             Ok(Value::Array(
-                apps::APP_CATEGORIES.iter().map(|c| json!({ "category": c.id, "label": mandara_i18n::tr(c.label), "default": apps::default_for(&file, c.mime_types[0]) })).collect(),
+                apps::APP_CATEGORIES.iter().zip(defaults).map(|(c, default)| json!({ "category": c.id, "label": mandara_i18n::tr(c.label), "default": default })).collect(),
             ))
         }),
     );

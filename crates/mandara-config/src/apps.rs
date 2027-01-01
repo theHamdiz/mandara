@@ -127,7 +127,7 @@ impl AppsConfig {
     /// default, else the first installed candidate.
     pub fn file_manager_command(&self) -> Option<String> {
         resolve_command(&self.file_manager)
-            .or_else(|| default_for(&mimeapps_file(), "inode/directory").and_then(|id| resolve_command(&id)))
+            .or_else(|| defaults_for(&[crate::open::DIRECTORY]).pop().flatten().and_then(|id| resolve_command(&id)))
             .or_else(|| FILE_MANAGER_CANDIDATES.iter().find(|c| on_path(c)).map(|c| c.to_string()))
     }
 
@@ -501,6 +501,10 @@ pub fn set_defaults_text(text: &str, mimes: &[&str], desktop_id: &str) -> String
 /// Sets `desktop_id` as the default app of `category` in the mimeapps.list
 /// at `path` (backed up once to `mimeapps.list.mandara-backup`).
 pub fn set_default_at(path: &Path, category: &AppCategory, desktop_id: &str) -> Result<()> {
+    set_types_at(path, category.mime_types, desktop_id)
+}
+
+fn set_types_at(path: &Path, mime_types: &[&str], desktop_id: &str) -> Result<()> {
     let desktop_id = desktop_id.trim();
     if !desktop_id.ends_with(".desktop") || desktop_id.contains(['/', ';', '\n']) {
         bail!("not a desktop id: {desktop_id:?}");
@@ -512,18 +516,72 @@ pub fn set_default_at(path: &Path, category: &AppCategory, desktop_id: &str) -> 
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
     };
-    let backup = path.with_file_name("mimeapps.list.mandara-backup");
+    let backup = path.with_extension("list.mandara-backup");
     if !before.is_empty() && !backup.exists() {
         std::fs::write(&backup, &before).with_context(|| format!("backing up {}", path.display()))?;
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    crate::store::write_atomic(path, set_defaults_text(&before, category.mime_types, desktop_id).as_bytes())
+    crate::store::write_atomic(path, set_defaults_text(&before, mime_types, desktop_id).as_bytes())
 }
 
 pub fn set_default(category: &AppCategory, desktop_id: &str) -> Result<()> {
-    set_default_at(&mimeapps_file(), category, desktop_id)
+    set_default_for(&mimeapps_file(), &current_desktops(), category, desktop_id)
+}
+
+/// [`set_default_at`], and the same in the lists for these desktops only
+/// (`kde-mimeapps.list`) where they already name an app for one of the
+/// types: theirs is the one every app goes by.
+fn set_default_for(path: &Path, desktops: &[String], category: &AppCategory, desktop_id: &str) -> Result<()> {
+    set_default_at(path, category, desktop_id)?;
+    for desktop in desktops {
+        let own = path.with_file_name(format!("{}-mimeapps.list", desktop.to_lowercase()));
+        let named = std::fs::read_to_string(&own).map(|text| parse_defaults(&text)).unwrap_or_default();
+        let mime_types: Vec<&str> = category.mime_types.iter().copied().filter(|m| named.contains_key(*m)).collect();
+        if !mime_types.is_empty() {
+            set_types_at(&own, &mime_types, desktop_id)?;
+        }
+    }
+    Ok(())
+}
+
+/// What opens each of `mimes` in every app that asks the system: the first
+/// installed app the lists name for it, this desktop's own before the rest.
+pub fn defaults_for(mimes: &[&str]) -> Vec<Option<String>> {
+    let lists: Vec<_> = crate::open::mimeapps_chain(&current_desktops(), &crate::open::data_dirs()).iter().filter_map(|p| std::fs::read_to_string(p).ok()).map(|text| parse_defaults(&text)).collect();
+    let dirs = application_dirs();
+    let installed = |id: &&String| dirs.iter().any(|d| d.join(id).is_file());
+    mimes.iter().map(|mime| lists.iter().filter_map(|list| list.get(*mime)).flatten().find(installed).cloned()).collect()
+}
+
+/// Stops naming `desktop_id` as the default of anything in the list at
+/// `path`: the app is being removed. Other apps named beside it stay; a
+/// type left with none loses its line.
+pub fn forget_default_at(path: &Path, desktop_id: &str) -> Result<()> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) if text.contains(desktop_id) => text,
+        Ok(_) => return Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let mut in_group = false;
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if line.trim_start().starts_with('[') {
+            in_group = line.trim() == DEFAULTS_GROUP;
+        }
+        match line.split_once('=') {
+            Some((mime, apps)) if in_group && apps.split(';').any(|id| id.trim() == desktop_id) => {
+                let rest: Vec<&str> = apps.split(';').map(str::trim).filter(|id| !id.is_empty() && *id != desktop_id).collect();
+                if !rest.is_empty() {
+                    out.push_str(&format!("{mime}={};\n", rest.join(";")));
+                }
+            }
+            _ => out.push_str(line),
+        }
+    }
+    if out == text { Ok(()) } else { crate::store::write_atomic(path, out.as_bytes()) }
 }
 
 /// Apps that declare a MIME type of `category`, by name.
@@ -864,6 +922,40 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.path().join("mimeapps.list.mandara-backup")).unwrap(), MIMEAPPS);
         assert_eq!(default_for(&path, "inode/directory").as_deref(), Some("nautilus.desktop"));
         assert!(set_default_at(&path, files, "../evil").is_err());
+    }
+
+    /// Plasma goes by `kde-mimeapps.list` first: a choice made only in
+    /// `mimeapps.list` changed nothing there.
+    #[test]
+    fn a_desktops_own_list_gets_the_choice_where_it_has_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, kde) = (dir.path().join("mimeapps.list"), dir.path().join("kde-mimeapps.list"));
+        let desktops = ["KDE".to_string()];
+        let files = category("files").unwrap();
+        set_default_for(&path, &desktops, files, "a.desktop").unwrap();
+        assert!(!kde.exists(), "none is made");
+        let others = "[Default Applications]\nimage/png=gwenview.desktop;\n";
+        std::fs::write(&kde, others).unwrap();
+        set_default_for(&path, &desktops, files, "b.desktop").unwrap();
+        assert_eq!(std::fs::read_to_string(&kde).unwrap(), others, "nothing about folders there");
+        std::fs::write(&kde, format!("{others}inode/directory=kitty-open.desktop;\n")).unwrap();
+        set_default_for(&path, &desktops, files, "pcmanfm.desktop").unwrap();
+        for list in [&path, &kde] {
+            assert_eq!(default_for(list, "inode/directory").as_deref(), Some("pcmanfm.desktop"));
+        }
+        assert_eq!(default_for(&kde, "image/png").as_deref(), Some("gwenview.desktop"));
+        assert!(std::fs::read_to_string(dir.path().join("kde-mimeapps.list.mandara-backup")).unwrap().contains("kitty-open"));
+    }
+
+    #[test]
+    fn a_removed_app_is_no_default_any_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mimeapps.list");
+        forget_default_at(&path, "a.desktop").unwrap();
+        assert!(!path.exists());
+        std::fs::write(&path, "# mine\n[Added Associations]\nx/y=a.desktop;\n[Default Applications]\ninode/directory=a.desktop;\nx/y=a.desktop;b.desktop\nx/z=aa.desktop\n").unwrap();
+        forget_default_at(&path, "a.desktop").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# mine\n[Added Associations]\nx/y=a.desktop;\n[Default Applications]\nx/y=b.desktop;\nx/z=aa.desktop\n");
     }
 
     #[test]

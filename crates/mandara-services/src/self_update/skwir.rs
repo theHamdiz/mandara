@@ -57,6 +57,8 @@ pub const CHANNEL_FILES: [&str; 2] = ["usr/share/skwir/channel", "share/skwir/ch
 /// skwir's desktop entries (the app, and its file viewer), in the tarball's
 /// `usr/share/applications`.
 pub const DESKTOP_ENTRIES: [&str; 2] = ["org.skwir.skwir.desktop", "org.skwir.skwir.view.desktop"];
+/// Where they go, below the data folder.
+const APPLICATIONS_DIR: &str = "applications";
 const APPLICATIONS: &str = "usr/share/applications";
 /// skwir's icon, in the tarball and below the data folder.
 const ICON: &str = "icons/hicolor/scalable/apps/org.skwir.skwir.svg";
@@ -146,7 +148,7 @@ impl Layout {
     }
 
     fn entry(&self, id: &str) -> PathBuf {
-        self.data_home.join("applications").join(id)
+        self.data_home.join(APPLICATIONS_DIR).join(id)
     }
 
     fn icon(&self) -> PathBuf {
@@ -511,7 +513,18 @@ fn install_entries(layout: &Layout) -> Result<(), String> {
     if let Ok(icon) = fs::read(layout.dir.join(TARBALL_SHARE).join(ICON)) {
         write_file(&layout.icon(), &icon)?;
     }
+    refresh_mime_cache(layout);
     Ok(())
+}
+
+/// The list of what each app opens is read again: with an older one there,
+/// no app finds skwir for folders (or still finds the one removed).
+fn refresh_mime_cache(layout: &Layout) {
+    let folder = layout.data_home.join(APPLICATIONS_DIR);
+    let ran = std::process::Command::new("update-desktop-database").arg("-q").arg(&folder).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+    if let Err(error) = ran {
+        tracing::debug!("update-desktop-database: {error}");
+    }
 }
 
 /// Removes Mandara's copy of skwir, its desktop entries and its icon
@@ -525,8 +538,17 @@ pub fn remove(layout: &Layout) -> Result<(), String> {
         let entry = layout.entry(id);
         if marked(&entry) {
             fs::remove_file(&entry).map_err(|e| format!("{}: {e}", entry.display()))?;
+            // A default that is gone leaves folders to whichever app says it
+            // opens them, often a terminal.
+            let config = &layout.portals.config_home;
+            for list in layout.portals.desktops.iter().map(|d| format!("{d}-mimeapps.list")).chain(["mimeapps.list".to_string()]) {
+                if let Err(error) = mandara_config::apps::forget_default_at(&config.join(list), id) {
+                    tracing::warn!("skwir: {error:#}");
+                }
+            }
         }
     }
+    refresh_mime_cache(layout);
     integrate::remove(layout, &layout.portals)?;
     integrate::stop_daemon(&layout.dir);
     let icon = layout.icon();
