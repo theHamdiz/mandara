@@ -191,9 +191,10 @@ frame builds were typically 0.10 ms and 0.22 ms at the 95th percentile.
 That is a historical result from a different build and setup, not evidence
 of an improvement or a current upper bound.
 
-Studio → Performance shows the shell's own CPU, memory, video memory and
-frame times live, so you can check these numbers on your machine (Studio
-runs as its own process and is measured separately):
+Studio → Performance shows the CPU, memory and video memory of all
+Mandara's processes and the shell's frame times live, so you can check these
+numbers on your machine (Studio itself is measured separately). Memory there is
+the fair share too; on FreeBSD, which can't tell it, the resident memory:
 
 <p align="center">
   <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-performance-light.webp"/><img src="screenshots/studio-performance.webp" alt="Studio Performance: the shell's CPU, memory, video memory and frame times" width="100%"/></picture>

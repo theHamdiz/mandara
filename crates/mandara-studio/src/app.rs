@@ -2677,7 +2677,7 @@ impl StudioView {
             .into_any_element();
         };
         let cpu_hist: Vec<f32> = m.performance_history().map(|u| u.cpu).collect();
-        let mem_hist: Vec<f32> = m.performance_history().map(|u| u.rss_mib).collect();
+        let mem_hist: Vec<f32> = m.performance_history().map(|u| u.memory_mib).collect();
         let vram_hist: Vec<f32> = m.performance_history().map(|u| u.vram_mib.unwrap_or(0.0)).collect();
         let tile =
             |label: &'static str,
@@ -2767,11 +2767,11 @@ impl StudioView {
                             ),
                             tile(
                                 t("Memory"),
-                                format!("{:.0} MB", now.rss_mib),
-                                tf(
-                                    "resident · peak {peak} MB",
-                                    &[("peak", &format!("{:.0}", m.peak_rss()))],
-                                ),
+                                format!("{:.0} MB", now.memory_mib),
+                                {
+                                    let peak = format!("{:.0}", m.peak_memory());
+                                    if now.fair { tf("fair share · peak {peak} MB", &[("peak", &peak)]) } else { tf("resident · peak {peak} MB", &[("peak", &peak)]) }
+                                },
                                 &mem_hist,
                                 1.0,
                                 p.tertiary,
@@ -2796,9 +2796,13 @@ impl StudioView {
         let mono = mandara_ui::fonts::fonts(cx).mono.clone();
         let studio = grouped::group(
             vec![grouped::row(Some("window"), t("Mandara Studio (this window)"))
-                .caption(t("Studio runs as its own process, so its usage is measured separately and never counted in the shell figures above."))
+                .caption(if now.fair {
+                    t("Studio is measured separately. The figures above add up all of Mandara's other processes; memory shared with other programs counts by its part (PSS).")
+                } else {
+                    t("Studio runs as its own process, so its usage is measured separately and never counted in the shell figures above.")
+                })
                 .wrap()
-                .value(format!("{:.1}% · {:.0} MB", m.studio.cpu, m.studio.rss_mib))
+                .value(format!("{:.1}% · {:.0} MB", m.studio.cpu, m.studio.memory_mib))
                 .render(self.stack_rows, mono, p)],
             true,
             p,

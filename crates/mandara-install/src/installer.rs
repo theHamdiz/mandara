@@ -13,6 +13,7 @@ use std::time::Duration;
 mod path;
 mod completion;
 mod immutable;
+mod leftovers;
 mod needs_compositor;
 use immutable::Layer;
 use path::{add_to_path, path_hint};
@@ -49,6 +50,8 @@ pub const ADMIN_EXE: &str = "/usr/local/lib/mandara/mandara-admin";
 /// Where the admin helper lives (FreeBSD's `install` can't create it
 /// on the way, as GNU's `-D` does).
 const ADMIN_DIR: &str = "/usr/local/lib/mandara";
+/// Boot look's root-owned copy (`mandara_config::admin::BOOT_LOOK_EXE`).
+const BOOT_LOOK_EXE: &str = "/usr/local/lib/mandara/mandara-boot-look";
 /// FreeBSD's root group.
 const FREEBSD_ROOT_GROUP: &str = "wheel";
 /// How FreeBSD's rc.conf says yes.
@@ -187,9 +190,13 @@ pub trait LoginProbe {
     /// What `greeter uninstall --apply` would do.
     fn removal(&self) -> LoginRemoval;
     /// Puts back what Mandara changed in the desktop it ran on (Plasma's own
-    /// pills), once the shell, asked to quit, is gone. Nothing when it
-    /// changed nothing; `Some` is what the user should look at themselves.
-    fn restore_desktop(&self) -> Result<Option<String>, String>;
+    /// pills) and in other apps (their colours, icons and fonts), once the
+    /// shell, asked to quit, is gone. Returns what the user should look at
+    /// themselves.
+    fn restore_desktop(&self) -> Result<Vec<String>, String>;
+    /// Removes the themes Mandara downloaded into the folders every app
+    /// reads. Returns what couldn't be removed.
+    fn remove_downloads(&self) -> Vec<String>;
 }
 
 /// What was detected about the system.
@@ -228,9 +235,12 @@ pub struct Facts {
     pub repo: String,
     /// `$MANDARA_RELEASE_BASE`.
     pub mirror: Option<String>,
-    /// `$XDG_DATA_HOME` / `$XDG_CONFIG_HOME`.
+    /// `$XDG_DATA_HOME`, `$XDG_CONFIG_HOME`, `$XDG_CACHE_HOME` and
+    /// `$XDG_STATE_HOME`.
     pub xdg_data: Option<String>,
     pub xdg_config: Option<String>,
+    pub xdg_cache: Option<String>,
+    pub xdg_state: Option<String>,
     /// `$XDG_DATA_DIRS`: where login screens find sessions.
     pub xdg_data_dirs: Option<String>,
     /// The release keys signatures are checked against (the shipped ones;
@@ -283,6 +293,8 @@ impl Facts {
             mirror: env(release::RELEASE_BASE_ENV),
             xdg_data: env("XDG_DATA_HOME"),
             xdg_config: env("XDG_CONFIG_HOME"),
+            xdg_cache: env("XDG_CACHE_HOME"),
+            xdg_state: env("XDG_STATE_HOME"),
             xdg_data_dirs: env("XDG_DATA_DIRS"),
             release_keys: signing::trusted_keys(),
             running: running.and_then(compositors::by_name).map(|c| c.id),
@@ -441,6 +453,8 @@ impl<'a> Installer<'a> {
         let xdg = |k: &str| match k {
             "XDG_DATA_HOME" => facts.xdg_data.clone(),
             "XDG_CONFIG_HOME" => facts.xdg_config.clone(),
+            "XDG_CACHE_HOME" => facts.xdg_cache.clone(),
+            "XDG_STATE_HOME" => facts.xdg_state.clone(),
             _ => None,
         };
         // A relative `--prefix` is the caller's folder's: the shell's path
@@ -2329,8 +2343,9 @@ impl<'a> Installer<'a> {
     // ── Uninstall ───────────────────────────────────────────────────────
 
     /// `mandara uninstall`: the binary, its companions, desktop entry and
-    /// icon go (Mandara's copy of skwir too, when you say so); the
-    /// compositor drop-ins are emptied; settings and data stay.
+    /// icon go, with the root-owned copies and the cache; other apps get
+    /// their own look back; the compositor drop-ins are emptied. The apps
+    /// Mandara installed, your settings and your data go when you say so.
     pub fn uninstall(&mut self) -> Result<(), String> {
         if self.facts.is_root {
             return Err("run this as your user, not root".into());
@@ -2339,7 +2354,8 @@ impl<'a> Installer<'a> {
         if self.dry() {
             self.say(Level::Info, "dry run: nothing will be changed");
         }
-        self.give_login_back()?;
+        let login = self.give_login_back()?;
+        self.remove_root_copies();
         let bin = self.paths.binary();
         let companions: Vec<PathBuf> = registry::ALL.iter().map(|c| self.companion_path(c)).collect();
         // Mandara's copies of the apps are removed only when you
@@ -2382,9 +2398,16 @@ impl<'a> Installer<'a> {
         }
         // While Mandara is still here to try again: one that can't be put
         // back stops the uninstall.
-        if !self.dry()
-            && let Some(look) = self.probe.restore_desktop()?
-        {
+        let left = if self.dry() {
+            self.say(Level::Detail, t("Would put back the colors, icons and fonts of other apps"));
+            Vec::new()
+        } else {
+            self.probe.restore_desktop()?
+        };
+        // What couldn't be put back may still read its colours from Mandara's
+        // folders.
+        let restored = left.is_empty();
+        for look in left {
             self.say(Level::Warn, look);
         }
         // Companions first, each with its rollback copy: one that can't be
@@ -2417,8 +2440,8 @@ impl<'a> Installer<'a> {
         // goes only under the lock: with no folder to lock there was none
         // to remove, and one an install put there since is that install's.
         let mut failed = Vec::new();
-        let shell = (self.dry() || lock.is_some()).then_some(bin);
-        for f in shell.into_iter().chain([self.paths.desktop_entry(), self.paths.icon()]) {
+        let shell = (self.dry() || lock.is_some()).then(|| [mandara_version::companions::backup_path(&bin), bin]);
+        for f in shell.into_iter().flatten().chain([self.paths.desktop_entry(), self.paths.icon()]) {
             if self.dry() {
                 if f.exists() {
                     self.say(Level::Detail, format!("would remove {}", f.display()));
@@ -2466,8 +2489,11 @@ impl<'a> Installer<'a> {
         if !self.dry() {
             self.say(Level::Ok, "compositor drop-ins emptied (no autostart, no Mandara keybinds)");
         }
-        let (config, data) = (self.paths.config_dir.join("mandara"), self.paths.data_dir.join("mandara"));
-        self.say(Level::Info, format!("Kept: your settings in {} and data in {}.", config.display(), data.display()));
+        self.remove_cache_and_path(restored);
+        self.settings_and_data(restored);
+        if login {
+            self.name_login_packages();
+        }
         self.say(Level::Info, "Your compositor config still has one Mandara include line (it now loads an empty file); delete it by hand if you like.");
         Ok(())
     }
@@ -2476,19 +2502,20 @@ impl<'a> Installer<'a> {
 impl Installer<'_> {
     /// Brings back the login screen used before Mandara Login, while Mandara
     /// is still here to do it. When that fails, nothing is uninstalled:
-    /// Mandara Login goes on working, and so does another try.
-    fn give_login_back(&mut self) -> Result<(), String> {
+    /// Mandara Login goes on working, and so does another try. Returns
+    /// whether it was there and went.
+    fn give_login_back(&mut self) -> Result<bool, String> {
         let removal = self.probe.removal();
         let plan = match removal {
-            LoginRemoval::Nothing => return Ok(()),
+            LoginRemoval::Nothing => return Ok(false),
             LoginRemoval::System(why) => {
                 self.say(Level::Warn, why);
-                return Ok(());
+                return Ok(false);
             }
             _ if self.args.no_greeter => {
                 let hint = self.root_hint(&["/usr/local/lib/mandara/mandara-greeter", "greeter", "uninstall", "--apply"]);
                 self.say(Level::Info, tf("Mandara Login stays, as you asked. To remove it later: {command}", &[("command", &hint)]));
-                return Ok(());
+                return Ok(false);
             }
             LoginRemoval::Blocked(why) => {
                 self.say(Level::Warn, why);
@@ -2503,14 +2530,14 @@ impl Installer<'_> {
                 self.say(Level::Info, line);
             }
             self.as_root(cmd);
-            return Ok(());
+            return Ok(false);
         }
         self.say(Level::Info, t("Mandara Login is removed too, and the login screen you used before comes back. This needs your administrator password."));
         if !self.as_root(cmd) {
             return Err(Self::login_stays());
         }
         self.say(Level::Ok, t("Your login screen is back. You'll see it at the next restart."));
-        Ok(())
+        Ok(true)
     }
 
     fn login_stays() -> String {

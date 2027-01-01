@@ -157,7 +157,8 @@ fn head_json(h: &outputs::Head) -> serde_json::Value {
 /// Saves the current arrangement as a profile named `name` (replacing one
 /// with that name).
 pub fn save_profile(name: &str, heads: &[outputs::Head], cx: &mut App) {
-    let profile = DisplayProfile::new(name.to_string(), heads.iter().map(outputs::Head::to_config).collect());
+    let outputs = mandara_config::outputs::with_saved_vrr(heads.iter().map(outputs::Head::to_config).collect(), &config(cx).read(cx).get().compositor.outputs);
+    let profile = DisplayProfile::new(name.to_string(), outputs);
     update_config(cx, move |c| {
         c.displays.used_profile(profile.id.clone());
         c.displays.profiles.retain(|p| p.name != profile.name);
@@ -168,12 +169,9 @@ pub fn save_profile(name: &str, heads: &[outputs::Head], cx: &mut App) {
 
 /// Writes the current arrangement to the compositor drop-in (survives
 /// restarts; the compositor sync regenerates the file).
-pub fn persist(heads: &[outputs::Head], cx: &mut App) -> Option<async_channel::Receiver<Result<(), String>>> {
+pub fn persist(arrangement: Vec<OutputConfig>, cx: &mut App) -> Option<async_channel::Receiver<Result<(), String>>> {
     update_config(cx, |c| {
-        mandara_config::outputs::remember(
-            &mut c.compositor.outputs,
-            heads.iter().map(outputs::Head::to_config),
-        )
+        mandara_config::outputs::remember(&mut c.compositor.outputs, arrangement);
     });
     queue_output_preferences(cx, true)
 }
@@ -187,10 +185,11 @@ pub fn keep(cx: &mut App) -> gpui::Task<Result<bool, String>> {
         };
         let saved = cx.update(|cx| {
             // It is on the screens now, also when saving it fails.
+            let arrangement = kept.arrangement();
             if let Some(id) = kept.profile {
                 update_config(cx, |c| c.displays.used_profile(id));
             }
-            persist(&kept.heads, cx)
+            persist(arrangement, cx)
         });
         if let Some(saved) = saved {
             saved.recv().await.map_err(|error| error.to_string())??;
@@ -674,7 +673,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let head = heads.iter().find(|h| h.name == name).ok_or_else(|| tf("No display named {name}", &[("name", &name)]))?;
                 let mut change = head.to_config();
                 set_property(&mut change, &property, &value)?;
-                let secs = outputs::apply_with_revert(&[change], secs)?;
+                let secs = outputs::apply_edits_with_revert(&[head.to_config()], &[change], secs)?;
                 Ok(json!({ "applied": true, "output": name, "property": property, "value": value, "reverts_in_secs": secs, "keep": "mandara msg display confirm" }))
             }))
         })
@@ -718,7 +717,7 @@ pub fn register(r: &mut PluginRegistry) {
             cx.spawn(async move |cx| {
                 let result = async {
                     let heads = outputs::jobs::run(outputs::heads_to_save).await?;
-                    if let Some(saved) = cx.update(|cx| persist(&heads, cx)) {
+                    if let Some(saved) = cx.update(|cx| persist(heads.iter().map(outputs::Head::to_config).collect(), cx)) {
                         saved.recv().await.map_err(|error| error.to_string())??;
                     }
                     // What is saved is what someone wants from now on.

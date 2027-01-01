@@ -123,9 +123,13 @@ impl System {
     /// systemd-tmpfiles at boot.
     fn boot(&self) {
         let Some(rules) = self.root().read(AT_BOOT) else { return };
-        for path in rules.lines().filter_map(|l| l.strip_prefix("R! ").or_else(|| l.strip_prefix("r! "))) {
+        for (all, path) in rules.lines().filter_map(|l| l.strip_prefix("R! ").map(|p| (true, p)).or_else(|| l.strip_prefix("r! ").map(|p| (false, p)))) {
             let p = self.root().path(path);
-            if p.is_dir() { std::fs::remove_dir_all(p).unwrap() } else { drop(std::fs::remove_file(p)) }
+            match (p.is_dir(), all) {
+                (true, true) => std::fs::remove_dir_all(p).unwrap(),
+                (true, false) => drop(std::fs::remove_dir(p)),
+                (false, _) => drop(std::fs::remove_file(p)),
+            }
         }
     }
 
@@ -337,6 +341,7 @@ fn the_program_stays_until_the_next_boot() {
     let rules = s.root().read(AT_BOOT).unwrap();
     assert!(rules.lines().filter(|l| !l.starts_with('#')).all(|l| l.starts_with("R! /") || l.starts_with("r! /")), "only while booting: {rules}");
     assert!(rules.contains(INSTALLED_EXE) && rules.ends_with(&format!("r! {AT_BOOT}\n")));
+    assert!(rules.contains(&format!("r! {ROOT_COPIES}\n")), "and the folder it leaves empty: {rules}");
     // Installed again before that boot: it isn't removed after all.
     s.switch(MANDARA).boot();
     assert!(!s.there(AT_BOOT) && s.there(INSTALLED_EXE) && manager::mandara_selected(&s.root()));

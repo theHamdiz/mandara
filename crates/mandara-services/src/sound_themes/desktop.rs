@@ -47,6 +47,16 @@ pub struct Saved {
     /// Each file key Mandara set, with its earlier value (`None`: the key
     /// wasn't there).
     pub files: Vec<SavedKey>,
+    /// The theme Mandara set last; not known for one set before this was
+    /// recorded.
+    pub applied: Option<String>,
+}
+
+impl Saved {
+    /// Whether `now` is still what Mandara set, not a later choice.
+    fn ours(&self, now: Option<&str>) -> bool {
+        self.applied.as_deref().is_none_or(|set| now == Some(set))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,14 +241,22 @@ pub fn apply(theme: Option<&str>, env: &DesktopEnv, gs: &dyn Settings, saved: &m
         if !saved.recorded {
             return Ok(done);
         }
-        if let Some(before) = saved.gsettings.take() {
+        // Each goes back only from what Mandara set: a theme picked since in
+        // another app stays.
+        if let Some(before) = saved.gsettings.take()
+            && saved.ours(gs.get(GTK_SCHEMA, GTK_THEME_KEY).as_deref())
+        {
             done.gsettings = gs.set(GTK_SCHEMA, GTK_THEME_KEY, &before);
         }
         for k in std::mem::take(&mut saved.files) {
+            let now = std::fs::read_to_string(&k.path).ok().and_then(|text| ini_get(&text, &k.group, &k.key));
+            if !saved.ours(now.as_deref()) {
+                continue;
+            }
             write_key(&k.path, &k.group, &k.key, k.value.as_deref())?;
             done.files.push(k.path);
         }
-        saved.recorded = false;
+        (saved.recorded, saved.applied) = (false, None);
         return Ok(done);
     };
     // Absent schema (no GNOME settings installed): left alone.
@@ -257,7 +275,7 @@ pub fn apply(theme: Option<&str>, env: &DesktopEnv, gs: &dyn Settings, saved: &m
         write_key(&path, group, key, Some(theme))?;
         done.files.push(path);
     }
-    saved.recorded = true;
+    (saved.recorded, saved.applied) = (true, Some(theme.to_string()));
     Ok(done)
 }
 
@@ -353,6 +371,12 @@ mod tests {
         assert_eq!(ini_get(&std::fs::read_to_string(config.join("kdeglobals")).unwrap(), "Sounds", "Theme").as_deref(), Some("ocean"));
         apply(None, &env, &gs, &mut saved).unwrap();
         assert_eq!(std::fs::read_to_string(config.join("kdeglobals")).unwrap(), "[General]\nColorScheme=Mandara\n\n[Sounds]\nTheme=freedesktop\n");
+        // A theme picked elsewhere since stays.
+        apply(Some("ocean"), &env, &gs, &mut saved).unwrap();
+        let theirs = "[Sounds]\nTheme=oxygen\n";
+        std::fs::write(config.join("kdeglobals"), theirs).unwrap();
+        apply(None, &env, &gs, &mut saved).unwrap();
+        assert_eq!((std::fs::read_to_string(config.join("kdeglobals")).unwrap().as_str(), &saved), (theirs, &Saved::default()));
         // In a Plasma session a missing kdeglobals is created.
         let fresh = tempfile::tempdir().unwrap();
         let env = DesktopEnv { config: fresh.path().to_path_buf(), plasma: true };

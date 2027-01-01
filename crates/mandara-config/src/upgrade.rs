@@ -94,6 +94,13 @@
 //!   of one) is applied moves to Alexandria; Cairo you picked yourself, then
 //!   or later, stays.
 //!
+//! * **`[compositor] vrr_version`** — saving any display change used to save
+//!   adaptive sync as the monitor reported it, and one that syncs only for
+//!   fullscreen windows, or is set in the compositor's own config, reports
+//!   off. The saved `off` then switched it off for good. An older file's
+//!   `off` is dropped, so the compositor's own setting counts again; `on`
+//!   and `fullscreen` stay, and so does an `off` chosen since.
+//!
 //! The upgrade is idempotent and runs in memory; the next write persists it.
 
 use crate::ShellConfig;
@@ -103,6 +110,8 @@ use crate::motion::PresetValues;
 pub const PLUGIN_DEFAULTS_VERSION: u32 = 1;
 /// The `[integrations]` defaults this build ships.
 pub const INTEGRATIONS_VERSION: u32 = 1;
+/// Since version 1 a saved adaptive sync is one someone chose.
+pub const VRR_VERSION: u32 = 1;
 /// The key defaults this build ships: 1 added the hardware keys, 2 Alt+V
 /// for the clipboard and the Print keys for screenshots.
 pub const KEYBIND_DEFAULTS_VERSION: u32 = 2;
@@ -161,6 +170,7 @@ pub fn upgrade(cfg: &mut ShellConfig) -> bool {
     let mut changed = upgrade_plugins(cfg);
     changed |= upgrade_integrations(cfg);
     changed |= upgrade_keybinds(cfg);
+    changed |= upgrade_vrr(cfg);
     changed |= upgrade_lock_look(cfg);
     changed |= crate::widget_text::upgrade(cfg);
     changed |= upgrade_depth_mask(cfg);
@@ -171,6 +181,20 @@ pub fn upgrade(cfg: &mut ShellConfig) -> bool {
     changed |= upgrade_look_font(cfg, crate::user_looks::find);
     changed |= crate::looks::upgrade_direction(cfg);
     changed
+}
+
+/// Drops the `off` nobody chose (see the module docs).
+fn upgrade_vrr(cfg: &mut ShellConfig) -> bool {
+    use crate::outputs::VrrMode;
+    if cfg.compositor.vrr_version >= VRR_VERSION {
+        return false;
+    }
+    cfg.compositor.vrr_version = VRR_VERSION;
+    let profiles = cfg.displays.profiles.iter_mut().flat_map(|profile| &mut profile.outputs);
+    for output in cfg.compositor.outputs.iter_mut().chain(profiles) {
+        output.vrr = output.vrr.filter(|vrr| *vrr != VrrMode::Off);
+    }
+    true
 }
 
 /// Follows a Look of yours that got a plain name ([`crate::user_looks::tidy_in`]):
@@ -369,6 +393,33 @@ fn upgrade_integrations(cfg: &mut ShellConfig) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adaptive_sync_nobody_switched_off_is_the_compositors_again() {
+        use crate::outputs::{DisplayProfile, OutputConfig, VrrMode};
+        let output = |vrr| OutputConfig { name: "DP-1".into(), vrr, ..Default::default() };
+        let old = |vrr| {
+            let mut cfg = ShellConfig::default();
+            cfg.compositor.vrr_version = 0;
+            cfg.compositor.outputs = vec![output(vrr)];
+            cfg.displays.profiles = vec![DisplayProfile::new("Desk".into(), vec![output(vrr)])];
+            cfg
+        };
+        let after = |mut cfg: ShellConfig| {
+            assert!(upgrade(&mut cfg));
+            assert!(!upgrade_vrr(&mut cfg), "once");
+            (cfg.compositor.outputs[0].vrr, cfg.displays.profiles[0].outputs[0].vrr)
+        };
+        assert_eq!(after(old(Some(VrrMode::Off))), (None, None));
+        for vrr in [None, Some(VrrMode::On), Some(VrrMode::Fullscreen)] {
+            assert_eq!(after(old(vrr)), (vrr, vrr));
+        }
+        // Chosen since: it stays.
+        let mut chosen = ShellConfig::default();
+        chosen.compositor.outputs = vec![output(Some(VrrMode::Off))];
+        upgrade(&mut chosen);
+        assert_eq!(chosen.compositor.outputs[0].vrr, Some(VrrMode::Off));
+    }
 
     /// A `[plugins]` / `[integrations]` / `[wallpaper]` excerpt as 0.1 wrote it.
     const V0_CONFIG: &str = r#"

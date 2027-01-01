@@ -520,41 +520,38 @@ pub fn inhibit_idle(why: &str) -> Result<Inhibitor, String> {
     })
 }
 
-/// Apps chosen in Studio → Applications for links / folders Mandara opens
-/// (`None` = the system default through the portal).
-static PREFERRED: std::sync::RwLock<(Option<String>, Option<String>)> = std::sync::RwLock::new((None, None));
+/// Opens a file or folder the way the shell does (blocks: it reads the MIME
+/// and app lists).
+pub type OpenPath = std::sync::Arc<dyn Fn(&std::path::Path) -> Result<(), String> + Send + Sync>;
 
-/// Sets the preferred browser and file manager commands (empty = default).
-pub fn set_preferred_openers(browser: &str, file_manager: &str) {
-    let pick = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
-    if let Ok(mut p) = PREFERRED.write() {
-        *p = (pick(browser), pick(file_manager));
+/// The browser chosen in Studio → Applications for links Mandara opens
+/// (`None` = the system default through the portal), and what opens files
+/// and folders: the portal refuses `file://` addresses.
+static OPENERS: std::sync::RwLock<(Option<String>, Option<OpenPath>)> = std::sync::RwLock::new((None, None));
+
+/// Sets the preferred browser command (empty = default) and what opens
+/// files and folders.
+pub fn set_openers(browser: &str, path: OpenPath) {
+    if let Ok(mut openers) = OPENERS.write() {
+        *openers = (Some(browser.trim().to_string()).filter(|b| !b.is_empty()), Some(path));
     }
 }
 
-/// The argv a preferred app would open `uri` with, if one is set for it.
-pub fn preferred_argv(uri: &str, browser: Option<&str>, file_manager: Option<&str>) -> Option<Vec<String>> {
-    let (program, target) = if uri.starts_with("http://") || uri.starts_with("https://") {
-        (browser?, uri.to_string())
-    } else {
-        let path = uri.strip_prefix("file://")?;
-        // Drives send encoded URIs (`/run/media/u/My%20Disk`).
-        let decoded = crate::mpris::percent_decode(path);
-        let path = std::path::Path::new(&decoded);
-        if !path.is_dir() {
-            return None;
-        }
-        (file_manager?, path.display().to_string())
-    };
-    let mut argv: Vec<String> = program.split_whitespace().map(String::from).collect();
-    argv.push(target);
+/// The argv `browser` opens `uri` with, for a web address.
+fn browser_argv(uri: &str, browser: &str) -> Option<Vec<String>> {
+    let mut argv = mandara_config::apps::command_words(browser);
+    if argv.is_empty() || !(uri.starts_with("http://") || uri.starts_with("https://")) {
+        return None;
+    }
+    argv.push(uri.to_string());
     Some(argv)
 }
 
 /// Opens a URL with the user's default handler through the desktop portal
 /// (`org.freedesktop.portal.OpenURI`) — pure D-Bus, no `xdg-open` — or with
-/// the browser / file manager picked in Studio → Applications. Blocks the
-/// calling thread: service tasks must use [`open_uri_async`].
+/// the browser picked in Studio → Applications; a `file://` address as the
+/// shell opens files and folders ([`set_openers`]). Blocks the calling
+/// thread: service tasks must use [`open_uri_async`].
 pub fn open_uri(uri: &str) -> Result<(), String> {
     crate::runtime::block_on(open_uri_async(uri))
 }
@@ -562,8 +559,13 @@ pub fn open_uri(uri: &str) -> Result<(), String> {
 /// [`open_uri`] for service tasks: awaits the portal instead of blocking an
 /// executor thread.
 pub async fn open_uri_async(uri: &str) -> Result<(), String> {
-    let preferred = PREFERRED.read().ok().and_then(|p| preferred_argv(uri, p.0.as_deref(), p.1.as_deref()));
-    if let Some(argv) = preferred {
+    let (browser, open_path) = OPENERS.read().map(|openers| openers.clone()).unwrap_or_default();
+    if let (Some(path), Some(open)) = (uri.strip_prefix("file://"), open_path) {
+        // Drives send encoded addresses (`/run/media/u/My%20Disk`).
+        let path = std::path::PathBuf::from(crate::mpris::percent_decode(path));
+        return crate::runtime::unblock(move || open(&path)).await;
+    }
+    if let Some(argv) = browser.and_then(|browser| browser_argv(uri, &browser)) {
         use std::os::unix::process::CommandExt as _;
         return crate::reaper::spawn(std::process::Command::new(&argv[0]).args(&argv[1..]).process_group(0)).map(|_| ()).map_err(|e| tf("Could not open {uri}: {error}", &[("uri", &uri), ("error", &e)]));
     }
@@ -848,17 +850,23 @@ mod tests {
     }
 
     #[test]
-    fn preferred_openers() {
-        assert_eq!(preferred_argv("https://x.org", Some("firefox --new-tab"), None), Some(vec!["firefox".into(), "--new-tab".into(), "https://x.org".into()]));
-        assert_eq!(preferred_argv("https://x.org", None, Some("thunar")), None);
-        let dir = std::env::temp_dir();
-        assert_eq!(preferred_argv(&format!("file://{}", dir.display()), None, Some("thunar")), Some(vec!["thunar".into(), dir.display().to_string()]));
-        assert_eq!(preferred_argv("trash:///", Some("b"), Some("f")), None);
+    fn web_addresses_open_in_the_browser_chosen() {
+        assert_eq!(browser_argv("https://x.org", "firefox --new-tab"), Some(vec!["firefox".into(), "--new-tab".into(), "https://x.org".into()]));
+        assert_eq!(browser_argv("https://x.org", "\"/opt/My Browser/run\" -n"), Some(vec!["/opt/My Browser/run".into(), "-n".into(), "https://x.org".into()]));
+        assert_eq!(browser_argv("mailto:a@b.org", "firefox"), None);
+        assert_eq!(browser_argv("https://x.org", ""), None);
+    }
+
+    #[test]
+    fn files_and_folders_open_as_the_shell_opens_them() {
+        let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = opened.clone();
+        set_openers("", std::sync::Arc::new(move |path| {
+            seen.lock().unwrap().push(path.to_path_buf());
+            Err("no app".into())
+        }));
         // A folder with a space arrives percent-encoded (drives).
-        let spaced = tempfile::tempdir().unwrap();
-        let folder = spaced.path().join("My Disk");
-        std::fs::create_dir(&folder).unwrap();
-        let uri = format!("file://{}", folder.display().to_string().replace(' ', "%20"));
-        assert_eq!(preferred_argv(&uri, None, Some("nautilus -w")), Some(vec!["nautilus".into(), "-w".into(), folder.display().to_string()]));
+        assert_eq!(open_uri("file:///run/media/u/My%20Disk"), Err("no app".into()));
+        assert_eq!(*opened.lock().unwrap(), [std::path::PathBuf::from("/run/media/u/My Disk")]);
     }
 }

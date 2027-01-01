@@ -37,21 +37,24 @@ fn owned_line(line: &str) -> bool {
         || line.starts_with("fish_add_path --path ")
 }
 
-/// Replaces marked PATH commands while preserving unrelated user lines.
-fn replace_marked(text: &str, line: &str) -> Option<String> {
-    let mut out = String::with_capacity(text.len() + line.len());
+/// Replaces marked PATH commands while preserving unrelated user lines
+/// (`line`: what to put there, or nothing to take them out with their mark).
+fn replace_marked(text: &str, line: Option<&str>) -> Option<String> {
+    let mut out = String::with_capacity(text.len() + line.map_or(0, str::len));
     let mut lines = text.split_inclusive('\n').peekable();
     let mut found = false;
     while let Some(l) = lines.next() {
-        out.push_str(l);
-        if l.trim_end() == PATH_MARK {
-            found = true;
-            if !l.ends_with('\n') {
-                out.push('\n');
-            }
-            if lines.peek().is_some_and(|next| owned_line(next)) {
-                lines.next();
-            }
+        if l.trim_end() != PATH_MARK {
+            out.push_str(l);
+            continue;
+        }
+        found = true;
+        if lines.peek().is_some_and(|next| owned_line(next)) {
+            lines.next();
+        }
+        if let Some(line) = line {
+            out.push_str(PATH_MARK);
+            out.push('\n');
             out.push_str(line);
             out.push('\n');
         }
@@ -92,7 +95,7 @@ fn update(home: &Path, bin_dir: &Path, marked_only: bool) -> std::io::Result<Vec
             Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
             Err(e) => return Err(e),
         };
-        let updated = match replace_marked(&current, &line) {
+        let updated = match replace_marked(&current, Some(&line)) {
             Some(updated) => updated,
             None if marked_only || current.lines().any(|l| l == line) => continue,
             None => format!("{current}{}{PATH_MARK}\n{line}\n", if current.is_empty() || current.ends_with('\n') { "" } else { "\n" }),
@@ -104,6 +107,26 @@ fn update(home: &Path, bin_dir: &Path, marked_only: bool) -> std::io::Result<Vec
         changed.push(file);
     }
     Ok(changed)
+}
+
+/// Takes the installer's entries out again (an uninstall); a file that held
+/// nothing else goes.
+pub(super) fn remove(home: &Path) -> std::io::Result<()> {
+    for file in [".profile", ".bashrc", ".zshrc", ".config/fish/conf.d/mandara-path.fish"].map(|f| home.join(f)) {
+        let current = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        let Some(updated) = replace_marked(&current, None) else { continue };
+        if updated.trim().is_empty() && !file.symlink_metadata()?.file_type().is_symlink() {
+            std::fs::remove_file(&file)?;
+        } else {
+            use std::io::Write as _;
+            replace_file(&file, |staged| staged.write_all(updated.as_bytes()))?;
+        }
+    }
+    Ok(())
 }
 
 /// Stages beside the target and preserves a profile's symlink and mode.
@@ -134,9 +157,24 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt as _, symlink};
 
     #[test]
+    fn an_uninstall_takes_only_its_own_lines_out() {
+        let home = tempfile::tempdir().unwrap();
+        let at = |f: &str| home.path().join(f);
+        std::fs::create_dir_all(at(".config/fish")).unwrap();
+        std::fs::write(at(".bashrc"), "alias ll='ls -l'\n").unwrap();
+        add_to_path(home.path(), Path::new("/home/u/.local/bin")).unwrap();
+        assert!(at(".profile").is_file() && at(".config/fish/conf.d/mandara-path.fish").is_file());
+        std::fs::write(at(".bashrc"), std::fs::read_to_string(at(".bashrc")).unwrap() + "export EDITOR=vi\n").unwrap();
+        remove(home.path()).unwrap();
+        assert_eq!(std::fs::read_to_string(at(".bashrc")).unwrap(), "alias ll='ls -l'\nexport EDITOR=vi\n");
+        assert!(!at(".profile").exists() && !at(".config/fish/conf.d/mandara-path.fish").exists());
+        remove(home.path()).unwrap();
+    }
+
+    #[test]
     fn retained_markers_preserve_user_lines_and_a_missing_newline() {
         for text in [format!("{PATH_MARK}\nexport EDITOR=vi\n"), PATH_MARK.to_string()] {
-            let updated = replace_marked(&text, "new path").unwrap();
+            let updated = replace_marked(&text, Some("new path")).unwrap();
             assert!(updated.starts_with(&format!("{PATH_MARK}\nnew path\n")));
             assert_eq!(updated.contains("export EDITOR=vi"), text.contains("export EDITOR=vi"));
         }

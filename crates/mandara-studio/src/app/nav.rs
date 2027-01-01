@@ -712,7 +712,7 @@ impl StudioView {
                     .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("CPU graph")))
                     .child(div().flex_1().w_full().ltr_row().items_end().gap(px(SPARK_GAP_PX)).border_b_1().border_color(super::grouped::hairline(p)).children(bars));
                 let vram = u.vram_mib.map(|v| format!("{v:.0} MB")).unwrap_or_else(|| t("n/a").into());
-                let figures = vec![metric(t("CPU"), format!("{:.1}%", u.cpu)), metric(t("Memory"), format!("{:.0} MB", u.rss_mib)), metric(t("Video memory"), vram)];
+                let figures = vec![metric(t("CPU"), format!("{:.1}%", u.cpu)), metric(t("Memory"), format!("{:.0} MB", u.memory_mib)), metric(t("Video memory"), vram)];
                 let fit = grid::fit(inner_w, STATUS_FIGURE_GRID).balanced(figures.len());
                 div()
                     .flex_1()

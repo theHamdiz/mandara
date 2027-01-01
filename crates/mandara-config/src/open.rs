@@ -22,7 +22,7 @@
 use std::io::{BufRead as _, Read as _};
 use std::path::{Path, PathBuf};
 
-use crate::apps::{DesktopEntry, FILE_MANAGER_CANDIDATES, mimeapps_file, parse_desktop};
+use crate::apps::{DesktopEntry, FILE_MANAGER_CANDIDATES, parse_desktop};
 
 /// The folders the lookups read.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -44,7 +44,7 @@ impl OpenEnv {
 }
 
 /// `$XDG_DATA_HOME`, then `$XDG_DATA_DIRS`.
-fn data_dirs() -> Vec<PathBuf> {
+pub(crate) fn data_dirs() -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = dirs::data_dir().into_iter().collect();
     let system = std::env::var("XDG_DATA_DIRS").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
     out.extend(system.split(':').filter(|d| !d.is_empty()).map(PathBuf::from));
@@ -52,14 +52,14 @@ fn data_dirs() -> Vec<PathBuf> {
 }
 
 /// The `mimeapps.list` files of the XDG MIME Applications spec, most
-/// important first, except that Studio's own file (`$XDG_CONFIG_HOME/
-/// mimeapps.list`, where Studio → Applications → Defaults writes) leads.
+/// important first, as every other app reads them. Studio → Applications →
+/// Defaults writes the ones of `$XDG_CONFIG_HOME` ([`crate::apps::set_default`]).
 /// `desktops` are `XDG_CURRENT_DESKTOP`'s entries; the legacy
 /// `defaults.list` of each data folder is read last for that folder.
 pub fn mimeapps_chain(desktops: &[String], data_dirs: &[PathBuf]) -> Vec<PathBuf> {
     let config_home = dirs::config_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".config"));
     let config_dirs = std::env::var("XDG_CONFIG_DIRS").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/etc/xdg".into());
-    let mut out = vec![mimeapps_file()];
+    let mut out = Vec::new();
     let mut push_dir = |dir: &Path, legacy: bool| {
         for d in desktops {
             out.push(dir.join(format!("{}-mimeapps.list", d.to_lowercase())));
@@ -85,6 +85,8 @@ pub fn mimeapps_chain(desktops: &[String], data_dirs: &[PathBuf]) -> Vec<PathBuf
 
 /// The type of a folder.
 pub const DIRECTORY: &str = "inode/directory";
+/// A terminal's category in its desktop entry.
+const TERMINAL_CATEGORY: &str = "TerminalEmulator";
 /// Files without a known type that hold text.
 const TEXT: &str = "text/plain";
 /// Files without a known type.
@@ -292,7 +294,7 @@ fn program_name(exec: &str) -> &str {
 
 /// Desktop entry `id` from the first of `app_dirs` holding it, when it can
 /// be launched (not `Hidden`, with an `Exec` line).
-fn entry_in(app_dirs: &[PathBuf], id: &str) -> Option<DesktopEntry> {
+pub(crate) fn entry_in(app_dirs: &[PathBuf], id: &str) -> Option<DesktopEntry> {
     if id.is_empty() || id.contains('/') {
         return None;
     }
@@ -321,7 +323,9 @@ fn listed<'a>(text: &'a str, group: &str, mime: &str) -> impl Iterator<Item = &'
 /// The app that opens `types` (a type, then its parents): the first
 /// installed default of any type across the `mimeapps.list` chain, then an
 /// added association, then an app that declares the type; associations a
-/// list removes are skipped.
+/// list removes are skipped. Terminals and the apps that run in one
+/// declare folders too (`kitty-open`, `yazi`): with nothing chosen, they
+/// open one only where nothing else does.
 pub fn handler_for_types(env: &OpenEnv, types: &[String]) -> Option<Handler> {
     let lists: Vec<String> = env.mimeapps.iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
     let pick = |id: &str| entry_in(&env.app_dirs, id).map(Handler::from_entry);
@@ -334,6 +338,7 @@ pub fn handler_for_types(env: &OpenEnv, types: &[String]) -> Option<Handler> {
     }
     let removed = |mime: &str, id: &str| lists.iter().any(|text| listed(text, "[Removed Associations]", mime).any(|r| r == id));
     let declared: Vec<std::cell::OnceCell<Declared>> = env.app_dirs.iter().map(|_| std::cell::OnceCell::new()).collect();
+    let mut in_terminal = None;
     for mime in types {
         for text in &lists {
             if let Some(h) = listed(text, "[Added Associations]", mime).filter(|id| !removed(mime, id)).find_map(pick) {
@@ -343,12 +348,15 @@ pub fn handler_for_types(env: &OpenEnv, types: &[String]) -> Option<Handler> {
         // Read once per lookup, not once per type: a folder without a
         // `mimeinfo.cache` is a scan of every entry in it.
         for (dir, index) in env.app_dirs.iter().zip(&declared) {
-            if let Some(h) = index.get_or_init(|| Declared::read(dir)).ids_for(mime).into_iter().filter(|id| !removed(mime, id)).find_map(|id| pick(&id)) {
-                return Some(h);
+            for entry in index.get_or_init(|| Declared::read(dir)).ids_for(mime).into_iter().filter(|id| !removed(mime, id)).filter_map(|id| entry_in(&env.app_dirs, &id)) {
+                if mime != DIRECTORY || !(entry.terminal || entry.categories.iter().any(|c| c == TERMINAL_CATEGORY)) {
+                    return Some(Handler::from_entry(entry));
+                }
+                in_terminal.get_or_insert(entry);
             }
         }
     }
-    None
+    in_terminal.map(Handler::from_entry)
 }
 
 /// Largest desktop entry read when a folder has to be scanned.
@@ -511,6 +519,7 @@ pub fn plan_trash(env: &OpenEnv, file_manager_setting: &str, on_path: impl Fn(&s
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apps::mimeapps_file;
 
     const GLOBS: &str = "# generated\n80:text/html:*.html\n50:text/plain:*.txt\n50:image/png:*.png\n50:application/pdf:*.pdf\n50:text/markdown:*.md\n50:text/x-log:*.log\n50:application/gzip:*.gz\n50:application/x-compressed-tar:*.tar.gz\n50:text/x-readme:README\n50:text/x-c++src:*.C:cs\n50:text/x-csrc:*.c\n10:text/x-log:*.log.[0-9]\n";
     const SUBCLASSES: &str = "text/markdown text/plain\ntext/x-log text/plain\napplication/x-compressed-tar application/gzip\n";
@@ -753,11 +762,28 @@ mod tests {
         ensure_trash_files(&files).unwrap();
     }
 
+    /// Folders opened in a terminal: `kitty-open` says it opens them, and
+    /// comes first by name.
     #[test]
-    fn the_mimeapps_chain_puts_studios_file_first() {
+    fn a_terminal_opens_folders_only_when_nothing_else_does() {
+        let f = Fixture::new();
+        let folder = f.root().join("files");
+        let entry = |id: &str, more: &str| std::fs::write(f.root().join("sys-apps").join(id), format!("[Desktop Entry]\nType=Application\nName={id}\nExec=x %U\nMimeType=inode/directory;image/png;\n{more}\n")).unwrap();
+        entry("kitty-open.desktop", "NoDisplay=true\nCategories=System;TerminalEmulator;");
+        entry("lf.desktop", "Terminal=true");
+        assert_eq!(f.opens(&folder), Ok("kitty-open.desktop".into()), "better than nothing");
+        entry("pcmanfm.desktop", "Categories=System;FileManager;");
+        assert_eq!(f.opens(&folder), Ok("pcmanfm.desktop".into()));
+        // Chosen, it is what was asked for; so is any for another type.
+        f.studio("[Default Applications]\ninode/directory=lf.desktop;\n");
+        assert_eq!(f.opens(&folder), Ok("lf.desktop".into()));
+        assert_eq!(f.opens(&f.file("a.png", b"")), Ok("kitty-open.desktop".into()));
+    }
+
+    #[test]
+    fn the_mimeapps_chain_is_the_one_every_app_reads() {
         let chain = mimeapps_chain(&["Mango".into()], &[PathBuf::from("/usr/share")]);
-        assert_eq!(chain[0], mimeapps_file());
-        assert!(chain.iter().any(|p| p.ends_with("mango-mimeapps.list")));
+        assert_eq!(chain[..2], [mimeapps_file().with_file_name("mango-mimeapps.list"), mimeapps_file()]);
         assert!(chain.ends_with(&[PathBuf::from("/usr/share/applications/mango-mimeapps.list"), PathBuf::from("/usr/share/applications/mimeapps.list"), PathBuf::from("/usr/share/applications/defaults.list")]));
         assert_eq!(chain.iter().filter(|p| **p == mimeapps_file()).count(), 1);
     }

@@ -12,18 +12,36 @@ pub fn other_runs(exe: &Path) -> bool {
     images().any(|(pid, image)| pid != me && image == exe)
 }
 
+/// Every process running `exe`, this one included.
+pub fn running(exe: &Path) -> Vec<u32> {
+    images().filter(|(_, image)| image == exe).map(|(pid, _)| pid).collect()
+}
+
+/// The executable `pid` was started from, if it can be read.
+pub fn image(pid: u32) -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    return std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(original);
+    #[cfg(target_os = "freebsd")]
+    return freebsd::image(pid);
+    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+    return None::<PathBuf>.filter(|_| pid > 0);
+}
+
+/// A replaced or deleted image keeps its old path plus a suffix.
+#[cfg(target_os = "linux")]
+fn original(link: PathBuf) -> PathBuf {
+    match link.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+        Some(stripped) => PathBuf::from(stripped),
+        None => link,
+    }
+}
+
 /// `(pid, executable)` of every process whose image can be read.
 #[cfg(target_os = "linux")]
 fn images() -> impl Iterator<Item = (u32, PathBuf)> {
     std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|entry| {
         let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
-        let link = std::fs::read_link(entry.path().join("exe")).ok()?;
-        // A replaced or deleted image keeps its old path plus this suffix.
-        let path = match link.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
-            Some(stripped) => PathBuf::from(stripped),
-            None => link,
-        };
-        Some((pid, path))
+        Some((pid, original(std::fs::read_link(entry.path().join("exe")).ok()?)))
     })
 }
 

@@ -723,6 +723,7 @@ const VERSIONED: &[(&str, &str)] = &[
     ("plugins", "defaults_version"),
     ("integrations", "version"),
     ("compositor", "keybinds_version"),
+    ("compositor", "vrr_version"),
     ("lock", "look_version"),
     ("desktop.widgets", "version"),
     ("lock.widgets", "version"),

@@ -34,7 +34,7 @@ use mandara_services::{ddc, outputs::{self, TestState}};
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
 use mandara_ui::plugins::{displays, lifecycle::is_on};
-use mandara_ui::state::update_config;
+use mandara_ui::state::{config, update_config};
 
 use super::StudioView;
 use super::compositor_page::{badge, button, card, chip, heading, tip};
@@ -644,6 +644,11 @@ fn running_target() -> Option<Target> {
     }
 }
 
+/// The arrangement on the screens, with the adaptive sync saved for it.
+fn as_chosen(heads: &[outputs::Head], saved: &[OutputConfig]) -> Vec<OutputConfig> {
+    mandara_config::outputs::with_saved_vrr(heads.iter().map(outputs::Head::to_config).collect(), saved)
+}
+
 fn shell_output_names(
     heads: &Result<Vec<outputs::Head>, String>,
     fallback: &[mandara_core::OutputGeometry],
@@ -770,13 +775,15 @@ impl StudioView {
             };
             let names = shell_output_names(&result, &fallback);
             let _ = this.update(cx, |_, cx| {
+                let saved = config(cx).read(cx).get().compositor.outputs.clone();
                 let s = st(cx);
                 if !s.accepts(generation) {
                     return;
                 }
                 if let Ok(heads) = &result {
-                    let fresh: Vec<OutputConfig> =
-                        heads.iter().map(outputs::Head::to_config).collect();
+                    // While a change is tested, what it asks for is chosen.
+                    let counting = matches!(test, Some((outputs::TestState::Counting, _))) && !s.baseline.is_empty();
+                    let fresh = as_chosen(heads, if counting { &s.baseline } else { &saved });
                     s.refresh_draft(fresh);
                     s.selected = s.selected.min(heads.len().saturating_sub(1));
                 }
@@ -1331,9 +1338,10 @@ impl StudioView {
                     button("display-reset", "refresh", t("Reset"), false, p)
                         .when(!dirty, |el| el.opacity(ALPHA_50))
                         .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                            let saved = config(cx).read(cx).get().compositor.outputs.clone();
                             let s = st(cx);
                             if let Some(Ok(h)) = &s.heads {
-                                s.draft = h.iter().map(outputs::Head::to_config).collect();
+                                s.draft = as_chosen(h, &saved);
                                 s.baseline = s.draft.clone();
                             }
                             s.message = None;
@@ -1622,7 +1630,8 @@ impl StudioView {
             );
         }
         let vrr = h.adaptive_sync.map(|_| {
-            let cur = c.vrr.unwrap_or_default();
+            // Nothing chosen yet: what the monitor does now.
+            let cur = c.vrr.unwrap_or(if h.adaptive_sync == Some(true) { VrrMode::On } else { VrrMode::Off });
             chips()
                 .child(chip(SharedString::from(format!("d{i}-vrr-off")), t("Off"), cur == VrrMode::Off, p).on_click(Self::edit(i, |c| c.vrr = Some(VrrMode::Off))))
                 .child(chip(SharedString::from(format!("d{i}-vrr-on")), t("On"), cur == VrrMode::On, p).on_click(Self::edit(i, |c| c.vrr = Some(VrrMode::On))))

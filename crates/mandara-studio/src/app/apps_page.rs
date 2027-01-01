@@ -176,12 +176,23 @@ struct Uninstall {
 /// `(category id, default desktop id)` per category.
 type CategoryDefaults = Rc<[(String, Option<String>)]>;
 
+/// The line under the preferred apps, and what it was worked out from.
+struct InUse {
+    settings: apps::AppsConfig,
+    lang: mandara_i18n::Lang,
+    at: std::time::Instant,
+    text: SharedString,
+}
+
 #[derive(Default)]
 struct AppsStudio {
     tab: Option<AppsTab>,
     entries: Option<Rc<[DesktopEntry]>>,
     /// Current default per category id.
     defaults: Option<CategoryDefaults>,
+    /// What the preferred apps come to, read again now and then (from the
+    /// app lists, which change behind Studio's back).
+    in_use: Option<InUse>,
     autostart: Option<Rc<[AutostartEntry]>>,
     /// The startup entries are being read for the count alone.
     autostart_counting: bool,
@@ -372,8 +383,8 @@ impl StudioView {
             return;
         }
         if tab == AppsTab::Defaults && s.defaults.is_none() {
-            let file = apps::mimeapps_file();
-            s.defaults = Some(APP_CATEGORIES.iter().map(|c| (c.id.to_string(), apps::default_for(&file, c.mime_types[0]))).collect::<Vec<_>>().into());
+            let defaults = apps::defaults_for(&APP_CATEGORIES.iter().map(|c| c.mime_types[0]).collect::<Vec<_>>());
+            s.defaults = Some(APP_CATEGORIES.iter().map(|c| c.id.to_string()).zip(defaults).collect::<Vec<_>>().into());
         }
         if tab != AppsTab::Startup {
             Self::apps_count_startup(cx);
@@ -1250,14 +1261,17 @@ impl StudioView {
     fn apps_defaults_tab(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let preferred: Vec<&'static Setting> = registry::in_section(Section::Applications).filter(|s| s.group == PREFERRED).collect();
         let rows = self.rows(preferred, cfg, p, cx);
-        let detected = {
-            let a = &cfg.apps;
+        let a = &cfg.apps;
+        let lang = mandara_i18n::language();
+        let detected = st(cx).in_use.as_ref().filter(|read| read.settings == *a && read.lang == lang && read.at.elapsed() <= RELOAD).map(|read| read.text.clone()).unwrap_or_else(|| {
             let value = |v: Option<String>| v.unwrap_or_else(|| t("none found").into());
-            tf(
+            let text = SharedString::from(tf(
                 "In use: terminal {terminal} · file manager {files} · browser {browser}",
                 &[("terminal", &value(a.terminal_command())), ("files", &value(a.file_manager_command())), ("browser", &a.browser_command().unwrap_or_else(|| t("your default").into()))],
-            )
-        };
+            ));
+            st(cx).in_use = Some(InUse { settings: a.clone(), lang, at: std::time::Instant::now(), text: text.clone() });
+            text
+        });
         // Off, the plugin's offer takes the place of the defaults; what
         // Mandara itself opens stays below.
         let defaults = if is_on(default_apps::ID, cx) {
@@ -1278,7 +1292,15 @@ impl StudioView {
             .flex_col()
             .gap(px(SPACE_22_PX))
             .child(defaults)
-            .child(div().row().flex_col().gap(px(SPACE_8_PX)).child(rows).child(div().px(px(SPACE_4_PX)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(detected)))
+            .child(
+                div()
+                    .row()
+                    .flex_col()
+                    .gap(px(SPACE_8_PX))
+                    .child(Self::apps_intro(t("For what Mandara itself opens. Other apps go by “Opens files and links”."), p))
+                    .child(rows)
+                    .child(div().px(px(SPACE_4_PX)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(detected)),
+            )
             .into_any_element()
     }
 
@@ -1398,6 +1420,7 @@ impl StudioView {
                         Err(e) => (e, true),
                     });
                     s.defaults = None;
+                    s.in_use = None;
                     s.picking = None;
                     cx.notify();
                 }))

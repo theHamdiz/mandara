@@ -790,6 +790,24 @@ fn what_cannot_be_seen_on_the_screens_does_not_keep_anyone_waiting() {
 }
 
 #[test]
+fn only_the_adaptive_sync_someone_chose_is_kept() {
+    // It syncs for fullscreen windows, and none shows: that isn't off.
+    let screen = Head { adaptive_sync: Some(false), ..head("DP-1") };
+    let kept = |changes: &[OutputConfig]| {
+        let rig = Rig::new(vec![screen.clone()], Vec::new());
+        changes.iter().for_each(|change| rig.test(std::slice::from_ref(change)));
+        rig.trials.confirm_and_snapshot().unwrap().unwrap().arrangement()[0].vrr
+    };
+    let larger = OutputConfig { scale: Some(2.0), ..screen.to_config() };
+    assert_eq!(kept(std::slice::from_ref(&larger)), None);
+    for vrr in [VrrMode::Off, VrrMode::On, VrrMode::Fullscreen] {
+        let asked = OutputConfig { vrr: Some(vrr), ..screen.to_config() };
+        assert_eq!(kept(std::slice::from_ref(&asked)), Some(vrr));
+        assert_eq!(kept(&[asked, larger.clone()]), Some(vrr), "a change after it leaves it");
+    }
+}
+
+#[test]
 fn a_monitor_back_without_its_adaptive_sync_or_its_own_rate_is_not_restored() {
     let screen = Head { adaptive_sync: Some(false), ..head("DP-1") };
     let restored = |head: &Head, asked: &OutputConfig| restored(std::slice::from_ref(head), std::slice::from_ref(asked));
@@ -1373,6 +1391,15 @@ fn a_watch_that_ends_while_waiting_for_a_monitor_still_undoes_the_change() {
     assert_eq!((rig.trials.state(), rig.due()), (TestState::Failed, None));
     rig.silently(vec![Head { scale: 2.0, ..head("DP-1") }]);
     assert_eq!((rig.revert(), rig.on()), (Ok(true), is_on("DP-1", 1.5)));
+}
+
+#[test]
+fn a_reload_puts_adaptive_sync_back_where_it_is_known() {
+    let heads = [Head { adaptive_sync: Some(true), ..head("DP-1") }, head("DP-2")];
+    let asked = [("DP-2".to_string(), VrrMode::Fullscreen)];
+    let vrr = |kind| super::to_put_back(&heads, &asked, kind).into_iter().map(|o| o.vrr).collect::<Vec<_>>();
+    assert_eq!(vrr(Some(CompositorKind::Sway)), [Some(VrrMode::On), Some(VrrMode::Fullscreen)]);
+    assert_eq!(vrr(Some(CompositorKind::Hyprland)), [None, Some(VrrMode::Fullscreen)], "it only tells the moment");
 }
 
 // ── Other arrangements ──────────────────────────────────────────────────────

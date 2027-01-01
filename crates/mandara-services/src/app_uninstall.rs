@@ -1235,9 +1235,8 @@ pub fn percent_encode(path: &Path) -> String {
 /// Desktop ids of your default browser, file manager and terminal (from
 /// `mimeapps.list` and `[apps]`): uninstalling one needs a confirmation.
 pub fn default_app_ids(apps: &mandara_config::apps::AppsConfig, entries: &[mandara_config::apps::DesktopEntry]) -> Vec<String> {
-    use mandara_config::apps::{default_for, exec_program, mimeapps_file};
-    let file = mimeapps_file();
-    let mut ids: Vec<String> = DEFAULT_MIMES.iter().filter_map(|m| default_for(&file, m)).collect();
+    use mandara_config::apps::{defaults_for, exec_program};
+    let mut ids: Vec<String> = defaults_for(DEFAULT_MIMES).into_iter().flatten().collect();
     let base = |cmd: &str| mandara_config::apps::command_words(cmd).into_iter().next().map(|w| Path::new(&w).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()).unwrap_or_default();
     for cmd in [apps.terminal_command(), apps.file_manager_command(), apps.browser_command()].into_iter().flatten() {
         let program = base(&cmd);

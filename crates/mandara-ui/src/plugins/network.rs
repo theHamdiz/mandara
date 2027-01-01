@@ -134,9 +134,9 @@ const RATE_ARROW_GAP_PX: f32 = 4.0;
 // Access point rows.
 const ROW_PAD_X_PX: f32 = 10.0;
 /// End padding on rows: keeps the trailing Connect control and VPN switch
-/// clear of both scrollbar hit lanes (the inset list bar and the outer
-/// sections bar).
-const ROW_END_PAD_PX: f32 = ROW_PAD_X_PX + 2.0 * crate::scrollbar::HIT_W_PX;
+/// clear of the scrollbar beside them. One lane: the sections' own bar takes
+/// its room from the list's width.
+const ROW_END_PAD_PX: f32 = ROW_PAD_X_PX.max(crate::scrollbar::HIT_W_PX + crate::kit::tokens::XS);
 const ROW_RADIUS_PX: f32 = 12.0;
 const ROW_GAP_PX: f32 = 12.0;
 const ROW_BARS_W_PX: f32 = 18.0;
@@ -594,7 +594,7 @@ fn ap_row(
         .gap(px(ROW_GAP_PX))
         .cursor_pointer()
         .hover(move |s| s.bg(hover.hsla()))
-        .child(div().w(px(ROW_BARS_W_PX)).flex_none().justify_center().child(signal_bars(ap.strength, accent, palette)))
+        .child(div().w(px(ROW_BARS_W_PX)).flex_none().flex().justify_center().child(signal_bars(ap.strength, accent, palette)))
         .child(
             div()
                 .flex_1()
@@ -1090,7 +1090,7 @@ mod tests {
     /// With both the sections and the network list overflowing, the list's
     /// scrollbar stands beside the sections' one, so dragging it moves the
     /// list alone, and every row's Connect control lines up on the same edge,
-    /// clear of both hit lanes.
+    /// clear of the list's own.
     #[gpui::test]
     fn nested_scrollbars_can_each_be_dragged(cx: &mut gpui::TestAppContext) {
         use crate::scrollbar::{HIT_W_PX, INSET_PX, THUMB_MIN_PX, ScrollbarState, thumb};
@@ -1199,8 +1199,8 @@ mod tests {
             "every row's Connect control aligns to the same trailing edge: {edges:?}"
         );
         assert!(
-            edge <= list_viewport.right() - px(2.0 * HIT_W_PX),
-            "the Connect control stays clear of both scrollbar hit lanes: {edge:?} vs {:?}",
+            edge <= list_viewport.right() - px(HIT_W_PX),
+            "the Connect control stays clear of the scrollbar's hit lane: {edge:?} vs {:?}",
             list_viewport.right()
         );
         drop(edges);
