@@ -223,6 +223,7 @@ impl ShellConfig {
     pub fn dock_sanitized(&self) -> crate::dock::DockConfig {
         let mut d = self.dock.sanitized();
         d.position = self.dock_position();
+        self.material_dock(&mut d);
         d
     }
 
@@ -1803,6 +1804,10 @@ pub struct BarConfig {
     /// Items that don't show for now: they stay in their zone, so showing
     /// one again puts it back where it was.
     pub hidden_items: Vec<String>,
+    /// Its form before Material ([`crate::language::BarForm`]), given back
+    /// with another design language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_form: Option<crate::language::BarForm>,
 }
 
 impl BarConfig {
@@ -1990,6 +1995,7 @@ impl Default for BarConfig {
             scroll: crate::surfaces::BarScrollAction::default(),
             middle_click: crate::desktop::Corner::default(),
             item_shape: crate::surfaces::BarItemShape::default(),
+            own_form: None,
             icon_shape: crate::surfaces::BarIconShape::default(),
             icon_fill: crate::surfaces::BarIconFill::default(),
             item_inset: surfaces::defaults::BAR_ITEM_INSET_PX,

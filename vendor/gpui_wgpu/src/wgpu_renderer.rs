@@ -1,3 +1,5 @@
+use crate::lens::LensResources;
+use crate::pane::{PaneResources, PaneUniforms};
 use crate::transition::{BindKey, TransitionResources, TransitionUniforms};
 use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext, memory_tuning};
 use anyhow::{Context as _, Result};
@@ -220,6 +222,8 @@ pub(crate) struct SharedPipelines {
     pub(crate) key: PipelineKey,
     layouts: WgpuBindGroupLayouts,
     pipelines: WgpuPipelines,
+    /// Mandara patch 35.
+    lens: Arc<crate::lens::LensPipelines>,
 }
 
 /// Shared GPU context reference, used to coordinate device recovery across multiple windows.
@@ -261,6 +265,11 @@ struct WgpuResources {
     /// Mandara patch 16: the transition pipeline and its buffers, only
     /// while frames draw transitions.
     transitions: Option<TransitionResources>,
+    /// Mandara patch 35: the same for glass lenses.
+    lenses: Option<LensResources>,
+    lens_pipelines: Arc<crate::lens::LensPipelines>,
+    /// Mandara patch 35: the same for glass panes.
+    panes: Option<PaneResources>,
 }
 
 struct CachedTextureBindGroup {
@@ -282,6 +291,25 @@ impl WgpuResources {
     /// the idle release, after [`crate::transition::IDLE_RELEASE`]).
     fn release_transitions(&mut self) {
         self.transitions = None;
+    }
+
+    /// Mandara patch 35: lets go of what lenses no longer need.
+    fn release_idle_lenses(&mut self) {
+        if let Some(lenses) = self.lenses.as_mut() {
+            lenses.release_copy();
+            if lenses.last_used.elapsed() >= crate::lens::IDLE_RELEASE {
+                self.lenses = None;
+            }
+        }
+    }
+
+    /// Mandara patch 35: the same for panes.
+    fn release_panes(&mut self) {
+        self.panes = None;
+    }
+
+    fn panes_idle(&self) -> bool {
+        self.panes.as_ref().is_some_and(PaneResources::idle)
     }
 }
 
@@ -335,9 +363,17 @@ impl WgpuRendererCore {
         let transitions = self.resources.transitions.as_ref().and_then(|t| {
             idle_remaining(Some(t.last_used), crate::transition::IDLE_RELEASE, now)
         });
+        // (Panes on screen stay: a bar that is drawn once a minute needs them
+        // again.)
+        let panes = self.resources.panes.as_ref().filter(|l| !l.shown).and_then(|l| {
+            idle_remaining(Some(l.last_used), crate::pane::IDLE_RELEASE, now)
+        });
         // Mandara patch 29: textures dropped while the GPU was drawing.
         let atlas = self.atlas.reclaim_pending().then_some(ATLAS_RECLAIM_DELAY);
-        [paths, transitions, atlas].into_iter().flatten().min()
+        let lenses = self.resources.lenses.as_ref().and_then(|l| {
+            idle_remaining(Some(l.idle_since()), crate::lens::IDLE_RELEASE, now)
+        });
+        [paths, transitions, lenses, panes, atlas].into_iter().flatten().min()
     }
 
     /// Mandara patch 20: frees whatever has been idle long enough, without
@@ -364,6 +400,10 @@ impl WgpuRendererCore {
             .is_some_and(|t| t.last_used.elapsed() >= crate::transition::IDLE_RELEASE)
         {
             self.resources.release_transitions();
+        }
+        self.resources.release_idle_lenses();
+        if self.resources.panes_idle() {
+            self.resources.release_panes();
         }
     }
 }
@@ -488,6 +528,8 @@ pub struct WgpuRenderer {
     observed_error_generation: u64,
     last_surface_error: Option<String>,
     needs_redraw: bool,
+    /// Mandara patch 35: the surface's textures can be copied from.
+    surface_copies: bool,
     /// Mandara patch 19: when device-loss recovery may try again.
     recovery: RecoveryPacing,
 }
@@ -680,8 +722,11 @@ impl WgpuRenderer {
             );
         }
 
+        // Mandara patch 35: see `surface_copies`.
+        let surface_copies = surface_caps.usages.contains(wgpu::TextureUsages::COPY_SRC);
+        let copied = if surface_copies && gpui::glass_controls() { wgpu::TextureUsages::COPY_SRC } else { wgpu::TextureUsages::empty() };
         let surface_config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | copied,
             format: surface_format,
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: clamped_width.max(1),
@@ -715,6 +760,7 @@ impl WgpuRenderer {
             observed_error_generation: 0,
             last_surface_error: None,
             needs_redraw: false,
+            surface_copies,
             recovery: RecoveryPacing::default(),
         })
     }
@@ -1395,6 +1441,8 @@ impl WgpuRenderer {
             } else if self.failed_frame_count > 5 {
                 core.resources.invalidate_intermediate_textures();
                 core.resources.release_transitions();
+                core.resources.lenses = None;
+                core.resources.release_panes();
                 self.atlas.clear();
                 self.needs_redraw = true;
                 self.failed_frame_count = 0;
@@ -1402,6 +1450,13 @@ impl WgpuRenderer {
             }
         } else {
             self.failed_frame_count = 0;
+        }
+
+        // Mandara patch 35: glass copies what is under it out of the frame.
+        // A surface that never shows any isn't asked to allow that.
+        if self.surface_copies && !self.surface_config.usage.contains(wgpu::TextureUsages::COPY_SRC) && scene.lenses.iter().any(gpui::LensSprite::bends) {
+            self.surface_config.usage |= wgpu::TextureUsages::COPY_SRC;
+            surface.configure(&core.resources.device, &self.surface_config);
         }
 
         let frame = match surface.get_current_texture() {
@@ -1438,6 +1493,7 @@ impl WgpuRenderer {
             self.surface_config.alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
         if let Err(error) = core.render_frame(
             scene,
+            &frame.texture,
             &frame_view,
             size,
             premultiplied_alpha,
@@ -1477,6 +1533,7 @@ impl WgpuRendererCore {
         let SharedPipelines {
             layouts: bind_group_layouts,
             pipelines,
+            lens: lens_pipelines,
             ..
         } = context.shared_pipelines(key, || {
             let layouts = Self::create_bind_group_layouts(&device, uses_webgl_instance_data);
@@ -1493,6 +1550,7 @@ impl WgpuRendererCore {
                 key,
                 layouts,
                 pipelines,
+                lens: Arc::default(),
             }
         });
         let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -1639,6 +1697,9 @@ impl WgpuRendererCore {
                 path_msaa_texture: None,
                 path_msaa_view: None,
                 transitions: None,
+                lenses: None,
+                lens_pipelines,
+                panes: None,
             },
             atlas,
             path_texture_usage: PathTextureUsage::default(),
@@ -1770,6 +1831,7 @@ impl WgpuRendererCore {
     fn render_frame(
         &mut self,
         scene: &Scene,
+        target: &wgpu::Texture,
         target_view: &wgpu::TextureView,
         size: Size<DevicePixels>,
         premultiplied_alpha: bool,
@@ -1846,7 +1908,7 @@ impl WgpuRendererCore {
             );
         }
 
-        self.record_frame(scene, target_view, clear_color, [size.width.0 as f32, size.height.0 as f32])
+        self.record_frame(scene, target, target_view, clear_color, [size.width.0 as f32, size.height.0 as f32])
             .inspect_err(|_| {
                 // Queue writes are staged before encoding; flush them even if the frame fails.
                 self.resources.queue.submit(std::iter::empty());
@@ -1856,6 +1918,7 @@ impl WgpuRendererCore {
     fn record_frame(
         &mut self,
         scene: &Scene,
+        frame: &wgpu::Texture,
         frame_view: &wgpu::TextureView,
         clear_color: wgpu::Color,
         viewport: [f32; 2],
@@ -1877,6 +1940,10 @@ impl WgpuRendererCore {
             })?;
         self.prepare_texture_bind_groups(scene);
         let transition_slots = self.prepare_transitions(scene, viewport);
+        self.prepare_lenses(scene, frame);
+        // The next round of lenses to draw.
+        let mut lens_round = 0;
+        let pane_slots = self.prepare_panes(scene, viewport);
 
         let mut encoder =
             self.resources()
@@ -1994,6 +2061,39 @@ impl WgpuRendererCore {
                     PrimitiveBatch::Surfaces(_surfaces) => {}
                     PrimitiveBatch::Transitions(range) => {
                         self.draw_transitions(range, transition_slots, &mut pass);
+                    }
+                    PrimitiveBatch::Lenses(range) => {
+                        let Some(lenses) = self.resources().lenses.as_ref() else {
+                            continue;
+                        };
+                        while let Some(round) = lenses.plan.rounds.get(lens_round).filter(|round| round.end <= range.end) {
+                            lens_round += 1;
+                            if round.lenses.is_empty() && round.plain.is_empty() {
+                                continue;
+                            }
+                            if lenses.looks_under(round) {
+                                drop(pass);
+                                lenses.copy(round, frame, &mut encoder);
+                                pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                                    label: Some("main_pass_over_glass"),
+                                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                                        view: frame_view,
+                                        resolve_target: None,
+                                        ops: wgpu::Operations {
+                                            load: wgpu::LoadOp::Load,
+                                            store: wgpu::StoreOp::Store,
+                                        },
+                                        depth_slice: None,
+                                    })],
+                                    depth_stencil_attachment: None,
+                                    ..Default::default()
+                                });
+                            }
+                            lenses.draw(round, &self.resources().globals_bind_group, &mut pass);
+                        }
+                    }
+                    PrimitiveBatch::Panes(range) => {
+                        self.draw_panes(range, pane_slots, &mut pass);
                     }
                 }
             }
@@ -2268,6 +2368,22 @@ impl WgpuRendererCore {
         ready
     }
 
+    /// Mandara patch 35: plans this frame's glass and uploads it. Makes the
+    /// pipelines on the first lens.
+    fn prepare_lenses(&mut self, scene: &Scene, frame: &wgpu::Texture) {
+        if scene.lenses.is_empty() {
+            self.resources.release_idle_lenses();
+            return;
+        }
+        let copies = frame.usage().contains(wgpu::TextureUsages::COPY_SRC);
+        let (target_format, max_side) = (self.target_format, self.max_texture_size);
+        let resources = &mut self.resources;
+        let lenses = resources.lenses.get_or_insert_with(|| {
+            LensResources::new(&resources.device, Arc::clone(&resources.lens_pipelines), target_format)
+        });
+        lenses.prepare(&resources.device, &resources.bind_group_layouts.globals, &resources.queue, &scene.lenses, [frame.width() as f32, frame.height() as f32], max_side, copies);
+    }
+
     fn draw_transitions(
         &self,
         range: Range<usize>,
@@ -2284,6 +2400,93 @@ impl WgpuRendererCore {
             pass.set_pipeline(&transitions.pipeline);
             pass.set_bind_group(0, bind_group, &[]);
             pass.draw(0..4, 0..1);
+        }
+    }
+
+    /// Mandara patch 35: [`Self::prepare_transitions`] for glass panes. A
+    /// pane whose pictures the atlas no longer has draws nothing.
+    fn prepare_panes(&mut self, scene: &Scene, viewport: [f32; 2]) -> usize {
+        if scene.panes.is_empty() {
+            if let Some(panes) = self.resources.panes.as_mut() {
+                panes.shown = false;
+            }
+            if self.resources.panes_idle() {
+                self.resources.release_panes();
+            }
+            return 0;
+        }
+        let target_format = self.target_format;
+        let resources = &mut self.resources;
+        if resources.panes.as_ref().is_some_and(|panes| !panes.fits(scene.panes.len())) {
+            resources.panes = None;
+        }
+        let panes = resources
+            .panes
+            .get_or_insert_with(|| PaneResources::new(&resources.device, &resources.lens_pipelines, target_format, scene.panes.len()));
+        panes.last_used = std::time::Instant::now();
+        panes.shown = true;
+        let Some((_, layout)) = resources.lens_pipelines.pane.get().map(crate::pane::Base::parts) else {
+            return 0;
+        };
+        let ready = scene.panes.len().min(panes.slots.len());
+        for slot in 0..panes.slots.len() {
+            panes.slots[slot].bands = 0;
+            let drawn = scene.panes.get(slot).and_then(|pane| {
+                let (params, shapes) = scene.pane(pane)?;
+                Some((pane, params, shapes, self.atlas.get_texture_info(params.picture.texture_id)?))
+            });
+            let Some((pane, params, shapes, picture)) = drawn else {
+                // A slot this frame doesn't use names textures that may go.
+                panes.slots[slot].bound = None;
+                continue;
+            };
+            let uniforms = PaneUniforms::new(pane, params, shapes, viewport, [picture.size[0] as f32, picture.size[1] as f32]);
+            panes.slots[slot].bands = uniforms.band_count();
+            panes.write(slot, &uniforms);
+            let key: crate::pane::BindKey = (params.picture.texture_id, picture.generation);
+            if panes.slots[slot].bound.as_ref().is_some_and(|(bound, _)| *bound == key) {
+                continue;
+            }
+            let bind_group = resources.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("pane_bind_group"),
+                layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &panes.uniforms,
+                            offset: (panes.stride * slot) as u64,
+                            size: NonZeroU64::new(std::mem::size_of::<PaneUniforms>() as u64),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&picture.view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(&resources.atlas_sampler),
+                    },
+                ],
+            });
+            panes.slots[slot].bound = Some((key, bind_group));
+        }
+        panes.upload(&resources.queue);
+        ready
+    }
+
+    fn draw_panes(&self, range: Range<usize>, ready: usize, pass: &mut wgpu::RenderPass<'_>) {
+        let resources = self.resources();
+        let (Some(panes), Some((pipeline, _))) = (resources.panes.as_ref(), resources.lens_pipelines.pane.get().map(crate::pane::Base::parts)) else {
+            return;
+        };
+        for state in range.filter(|slot| *slot < ready).map(|slot| &panes.slots[slot]) {
+            let Some((_, bind_group)) = state.bound.as_ref().filter(|_| state.bands > 0) else {
+                continue;
+            };
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, bind_group, &[]);
+            pass.draw(0..4, 0..state.bands);
         }
     }
 
@@ -2725,6 +2928,8 @@ impl WgpuRenderer {
         surface.configure(&core.resources.device, &self.surface_config);
         core.resources.invalidate_intermediate_textures();
         core.resources.release_transitions();
+        core.resources.lenses = None;
+        core.resources.release_panes();
         self.state = RendererState::Ready { surface, core };
 
         Ok(())
@@ -2989,14 +3194,12 @@ impl WgpuHeadlessRenderer {
     fn render(&mut self, scene: &Scene, size: Size<DevicePixels>) -> anyhow::Result<()> {
         self.check_gpu_errors()?;
         self.ensure_render_target(size)?;
-        let view = self
+        let target = self
             .render_target
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?
-            .view
-            .clone();
+            .ok_or_else(|| anyhow::anyhow!("Headless render target was not created"))?;
         self.core
-            .render_frame(scene, &view, size, false, wgpu::Color::BLACK)?;
+            .render_frame(scene, &target.texture, &target.view, size, false, wgpu::Color::BLACK)?;
         Ok(())
     }
 
@@ -3355,6 +3558,17 @@ mod tests {
             border_color: color,
             corner_radii: Corners::default(),
             border_widths: Edges::default(),
+        }
+    }
+
+    /// Glass of one full colour: it takes a little of its strength from what
+    /// is under it, and nothing else.
+    #[cfg(target_os = "linux")]
+    #[track_caller]
+    fn assert_coloured(image: &image::RgbaImage, x: u32, y: u32, channel: usize) {
+        let pixel = image.get_pixel(x, y).0;
+        for (i, value) in pixel.into_iter().take(3).enumerate() {
+            assert!(if i == channel { value > 210 } else { value < 12 }, "pixel ({x}, {y}) was {pixel:?}");
         }
     }
 
@@ -4014,6 +4228,194 @@ mod tests {
         validate_wgsl(&crate::compatibility::transition_shader(true), naga::valid::Capabilities::empty());
     }
 
+    #[test]
+    fn pane_shader_is_valid_wgsl() {
+        // Mandara patch 35: uniforms only, so WebGL2 can run it as it is.
+        assert!(!crate::pane::PANE_SHADER.contains("var<storage"));
+        validate_wgsl(crate::pane::PANE_SHADER, naga::valid::Capabilities::empty());
+    }
+
+    /// An image whose red grows from left to right and green downwards.
+    #[cfg(target_os = "linux")]
+    fn ramp_image(renderer: &mut WgpuHeadlessRenderer, id: usize, (w, h): (i32, i32)) -> anyhow::Result<gpui::AtlasTile> {
+        use gpui::{AtlasKey, ImageId, PlatformAtlas, RenderImageParams};
+        let bytes: Vec<u8> = (0..h).flat_map(|y| (0..w).flat_map(move |x| [0, (y * 255 / (h - 1)) as u8, (x * 255 / (w - 1)) as u8, 255])).collect();
+        let key = AtlasKey::Image(RenderImageParams { image_id: ImageId(id), frame_index: 0 });
+        renderer
+            .core
+            .atlas
+            .get_or_insert_with(key, &mut || Ok(Some((device_size(w, h), std::borrow::Cow::Borrowed(&bytes)))))?
+            .ok_or_else(|| anyhow::anyhow!("no tile"))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn pane_shape(x: f32, y: f32, w: f32, h: f32, radius: f32) -> gpui::PaneShape<ScaledPixels> {
+        gpui::PaneShape { bounds: solid_quad(x, y, w, h, gpui::red()).bounds, corner_radii: gpui::Corners::all(radius.into()), tint: [0.0; 4], opacity: 1.0 }
+    }
+
+    /// Clear glass over all of a 96 × 64 picture: no bend, light or colour.
+    #[cfg(target_os = "linux")]
+    fn clear_pane(picture: gpui::AtlasTile) -> gpui::PaneParams {
+        gpui::PaneParams {
+            shapes: (0, 0),
+            picture,
+            size: [96, 64],
+            area: solid_quad(0.0, 0.0, 96.0, 64.0, gpui::red()).bounds,
+            outside: [0.0; 4],
+            edge: 12.0.into(),
+            bend: 0.0.into(),
+            merge: 0.0.into(),
+            dispersion: 0.0,
+            light: 0.0,
+            shade: 0.0,
+            haze: 0.0,
+            levels: [0.0; 2],
+            band: gpui::GlassBand::CLEAR,
+            scale: 1.0,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn draw_pane(renderer: &mut WgpuHeadlessRenderer, params: gpui::PaneParams, shapes: &[gpui::PaneShape<ScaledPixels>]) -> anyhow::Result<image::RgbaImage> {
+        let whole = solid_quad(0.0, 0.0, 96.0, 64.0, gpui::red()).bounds;
+        let mut scene = Scene::default();
+        scene.insert_pane(whole, ContentMask::rect(whole), params, shapes.iter().copied());
+        scene.finish();
+        renderer.render_scene_to_image(&scene, device_size(96, 64))
+    }
+
+    /// Mandara patch 35: glass that doesn't bend shows the picture as it
+    /// lies; bending moves the rim's pixels towards the middle and leaves the
+    /// flat alone; corners are cut and nothing is drawn beside the shape.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pane_bends_only_its_rim() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let picture = ramp_image(&mut renderer, 1, (96, 64))?;
+        let shapes = [pane_shape(8.0, 8.0, 80.0, 48.0, 14.0)];
+        let flat = draw_pane(&mut renderer, clear_pane(picture), &shapes)?;
+        for (x, y) in [(10, 32), (48, 9), (48, 32), (86, 32), (48, 54)] {
+            let expected = [(x * 255 / 95) as u8, (y * 255 / 63) as u8, 0, 255];
+            assert_pixel(&flat, x, y, expected);
+        }
+        for (x, y) in [(2, 32), (8, 8), (87, 55), (48, 60)] {
+            assert_pixel(&flat, x, y, BLACK);
+        }
+        let bent = draw_pane(&mut renderer, gpui::PaneParams { bend: 16.0.into(), ..clear_pane(picture) }, &shapes)?;
+        assert_eq!(bent.get_pixel(48, 32), flat.get_pixel(48, 32), "the flat middle is a plain window");
+        let red = |image: &image::RgbaImage, x: u32| i32::from(image.get_pixel(x, 32).0[0]);
+        assert!(red(&bent, 9) > red(&flat, 9) + 15, "the left rim shows what lies further right");
+        assert!(red(&bent, 86) < red(&flat, 86) - 15, "and the right rim what lies further left");
+        // Colours part only at the rim.
+        let split = draw_pane(&mut renderer, gpui::PaneParams { bend: 16.0.into(), dispersion: 0.5, ..clear_pane(picture) }, &shapes)?;
+        assert!(red(&split, 9) > red(&bent, 9) + 5);
+        assert_eq!(split.get_pixel(48, 32), bent.get_pixel(48, 32));
+        Ok(())
+    }
+
+    /// Mandara patch 35: two shapes near one another join, and don't without
+    /// `merge`; every one keeps its colour and opacity.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pane_shapes_join_like_drops() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let picture = solid_image(&mut renderer, 1, (96, 64), [0, 0, 255, 255])?;
+        let shapes = [pane_shape(8.0, 16.0, 36.0, 32.0, 16.0), pane_shape(50.0, 16.0, 36.0, 32.0, 16.0)];
+        let apart = draw_pane(&mut renderer, clear_pane(picture), &shapes)?;
+        assert_pixel(&apart, 47, 32, BLACK);
+        assert_pixel(&apart, 26, 32, RED);
+        let joined = draw_pane(&mut renderer, gpui::PaneParams { merge: 14.0.into(), ..clear_pane(picture) }, &shapes)?;
+        assert_pixel(&joined, 47, 32, RED);
+        assert_pixel(&joined, 47, 17, BLACK);
+        let mut tinted = shapes;
+        tinted[0].tint = [0.0, 0.0, 1.0, 1.0];
+        tinted[1].opacity = 0.5;
+        let tinted = draw_pane(&mut renderer, clear_pane(picture), &tinted)?;
+        assert_coloured(&tinted, 26, 32, 2);
+        assert!(tinted.get_pixel(68, 32).0[0].abs_diff(128) < 4, "half of it shows");
+        Ok(())
+    }
+
+    /// Mandara patch 35: beside the picture lies its fill, or its own edge.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pane_past_its_picture_shows_the_fill() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let picture = solid_image(&mut renderer, 1, (48, 64), [0, 0, 255, 255])?;
+        let half = solid_quad(0.0, 0.0, 48.0, 64.0, gpui::red()).bounds;
+        let shapes = [pane_shape(0.0, 0.0, 96.0, 64.0, 0.0)];
+        let edge = draw_pane(&mut renderer, gpui::PaneParams { area: half, size: [48, 64], ..clear_pane(picture) }, &shapes)?;
+        assert_pixel(&edge, 80, 32, RED);
+        let filled = draw_pane(&mut renderer, gpui::PaneParams { area: half, size: [48, 64], outside: [0.0, 0.0, 1.0, 1.0], ..clear_pane(picture) }, &shapes)?;
+        assert_pixel(&filled, 20, 32, RED);
+        assert_pixel(&filled, 80, 32, BLUE);
+        Ok(())
+    }
+
+    /// Mandara patch 35: the resources exist only while panes are drawn, a
+    /// sheet at rest is uploaded once, and one whose picture left the atlas
+    /// draws nothing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pane_resources_come_and_go() -> anyhow::Result<()> {
+        use gpui::{AtlasKey, ImageId, PlatformAtlas, RenderImageParams};
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        assert!(renderer.core.resources.panes.is_none());
+        let picture = solid_image(&mut renderer, 1, (96, 64), [0, 0, 255, 255])?;
+        let shapes = [pane_shape(8.0, 8.0, 80.0, 48.0, 14.0)];
+        draw_pane(&mut renderer, clear_pane(picture), &shapes)?;
+        assert!(renderer.core.resources.panes.as_ref().is_some_and(|l| l.slots[0].bands == 1 && l.slots[1].bound.is_none()));
+        let age = |renderer: &mut WgpuHeadlessRenderer| {
+            if let Some(panes) = renderer.core.resources.panes.as_mut() {
+                panes.last_used -= crate::pane::IDLE_RELEASE;
+            }
+            renderer.core.release_idle();
+        };
+        // On screen they stay, however long ago they were drawn.
+        age(&mut renderer);
+        assert!(renderer.core.resources.panes.is_some() && renderer.core.idle_release_in().is_none());
+        renderer.core.atlas.remove(&AtlasKey::Image(RenderImageParams { image_id: ImageId(1), frame_index: 0 }));
+        let gone = draw_pane(&mut renderer, clear_pane(picture), &shapes)?;
+        assert_pixel(&gone, 48, 32, BLACK);
+        renderer.render_scene_to_image(&Scene::default(), device_size(96, 64))?;
+        assert!(renderer.core.idle_release_in().is_some_and(|left| left <= crate::pane::IDLE_RELEASE));
+        age(&mut renderer);
+        assert!(renderer.core.resources.panes.is_none());
+        Ok(())
+    }
+
+    /// Mandara patch 35: a window makes room for as many panes as it draws, in
+    /// the frame that needs it, and leaves out those past the most it has.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn more_panes_than_there_was_room_for_are_all_drawn() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let picture = solid_image(&mut renderer, 1, (96, 64), [0, 0, 255, 255])?;
+        let whole = solid_quad(0.0, 0.0, 96.0, 64.0, gpui::red()).bounds;
+        let mut draw = |count: usize| {
+            let mut scene = Scene::default();
+            for i in 0..count {
+                let (x, y) = ((i % 48) as f32 * 2.0, (i / 48) as f32 * 4.0);
+                scene.insert_pane(whole, ContentMask::rect(whole), clear_pane(picture), [pane_shape(x, y, 2.0, 4.0, 0.0)].into_iter());
+            }
+            scene.finish();
+            let image = renderer.render_scene_to_image(&scene, device_size(96, 64))?;
+            let room = renderer.core.resources.panes.as_ref().map_or(0, |panes| panes.slots.len());
+            anyhow::Ok((image, room))
+        };
+        let (image, room) = draw(11)?;
+        assert!(room >= 11, "{room}");
+        for i in 0..11 {
+            assert_pixel(&image, i * 2, 2, RED);
+        }
+        let (image, room) = draw(crate::pane::MAX_PER_FRAME + 20)?;
+        assert_eq!(room, crate::pane::MAX_PER_FRAME);
+        assert_pixel(&image, 0, 2, RED);
+        assert_pixel(&image, 2 * (255 % 48), 4 * (255 / 48) + 2, RED);
+        assert_pixel(&image, 2 * (270 % 48), 4 * (270 / 48) + 2, BLACK);
+        Ok(())
+    }
+
     /// A `w × h` BGRA image of one colour, uploaded as image `id`.
     #[cfg(target_os = "linux")]
     fn solid_image(renderer: &mut WgpuHeadlessRenderer, id: usize, (w, h): (i32, i32), bgra: [u8; 4]) -> anyhow::Result<gpui::AtlasTile> {
@@ -4129,6 +4531,440 @@ mod tests {
         renderer.core.release_idle();
         assert!(renderer.core.resources.transitions.is_none());
         assert!(renderer.core.idle_release_in().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn lens_shader_is_valid_wgsl() {
+        assert!(!crate::lens::LENS_SHADER.contains("var<storage"));
+        validate_wgsl(crate::lens::LENS_SHADER, naga::valid::Capabilities::empty());
+    }
+
+    /// Glass over `(x, y, w, h)` that changes nothing until told to.
+    #[cfg(target_os = "linux")]
+    fn clear_lens((x, y, w, h): (f32, f32, f32, f32), radius: f32) -> gpui::Lens {
+        gpui::Lens {
+            bounds: gpui::Bounds { origin: gpui::point(gpui::px(x), gpui::px(y)), size: gpui::size(gpui::px(w), gpui::px(h)) },
+            corner_radii: gpui::Corners::all(gpui::px(radius)),
+            drop: None,
+            tint: gpui::transparent_black(),
+            optics: gpui::LensOptics {
+                edge: gpui::px(12.0),
+                bend: gpui::px(0.0),
+                merge: gpui::px(0.0),
+                blur: gpui::px(0.0),
+                dispersion: 0.0,
+                light: 0.0,
+                shade: 0.0,
+                band: gpui::GlassBand::CLEAR,
+                magnify: 1.0,
+            },
+            snap: true,
+        }
+    }
+
+    /// A red half and a blue half, `split` px from the left, then `lenses`.
+    #[cfg(target_os = "linux")]
+    fn draw_lenses(renderer: &mut WgpuHeadlessRenderer, split: f32, lenses: &[gpui::Lens]) -> anyhow::Result<image::RgbaImage> {
+        let whole = solid_quad(0.0, 0.0, 96.0, 64.0, gpui::red()).bounds;
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0.0, 0.0, split, 64.0, gpui::red()));
+        scene.insert_primitive(solid_quad(split, 0.0, 96.0 - split, 64.0, gpui::blue()));
+        for lens in lenses {
+            scene.insert_primitive(gpui::LensSprite::new(lens, ContentMask::rect(whole), 1.0, 1.0));
+        }
+        scene.finish();
+        renderer.render_scene_to_image(&scene, device_size(96, 64))
+    }
+
+    /// Mandara patch 35: clear glass changes nothing; its rim shows what lies
+    /// further in, and the flat middle what lies there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_lens_bends_what_is_under_its_rim() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let plain = draw_lenses(&mut renderer, 16.0, &[])?;
+        let clear = clear_lens((10.0, 8.0, 70.0, 48.0), 14.0);
+        assert_eq!(draw_lenses(&mut renderer, 16.0, &[clear])?, plain, "clear glass is invisible");
+        let mut bent = clear;
+        bent.optics.bend = gpui::px(14.0);
+        let image = draw_lenses(&mut renderer, 16.0, &[bent])?;
+        assert_pixel(&plain, 11, 32, RED);
+        assert_pixel(&image, 11, 32, BLUE);
+        assert_pixel(&image, 9, 32, RED);
+        assert_pixel(&image, 48, 32, BLUE);
+        // The middle magnifies.
+        let mut close = clear;
+        close.optics.magnify = 4.0;
+        // (45 is its middle: 15 px beside that lies what was under 4 px.)
+        assert_pixel(&draw_lenses(&mut renderer, 40.0, &[])?, 30, 32, RED);
+        assert_pixel(&draw_lenses(&mut renderer, 40.0, &[close])?, 30, 32, BLUE);
+        Ok(())
+    }
+
+    /// Mandara patch 35: a lens over another shows it as it looks, and both
+    /// keep their colour; two drops near one another join.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lenses_stack_and_drops_join() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let green = gpui::hsla(120.0 / 360.0, 1.0, 0.5, 1.0);
+        let below = gpui::Lens { tint: green, ..clear_lens((8.0, 8.0, 60.0, 40.0), 0.0) };
+        let image = draw_lenses(&mut renderer, 48.0, &[below, clear_lens((20.0, 20.0, 70.0, 20.0), 6.0)])?;
+        assert_coloured(&image, 40, 30, 1);
+        assert_pixel(&image, 80, 30, BLUE);
+        let mut drops = gpui::Lens { tint: green, ..clear_lens((8.0, 16.0, 36.0, 32.0), 16.0) };
+        drops.drop = Some((gpui::Bounds { origin: gpui::point(gpui::px(50.0), gpui::px(16.0)), size: gpui::size(gpui::px(36.0), gpui::px(32.0)) }, gpui::px(16.0)));
+        let apart = draw_lenses(&mut renderer, 0.0, &[drops])?;
+        assert_pixel(&apart, 47, 32, BLUE);
+        assert_coloured(&apart, 68, 32, 1);
+        drops.optics.merge = gpui::px(14.0);
+        let joined = draw_lenses(&mut renderer, 0.0, &[drops])?;
+        assert!(joined.get_pixel(47, 32).0[1] > 180, "glass between them");
+        assert_pixel(&joined, 47, 17, BLUE);
+        Ok(())
+    }
+
+    /// Mandara patch 35: frosted glass blends its surroundings smoothly and
+    /// never takes in what lies under another lens.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn frosted_glass_softens_only_its_own() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let frosted = |area| {
+            let mut lens = clear_lens(area, 4.0);
+            lens.optics.blur = gpui::px(4.0);
+            lens
+        };
+        let image = draw_lenses(&mut renderer, 48.0, &[frosted((8.0, 4.0, 80.0, 24.0)), frosted((4.0, 36.0, 24.0, 24.0)), frosted((68.0, 36.0, 24.0, 24.0))])?;
+        let red = |x: u32| i32::from(image.get_pixel(x, 16).0[0]);
+        assert!((96..160).contains(&red(48)), "half and half at the seam: {}", red(48));
+        assert!((20..84).all(|x| red(x + 1) <= red(x) + 2 && red(x) - red(x + 1) < 40), "no steps");
+        assert!(red(12) > 250 && red(84) < 5);
+        assert_pixel(&image, 16, 48, RED);
+        assert_pixel(&image, 80, 48, BLUE);
+        Ok(())
+    }
+
+    /// Mandara patch 35: frosted glass shows nothing but what was copied, up
+    /// to edges that end within a pixel of its smaller copies, also after
+    /// another lens used the same place.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn frosted_glass_takes_in_nothing_from_beyond_its_copy() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        for (w, h) in [(31.0, 23.0), (37.0, 29.0), (43.0, 33.0)] {
+            for blur in [2.0, 5.0, 11.0] {
+                let mut lens = clear_lens((96.0 - w, 64.0 - h, w, h), 0.0);
+                lens.optics.blur = gpui::px(blur);
+                // All blue before, all red now.
+                draw_lenses(&mut renderer, 0.0, &[clear_lens((0.0, 0.0, 96.0, 64.0), 0.0), lens])?;
+                let image = draw_lenses(&mut renderer, 96.0, &[lens])?;
+                for (x, y, pixel) in image.enumerate_pixels() {
+                    assert!(pixel.0.iter().zip(RED).all(|(a, b)| a.abs_diff(b) <= 1), "{w}x{h} blur {blur}: {pixel:?} at {x} {y}");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Mandara patch 41: a window too narrow for the softest copies still
+    /// shows each pane only what lies under it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn frosted_glass_in_a_narrow_window_takes_in_nothing_of_another() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let whole = solid_quad(0.0, 0.0, 8.0, 128.0, gpui::red()).bounds;
+        for blur in [3.0, 6.5, 11.0] {
+            let mut scene = Scene::default();
+            scene.insert_primitive(solid_quad(0.0, 0.0, 8.0, 64.0, gpui::blue()));
+            scene.insert_primitive(solid_quad(0.0, 64.0, 8.0, 64.0, gpui::red()));
+            for y in [0.0, 108.0] {
+                let mut lens = clear_lens((0.0, y, 8.0, 20.0), 0.0);
+                lens.optics.blur = gpui::px(blur);
+                scene.insert_primitive(gpui::LensSprite::new(&lens, ContentMask::rect(whole), 1.0, 1.0));
+            }
+            scene.finish();
+            let image = renderer.render_scene_to_image(&scene, device_size(8, 128))?;
+            for (x, y, pixel) in image.enumerate_pixels() {
+                let own = if y < 64 { BLUE } else { RED };
+                assert!(pixel.0.iter().zip(own).all(|(a, b)| a.abs_diff(b) <= 1), "blur {blur}: {pixel:?} at {x} {y}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Mandara patch 41: light glass keeps the strongest colour as bright as
+    /// its band says, and dark glass as dark.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn glass_holds_strong_colours_in_its_band() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let luminance = |rgb: [f32; 3]| {
+            let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+            0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
+        };
+        for (low, high) in [(0.76, 1.0), (0.0, 0.42)] {
+            let mut lens = clear_lens((0.0, 0.0, 96.0, 64.0), 0.0);
+            lens.optics.band = gpui::GlassBand { low, high, shoulder: 3.5, colour: 1.2 };
+            let image = draw_lenses(&mut renderer, 48.0, &[lens])?;
+            for x in [20, 76] {
+                let [r, g, b, _] = image.get_pixel(x, 32).0;
+                let shown = luminance([r, g, b].map(|c| f32::from(c) / 255.0));
+                if low > 0.0 {
+                    assert!(shown >= luminance([low; 3]) - 0.01, "{:?} is too dark", [r, g, b]);
+                } else {
+                    assert!(shown <= luminance([high; 3]) + 0.01, "{:?} is too bright", [r, g, b]);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Mandara patch 41: where two drops join, glass lies beside both; it is
+    /// drawn also where only that shows.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_fillet_shows_where_the_drops_are_cut_off() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let green = gpui::hsla(120.0 / 360.0, 1.0, 0.5, 1.0);
+        let mut lens = gpui::Lens { tint: green, ..clear_lens((0.0, 10.0, 10.0, 10.0), 5.0) };
+        lens.drop = Some((gpui::Bounds { origin: gpui::point(gpui::px(10.0), gpui::px(10.0)), size: gpui::size(gpui::px(10.0), gpui::px(10.0)) }, gpui::px(5.0)));
+        lens.optics.merge = gpui::px(12.0);
+        let mut image = |cut: f32| {
+            let mut scene = Scene::default();
+            scene.insert_primitive(solid_quad(0.0, 0.0, 96.0, 64.0, gpui::blue()));
+            scene.insert_primitive(gpui::LensSprite::new(&lens, ContentMask::rect(solid_quad(0.0, 0.0, 96.0, cut, green).bounds), 1.0, 1.0));
+            scene.finish();
+            renderer.render_scene_to_image(&scene, device_size(96, 64))
+        };
+        let (whole, cut) = (image(64.0)?, image(10.0)?);
+        assert!(whole.get_pixel(10, 9).0[1] > 20, "the fillet reaches there: {:?}", whole.get_pixel(10, 9));
+        assert_eq!(cut.get_pixel(10, 9), whole.get_pixel(10, 9));
+        Ok(())
+    }
+
+    /// Mandara patch 35: glass over a see-through part of the window stays
+    /// see-through but for its colour; without access to the frame the
+    /// colour and light are blended instead, the same there.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn glass_over_nothing_keeps_it_see_through() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let mut lens = clear_lens((8.0, 8.0, 80.0, 48.0), 14.0);
+        (lens.tint, lens.optics.light, lens.optics.shade) = (gpui::white().opacity(0.25), 0.8, 0.5);
+        let mut scene = Scene::default();
+        let whole = solid_quad(0.0, 0.0, 96.0, 64.0, gpui::red()).bounds;
+        scene.insert_primitive(gpui::LensSprite::new(&lens, ContentMask::rect(whole), 1.0, 1.0));
+        scene.finish();
+        let size = device_size(96, 64);
+        let mut images = Vec::new();
+        for copies in [true, false] {
+            let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | if copies { wgpu::TextureUsages::COPY_SRC } else { wgpu::TextureUsages::empty() };
+            let target = renderer.core.resources.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d { width: 96, height: 64, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: renderer.core.target_format,
+                usage,
+                view_formats: &[],
+            });
+            let view = target.create_view(&Default::default());
+            renderer.core.render_frame(&scene, &target, &view, size, true, wgpu::Color::TRANSPARENT)?;
+            renderer.check_gpu_errors()?;
+            if copies {
+                renderer.render_target = Some(HeadlessRenderTarget { view, texture: target });
+                images.push(renderer.read_image()?);
+            } else {
+                assert!(renderer.core.resources.lenses.as_ref().is_some_and(|l| l.under_size().is_none()));
+            }
+        }
+        // Over a picture, glass that bends nothing looks as if it had
+        // looked: only the way there differs.
+        let light = |magnify| {
+            let mut lens = lens;
+            lens.optics.magnify = magnify;
+            lens
+        };
+        let (plain, looked) = (draw_lenses(&mut renderer, 48.0, &[light(1.0)])?, draw_lenses(&mut renderer, 48.0, &[light(1.0001)])?);
+        for (a, b) in plain.pixels().zip(looked.pixels()) {
+            assert!(a.0.iter().zip(b.0).all(|(a, b)| a.abs_diff(b) <= 40), "only its light takes on other colours: {a:?} {b:?}");
+        }
+        let alpha = images[0].get_pixel(48, 32).0[3];
+        assert!(alpha.abs_diff(64) <= 1, "a quarter covered: {alpha}");
+        assert_eq!(images[0].get_pixel(2, 2).0, [0; 4]);
+        Ok(())
+    }
+
+    /// Mandara patch 35: the copy is as small as the glass, is reused, and
+    /// goes before the pipelines do.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lens_resources_come_and_go() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        draw_lenses(&mut renderer, 48.0, &[])?;
+        assert!(renderer.core.resources.lenses.is_none());
+        let mut lens = clear_lens((8.0, 8.0, 80.0, 48.0), 14.0);
+        draw_lenses(&mut renderer, 48.0, &[lens])?;
+        assert!(renderer.core.resources.lenses.as_ref().is_some_and(|l| l.under_size().is_none()), "light alone copies nothing");
+        lens.optics.bend = gpui::px(6.0);
+        draw_lenses(&mut renderer, 48.0, &[lens])?;
+        let under = |renderer: &WgpuHeadlessRenderer| renderer.core.resources.lenses.as_ref().and_then(|l| l.under_size());
+        assert_eq!(under(&renderer), Some([128, 128, 1]), "one size until something is frosted");
+        lens.optics.blur = gpui::px(3.0);
+        draw_lenses(&mut renderer, 48.0, &[lens])?;
+        assert_eq!(under(&renderer), Some([128, 128, 5]));
+        let age = |renderer: &mut WgpuHeadlessRenderer, by| {
+            if let Some(lenses) = renderer.core.resources.lenses.as_mut() {
+                lenses.last_used -= by;
+                lenses.copied_at -= by;
+            }
+            renderer.core.release_idle();
+        };
+        assert!(renderer.core.idle_release_in().is_some_and(|left| left <= crate::lens::IDLE_RELEASE));
+        // Glass that stopped bending keeps its buffers.
+        if let Some(lenses) = renderer.core.resources.lenses.as_mut() {
+            lenses.copied_at -= crate::lens::IDLE_RELEASE;
+        }
+        renderer.core.release_idle();
+        assert!(under(&renderer).is_none() && renderer.core.resources.lenses.is_some());
+        draw_lenses(&mut renderer, 48.0, &[lens])?;
+        assert!(under(&renderer).is_some(), "made again when needed");
+        age(&mut renderer, crate::lens::IDLE_RELEASE);
+        assert!(renderer.core.resources.lenses.is_none());
+        Ok(())
+    }
+
+    /// A picture with its smaller sizes, as `mandara-glass` makes them.
+    #[cfg(target_os = "linux")]
+    fn sized_picture(renderer: &mut WgpuHeadlessRenderer, id: usize, picture: &image::RgbaImage) -> anyhow::Result<gpui::AtlasTile> {
+        use gpui::{AtlasKey, ImageId, PlatformAtlas, RenderImageParams};
+        let size = [picture.width(), picture.height()];
+        let [w, h] = gpui::pane_image_size(size);
+        let mut all = image::RgbaImage::new(w, h);
+        for level in 0..gpui::PANE_LEVELS {
+            let [x, y, w, h] = gpui::pane_level(size, level);
+            image::imageops::replace(&mut all, &image::imageops::resize(picture, w, h, image::imageops::FilterType::Triangle), x.into(), y.into());
+        }
+        for pixel in all.pixels_mut() {
+            pixel.0.swap(0, 2);
+        }
+        let key = AtlasKey::Image(RenderImageParams { image_id: ImageId(id), frame_index: 0 });
+        renderer
+            .core
+            .atlas
+            .get_or_insert_with(key, &mut || Ok(Some((device_size(w as i32, h as i32), std::borrow::Cow::Borrowed(all.as_raw())))))?
+            .ok_or_else(|| anyhow::anyhow!("no tile"))
+    }
+
+    /// Draws sample surfaces and controls over the picture `LENS_PICTURE` to
+    /// `LENS_SHEET` (a PNG), to look at. `LENS_LIGHT`: light glass.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "writes a picture to look at"]
+    fn lens_sheet() -> anyhow::Result<()> {
+        let (Some(path), Some(picture)) = (std::env::var_os("LENS_SHEET"), std::env::var_os("LENS_PICTURE")) else {
+            return Ok(());
+        };
+        let light = std::env::var_os("LENS_LIGHT").is_some();
+        let value = |name: &str, or: f32| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let (w, h, s) = (720.0, 450.0, 2.0);
+        let picture = image::open(picture)?.resize_to_fill(900, 562, image::imageops::FilterType::Triangle).into_rgba8();
+        let tile = sized_picture(&mut renderer, 1, &picture)?;
+        let whole = solid_quad(0.0, 0.0, w * s, h * s, gpui::red()).bounds;
+        let mask = ContentMask::rect(whole);
+        let mut scene = Scene::default();
+        let band = |high: f32| if light { gpui::GlassBand { low: 0.55, high: 1.0, shoulder: 3.5, colour: 1.2 } } else { gpui::GlassBand { low: 0.0, high, shoulder: 3.5, colour: 1.2 } };
+        let pane = |edge: f32, bend: f32, haze: f32, band: gpui::GlassBand| gpui::PaneParams {
+            shapes: (0, 0),
+            picture: tile,
+            size: [900, 562],
+            area: whole,
+            outside: [0.0; 4],
+            edge: (edge * s).into(),
+            bend: (bend * s).into(),
+            merge: (14.0 * s).into(),
+            dispersion: value("DISPERSION", 0.1),
+            light: value("LIGHT", 0.75),
+            shade: 0.7,
+            haze,
+            levels: [value("CLEAR", 0.5), value("HAZE", 4.7)],
+            band,
+            scale: s,
+        };
+        let shape = |x: f32, y: f32, w: f32, h: f32, r: f32| gpui::PaneShape { bounds: solid_quad(x * s, y * s, w * s, h * s, gpui::red()).bounds, corner_radii: gpui::Corners::all((r * s).into()), tint: if light { [1.0, 1.0, 1.0, 0.10] } else { [0.05, 0.06, 0.09, 0.12] }, opacity: 1.0 };
+        let clear = gpui::PaneParams { bend: 0.0.into(), edge: 0.01.into(), merge: 0.0.into(), dispersion: 0.0, light: 0.0, shade: 0.0, haze: 0.0, levels: [0.0; 2], ..pane(1.0, 0.0, 0.0, gpui::GlassBand::CLEAR) };
+        scene.insert_pane(whole, mask, clear, [gpui::PaneShape { tint: [0.0; 4], ..shape(0.0, 0.0, w, h, 0.0) }]);
+        let shadow = |scene: &mut Scene, x: f32, y: f32, w: f32, h: f32, r: f32| {
+            let bounds = solid_quad(x * s, (y + 8.0) * s, w * s, h * s, gpui::red()).bounds;
+            scene.insert_primitive(gpui::Shadow { order: 0, blur_radius: (26.0 * s).into(), bounds, corner_radii: gpui::Corners::all((r * s).into()), content_mask: mask, color: gpui::black().opacity(0.30), element_bounds: bounds, element_corner_radii: gpui::Corners::all((r * s).into()), inset: 0, pad: 0 });
+        };
+        // A bar with the panel it opened, a sidebar, a dock and a clear card.
+        shadow(&mut scene, 190.0, 50.0, 250.0, 300.0, 22.0);
+        scene.insert_pane(whole, mask, pane(13.0, 27.0, value("FROST", 0.86), band(value("HIGH", 0.46))), [shape(12.0, 10.0, 696.0, 34.0, 17.0), shape(190.0, 50.0, 250.0, 300.0, 22.0)]);
+        shadow(&mut scene, 12.0, 60.0, 160.0, 310.0, 20.0);
+        scene.insert_pane(whole, mask, pane(14.0, 30.0, 0.9, band(0.46)), [shape(12.0, 60.0, 160.0, 310.0, 20.0)]);
+        shadow(&mut scene, 210.0, 388.0, 300.0, 50.0, 18.0);
+        scene.insert_pane(whole, mask, pane(13.0, 28.0, 0.75, band(0.5)), [shape(210.0, 388.0, 300.0, 50.0, 18.0)]);
+        shadow(&mut scene, 470.0, 70.0, 230.0, 110.0, 24.0);
+        scene.insert_pane(whole, mask, pane(18.0, 34.0, 0.0, gpui::GlassBand { low: 0.0, high: 1.0, shoulder: 0.0, colour: 1.1 }), [gpui::PaneShape { tint: [0.0; 4], ..shape(470.0, 70.0, 230.0, 110.0, 24.0) }]);
+        let ink = |l: f32, a: f32| gpui::hsla(0.6, 0.05, if light { 1.0 - l } else { l }, a);
+        let quad = |scene: &mut Scene, (x, y, w, h): (f32, f32, f32, f32), r: f32, colour: gpui::Hsla| {
+            let mut quad = solid_quad(x * s, y * s, w * s, h * s, colour);
+            quad.corner_radii = gpui::Corners::all((r * s).into());
+            quad.content_mask = mask;
+            scene.insert_primitive(quad);
+        };
+        let glass = |area: (f32, f32, f32, f32), r: f32, tint: gpui::Hsla| {
+            let mut lens = clear_lens(area, r);
+            let edge = (area.2.min(area.3) * 0.38).clamp(4.0, 14.0);
+            lens.tint = tint;
+            lens.optics = gpui::LensOptics { edge: gpui::px(edge), bend: gpui::px(edge * 2.0), merge: gpui::px(14.0), blur: gpui::px(2.0), dispersion: 0.1, light: 0.75, shade: 0.7, band: gpui::GlassBand::CLEAR, magnify: 1.0 };
+            lens
+        };
+        let put = |scene: &mut Scene, lens: gpui::Lens| scene.insert_primitive(gpui::LensSprite::new(&lens, mask, 1.0, s));
+        let milk = |a: f32| if light { gpui::white().opacity(a * 2.2) } else { gpui::white().opacity(a) };
+        for i in 0..7 {
+            let y = 78.0 + 34.0 * i as f32;
+            if i == 1 {
+                quad(&mut scene, (20.0, y - 9.0, 144.0, 30.0), 10.0, ink(1.0, 0.13));
+            }
+            quad(&mut scene, (30.0, y, 12.0, 12.0), 4.0, gpui::hsla(0.58, 0.9, 0.6, 1.0));
+            quad(&mut scene, (50.0, y + 3.0, 50.0 + 11.0 * (i % 4) as f32, 6.0), 2.0, ink(0.95, 0.92));
+        }
+        // A card with rows, a slider and a switch.
+        quad(&mut scene, (204.0, 66.0, 222.0, 110.0), 14.0, ink(1.0, 0.08));
+        for i in 0..3 {
+            quad(&mut scene, (218.0, 82.0 + 32.0 * i as f32, 80.0, 7.0), 2.0, ink(0.95, 0.92));
+            quad(&mut scene, (218.0, 94.0 + 32.0 * i as f32, 52.0, 5.0), 2.0, ink(0.9, 0.55));
+        }
+        quad(&mut scene, (218.0, 200.0, 194.0, 6.0), 3.0, ink(1.0, 0.22));
+        quad(&mut scene, (218.0, 200.0, 110.0, 6.0), 3.0, gpui::hsla(0.58, 0.9, 0.58, 1.0));
+        put(&mut scene, { let mut lens = glass((306.0, 190.0, 40.0, 26.0), 13.0, milk(0.05)); lens.optics.blur = gpui::px(0.0); lens.optics.magnify = 1.2; lens });
+        put(&mut scene, glass((204.0, 236.0, 105.0, 34.0), 17.0, milk(0.10)));
+        put(&mut scene, glass((321.0, 236.0, 105.0, 34.0), 17.0, gpui::hsla(0.58, 0.95, 0.52, 0.8)));
+        put(&mut scene, glass((204.0, 284.0, 222.0, 34.0), 17.0, ink(0.0, 0.16)));
+        put(&mut scene, glass((207.0, 287.0, 74.0, 28.0), 14.0, milk(0.16)));
+        for (x, y, w) in [(236.0, 250.0, 42.0), (353.0, 250.0, 42.0), (226.0, 298.0, 36.0), (298.0, 298.0, 36.0), (370.0, 298.0, 36.0), (28.0, 24.0, 60.0), (330.0, 24.0, 62.0), (632.0, 24.0, 60.0)] {
+            quad(&mut scene, (x, y, w, 6.0), 2.0, ink(1.0, 0.95));
+        }
+        // Round buttons over the bare picture, and two drops about to join.
+        for i in 0..3 {
+            let (x, r) = (490.0 + 62.0 * i as f32, 24.0);
+            put(&mut scene, glass((x, 220.0, 48.0, 48.0), r, if i == 2 { gpui::hsla(0.97, 0.9, 0.55, 0.7) } else { milk(0.06) }));
+        }
+        let mut drops = glass((490.0, 300.0, 80.0, 40.0), 20.0, milk(0.05));
+        drops.optics.blur = gpui::px(0.0);
+        drops.drop = Some((gpui::Bounds { origin: gpui::point(gpui::px(576.0), gpui::px(300.0)), size: gpui::size(gpui::px(70.0), gpui::px(40.0)) }, gpui::px(20.0)));
+        put(&mut scene, drops);
+        for i in 0..6 {
+            quad(&mut scene, (226.0 + 46.0 * i as f32, 396.0, 34.0, 34.0), 9.0, gpui::hsla(i as f32 / 6.0, 0.7, 0.55, 1.0));
+        }
+        scene.finish();
+        renderer.render_scene_to_image(&scene, device_size((w * s) as i32, (h * s) as i32))?.save(path)?;
         Ok(())
     }
 

@@ -43,6 +43,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub use crate::widget_kinds::*;
+pub use crate::widget_language::Container;
 use crate::widget_style::ranges as style;
 pub use crate::widget_style::{Chrome, PlateShape, ShadowKind};
 use crate::{ClockStyle, ShellConfig};

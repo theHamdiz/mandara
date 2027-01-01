@@ -704,6 +704,7 @@ fn a_saved_look_leaves_command_corners_out() {
 #[test]
 fn newer_designs_are_saved_and_only_they_need_a_newer_version() {
     use crate::components::{BadgeShape, ComponentPreset, ListDesign};
+    use crate::desktop::DesignLanguage;
     let plain = corniche().apply(&ShellConfig::default(), LookOptions::default());
     let saved = |edit: fn(&mut ShellConfig)| {
         let mut c = plain.clone();
@@ -722,13 +723,22 @@ fn newer_designs_are_saved_and_only_they_need_a_newer_version() {
     let (format, _, _, on) = saved(|c| c.style.radius_scale = 1.3);
     assert_eq!((format, on.style.badge_shape), (1, BadgeShape::Classic));
     let (format, _, c, on) = saved(|c| ComponentPreset::Tonal.apply(&mut c.style));
-    assert_eq!((format, on.style), (FORMAT, c.style));
+    assert_eq!((format, on.style), (DESIGNS_FORMAT, c.style));
     let (format, _, _, on) = saved(|c| c.style.list_design = ListDesign::Separated);
-    assert_eq!((format, on.style.list_design), (FORMAT, ListDesign::Separated));
+    assert_eq!((format, on.style.list_design), (DESIGNS_FORMAT, ListDesign::Separated));
     let (format, _, _, on) = saved(|c| (c.typography.display_weight, c.typography.display_scale) = (700, 1.2));
-    assert_eq!((format, on.typography.display_weight, on.typography.display_scale), (FORMAT, 700, 1.2));
+    assert_eq!((format, on.typography.display_weight, on.typography.display_scale), (DESIGNS_FORMAT, 700, 1.2));
     let (format, _, _, _) = saved(|c| c.theme.source = mandara_theme::ThemeSource::Seed { color: mandara_theme::Color::oklch(0.6, 0.1, 30.0), variant: mandara_theme::SchemeVariant::Rainbow });
-    assert_eq!(format, FORMAT);
+    assert_eq!(format, DESIGNS_FORMAT);
+    // A design language: another Look gives yours back.
+    let (format, _, _, on) = saved(|c| c.style.language = DesignLanguage::LiquidGlass);
+    assert_eq!((format, on.style.glass_shown().any()), (FORMAT, true));
+    assert_eq!(corniche().apply(&on, LookOptions::default()).style.language, DesignLanguage::Mandara);
+    // One that says nothing of it leaves yours on, and isn't changed by it.
+    let mut mine = ShellConfig::default();
+    mine.style.language = DesignLanguage::LiquidGlass;
+    let on = corniche().apply(&mine, LookOptions::default());
+    assert_eq!(on.style.language, DesignLanguage::LiquidGlass);
 }
 
 /// Large text put back to normal on a Look that had made it larger is part of
@@ -773,7 +783,7 @@ fn contrast_survives_in_both_directions() {
     assert!(high.format == 1 && text.contains("high_contrast = true") && !text.contains("\ncontrast"), "{text}");
     assert_eq!(level(&text), Contrast::High);
     let medium = look(Contrast::Medium);
-    assert_eq!((medium.format, level(&medium.to_text().unwrap())), (FORMAT, Contrast::Medium));
+    assert_eq!((medium.format, level(&medium.to_text().unwrap())), (DESIGNS_FORMAT, Contrast::Medium));
     assert_eq!(level(&file("[settings.theme.adjustments]\nhigh_contrast = true\n")), Contrast::High);
     assert_eq!(level(&file("")), Contrast::Standard);
 }

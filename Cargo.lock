@@ -4470,6 +4470,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "mandara-glass"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "image",
+ "mandara-config",
+ "mandara-core",
+ "smallvec",
+ "tracing",
+]
+
+[[package]]
 name = "mandara-greeter"
 version = "0.83.0"
 dependencies = [

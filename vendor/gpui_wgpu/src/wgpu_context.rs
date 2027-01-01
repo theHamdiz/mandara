@@ -26,6 +26,9 @@ pub struct WgpuContext {
     /// Render pipelines built on this device, shared by every renderer that
     /// draws to the same kind of target (Mandara patch 10).
     pipelines: Arc<Mutex<Vec<crate::wgpu_renderer::SharedPipelines>>>,
+    /// Large images on this device, shared by every window that shows them
+    /// (Mandara patch 36).
+    pub(crate) images: crate::wgpu_atlas::SharedImages,
 }
 
 /// Errors reported by wgpu's device-wide callbacks.
@@ -323,6 +326,7 @@ impl WgpuContext {
             color_texture_format,
             errors,
             pipelines: Arc::default(),
+            images: Default::default(),
         }
     }
 
@@ -423,6 +427,7 @@ impl WgpuContext {
             color_texture_format,
             errors,
             pipelines: Arc::default(),
+            images: Default::default(),
         };
         Ok(PreparedWebGraphics { context, surface })
     }

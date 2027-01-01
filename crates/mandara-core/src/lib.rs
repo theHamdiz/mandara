@@ -28,7 +28,7 @@ pub mod theme;
 pub use blur_region::{BlurLayer, BlurRegistry, Outline};
 pub use frame::{DrawerEnd, DrawerFill, Edge, FlareCenter, FrameShape, PanelShape, concave_flare, concave_flare_overlapping, edge_drawer, edge_drawer_ends, edge_drawer_snapped, snap, snap_rect};
 pub use input_mask::InputMaskRegistry;
-pub use legible::legible;
+pub use legible::{legible, legible_held};
 pub use layer::{EXCLUSION_STRIP_THICKNESS_PX, LayerSurfaceSpec, SHELL_APP_ID, STUDIO_APP_ID, SurfaceRole};
 pub use material::{ToGpui, glass_fill, glass_rim, glass_rim_width, grain_overlay, oklab_gradient};
 pub use motion::FrameClock;

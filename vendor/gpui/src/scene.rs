@@ -84,6 +84,13 @@ pub struct Scene {
     pub surfaces: Vec<PaintSurface>,
     /// Mandara patch 7: full-surface image transitions ([`TransitionSprite`]).
     pub transitions: Vec<TransitionSprite>,
+    /// Mandara patch 41: glass over what the frame has drawn so far.
+    pub lenses: Vec<LensSprite>,
+    /// Mandara patch 41: glass panes, and what they are made of (kept here,
+    /// so that a frame with panes allocates nothing once warm).
+    pub panes: Vec<PaneSprite>,
+    pane_params: Vec<PaneParams>,
+    pane_shapes: Vec<PaneShape<ScaledPixels>>,
     /// Mandara patch: per-frame parent-linked GPU scroll edge-fade table (empty when no
     /// scroll fades are active in the frame).
     edge_fades: Vec<EdgeFadeEntry>,
@@ -110,6 +117,10 @@ impl Scene {
         self.polychrome_sprites.clear();
         self.surfaces.clear();
         self.transitions.clear();
+        self.lenses.clear();
+        self.panes.clear();
+        self.pane_params.clear();
+        self.pane_shapes.clear();
         self.edge_fades.clear();
         self.animations.clear();
     }
@@ -126,6 +137,36 @@ impl Scene {
         if self.try_insert_primitive(sprite.into(), Some(animation.resting)) {
             self.animations.push(animation);
         }
+    }
+
+    /// Mandara patch 41: inserts a pane over `bounds`, made of `shapes`.
+    pub fn insert_pane(
+        &mut self,
+        bounds: Bounds<ScaledPixels>,
+        content_mask: ContentMask<ScaledPixels>,
+        mut params: PaneParams,
+        shapes: impl IntoIterator<Item = PaneShape<ScaledPixels>>,
+    ) {
+        let pane = PaneSprite {
+            order: 0,
+            index: self.pane_params.len() as u32,
+            bounds,
+            content_mask,
+        };
+        if !self.try_insert_primitive(pane.into(), None) {
+            return;
+        }
+        let start = self.pane_shapes.len();
+        self.pane_shapes.extend(shapes.into_iter().take(PANE_MAX_SHAPES));
+        params.shapes = (start as u32, self.pane_shapes.len() as u32);
+        self.pane_params.push(params);
+    }
+
+    /// Mandara patch 41: what `pane` is made of.
+    pub fn pane(&self, pane: &PaneSprite) -> Option<(&PaneParams, &[PaneShape<ScaledPixels>])> {
+        let params = self.pane_params.get(pane.index as usize)?;
+        let (start, end) = params.shapes;
+        Some((params, self.pane_shapes.get(start as usize..end as usize)?))
     }
 
     /// How long the window may wait between presents of this scene while only
@@ -176,6 +217,10 @@ impl Scene {
         self.polychrome_sprites.shrink_to_fit();
         self.surfaces.shrink_to_fit();
         self.transitions.shrink_to_fit();
+        self.lenses.shrink_to_fit();
+        self.panes.shrink_to_fit();
+        self.pane_params.shrink_to_fit();
+        self.pane_shapes.shrink_to_fit();
         self.edge_fades.shrink_to_fit();
         self.sort_keys = Vec::new();
         self.animations.shrink_to_fit();
@@ -387,6 +432,14 @@ impl Scene {
                 transition.order = order;
                 self.transitions.push(**transition);
             }
+            Primitive::Lens(lens) => {
+                lens.order = order;
+                self.lenses.push(*lens);
+            }
+            Primitive::Pane(pane) => {
+                pane.order = order;
+                self.panes.push(*pane);
+            }
         }
         self.paint_operations
             .push(PaintOperation::Primitive(primitive));
@@ -410,6 +463,11 @@ impl Scene {
                             prev_scene.animations.get(sprite.animation.0 as usize)
                     {
                         self.insert_animated_sprite(sprite, *animation);
+                    } else if let Primitive::Pane(pane) = primitive {
+                        // Mandara patch 41: so do panes their shapes.
+                        if let Some((params, shapes)) = prev_scene.pane(&pane) {
+                            self.insert_pane(pane.bounds, pane.content_mask, *params, shapes.iter().copied());
+                        }
                     } else {
                         self.insert_primitive(primitive);
                     }
@@ -438,6 +496,8 @@ impl Scene {
         });
         self.surfaces.sort_by_key(|surface| surface.order);
         self.transitions.sort_by_key(|transition| transition.order);
+        sort_in_place(&mut self.lenses, keys, |lens| (lens.order, 0));
+        sort_in_place(&mut self.panes, keys, |pane| (pane.order, 0));
 
         // Sorting moved the sprites, so animations learn where theirs ended up.
         if !self.animations.is_empty() {
@@ -476,6 +536,10 @@ impl Scene {
             surfaces_iter: self.surfaces.iter().peekable(),
             transitions_start: 0,
             transitions_iter: self.transitions.iter().peekable(),
+            lenses_start: 0,
+            lenses_iter: self.lenses.iter().peekable(),
+            panes_start: 0,
+            panes_iter: self.panes.iter().peekable(),
         }
     }
 }
@@ -539,6 +603,9 @@ pub(crate) enum PrimitiveKind {
     PolychromeSprite,
     Surface,
     Transition,
+    Pane,
+    // Last: a lens shows everything else of its order.
+    Lens,
 }
 
 pub(crate) enum PaintOperation {
@@ -561,6 +628,10 @@ pub enum Primitive {
     /// Mandara patch 14: boxed, as the sprite (about 270 bytes) is larger than
     /// every other variant and would grow each primitive of the frame.
     Transition(Box<TransitionSprite>),
+    /// Mandara patch 41.
+    Lens(LensSprite),
+    /// Mandara patch 41: only its place; the scene keeps the rest.
+    Pane(PaneSprite),
 }
 
 #[expect(missing_docs)]
@@ -579,6 +650,8 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.bounds,
             Primitive::Surface(surface) => &surface.bounds,
             Primitive::Transition(transition) => &transition.bounds,
+            Primitive::Lens(lens) => &lens.bounds,
+            Primitive::Pane(pane) => &pane.bounds,
         }
     }
 
@@ -593,6 +666,8 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
             Primitive::Transition(transition) => &transition.content_mask,
+            Primitive::Lens(lens) => &lens.content_mask,
+            Primitive::Pane(pane) => &pane.content_mask,
         }
     }
 
@@ -606,7 +681,8 @@ impl Primitive {
             Primitive::MonochromeSprite(sprite) => EdgeFadeId(sprite.tile.padding),
             Primitive::SubpixelSprite(sprite) => EdgeFadeId(sprite.tile.padding),
             Primitive::PolychromeSprite(sprite) => EdgeFadeId(sprite.pad),
-            Primitive::Surface(_) | Primitive::Transition(_) => EdgeFadeId::NONE,
+            Primitive::Lens(lens) => EdgeFadeId(lens.fade),
+            Primitive::Surface(_) | Primitive::Transition(_) | Primitive::Pane(_) => EdgeFadeId::NONE,
         }
     }
 
@@ -620,7 +696,8 @@ impl Primitive {
             Primitive::MonochromeSprite(sprite) => sprite.tile.padding = fade_id.0,
             Primitive::SubpixelSprite(sprite) => sprite.tile.padding = fade_id.0,
             Primitive::PolychromeSprite(sprite) => sprite.pad = fade_id.0,
-            Primitive::Surface(_) | Primitive::Transition(_) => {}
+            Primitive::Lens(lens) => lens.fade = fade_id.0,
+            Primitive::Surface(_) | Primitive::Transition(_) | Primitive::Pane(_) => {}
         }
     }
 }
@@ -651,6 +728,10 @@ struct BatchIterator<'a> {
     surfaces_iter: Peekable<slice::Iter<'a, PaintSurface>>,
     transitions_start: usize,
     transitions_iter: Peekable<slice::Iter<'a, TransitionSprite>>,
+    lenses_start: usize,
+    lenses_iter: Peekable<slice::Iter<'a, LensSprite>>,
+    panes_start: usize,
+    panes_iter: Peekable<slice::Iter<'a, PaneSprite>>,
 }
 
 impl<'a> Iterator for BatchIterator<'a> {
@@ -688,6 +769,8 @@ impl<'a> Iterator for BatchIterator<'a> {
                 self.transitions_iter.peek().map(|t| t.order),
                 PrimitiveKind::Transition,
             ),
+            (self.panes_iter.peek().map(|l| l.order), PrimitiveKind::Pane),
+            (self.lenses_iter.peek().map(|l| l.order), PrimitiveKind::Lens),
         ];
         orders_and_kinds.sort_by_key(|(order, kind)| (order.unwrap_or(u32::MAX), *kind));
 
@@ -840,6 +923,24 @@ impl<'a> Iterator for BatchIterator<'a> {
                 self.transitions_start = start + 1;
                 Some(PrimitiveBatch::Transitions(start..start + 1))
             }
+            // One order per batch: a lens over another shows it bent.
+            PrimitiveKind::Lens => {
+                let start = self.lenses_start;
+                let order = self.lenses_iter.next().map(|lens| lens.order);
+                let mut end = start + 1;
+                while self.lenses_iter.next_if(|lens| Some(lens.order) == order).is_some() {
+                    end += 1;
+                }
+                self.lenses_start = end;
+                Some(PrimitiveBatch::Lenses(start..end))
+            }
+            // Each pane has uniforms of its own: one per batch.
+            PrimitiveKind::Pane => {
+                let start = self.panes_start;
+                self.panes_iter.next();
+                self.panes_start = start + 1;
+                Some(PrimitiveBatch::Panes(start..start + 1))
+            }
         }
     }
 }
@@ -874,6 +975,10 @@ pub enum PrimitiveBatch {
     Surfaces(Range<usize>),
     /// Mandara patch 7: always a single [`TransitionSprite`].
     Transitions(Range<usize>),
+    /// Mandara patch 41: lenses of one order, so none covers another.
+    Lenses(Range<usize>),
+    /// Mandara patch 41: always a single [`PaneSprite`].
+    Panes(Range<usize>),
 }
 
 impl PrimitiveBatch {
@@ -907,6 +1012,8 @@ impl PrimitiveBatch {
             }
             Self::Surfaces(range) => format!("surfaces ({})", range.len()),
             Self::Transitions(range) => format!("transitions ({})", range.len()),
+            Self::Lenses(range) => format!("lenses ({})", range.len()),
+            Self::Panes(range) => format!("panes ({})", range.len()),
         }
     }
 }
@@ -1331,6 +1438,280 @@ impl From<TransitionSprite> for Primitive {
     }
 }
 
+static GLASS_CONTROLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Mandara patch 41: whether windows opened from now on may show glass that
+/// bends what is under it. Their surface is set up for that at once; any
+/// other is set up again, which waits for the GPU, when it first does.
+pub fn set_glass_controls(shown: bool) {
+    GLASS_CONTROLS.store(shown, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// See [`set_glass_controls`].
+pub fn glass_controls() -> bool {
+    GLASS_CONTROLS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Mandara patch 41: how a piece of glass bends, lights and softens what is
+/// under it. Lengths in `P`; everything else 0 to 1 unless it says so.
+#[derive(Copy, Clone, Debug, PartialEq)]
+#[repr(C)]
+pub struct LensOptics<P: Clone + Debug + Default + PartialEq> {
+    /// How wide the sloping rim is.
+    pub edge: P,
+    /// How far the rim bends what is under it, inwards.
+    pub bend: P,
+    /// How far its two drops reach out to join.
+    pub merge: P,
+    /// How soft what is under it gets (a Gaussian's sigma).
+    pub blur: P,
+    /// How much further red bends than green, and blue less.
+    pub dispersion: f32,
+    /// Light along the rim.
+    pub light: f32,
+    /// Shade on the slope turned away from the light.
+    pub shade: f32,
+    /// The brightness it gives what is under it.
+    pub band: GlassBand,
+    /// How many times larger the middle shows it (1: as it is).
+    pub magnify: f32,
+}
+
+impl LensOptics<crate::Pixels> {
+    fn scale(&self, factor: f32) -> LensOptics<ScaledPixels> {
+        LensOptics {
+            edge: self.edge.scale(factor),
+            bend: self.bend.scale(factor),
+            merge: self.merge.scale(factor),
+            blur: self.blur.scale(factor),
+            dispersion: self.dispersion,
+            light: self.light,
+            shade: self.shade,
+            band: self.band,
+            magnify: self.magnify,
+        }
+    }
+}
+
+/// Mandara patch 41: a piece of glass for [`crate::Window::paint_lens`].
+#[derive(Copy, Clone, Debug)]
+pub struct Lens {
+    /// Where it is.
+    pub bounds: Bounds<crate::Pixels>,
+    /// How its corners are rounded.
+    pub corner_radii: Corners<crate::Pixels>,
+    /// A second, evenly rounded drop that it joins while they are close.
+    pub drop: Option<(Bounds<crate::Pixels>, crate::Pixels)>,
+    /// The glass's own colour, and how much of what is under it that covers.
+    pub tint: crate::Hsla,
+    /// How it bends and lights.
+    pub optics: LensOptics<crate::Pixels>,
+    /// Sit on whole device pixels (glass at rest); moving glass doesn't.
+    pub snap: bool,
+}
+
+/// Mandara patch 41: a [`Lens`] in a scene, in device pixels. Plain data the
+/// size of a quad, so a frame with glass allocates nothing once warm.
+#[derive(Copy, Clone, Debug)]
+#[repr(C)]
+pub struct LensSprite {
+    /// Draw order, set by the scene.
+    pub order: DrawOrder,
+    /// [`EdgeFadeId`] of the scroll fade it is in.
+    pub fade: u32,
+    /// Around all it covers: both drops and the fillet between them, or the
+    /// body alone.
+    pub bounds: Bounds<ScaledPixels>,
+    /// Clip of the primitive.
+    pub content_mask: ContentMask<ScaledPixels>,
+    /// The glass.
+    pub body: Bounds<ScaledPixels>,
+    /// Its corners.
+    pub corner_radii: Corners<ScaledPixels>,
+    /// The second drop (empty: none) and its corners.
+    pub drop: Bounds<ScaledPixels>,
+    /// See [`Self::drop`].
+    pub drop_radius: ScaledPixels,
+    /// 0 to 1.
+    pub opacity: f32,
+    /// Straight sRGB, and how much it covers, 0 to 255.
+    pub tint: [u8; 4],
+    /// How it bends and lights.
+    pub optics: LensOptics<ScaledPixels>,
+    /// Device pixels per logical pixel.
+    pub scale: f32,
+}
+
+/// How far the fillet between two drops may lie beside both, for each pixel
+/// of its radius.
+const FILLET: f32 = 0.3;
+
+impl LensSprite {
+    /// Whether it shows anything of what is under it differently. Glass that
+    /// doesn't is only colour and light: nothing is copied for it.
+    pub fn bends(&self) -> bool {
+        let o = &self.optics;
+        o.bend.0 != 0.0 || o.blur.0 > 0.0 || o.magnify != 1.0 || o.band != GlassBand::CLEAR
+    }
+
+    /// `lens` at `scale`, clipped to `content_mask`.
+    pub fn new(lens: &Lens, content_mask: ContentMask<ScaledPixels>, opacity: f32, scale: f32) -> Self {
+        let place = |bounds: &Bounds<crate::Pixels>| {
+            let at = |v: crate::Pixels| if lens.snap { crate::util::round_to_device_pixel(v.0, scale) } else { v.0 * scale };
+            Bounds::from_corners(
+                point(ScaledPixels(at(bounds.left())), ScaledPixels(at(bounds.top()))),
+                point(ScaledPixels(at(bounds.right())), ScaledPixels(at(bounds.bottom()))),
+            )
+        };
+        let body = place(&lens.bounds);
+        let (drop, drop_radius) = lens.drop.map_or_else(Default::default, |(bounds, radius)| (place(&bounds), radius.scale(scale)));
+        let rgba = lens.tint.to_rgb();
+        Self {
+            order: 0,
+            fade: 0,
+            bounds: if drop.is_empty() { body } else { body.union(&drop).dilate(ScaledPixels(1. + FILLET * lens.optics.merge.scale(scale).0.max(0.))) },
+            content_mask,
+            body,
+            corner_radii: lens.corner_radii.scale(scale),
+            drop,
+            drop_radius,
+            opacity: opacity.clamp(0., 1.),
+            tint: [rgba.r, rgba.g, rgba.b, rgba.a].map(|v| (v * 255.).round() as u8),
+            optics: lens.optics.scale(scale),
+            scale,
+        }
+    }
+}
+
+impl From<LensSprite> for Primitive {
+    fn from(lens: LensSprite) -> Self {
+        Primitive::Lens(lens)
+    }
+}
+
+/// Mandara patch 41: most shapes one pane joins; further ones are left out.
+pub const PANE_MAX_SHAPES: usize = 16;
+
+/// Mandara patch 41: how many sizes a pane's picture has, each half the one
+/// before.
+pub const PANE_LEVELS: usize = 7;
+
+/// Mandara patch 41: where size `level` of a picture of `size` px lies in the
+/// one image that holds them all: x, y, width, height. The picture itself is
+/// at its left, the smaller sizes in a column beside it, top down.
+pub const fn pane_level(size: [u32; 2], level: usize) -> [u32; 4] {
+    const fn side(side: u32, level: usize) -> u32 {
+        let small = side >> level;
+        if small == 0 { 1 } else { small }
+    }
+    let (mut y, mut above) = (0, 1);
+    while above < level {
+        y += side(size[1], above);
+        above += 1;
+    }
+    [if level == 0 { 0 } else { size[0] }, y, side(size[0], level), side(size[1], level)]
+}
+
+/// Mandara patch 41: the size of that image.
+pub const fn pane_image_size(size: [u32; 2]) -> [u32; 2] {
+    let last = pane_level(size, PANE_LEVELS - 1);
+    let (beside, height) = (pane_level(size, 1)[2], last[1] + last[3]);
+    [size[0] + beside, if height > size[1] { height } else { size[1] }]
+}
+
+/// Mandara patch 41: how dark and how bright glass shows what is behind it, so
+/// that labels stay readable on it. Anything between stays as it is.
+#[derive(Copy, Clone, Debug, PartialEq)]
+#[repr(C)]
+pub struct GlassBand {
+    /// The darkest there is, 0 to 1.
+    pub low: f32,
+    /// The brightest there is, 0 to 1.
+    pub high: f32,
+    /// How sharply it bends there: at least 1, unless nothing is held.
+    pub shoulder: f32,
+    /// The strength of colours (1: as they are).
+    pub colour: f32,
+}
+
+impl GlassBand {
+    /// Everything as it is.
+    pub const CLEAR: Self = Self { low: 0., high: 1., shoulder: 0., colour: 1. };
+}
+
+/// Mandara patch 41: one rounded rectangle of a pane.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct PaneShape<P: Clone + std::fmt::Debug + Default + PartialEq> {
+    /// Where it is.
+    pub bounds: Bounds<P>,
+    /// How its corners are rounded.
+    pub corner_radii: Corners<P>,
+    /// The glass's own colour: straight sRGB, and how much of the picture it
+    /// covers.
+    pub tint: [f32; 4],
+    /// 0 to 1.
+    pub opacity: f32,
+}
+
+/// Mandara patch 41: what a pane shows and how it bends it. Lengths are in
+/// device pixels. [`crate::Window::paint_pane`] fills it in.
+#[derive(Copy, Clone, Debug)]
+pub struct PaneParams {
+    /// Its shapes among the scene's, set by the scene.
+    pub shapes: (u32, u32),
+    /// The picture behind it with its smaller sizes ([`pane_level`]).
+    pub picture: AtlasTile,
+    /// The picture's own size in there, px.
+    pub size: [u32; 2],
+    /// Where the picture lies in the window; it may reach past it.
+    pub area: Bounds<ScaledPixels>,
+    /// The colour beside the picture; with alpha 0 its edge goes on.
+    pub outside: [f32; 4],
+    /// How wide the sloping rim is.
+    pub edge: ScaledPixels,
+    /// How far the rim bends the picture.
+    pub bend: ScaledPixels,
+    /// How far shapes reach out to join one another.
+    pub merge: ScaledPixels,
+    /// How much further red bends than green, and blue less (0 to 1).
+    pub dispersion: f32,
+    /// Light on the rim, 0 to 1.
+    pub light: f32,
+    /// Shade in the slope, 0 to 1.
+    pub shade: f32,
+    /// How much of the picture's haze covers it clear, 0 to 1.
+    pub haze: f32,
+    /// Which of the picture's sizes the clear one and the haze are taken
+    /// from; between two, from both.
+    pub levels: [f32; 2],
+    /// The brightness it gives the picture.
+    pub band: GlassBand,
+    /// Device pixels per logical pixel.
+    pub scale: f32,
+}
+
+/// Mandara patch 41: a pane of glass over a picture (the wallpaper behind a
+/// panel). Its rim bends the picture and catches the light; its shapes join
+/// like drops. The scene keeps its parameters and shapes.
+#[derive(Copy, Clone, Debug)]
+#[repr(C)]
+pub struct PaneSprite {
+    /// Draw order, set by the scene.
+    pub order: DrawOrder,
+    /// Its parameters among the scene's.
+    pub index: u32,
+    /// Around all of its shapes and the fillets between them.
+    pub bounds: Bounds<ScaledPixels>,
+    /// Clip of the primitive.
+    pub content_mask: ContentMask<ScaledPixels>,
+}
+
+impl From<PaneSprite> for Primitive {
+    fn from(pane: PaneSprite) -> Self {
+        Primitive::Pane(pane)
+    }
+}
+
 /// [`TransitionParams::kind`]: a crossfade.
 pub const TRANSITION_KIND_FADE: u32 = 0;
 /// A soft edge sweeping across in the reading direction.
@@ -1580,7 +1961,82 @@ impl PathVertex<Pixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AtlasTextureKind, TileId};
+    use crate::{AtlasTextureKind, TileId, size};
+
+    /// Mandara patch 41: a picture's sizes never overlap and fill their image.
+    #[test]
+    fn the_sizes_of_a_picture_lie_beside_one_another() {
+        for size in [[1280, 720], [640, 361], [33, 900], [1, 1]] {
+            let whole = pane_image_size(size);
+            let levels: Vec<_> = (0..PANE_LEVELS).map(|level| pane_level(size, level)).collect();
+            assert_eq!(levels[0], [0, 0, size[0], size[1]]);
+            for (i, a) in levels.iter().enumerate() {
+                assert!(a[0] + a[2] <= whole[0] && a[1] + a[3] <= whole[1], "{size:?} {a:?} in {whole:?}");
+                for b in &levels[..i] {
+                    assert!((0..2).any(|k| a[k] >= b[k] + b[k + 2] || b[k] >= a[k] + a[k + 2]), "{a:?} {b:?}");
+                }
+            }
+        }
+    }
+
+    /// Mandara patch 41: a pane keeps its parameters and shapes, on its own
+    /// and replayed into the next frame's scene; one clipped away leaves
+    /// nothing behind.
+    #[test]
+    fn panes_carry_their_shapes_from_frame_to_frame() {
+        let bounds = |x: f32, w: f32| Bounds {
+            origin: point(ScaledPixels(x), ScaledPixels(0.)),
+            size: size(ScaledPixels(w), ScaledPixels(10.)),
+        };
+        let shape = |x: f32| PaneShape {
+            bounds: bounds(x, 10.),
+            corner_radii: Corners::default(),
+            tint: [0.; 4],
+            opacity: 1.,
+        };
+        let picture = AtlasTile {
+            texture_id: AtlasTextureId {
+                index: 0,
+                kind: AtlasTextureKind::Polychrome,
+            },
+            tile_id: TileId(0),
+            padding: 0,
+            bounds: Default::default(),
+        };
+        let params = |bend: f32| PaneParams {
+            shapes: (0, 0),
+            picture,
+            size: [100, 10],
+            area: bounds(0., 100.),
+            outside: [0.; 4],
+            edge: ScaledPixels(4.),
+            bend: ScaledPixels(bend),
+            merge: ScaledPixels(0.),
+            dispersion: 0.,
+            light: 0.,
+            shade: 0.,
+            haze: 0.,
+            levels: [0., 0.],
+            band: GlassBand::CLEAR,
+            scale: 1.,
+        };
+        let mask = ContentMask::rect(bounds(0., 100.));
+        let mut first = Scene::default();
+        first.insert_pane(bounds(200., 10.), mask, params(9.), [shape(200.)]);
+        assert!(first.pane_params.is_empty() && first.pane_shapes.is_empty(), "clipped away");
+        first.insert_pane(bounds(0., 10.), mask, params(1.), [shape(0.)]);
+        first.insert_pane(bounds(20., 40.), mask, params(2.), (0..PANE_MAX_SHAPES + 4).map(|i| shape(20. + i as f32)));
+        // Only the second, into a scene that already has one of its own.
+        let mut next = Scene::default();
+        next.insert_pane(bounds(0., 10.), mask, params(3.), [shape(1.), shape(2.)]);
+        next.replay(1..2, &first);
+        next.finish();
+        let bends: Vec<_> = next.panes.iter().map(|pane| next.pane(pane).map(|(p, s)| (p.bend.0, s.len()))).collect();
+        assert_eq!(bends, [Some((3., 2)), Some((2., PANE_MAX_SHAPES))]);
+        assert!(next.batches().all(|batch| matches!(batch, PrimitiveBatch::Panes(range) if range.len() == 1)));
+        next.clear();
+        assert!(next.panes.is_empty() && next.pane_params.is_empty() && next.pane_shapes.is_empty());
+    }
 
     /// Mandara patch 16: a cut keeps the side its normal points to, and a
     /// sprite geometry turns clockwise around its origin in device pixels.
@@ -1875,9 +2331,59 @@ mod tests {
         }
     }
 
+    fn lens_at(x: f32, drop: Option<f32>) -> LensSprite {
+        let at = |x: f32| Bounds {
+            origin: point(crate::px(x), crate::px(0.)),
+            size: crate::size(crate::px(10.), crate::px(10.)),
+        };
+        let lens = Lens {
+            bounds: at(x),
+            corner_radii: Corners::all(crate::px(5.)),
+            drop: drop.map(|x| (at(x), crate::px(5.))),
+            tint: crate::white().opacity(0.2),
+            optics: LensOptics {
+                edge: crate::px(4.),
+                bend: crate::px(3.),
+                merge: crate::px(6.),
+                blur: crate::px(0.),
+                dispersion: 0.,
+                light: 1.,
+                shade: 0.,
+                band: GlassBand::CLEAR,
+                magnify: 1.,
+            },
+            snap: true,
+        };
+        let mask = ContentMask::rect(Bounds {
+            origin: Point::default(),
+            size: crate::size(ScaledPixels(400.), ScaledPixels(40.)),
+        });
+        LensSprite::new(&lens, mask, 1., 1.5)
+    }
+
+    /// Mandara patch 41: lenses side by side are one batch; one over another
+    /// comes after it, and after whatever lies between them.
+    #[test]
+    fn lenses_beside_one_another_share_a_batch() {
+        let mut scene = Scene::default();
+        scene.insert_primitive(lens_at(0., None));
+        scene.insert_primitive(lens_at(20., Some(34.)));
+        scene.insert_primitive(lens_at(4., None));
+        scene.finish();
+        let batches: Vec<_> = scene.batches().map(|batch| format!("{batch:?}")).collect();
+        assert_eq!(batches, ["Lenses(0..2)", "Lenses(2..3)"]);
+        let wide = scene.lenses.iter().find(|lens| !lens.drop.is_empty()).unwrap();
+        // (Both drops and the room their fillet may take beside them.)
+        let room = 1. + FILLET * 9.;
+        assert_eq!((wide.bounds.left(), wide.bounds.right()), (ScaledPixels(30. - room), ScaledPixels(66. + room)));
+        assert!(size_of::<Primitive>() <= size_of::<Quad>() + 8);
+    }
+
     /// Mandara patch 14: the transition sprite is boxed in `Primitive`, so a
     /// primitive is no bigger than the biggest of the others, instead of
     /// every primitive of every frame paying for the one rarely drawn.
+    ///
+    /// Mandara patch 41: nor do panes, whose parameters the scene keeps.
     #[test]
     fn a_transition_does_not_grow_every_primitive() {
         let others = [
@@ -1889,7 +2395,10 @@ mod tests {
             size_of::<SubpixelSprite>(),
             size_of::<PolychromeSprite>(),
             size_of::<PaintSurface>(),
+            size_of::<PaneSprite>(),
         ];
+        // Mandara patch 41: a lens is no bigger either.
+        assert!(size_of::<LensSprite>() <= size_of::<Quad>());
         let largest = others.into_iter().max().unwrap();
         assert!(size_of::<TransitionSprite>() > largest, "the premise of boxing it");
         assert!(

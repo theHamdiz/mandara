@@ -15,7 +15,7 @@ use super::{Arranged, Bar, Corners, Desk, Dice, Mood, Placed, Wishes};
 use crate::bar_styles::BarStyle as S;
 use crate::alerts::{NotificationDesign, OsdDesign};
 use crate::components::{BadgeShape, ComponentPreset as P, ListDesign, PressFeedback, TileDesign};
-use crate::desktop::{InkStyle, LockAvatarShape, LockClockColor, LockClockStyle, LockFieldStyle, SurfaceTexture};
+use crate::desktop::{DesignLanguage, GlassStyle, InkStyle, LockAvatarShape, LockClockColor, LockClockStyle, LockFieldStyle, SurfaceTexture};
 use crate::desktop_cards as cards;
 use crate::desktop_widgets::{
     Align, Anchor, Chrome, ClockFace, ClockWidget, DateLayout, DateStyle, DateWidget, DecorShape, Decoration, Depth, DesktopWidget, DialMarks, Effect, HandStyle, Look, MonitorRow,
@@ -1146,6 +1146,9 @@ pub(super) fn ink(art: Art, seed: u64) -> Option<InkStyle> {
     }
 }
 
+/// How many of the glass directions come out with controls of liquid glass.
+const LIQUID_CONTROLS: f32 = 0.45;
+
 /// Single elements a Look may have whatever else it is made of; `None` leaves
 /// one as the Look's component designs, or the defaults, have it.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -1315,6 +1318,28 @@ pub(super) fn finish(c: &mut ShellConfig, def: &LookDef, art: Art, seed: u64) {
         reveal: dice.pick(&[DockReveal::Slide, DockReveal::Fade, DockReveal::Scale]),
         hover: if lively { HoverMotion::Lift } else { dice.pick(&[HoverMotion::Highlight, HoverMotion::Lift]) },
     };
+
+    // Some glass directions are glass down to their controls: one cast of it
+    // for all of them.
+    let mut glass = Dice::new(seed, "liquid glass");
+    if matter == Matter::Glass && glass.chance(LIQUID_CONTROLS) {
+        c.style.language = DesignLanguage::LiquidGlass;
+        c.style.glass = GlassStyle {
+            controls: true,
+            bars: glass.chance(0.8),
+            panels: glass.chance(0.8),
+            bend: rounded(glass.within((0.4, 0.9))),
+            dispersion: rounded(glass.within((0.1, 0.6))),
+            light: rounded(glass.within((0.45, 0.85))),
+            tint: rounded(glass.within((0.15, 0.5))),
+            blur: glass.pick(&[0.0, 0.0, 0.25, 0.5]),
+        };
+    }
+
+    // The tonal direction is Material's, down to the controls nobody picked.
+    if art == Art::Tonal && !c.looks.keep_components {
+        c.style.language = DesignLanguage::Material;
+    }
 
     let panels = &mut c.panels;
     panels.opacity = match matter {
