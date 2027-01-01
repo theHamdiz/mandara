@@ -44,6 +44,12 @@ one.
 
 ### Improved
 
+- **Less work for the graphics card.** Mandara's bar and its panels lie on a
+  clear surface as large as the display, and each change, even the clock's, had
+  the compositor put the whole screen together again. Where the graphics driver
+  takes it, Mandara now tells it which parts changed. In a test at 2560 × 1440
+  the compositor's graphics time fell by more than half while panels opened and
+  closed, and further when idle.
 - **Messages you can read and act on.** When something goes wrong in a panel or
   in Studio, a calm card says what happened in plain words, with a button to try
   again where that helps. A server that isn't running or a missing keyring is

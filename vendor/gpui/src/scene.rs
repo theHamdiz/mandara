@@ -336,6 +336,35 @@ impl Scene {
         self.try_insert_primitive(primitive, None);
     }
 
+    /// Mandara patch 43: a few boxes around all the scene draws, in device
+    /// pixels. What they leave out stays as clear as the surface was. Read
+    /// from the primitives as they are now: some move without being inserted
+    /// again.
+    pub fn drawn_areas(&self) -> DrawnAreas {
+        let mut areas = DrawnAreas::default();
+        let mut add = |bounds: Bounds<ScaledPixels>, mask: &ContentMask<ScaledPixels>, reach: f32| {
+            let mask = &mask.bounds;
+            let (left, top) = ((bounds.left().0 - reach).max(mask.left().0), (bounds.top().0 - reach).max(mask.top().0));
+            let (right, bottom) = ((bounds.right().0 + reach).min(mask.right().0), (bounds.bottom().0 + reach).min(mask.bottom().0));
+            if left < right && top < bottom {
+                areas.add([left, top, right, bottom]);
+            }
+        };
+        self.quads.iter().filter(|it| !it.background.is_transparent() || it.border_color.a > 0.0).for_each(|it| add(it.bounds, &it.content_mask, 0.0));
+        // (An inset shadow's own bounds are the hole in it.)
+        self.shadows.iter().for_each(|it| if it.inset == 0 { add(it.bounds, &it.content_mask, it.blur_radius.0 * SHADOW_REACH) } else { add(it.element_bounds, &it.content_mask, 0.0) });
+        self.paths.iter().for_each(|it| add(it.bounds, &it.content_mask, 0.0));
+        self.underlines.iter().for_each(|it| add(it.bounds, &it.content_mask, 0.0));
+        self.monochrome_sprites.iter().for_each(|it| add(turned_hull(it.bounds, &it.transformation, TURNED_SPRITE_MARGIN), &it.content_mask, 0.0));
+        self.subpixel_sprites.iter().for_each(|it| add(turned_hull(it.bounds, &it.transformation, TURNED_SPRITE_MARGIN), &it.content_mask, 0.0));
+        self.polychrome_sprites.iter().for_each(|it| add(it.drawn_bounds(), &it.content_mask, 0.0));
+        self.surfaces.iter().for_each(|it| add(it.bounds, &it.content_mask, 0.0));
+        self.transitions.iter().for_each(|it| add(it.bounds, &it.content_mask, 0.0));
+        self.lenses.iter().for_each(|it| add(it.bounds, &it.content_mask, 0.0));
+        self.panes.iter().for_each(|it| add(it.bounds, &it.content_mask, 0.0));
+        areas
+    }
+
     /// Returns whether the primitive was kept, rather than clipped away. An
     /// animated sprite is placed by its bounds under `resting` instead of its
     /// pose of the moment, which may be a scale of zero.
@@ -1303,6 +1332,60 @@ pub struct PolychromeSprite {
     pub clip_planes: [ClipPlane; 2],
 }
 
+/// Mandara patch 43: the boxes of [`Scene::drawn_areas`], each left, top,
+/// right, bottom. They may overlap.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DrawnAreas {
+    boxes: [[f32; 4]; Self::MOST],
+    len: usize,
+}
+
+impl DrawnAreas {
+    /// The most boxes there are.
+    pub const MOST: usize = 4;
+    /// A box grows by this many clear pixels before another is begun.
+    const SLACK: f32 = 65536.0;
+
+    /// The boxes.
+    pub fn boxes(&self) -> &[[f32; 4]] {
+        &self.boxes[..self.len]
+    }
+
+    /// Around all of `boxes`.
+    pub fn of(boxes: &[[f32; 4]]) -> Self {
+        let mut areas = Self::default();
+        boxes.iter().for_each(|it| areas.add(*it));
+        areas
+    }
+
+    /// Takes `it` in with as few clear pixels as a handful of boxes allow.
+    fn add(&mut self, it: [f32; 4]) {
+        let size = |b: &[f32; 4]| (b[2] - b[0]) * (b[3] - b[1]);
+        let mut best: Option<(f32, usize, [f32; 4])> = None;
+        for (i, b) in self.boxes[..self.len].iter().enumerate() {
+            let both = [b[0].min(it[0]), b[1].min(it[1]), b[2].max(it[2]), b[3].max(it[3])];
+            if both == *b {
+                return;
+            }
+            let grown = size(&both) - size(b);
+            if best.is_none_or(|(least, ..)| grown < least) {
+                best = Some((grown, i, both));
+            }
+        }
+        match best {
+            Some((grown, i, both)) if self.len == Self::MOST || grown <= size(&it) + Self::SLACK => self.boxes[i] = both,
+            _ => {
+                self.boxes[self.len] = it;
+                self.len += 1;
+            }
+        }
+    }
+}
+
+/// Mandara patch 43: how far `gpui_wgpu` draws a shadow past its bounds, in
+/// blur radii.
+const SHADOW_REACH: f32 = 3.0;
+
 /// Mandara patch 16: how far past its edges `gpui_wgpu` draws a turned
 /// image, in device pixels, so the edges fade (its patch 22).
 pub const TURNED_SPRITE_MARGIN: f32 = 1.0;
@@ -1962,6 +2045,75 @@ impl PathVertex<Pixels> {
 mod tests {
     use super::*;
     use crate::{AtlasTextureKind, TileId, size};
+
+    /// Mandara patch 43: shadows reach out by their blur, masks cut, turned
+    /// sprites count where they are drawn, and an empty scene covers nothing.
+    #[test]
+    fn a_scene_knows_what_it_covers() {
+        let bounds = |x: f32, y: f32, w: f32, h: f32| Bounds {
+            origin: point(ScaledPixels(x), ScaledPixels(y)),
+            size: size(ScaledPixels(w), ScaledPixels(h)),
+        };
+        let content_mask = ContentMask { bounds: bounds(0., 0., 4000., 2000.), ..Default::default() };
+        let quad = |at| Quad {
+            order: 0,
+            border_style: BorderStyle::default(),
+            bounds: at,
+            content_mask: content_mask.clone(),
+            background: Background::default(),
+            border_color: Hsla::default(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+        };
+        let filled = |at| Quad { background: Hsla::black().into(), ..quad(at) };
+        let mut scene = Scene::default();
+        assert!(scene.drawn_areas().boxes().is_empty());
+        scene.insert_primitive(quad(bounds(0., 0., 4000., 2000.)));
+        assert!(scene.drawn_areas().boxes().is_empty(), "nothing to see");
+        scene.insert_primitive(filled(bounds(100., 100., 50., 50.)));
+        assert_eq!(scene.drawn_areas().boxes(), [[100., 100., 150., 150.]]);
+        scene.insert_primitive(filled(bounds(300., 110., 10000., 10.)));
+        assert_eq!(scene.drawn_areas().boxes(), [[100., 100., 150., 150.], [300., 110., 4000., 120.]], "cut at the mask");
+        let shadow = |inset, at| Shadow {
+            order: 0,
+            blur_radius: ScaledPixels(20.),
+            bounds: at,
+            corner_radii: Corners::default(),
+            content_mask: content_mask.clone(),
+            color: Hsla::default(),
+            element_bounds: bounds(100., 100., 50., 50.),
+            element_corner_radii: Corners::default(),
+            inset,
+            pad: 0,
+        };
+        let mut inner = Scene::default();
+        inner.insert_primitive(shadow(1, bounds(120., 120., 10., 10.)));
+        assert_eq!(inner.drawn_areas().boxes(), [[100., 100., 150., 150.]], "all around its hole");
+        scene.insert_primitive(shadow(0, bounds(100., 100., 50., 50.)));
+        assert_eq!(scene.drawn_areas().boxes(), [[40., 40., 210., 210.], [300., 110., 4000., 120.]]);
+        // A bar and the display's round corners leave its middle alone.
+        scene.insert_primitive(filled(bounds(0., 1980., 20., 20.)));
+        scene.insert_primitive(filled(bounds(3980., 1980., 20., 20.)));
+        let areas = scene.drawn_areas();
+        assert!(areas.boxes().iter().all(|b| b[3] <= 210. || b[1] >= 1980.), "{areas:?}");
+        // Moved after it was inserted, as live shapes are.
+        scene.quads[1].bounds = bounds(0., 1000., 10., 10.);
+        assert!(scene.drawn_areas().boxes().iter().any(|b| b[1] <= 1000. && b[3] >= 1010.));
+    }
+
+    /// Mandara patch 43: however much is drawn, the boxes stay few and hold it.
+    #[test]
+    fn a_few_boxes_hold_everything() {
+        let mut areas = DrawnAreas::default();
+        let drawn: Vec<[f32; 4]> = (0..60).map(|i| { let (x, y) = ((i * 773 % 3800) as f32, (i * 419 % 2100) as f32); [x, y, x + 40., y + 30.] }).collect();
+        for (i, it) in drawn.iter().enumerate() {
+            areas.add(*it);
+            assert!(areas.boxes().len() <= DrawnAreas::MOST);
+            for it in &drawn[..=i] {
+                assert!(areas.boxes().iter().any(|b| b[0] <= it[0] && b[1] <= it[1] && b[2] >= it[2] && b[3] >= it[3]), "{it:?} in {areas:?}");
+            }
+        }
+    }
 
     /// Mandara patch 41: a picture's sizes never overlap and fill their image.
     #[test]

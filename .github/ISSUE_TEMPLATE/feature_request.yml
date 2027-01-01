@@ -10,6 +10,10 @@ body:
         Feature requests are welcome when they fit Mandara's design-first,
         resource-disciplined shell. Explain the problem first; solutions second.
 
+        **Mandara takes no requests for new plugins**, nor for bar items and
+        widgets a plugin can provide. Please build your own with
+        [PLUGINS.md](https://github.com/theHamdiz/mandara/blob/main/PLUGINS.md).
+
         For polish on something that already exists, use **Improvement** instead.
 
   - type: textarea

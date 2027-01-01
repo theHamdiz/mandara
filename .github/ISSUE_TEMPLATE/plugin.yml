@@ -1,5 +1,5 @@
 name: Plugin
-description: Built-in plugin bug/request, marketplace issue, or third-party WebAssembly plugin problem.
+description: Problem with a built-in plugin, marketplace issue, or third-party WebAssembly plugin problem.
 title: "[Plugin]: "
 labels: ["plugin", "needs-triage"]
 body:
@@ -10,6 +10,11 @@ body:
         WebAssembly components (`PLUGINS.md`) and may need an issue on their
         own repo — open one here when the host, vetting, marketplace or
         permissions look wrong.
+
+        **Mandara takes no requests for new plugins.** Please build your own:
+        [PLUGINS.md](https://github.com/theHamdiz/mandara/blob/main/PLUGINS.md)
+        explains how, and an AI agent can follow it too. Publish it, and
+        others can install it from Studio → Plugins → Community.
 
   - type: dropdown
     id: plugin_kind
@@ -52,7 +57,6 @@ body:
         - "plugins vet / install refused"
         - Hot reload / load error
         - Feature request for a built-in plugin
-        - New built-in plugin idea
         - Other
     validations:
       required: true

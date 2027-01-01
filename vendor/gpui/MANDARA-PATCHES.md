@@ -977,6 +977,12 @@ gets brighter or darker than a known colour, where no soft edge is needed.
 `path_builder.rs` also exports lyon's `LineCap`, so a stroked path can end
 round through the existing `PathBuilder::with_style`. Progress rings use it.
 
+## 43. What a frame covers (`scene.rs`)
+
+`Scene::drawn_areas` gives up to four boxes around everything the scene draws, blurred
+shadows and turned sprites included, as it is at that moment. `gpui_wgpu`'s patch 37
+tells the compositor with it which part of a surface can have changed.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with
