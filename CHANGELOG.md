@@ -8,13 +8,9 @@ About → What's new shows it too.
 
 Uninstalling now cleans up after itself. Folders open in your file manager
 instead of a terminal, and a display's adaptive sync stays the way you set it.
-The website and the README say plainly what Mandara is for.
 
 ### Improved
 
-- **The last shell you'll ever need.** The homepage and the README start with six
-  reasons to stay: change anything, tuned to the frame, runs where you do,
-  respects your config, agents first, tested and reviewed.
 - **A clean goodbye.** `mandara uninstall` also removes its cache, its admin
   helper, its `PATH` lines and what it set in other apps, which get back the
   colors, icons, fonts and sounds they had before. It asks whether to delete your
@@ -36,6 +32,19 @@ The website and the README say plainly what Mandara is for.
   manager. A terminal app that says it can open folders is used only when nothing
   else can or when you picked it, and a file manager that runs in a terminal gets
   one. Removing skwir no longer leaves it behind as the default.
+- **Network rows keep Connect on the right edge.** Long network names no longer
+  push the Connect control off the row; every row's control lines up on the
+  same trailing edge, clear of the panel's scrollbars. Thanks to @tekwiz99.
+
+## 0.85.1 — 2027-01-01
+
+The website and the README now say plainly what Mandara is for.
+
+### Improved
+
+- **The last shell you'll ever need.** The homepage and the README start with six
+  reasons to stay: change anything, tuned to the frame, runs where you do,
+  respects your config, agents first, tested and reviewed.
 
 ## 0.85.0 — 2027-01-01
 
