@@ -389,7 +389,11 @@ fn stand_in() -> Option<std::path::PathBuf> {
     std::env::var_os("MANDARA_DEMO_CAMERA").map(Into::into)
 }
 
-/// Shows `file` 30 times a second until it is stopped.
+/// A stand-in's pictures come 30 times a second.
+#[cfg(debug_assertions)]
+const STAND_IN_FRAME: Duration = Duration::from_millis(33);
+
+/// Shows `file` until it is stopped.
 #[cfg(debug_assertions)]
 fn run_stand_in(file: &std::path::Path, stop: &AtomicBool, due: impl Fn() -> bool, mut each: impl FnMut(&Picture<'_>) -> bool) -> Result<(), String> {
     let picture = image::open(file).map_err(|e| e.to_string())?.into_rgb8();
@@ -400,7 +404,7 @@ fn run_stand_in(file: &std::path::Path, stop: &AtomicBool, due: impl Fn() -> boo
         if (std::mem::take(&mut first) || due()) && !each(&picture) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(33));
+        std::thread::sleep(STAND_IN_FRAME);
     }
     Ok(())
 }
