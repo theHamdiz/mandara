@@ -351,7 +351,8 @@ impl Scene {
             }
         };
         self.quads.iter().filter(|it| !it.background.is_transparent() || it.border_color.a > 0.0).for_each(|it| add(it.bounds, &it.content_mask, 0.0));
-        self.shadows.iter().for_each(|it| add(it.bounds, &it.content_mask, it.blur_radius.0 * SHADOW_REACH));
+        // (An inset shadow's own bounds are the hole in it.)
+        self.shadows.iter().for_each(|it| if it.inset == 0 { add(it.bounds, &it.content_mask, it.blur_radius.0 * SHADOW_REACH) } else { add(it.element_bounds, &it.content_mask, 0.0) });
         self.paths.iter().for_each(|it| add(it.bounds, &it.content_mask, 0.0));
         self.underlines.iter().for_each(|it| add(it.bounds, &it.content_mask, 0.0));
         self.monochrome_sprites.iter().for_each(|it| add(turned_hull(it.bounds, &it.transformation, TURNED_SPRITE_MARGIN), &it.content_mask, 0.0));
@@ -2073,18 +2074,22 @@ mod tests {
         assert_eq!(scene.drawn_areas().boxes(), [[100., 100., 150., 150.]]);
         scene.insert_primitive(filled(bounds(300., 110., 10000., 10.)));
         assert_eq!(scene.drawn_areas().boxes(), [[100., 100., 150., 150.], [300., 110., 4000., 120.]], "cut at the mask");
-        scene.insert_primitive(Shadow {
+        let shadow = |inset, at| Shadow {
             order: 0,
             blur_radius: ScaledPixels(20.),
-            bounds: bounds(100., 100., 50., 50.),
+            bounds: at,
             corner_radii: Corners::default(),
             content_mask: content_mask.clone(),
             color: Hsla::default(),
             element_bounds: bounds(100., 100., 50., 50.),
             element_corner_radii: Corners::default(),
-            inset: 0,
+            inset,
             pad: 0,
-        });
+        };
+        let mut inner = Scene::default();
+        inner.insert_primitive(shadow(1, bounds(120., 120., 10., 10.)));
+        assert_eq!(inner.drawn_areas().boxes(), [[100., 100., 150., 150.]], "all around its hole");
+        scene.insert_primitive(shadow(0, bounds(100., 100., 50., 50.)));
         assert_eq!(scene.drawn_areas().boxes(), [[40., 40., 210., 210.], [300., 110., 4000., 120.]]);
         // A bar and the display's round corners leave its middle alone.
         scene.insert_primitive(filled(bounds(0., 1980., 20., 20.)));
