@@ -97,7 +97,7 @@ pub struct Roles {
 /// What small words need on their surface (WCAG AA).
 const TEXT_CONTRAST: f32 = 4.5;
 /// What [`Roles`] are made from.
-type RoleKey = [Color; 6];
+type RoleKey = [Color; 9];
 
 thread_local! {
     /// The roles of the palette drawn last.
@@ -107,7 +107,7 @@ thread_local! {
 impl Roles {
     /// The roles of `p`, worked out again only for another palette.
     pub fn of(p: &MandaraPalette) -> Roles {
-        let key = [p.primary, p.secondary, p.tertiary, p.surface_container_high, p.urgent_coral, p.on_surface];
+        let key = [p.primary, p.secondary, p.tertiary, p.surface_base, p.surface_container, p.surface_container_high, p.urgent_coral, p.on_surface, p.on_surface_variant];
         ROLES.with_borrow_mut(|kept| match kept {
             Some((k, dark, roles)) if *k == key && *dark == p.is_dark => *roles,
             _ => {
@@ -329,6 +329,16 @@ pub fn label_with(key: &'static str, name: &str, value: &str, own: impl FnOnce(&
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roles_follow_every_colour_they_are_made_from() {
+        let p = mandara_theme::engine::default_palette(true);
+        let before = Roles::of(&p);
+        let other = MandaraPalette { on_surface_variant: p.primary.with_lightness(0.9), ..p.clone() };
+        assert_ne!(Roles::of(&other).variant_on_highest, before.variant_on_highest);
+        assert_ne!(Roles::of(&MandaraPalette { surface_base: p.primary, ..p.clone() }).outline_variant, before.outline_variant);
+        assert_eq!(Roles::of(&p), before);
+    }
 
     #[test]
     fn headings_in_capitals_become_sentences() {

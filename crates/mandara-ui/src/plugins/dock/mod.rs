@@ -2278,7 +2278,7 @@ impl Render for DockView {
         // The glass: classic or liquid, with its texture (`dock.material`,
         // `dock.texture`), in the components' shared material.
         let material = crate::components::materials::Material::dock(cfg);
-        let glass_r = crate::style::radius(crate::m3::or(cfg.radius, tonal::CORNER).min(thickness / 2.0));
+        let glass_r = crate::style::radius(cfg.radius.min(thickness / 2.0));
         let glass_h = if horizontal { bg.3 } else { bg.2 };
         self.blur.begin();
         self.blur

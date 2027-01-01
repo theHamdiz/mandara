@@ -716,6 +716,10 @@ pub fn register(r: &mut PluginRegistry) {
                     if !tray {
                         return row.children(buttons).into_any_element();
                     }
+                    // On a bar of glass it is a raised part of it.
+                    if let Some(veil) = crate::glass::on_bar(palette, window, cx) {
+                        return row.p(px(TRAY_PAD_PX)).rounded(px(tray_r)).bg(veil.hsla()).children(buttons).into_any_element();
+                    }
                     // A tray of the dock's glass (classic or liquid) under the buttons.
                     let d = &cfg.dock;
                     let material = crate::components::materials::Material {
