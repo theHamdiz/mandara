@@ -276,7 +276,16 @@ impl Fixture {
             xdg_config: None,
             xdg_data_dirs: None,
             release_keys: vec![sign::public_key(test_key()).unwrap()],
+            // What happens without a compositor has its own tests.
+            running: Some("niri"),
+            desktop: "niri".into(),
+            x11: false,
         }
+    }
+
+    /// A machine whose session, `desktop`, Mandara doesn't support.
+    fn elsewhere(&self, family: Family, desktop: &str) -> Facts {
+        Facts { running: None, desktop: desktop.into(), ..self.facts(family) }
     }
 
     /// Verification tests represent a fingerprinted, published binary.
@@ -2749,9 +2758,9 @@ fn no_compositor_offers_a_numbered_choice() {
     let mut host = FakeHost::with(&["pacman", "sudo"]);
     host.tty = true;
     host.choice = Some(2);
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { no_greeter: true, no_autostart: true, ..Default::default() }).unwrap();
+    run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Arch, ""), InstallArgs { no_greeter: true, no_autostart: true, ..Default::default() }).unwrap();
     let text = host.text();
-    assert!(text.contains("  1) MangoWM (recommended) · mangowm\n  2) Niri · niri\n  3) Hyprland · hyprland\n  4) Sway · sway\n  5) River Classic · river-classic\n  6) labwc · labwc\n  0) None: I'll install one myself\n"), "{text}");
+    assert!(text.contains("  1) MangoWM (recommended) · mangowm\n  2) Niri · niri\n  3) Hyprland · hyprland\n  4) Sway · sway\n  5) River Classic · river-classic\n  6) labwc · labwc\n  0) None: stop here, I'll install one myself\n"), "{text}");
     assert!(text.contains("not in Test arch's repositories: Umbriel"));
     assert!(text.contains("asked: Install which one? (0-6)"));
     let ran = host.ran();
@@ -2766,29 +2775,48 @@ fn no_compositor_offers_a_numbered_choice() {
     assert!(niri < setup);
     assert!(!ran.iter().any(|c| c.ends_with(" mangowm") && c.starts_with("sudo")));
 
-    // 0, or no terminal: nothing installed, setup finds what it finds.
+    // 0, or no terminal: it stops, and says what to do.
     for choice in [Some(0), None] {
+        let f = Fixture::new();
         let mut host = FakeHost::with(&["pacman", "sudo"]);
         host.choice = choice;
-        run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { no_greeter: true, no_autostart: true, ..Default::default() }).unwrap();
-        assert!(!host.ran().iter().any(|c| ["mangowm", "niri", "hyprland"].iter().any(|p| *c == format!("sudo pacman -S --needed --noconfirm {p}"))), "{:?}", host.ran());
-        assert!(host.text().contains("none installed; install one yourself"));
-        assert!(host.ran().contains(&format!("{b} setup")));
+        let error = run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Arch, "ubuntu:GNOME"), InstallArgs { no_greeter: true, no_autostart: true, ..Default::default() }).unwrap_err();
+        assert_eq!(error, "Mandara wasn't installed, and nothing was changed.");
+        nothing_changed(&f, &host);
+        let text = host.text();
+        for line in [
+            "You're using GNOME, which Mandara can't run on.",
+            "run the same command again with this at the end: --compositor mango",
+            "The others you can name there: niri, hyprland, sway, river, labwc",
+            "then run the same command again: sudo pacman -S mangowm",
+            "https://mandara.sh/docs/install.html#no-compositor-yet",
+            "use --without-compositor.",
+        ] {
+            assert!(text.contains(line), "{line}: {text}");
+        }
     }
+}
+
+/// Only questions were asked of the system, and no file was written.
+fn nothing_changed(f: &Fixture, host: &FakeHost) {
+    let changing: Vec<String> = host.ran().into_iter().filter(|c| !["pacman -Si ", "apt-cache show ", "apk search ", "river -version", "rpm-ostree status "].iter().any(|query| c.starts_with(query))).collect();
+    assert!(changing.is_empty(), "{changing:?}");
+    let left: Vec<PathBuf> = std::fs::read_dir(f.home()).unwrap().flatten().map(|e| e.path()).collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 #[test]
 fn unattended_installs_only_the_named_compositor() {
     let f = Fixture::new();
-    // --yes alone never picks one.
+    // --yes alone never picks one, so it stops.
     let mut host = FakeHost::with(&["pacman", "sudo"]);
     host.choice = Some(1);
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_greeter: true, ..Default::default() }).unwrap();
-    assert!(host.text().contains("not installing one unasked (--yes): rerun with --compositor mango|niri|hyprland"), "{}", host.text());
-    assert!(!host.ran().iter().any(|c| c == "sudo pacman -S --needed --noconfirm mangowm"));
+    run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Arch, ""), InstallArgs { yes: true, no_greeter: true, ..Default::default() }).unwrap_err();
+    assert!(host.text().contains("with this at the end: --compositor mango") && !host.text().contains("You're using"), "{}", host.text());
+    nothing_changed(&f, &host);
     // --compositor hypr --yes: installed, then set up.
     let mut host = FakeHost::with(&["pacman", "sudo"]);
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_greeter: true, compositor: Some("hypr".into()), ..Default::default() }).unwrap();
+    run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Arch, ""), InstallArgs { yes: true, no_greeter: true, compositor: Some("hypr".into()), ..Default::default() }).unwrap();
     let ran = host.ran();
     assert!(ran.contains(&"sudo pacman -S --needed --noconfirm hyprland".to_string()), "{ran:#?}");
     assert!(ran.contains(&"sudo pacman -S --needed --noconfirm xdg-desktop-portal-hyprland".to_string()));
@@ -2798,15 +2826,16 @@ fn unattended_installs_only_the_named_compositor() {
     assert!(host.text().contains("Hyprland (hyprland)") && !host.text().contains("asked:"), "{}", host.text());
     // Already installed: nothing to do.
     let mut host = FakeHost::with(&["pacman", "sudo", "Hyprland"]);
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_greeter: true, compositor: Some("hyprland".into()), ..Default::default() }).unwrap();
+    run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Arch, ""), InstallArgs { yes: true, no_greeter: true, compositor: Some("hyprland".into()), ..Default::default() }).unwrap();
     assert!(!host.text().contains("Installing a compositor"));
-    // Declined: kept as it is.
+    // Declined: it stops.
+    let f = Fixture::new();
     let mut host = FakeHost::with(&["pacman", "sudo"]);
     host.answers = Some(false);
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { no_greeter: true, compositor: Some("niri".into()), ..Default::default() }).unwrap();
-    assert!(!host.ran().contains(&"sudo pacman -S --needed --noconfirm niri".to_string()));
+    run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Arch, ""), InstallArgs { no_greeter: true, compositor: Some("niri".into()), ..Default::default() }).unwrap_err();
+    nothing_changed(&f, &host);
     assert!(host.text().contains("asked: Niri isn't installed. Install it now (niri, from your distribution's repositories)?"));
-    assert!(host.text().contains("skipped; install Niri yourself, then run `mandara setup --compositor niri`"));
+    assert!(host.text().contains("with this at the end: --compositor niri") && host.text().contains("command again: sudo pacman -S niri"), "{}", host.text());
 }
 
 #[test]
@@ -2821,30 +2850,159 @@ fn compositors_follow_each_familys_repositories() {
     host.choice = Some(1);
     std::fs::create_dir_all(f.root().join("var/lib/apt/lists")).unwrap();
     std::fs::write(f.root().join("var/lib/apt/lists/deb.debian.org_debian_dists_trixie_main_binary-amd64_Packages"), "x").unwrap();
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Debian), InstallArgs { no_greeter: true, ..Default::default() }).unwrap();
-    assert!(host.text().contains("Test debian's repositories don't carry any of them"), "{}", host.text());
-    assert!(!host.ran().iter().any(|c| c.contains("install") && c.ends_with(" hyprland")));
+    run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Debian, ""), InstallArgs { no_greeter: true, ..Default::default() }).unwrap_err();
+    assert!(host.text().contains("Install a supported compositor, then run the same command again."), "{}", host.text());
+    nothing_changed(&f, &host);
+    // Without package lists yet, Hyprland (only some releases carry it) is
+    // suggested to nobody, but still tried for who names it.
+    let bare = Fixture::new();
+    let mut host = FakeHost::with(&["apt-get", "sudo"]);
+    run(&mut host, &FakeProbe::default(), bare.elsewhere(Family::Debian, ""), InstallArgs { yes: true, no_greeter: true, ..Default::default() }).unwrap_err();
+    assert!(host.text().contains("with this at the end: --compositor sway") && !host.text().contains("hyprland"), "{}", host.text());
+    nothing_changed(&bare, &host);
+    let mut host = FakeHost::with(&["apt-get", "sudo"]);
+    run(&mut host, &FakeProbe::default(), bare.elsewhere(Family::Debian, ""), dry(InstallArgs { yes: true, no_greeter: true, compositor: Some("hyprland".into()), ..Default::default() })).unwrap();
+    assert!(!host.text().contains("repositories don't have Hyprland"), "{}", host.text());
     // Fedora: Niri only.
     let mut host = FakeHost::with(&["dnf", "sudo"]);
     host.choice = Some(1);
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Fedora), InstallArgs { no_greeter: true, ..Default::default() }).unwrap();
+    run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Fedora, ""), InstallArgs { no_greeter: true, ..Default::default() }).unwrap();
     assert!(host.text().contains("  1) Niri (recommended) · niri\n  2) Sway · sway\n  3) labwc · labwc\n  0) None"), "{}", host.text());
     assert!(host.ran().contains(&"sudo dnf install -y niri".to_string()));
     // apk lists nothing for a package it lacks.
     let mut host = FakeHost::with(&["apk", "sudo"]);
     host.stdout.insert("apk search -x niri".into(), "niri-25.11-r2\n".into());
     host.choice = Some(1);
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Alpine), InstallArgs { no_greeter: true, ..Default::default() }).unwrap();
+    run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Alpine, ""), InstallArgs { no_greeter: true, ..Default::default() }).unwrap();
     assert!(host.text().contains("  1) Niri (recommended) · niri\n  0) None"), "{}", host.text());
     // Named but not carried: a hint, no install.
     let mut host = FakeHost::with(&["emerge", "sudo"]);
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Gentoo), dry(InstallArgs { no_greeter: true, compositor: Some("niri".into()), ..Default::default() })).unwrap();
-    assert!(host.text().contains("Niri isn't installed, and Test gentoo's repositories don't carry it"), "{}", host.text());
-    // --no-deps: hints only.
+    run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Gentoo, ""), dry(InstallArgs { no_greeter: true, compositor: Some("niri".into()), ..Default::default() })).unwrap();
+    assert!(host.text().contains("Test gentoo's own repositories don't have Niri."), "{}", host.text());
+    // --no-deps: hints only, and it stops.
+    let f = Fixture::new();
     let mut host = FakeHost::with(&["pacman", "sudo"]);
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, no_greeter: true, compositor: Some("niri".into()), ..Default::default() }).unwrap();
-    assert!(host.text().contains("Niri isn't installed (--no-deps)"));
-    assert!(!host.ran().iter().any(|c| c.starts_with("sudo pacman") || c.starts_with("pacman")));
+    run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Arch, ""), InstallArgs { yes: true, no_deps: true, no_greeter: true, compositor: Some("niri".into()), ..Default::default() }).unwrap_err();
+    assert!(host.text().contains("Niri isn't installed.") && !host.text().contains("--compositor niri"), "{}", host.text());
+    nothing_changed(&f, &host);
+}
+
+#[test]
+fn a_compositor_that_cannot_be_used_stops_the_install() {
+    // KWin without Plasma's session never shows at login; River 0.4 dropped
+    // what Mandara needs.
+    for (programs, river, said) in [
+        (&["pacman", "sudo", "kwin_wayland"][..], "", "KWin is installed, but Plasma’s login session isn’t"),
+        (&["pacman", "sudo", "river"], "0.4.1-dev\n", "River 0.4 is installed, but Mandara needs River Classic (0.3)."),
+    ] {
+        for named in [None, Some(if river.is_empty() { "plasma" } else { "river" }.to_string())] {
+            let f = Fixture::new();
+            let mut host = FakeHost::with(programs);
+            host.stdout.insert("river -version".into(), river.into());
+            run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Arch, "GNOME"), InstallArgs { no_greeter: true, compositor: named, ..Default::default() }).unwrap_err();
+            assert!(host.text().contains(said), "{}", host.text());
+            nothing_changed(&f, &host);
+        }
+    }
+    // River Classic, and one whose version can't be read, are fine.
+    for version in ["0.3.12\n", "", "river"] {
+        let f = Fixture::new();
+        let mut host = FakeHost::with(&["pacman", "sudo", "river"]);
+        host.stdout.insert("river -version".into(), version.into());
+        run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Arch, ""), InstallArgs { no_greeter: true, ..Default::default() }).unwrap();
+        assert!(host.text().contains("Mandara is installed."));
+    }
+    // The compositor this session runs on needs no program on $PATH.
+    let f = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), Facts { running: Some("dwl"), ..f.elsewhere(Family::Arch, "") }, InstallArgs { no_greeter: true, ..Default::default() }).unwrap();
+    assert!(host.text().contains("Mandara is installed."));
+}
+
+#[test]
+fn a_compositor_that_fails_to_install_stops_the_install() {
+    let f = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    host.failing.insert("sudo pacman -S --needed --noconfirm niri".into());
+    let args = InstallArgs { yes: true, no_greeter: true, compositor: Some("niri".into()), ..Default::default() };
+    let error = run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Arch, ""), args).unwrap_err();
+    assert_eq!(error, "Niri couldn't be installed, so Mandara wasn't installed either.");
+    assert!(!f.home().join(".local/bin/mandara").exists());
+}
+
+#[test]
+fn the_install_goes_on_without_a_compositor_when_asked_or_already_there() {
+    let f = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Arch, "GNOME"), InstallArgs { yes: true, no_greeter: true, without_compositor: true, ..Default::default() }).unwrap();
+    assert!(host.text().contains("Install a supported compositor, then choose it on your login screen to use Mandara."), "{}", host.text());
+    // Installed now: another run is never refused.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Arch, "GNOME"), InstallArgs { yes: true, no_greeter: true, ..Default::default() }).unwrap();
+    assert!(host.text().contains("Mandara is installed already, so this goes on."), "{}", host.text());
+    // A dry run says where a real one stops.
+    let f = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Arch, ""), dry(InstallArgs { yes: true, no_greeter: true, ..Default::default() })).unwrap();
+    assert!(host.text().contains("A real run stops here."), "{}", host.text());
+}
+
+#[test]
+fn a_session_mandara_cannot_run_on_is_sent_to_the_login_screen() {
+    for (desktop, x11, said) in [
+        ("ubuntu:GNOME", false, Some("You're using GNOME now, where Mandara can't run. Log out and choose Niri on your login screen.")),
+        ("X-Cinnamon", true, Some("You're using Cinnamon now")),
+        ("KDE", true, Some("You're using Plasma (X11) now")),
+        // Plasma on Wayland, or a supported compositor, seen from a shell
+        // that lost its display; and nothing to go by.
+        ("KDE", false, None),
+        ("sway", false, None),
+        ("", false, None),
+        // Never printed as it is.
+        ("\u{1b}[31mdesk", false, None),
+    ] {
+        let f = Fixture::new();
+        let mut host = FakeHost::with(&["pacman", "sudo", "niri"]);
+        run(&mut host, &FakeProbe::default(), Facts { x11, ..f.elsewhere(Family::Arch, desktop) }, InstallArgs { no_greeter: true, ..Default::default() }).unwrap();
+        let text = host.text();
+        assert_eq!(text.contains("Start it:"), said.is_none(), "{desktop}: {text}");
+        assert!(said.is_none_or(|said| text.contains(said)), "{desktop}: {text}");
+        assert_eq!(text.contains("You're using"), said.is_some(), "{desktop}: {text}");
+    }
+}
+
+/// The advice names a compositor Mandara can run on, in every session it
+/// can't.
+#[test]
+fn the_login_advice_names_a_usable_compositor() {
+    let advice = |programs: &[&str], river: &str, facts: fn(Facts) -> Facts| {
+        let f = Fixture::new();
+        let mut host = FakeHost::with(&[&["pacman", "sudo"], programs].concat());
+        host.stdout.insert("river -version".into(), river.into());
+        let done = run(&mut host, &FakeProbe::default(), facts(f.elsewhere(Family::Arch, "")), InstallArgs { no_greeter: true, no_autostart: true, ..Default::default() });
+        if done.is_err() {
+            nothing_changed(&f, &host);
+        }
+        (done, host.text())
+    };
+    const NIRI: &str = "Mandara can't run in this session. Log out and choose Niri on your login screen.";
+    // X11 without a desktop name.
+    let x11 = |facts| Facts { x11: true, ..facts };
+    let (done, text) = advice(&["niri"], "", x11);
+    assert!(done.is_ok() && text.contains(NIRI) && !text.contains("Start it:"), "{text}");
+    // KWin without Plasma's session comes first in the list, but can't be
+    // chosen on a login screen.
+    let gnome = |facts| Facts { desktop: "GNOME".into(), ..facts };
+    let (done, text) = advice(&["kwin_wayland", "niri"], "", gnome);
+    assert!(done.is_ok() && text.contains("Log out and choose Niri on your login screen."), "{text}");
+    // Started from River itself: 0.3 is fine, 0.4 is not.
+    let river = |facts| Facts { running: Some("river"), ..facts };
+    let (done, text) = advice(&["river"], "0.3.12", river);
+    assert!(done.is_ok() && text.contains("Start it:"), "{text}");
+    let (done, text) = advice(&["river"], "0.4.1", river);
+    assert!(done.is_err() && text.contains("River 0.4 is installed, but Mandara needs River Classic (0.3)."), "{text}");
+    let (done, text) = advice(&["river", "niri"], "0.4.1", river);
+    assert!(done.is_ok() && text.contains(NIRI) && !text.contains("Start it:"), "{text}");
 }
 
 #[test]
@@ -2853,7 +3011,7 @@ fn dry_run_shows_the_compositor_plan() {
     unsynced_pacman(&f);
     let mut host = FakeHost::with(&["pacman", "sudo"]);
     host.tty = true;
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), dry(InstallArgs { no_greeter: true, ..Default::default() })).unwrap();
+    run(&mut host, &FakeProbe::default(), f.elsewhere(Family::Arch, ""), dry(InstallArgs { no_greeter: true, ..Default::default() })).unwrap();
     let text = host.text();
     assert!(text.contains("would ask: Install which one? [1] (assuming 1)"), "{text}");
     let sync = text.find("would run: sudo pacman -Syu\n").unwrap();
@@ -2993,7 +3151,7 @@ fn uninstall_removes_only_mandaras_own_plasma_startup_entry() {
 fn an_existing_plasma_session_needs_no_extra_compositor_installation() {
     let f = Fixture::new();
     let mut host = FakeHost::with(&["kwin_wayland", "dnf", "sudo"]);
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Fedora), InstallArgs { compositor: Some("kwin".into()), yes: true, no_deps: true, ..Default::default() }).unwrap();
+    run(&mut host, &FakeProbe::default(), Facts { running: Some("kwin"), ..f.facts(Family::Fedora) }, InstallArgs { compositor: Some("kwin".into()), yes: true, no_deps: true, ..Default::default() }).unwrap();
     assert!(!host.text().contains("Installing a compositor"));
     assert!(host.ran().iter().any(|cmd| cmd.contains("setup --compositor kwin")));
 }
@@ -3058,7 +3216,7 @@ fn failed_kwin_availability_is_not_reported_as_a_config_or_keyboard_error() {
     let check = format!("{bin} setup --check --compositor kwin");
     host.codes.insert(check.clone(), crate::installer::SETUP_AVAILABILITY);
     host.stdout.insert(check, "KWin availability: unable to start probe".into());
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, no_greeter: true, no_autostart: true, compositor: Some("kwin".into()), ..Default::default() }).unwrap();
+    run(&mut host, &FakeProbe::default(), Facts { running: Some("kwin"), ..f.facts(Family::Arch) }, InstallArgs { yes: true, no_deps: true, no_greeter: true, no_autostart: true, compositor: Some("kwin".into()), ..Default::default() }).unwrap();
     let text = host.text();
     assert_eq!(text.matches("KWin availability: unable to start probe").count(), 1, "{text}");
     assert!(!text.contains("your compositor reports errors in its config"));
@@ -3075,12 +3233,12 @@ fn kwin_without_plasmas_session_names_the_package_once() {
     // Setup prints the same sentence; the installer shows it once, as a warning.
     let mut host = FakeHost::with(&["pacman", "sudo", "kwin_wayland"]);
     host.stdout.insert(format!("{bin} setup --compositor kwin"), format!("{hint}\n"));
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args()).unwrap();
+    run(&mut host, &FakeProbe::default(), Facts { running: Some("kwin"), ..f.facts(Family::Arch) }, args()).unwrap();
     assert_eq!(host.text().matches(hint.as_str()).count(), 1, "{}", host.text());
     assert!(host.out.iter().any(|(level, text)| *level == Level::Warn && text.contains("plasma-workspace")));
     // Installing for another compositor still warns: KWin can't be picked at login.
     let mut host = FakeHost::with(&["pacman", "sudo", "kwin_wayland", "niri"]);
-    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { compositor: Some("niri".into()), ..args() }).unwrap();
+    run(&mut host, &FakeProbe::default(), Facts { running: Some("kwin"), ..f.facts(Family::Arch) }, InstallArgs { compositor: Some("niri".into()), ..args() }).unwrap();
     assert_eq!(host.text().matches(hint.as_str()).count(), 1, "{}", host.text());
     // With the session in place (or no KWin at all) nothing is said.
     let sessions = f.root().join("usr/share/wayland-sessions");
@@ -3088,7 +3246,7 @@ fn kwin_without_plasmas_session_names_the_package_once() {
     std::fs::write(sessions.join("plasma.desktop"), "[Desktop Entry]\nName=Plasma (Wayland)\nExec=startplasma-wayland\n").unwrap();
     for programs in [&["pacman", "sudo", "kwin_wayland"][..], &["pacman", "sudo", "niri"][..]] {
         let mut host = FakeHost::with(programs);
-        run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args()).unwrap();
+        run(&mut host, &FakeProbe::default(), Facts { running: Some("kwin"), ..f.facts(Family::Arch) }, args()).unwrap();
         assert!(!host.text().contains("Plasma’s login session"), "{}", host.text());
     }
 }
@@ -3219,6 +3377,41 @@ fn packages_waiting_for_the_reboot_are_not_requested_again() {
     assert!(!host.ran().iter().any(|c| c.contains("rpm-ostree install")), "{:#?}", host.ran());
     assert!(text.contains("Restart your computer"), "{text}");
     assert!(text.contains("Mandara Login's packages arrive with the next boot"), "{text}");
+}
+
+/// Silverblue's GNOME can't run Mandara: a compositor joins the next image,
+/// and one that waits there already counts.
+#[test]
+fn an_image_without_a_compositor_gets_one_for_the_next_boot() {
+    let programs = ["rpm-ostree", "rpm", "sudo"];
+    let facts = |f: &Fixture| Facts { running: None, desktop: "GNOME".into(), ..f.image_facts(BAZZITE, ImageSystem::RpmOstree) };
+    // Nobody to ask: it stops, with the tool this system uses.
+    let f = Fixture::new();
+    let mut host = image_host(ImageSystem::RpmOstree, Family::Fedora, &programs, &[]);
+    host.stdout.insert(OstreeStatus::argv().join(" "), STATUS_BOOTED.into());
+    run(&mut host, &FakeProbe::default(), facts(&f), InstallArgs { yes: true, no_greeter: true, ..Default::default() }).unwrap_err();
+    assert!(host.text().contains("run the same command again: sudo rpm-ostree install --idempotent niri"), "{}", host.text());
+    nothing_changed(&f, &host);
+    // Picked: part of the one transaction.
+    let mut host = image_host(ImageSystem::RpmOstree, Family::Fedora, &programs, &[]);
+    host.stdout.insert(OstreeStatus::argv().join(" "), STATUS_BOOTED.into());
+    host.choice = Some(1);
+    run(&mut host, &FakeProbe::default(), facts(&f), InstallArgs { no_greeter: true, ..Default::default() }).unwrap();
+    assert!(host.ran().iter().any(|c| c.starts_with("sudo rpm-ostree install") && c.contains(" niri")), "{:#?}", host.ran());
+    assert!(host.text().contains("Log out and choose Niri on your login screen."), "{}", host.text());
+    // Added by hand, before the restart.
+    let f = Fixture::new();
+    let mut host = image_host(ImageSystem::RpmOstree, Family::Fedora, &programs, &[]);
+    host.stdout.insert(OstreeStatus::argv().join(" "), STATUS_PENDING.replace("greetd", "niri"));
+    run(&mut host, &FakeProbe::default(), facts(&f), InstallArgs { yes: true, no_greeter: true, ..Default::default() }).unwrap();
+    assert!(host.ran().iter().any(|c| c.contains("setup --compositor niri")), "{:#?}", host.ran());
+    // SteamOS takes no packages.
+    let f = Fixture::new();
+    let mut host = image_host(ImageSystem::SteamOs, Family::Arch, &["pacman", "sudo"], &[]);
+    let steam = Facts { running: None, desktop: String::new(), ..f.image_facts(STEAMOS, ImageSystem::SteamOs) };
+    run(&mut host, &FakeProbe::default(), steam, InstallArgs { compositor: Some("niri".into()), ..Default::default() }).unwrap_err();
+    assert!(host.text().contains("Niri isn't installed.") && !host.text().contains("pacman -S"), "{}", host.text());
+    nothing_changed(&f, &host);
 }
 
 /// An optional package a repository lacks fails the whole transaction:

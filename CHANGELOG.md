@@ -6,7 +6,21 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Monitor brightness works with HDR on Plasma.
+The installer makes sure Mandara can run on your system before it changes
+anything, and monitor brightness works with HDR on Plasma.
+
+### Improved
+
+- **The installer checks for a compositor first.** Mandara needs a Wayland
+  compositor it supports. If you have none, the installer now tells you before
+  touching your system and offers to install one from your distribution. If
+  you'd rather do that yourself, it stops with nothing changed and shows the
+  command to run. It also notices a compositor that can't work, such as River
+  0.4 or KWin without Plasma's login session. To install Mandara first and add a
+  compositor later, use `--without-compositor`.
+- **It tells you where to go next.** Installing from GNOME, Cinnamon or another
+  desktop Mandara can't run on? The last line now says which session to choose on
+  your login screen, instead of a command that wouldn't work there.
 
 ### Fixed
 
