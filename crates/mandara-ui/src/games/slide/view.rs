@@ -352,7 +352,7 @@ impl Render for SlideView {
         }
         self.catch_up(cx);
         self.forget_choice(cx);
-        let palette = crate::glass::surface_palette(window, cx);
+        let palette = self.frame.palette(style, window, cx);
         let model = self.frame.model.clone();
         let m = model.read(cx);
         let animate = m.settings.animations && !mandara_core::spring::motion_profile().reduce;

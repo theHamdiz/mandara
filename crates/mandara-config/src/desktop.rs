@@ -504,6 +504,9 @@ pub struct LockConfig {
     #[serde(default)]
     pub look_version: u32,
     pub design: LockDesign,
+    /// `design` was picked, and stays in every design language. Until then
+    /// Material brings its own.
+    pub design_picked: bool,
     pub clock_style: LockClockStyle,
     /// Clock size scale factor (0.6–1.5).
     pub clock_scale: f32,
@@ -585,6 +588,7 @@ impl Default for LockConfig {
             widgets: crate::preauth::Widgets::default(),
             look_version: crate::upgrade::LOCK_LOOK_VERSION,
             design: LockDesign::Mandara,
+            design_picked: false,
             clock_style: LockClockStyle::Classic,
             clock_scale: defaults::LOCK_CLOCK_SCALE,
             clock_color: LockClockColor::Surface,

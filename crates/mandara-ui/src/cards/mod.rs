@@ -346,9 +346,17 @@ impl Root {
         }
         let palette = mandara_core::frame_palette(window, cx);
         let (x, y, w, h) = self.place.rect;
+        let (scale, faded) = {
+            let cfg = crate::state::config(cx).read(cx).get();
+            let widget = cfg.desktop.widgets.get(&self.place.widget);
+            if dc::GAMES.contains(&self.place.card.as_str()) && widget.is_some_and(|w| card_opts::<dc::GameCardOptions>(w).style != dc::GameStyle::Glass) {
+                return None;
+            }
+            // (The box of bars fades with its bars; other cards don't.)
+            (widget.map_or(1.0, |w| w.place.scale()), widget.filter(|_| self.place.card == FRAMED_BARS).map_or(1.0, |w| w.place.opacity()))
+        };
         let behind = crate::glass::behind(&self.place.output, (x as f32, y as f32), &palette, window, cx)?;
-        let scale = crate::state::config(cx).read(cx).get().desktop.widgets.get(&self.place.widget).map_or(1.0, |w| w.place.scale());
-        let shown = self.fades.as_ref().map_or(1.0, |card| card.read(cx).shown());
+        let shown = self.fades.as_ref().map_or(faded, |card| card.read(cx).shown());
         let (w, h) = (w as f32 - 2.0 * SHADOW_PAD_PX, h as f32 - 2.0 * SHADOW_PAD_PX);
         Some(gpui::div().absolute().left(px(SHADOW_PAD_PX)).top(px(SHADOW_PAD_PX)).w(px(w)).h(px(h)).opacity(shown).child(behind.pane(px(crate::style::card_radius() * scale))))
     }

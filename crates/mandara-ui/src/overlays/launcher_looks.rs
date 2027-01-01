@@ -708,7 +708,8 @@ impl LauncherView {
                 .when(!on, |el| el.hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())))
                 .child(label)
         };
-        let mut row = div().id("launcher-chips").h(px(chips_h())).flex_none().row().gap(px(chip_gap())).overflow_x_scroll()
+        let row = if modes.is_some() { div().id("launcher-chips").row().overflow_x_scroll() } else { self.chip_strip.row("launcher-chips") };
+        let mut row = row.h(px(chips_h())).flex_none().gap(px(chip_gap()))
             .when(crate::components::chips::filter_chip(design, false).row_line, |el| el.border_b_1().border_color(crate::components::chips::tab_line(palette).hsla()))
             .when(modes.is_some(), |el| el.flex_row())
             .when_some(focus.as_ref(), |el, (scroll, _)| el.track_scroll(scroll));
@@ -717,12 +718,19 @@ impl LauncherView {
         for child in 0..count {
             let index = super::beacon_keyboard::category_child(child, count, rtl);
             if index == 0 {
-                row = row.child(chip("launcher-chip-all".into(), t("All").into(), self.page().is_none(), 0).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_category(None, cx))));
+                row = row.child(chip("launcher-chip-all".into(), t("All").into(), self.page().is_none(), 0).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    if !this.chip_strip.dragged() {
+                        this.set_category(None, cx);
+                    }
+                })));
                 continue;
             }
             let n = index - 1;
             let f = self.categories[n];
             row = row.child(chip(SharedString::from(format!("launcher-chip-{n}")), f.label(), self.page() == Some(f), n + 1).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if this.chip_strip.dragged() {
+                    return;
+                }
                 let next = if this.page() == Some(f) { None } else { Some(f) };
                 this.set_category(next, cx);
             })));

@@ -5590,6 +5590,11 @@ pub fn set(cfg: &ShellConfig, setting: &Setting, value: Value) -> Result<ShellCo
         // before does as chosen.
         *older = Value::from(value == jannah_reminders::MORNING);
     }
+    if setting.path == "/lock/design"
+        && let Some(picked) = root.pointer_mut("/lock/design_picked")
+    {
+        *picked = Value::from(true);
+    }
     let path = config_path(&root, setting.path);
     let mut cursor = &mut root;
     let mut parts = path.trim_start_matches('/').split('/').peekable();

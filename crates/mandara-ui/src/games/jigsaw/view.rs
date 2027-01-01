@@ -956,7 +956,7 @@ impl Render for JigsawView {
         if self.step_glide(Instant::now()) || model.read(cx).revealed(Instant::now()) < 1.0 {
             window.request_animation_frame();
         }
-        let palette = crate::glass::surface_palette(window, cx);
+        let palette = self.frame.palette(style, window, cx);
         let m = model.read(cx);
         let look = Look { p: &palette, accent: m.settings.accent.color(&palette), u: layout.u };
         let cell = if m.game.is_some() { need as f32 / scale } else { f32::MAX };

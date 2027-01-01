@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 use gpui::layer_shell::{Anchor as LayerAnchor, KeyboardInteractivity, Layer};
 use gpui::{
     AnyElement, App, AppContext as _, Context, CursorStyle, Entity, FocusHandle, FontWeight, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, WindowHandle, div, prelude::FluentBuilder as _, px,
+    MouseUpEvent, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, WindowHandle, div, prelude::FluentBuilder as _, px,
 };
 use mandara_config::ShellConfig;
 use mandara_config::desktop_cards::{self as dc, MIRRORED_BARS, WAVE};
@@ -814,7 +814,7 @@ pub fn enter_on(output: Option<&str>, cx: &mut App) {
                     focus.focus(window, cx);
                 }
                 let sub = cx.observe(&m, |_, _, cx| cx.notify());
-                EditView { output: name, model: m, focus, appear: SpringValue::new(0.0, APPEAR_SPRING), clock: FrameClock::new(), _sub: sub }
+                EditView { output: name, model: m, focus, appear: SpringValue::new(0.0, APPEAR_SPRING), clock: FrameClock::new(), popup_scroll: ScrollHandle::new(), _sub: sub }
             })
         });
         match opened {
@@ -849,6 +849,8 @@ struct EditView {
     focus: FocusHandle,
     appear: SpringValue<f32>,
     clock: FrameClock,
+    /// Where a popup taller than the display is scrolled to.
+    popup_scroll: ScrollHandle,
     _sub: Subscription,
 }
 
@@ -1099,6 +1101,9 @@ impl Render for EditView {
         let accent = readable(palette.primary, &palette);
         let guides: Vec<Guide> = m.guides.iter().filter(|(o, _)| *o == self.output).map(|(_, g)| *g).collect();
         let popup = m.popup.clone().filter(|p| p.output == self.output);
+        if popup.is_none() {
+            self.popup_scroll.set_offset(Default::default());
+        }
         let outlines: Vec<AnyElement> = items.iter().flat_map(|it| self.outline(it, &m, size, &palette, cx)).collect();
         let toolbar = self.toolbar(&m, size, safe, &palette, cx);
         let guide_els = guides.into_iter().map(|g| match g {
@@ -1107,7 +1112,8 @@ impl Render for EditView {
         });
         let popup_el = popup.map(|pp| {
             let entries = popup_entries(&pp.kind, &pp.output, &cfg, cx);
-            let h = menu::height(&entries);
+            let most = menu::room(size.1);
+            let h = menu::height(&entries).min(most);
             let w = menu::menu_w();
             let at = if pp.up { (pp.at.0 - w / 2.0, pp.at.1) } else { pp.at };
             let ((x, y), _) = menu::place(at, (w, h), size, crate::bidi::rtl() && !pp.up, pp.up);
@@ -1129,7 +1135,7 @@ impl Render for EditView {
                     }
                 });
             });
-            menu::card("edit-popup-row", &entries, pp.hover, w, 1.0, &palette, None, cx, pick, hover).id("edit-popup").occlude().absolute().left(px(x)).top(px(y))
+            menu::card("edit-popup-row", &entries, pp.hover, (w, most), &self.popup_scroll, 1.0, &palette, None, cx, pick, hover).id("edit-popup").occlude().absolute().left(px(x)).top(px(y))
         });
         let output = self.output.clone();
         div()

@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
 use gpui::{
-    App, AppContext as _, Context, Div, FocusHandle, FontWeight, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render, SharedString,
+    App, AppContext as _, Context, Div, FocusHandle, FontWeight, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Window, WindowHandle, div, prelude::FluentBuilder as _, px,
 };
 use mandara_config::ShellConfig;
@@ -478,6 +478,19 @@ pub fn height(entries: &[Entry]) -> f32 {
     pad() * 2.0 + entries.len() as f32 * row_h() + seps * sep_h()
 }
 
+/// The most of a menu a display `screen_h` high has room for; the rest
+/// scrolls.
+pub fn room(screen_h: f32) -> f32 {
+    (screen_h - 2.0 * EDGE).max(row_h())
+}
+
+/// Scrolls row `i` of a menu into view.
+fn reveal(scroll: &ScrollHandle, entries: &[Entry], i: Option<usize>) {
+    if let Some(i) = i {
+        scroll.scroll_to_item(i + entries.windows(2).take(i).filter(|w| w[0].group != w[1].group).count());
+    }
+}
+
 /// Top of row `i` inside its card.
 pub fn row_top(entries: &[Entry], i: usize) -> f32 {
     let seps = entries.windows(2).take(i).filter(|w| w[0].group != w[1].group).count() as f32;
@@ -539,25 +552,26 @@ pub fn glass(palette: &MandaraPalette) -> Color {
 
 /// A menu card (glass, sheen, specular rim, elevation at openness `p`)
 /// with its rows; the caller positions it. `key` keeps element ids apart
-/// when two cards are shown (a flyout).
+/// when two cards are shown (a flyout). One taller than `most` scrolls.
 #[allow(clippy::too_many_arguments)]
-pub fn card<V: 'static>(key: &'static str, entries: &[Entry], hover: Option<usize>, width: f32, p: f32, palette: &MandaraPalette, behind: Option<&crate::glass::Behind>, cx: &mut Context<V>, on_pick: OnRow<V>, on_hover: OnHover<V>) -> Div {
+pub fn card<V: 'static>(key: &'static str, entries: &[Entry], hover: Option<usize>, (width, most): (f32, f32), scroll: &ScrollHandle, p: f32, palette: &MandaraPalette, behind: Option<&crate::glass::Behind>, cx: &mut Context<V>, on_pick: OnRow<V>, on_hover: OnHover<V>) -> Div {
     let base = glass(palette);
     let (lift, drop) = if crate::m3::on() { (0.0, 0.0) } else { SHEEN };
     let mut shadow = elevation(palette, p);
     if behind.is_none() && !crate::m3::on() {
         shadow.extend(rim(palette));
     }
-    let mut list = div().flex().flex_col();
+    let whole = height(entries);
+    let mut list = div().id((key, usize::MAX)).size_full().flex().flex_col().when(whole > most, |el| el.overflow_y_scroll().track_scroll(scroll).scroll_fade(px(row_h() / 2.0)));
     for (i, e) in entries.iter().enumerate() {
         if i > 0 && entries[i - 1].group != e.group {
-            list = list.child(div().h(px(sep_h())).flex().items_center().px(px(row_pad())).child(div().w_full().h(px(1.0)).bg(palette.on_surface.with_alpha(DIVIDER_ALPHA).hsla())));
+            list = list.child(div().flex_none().h(px(sep_h())).flex().items_center().px(px(row_pad())).child(div().w_full().h(px(1.0)).bg(palette.on_surface.with_alpha(DIVIDER_ALPHA).hsla())));
         }
         list = list.child(row(key, i, e, hover == Some(i), behind.is_some(), palette, cx, on_pick.clone(), on_hover.clone()));
     }
     div()
         .w(px(width))
-        .h(px(height(entries)))
+        .h(px(whole.min(most)))
         .p(px(pad()))
         .rounded(px(crate::style::radius(radius())))
         .bodied(behind, crate::style::radius(radius()), mandara_core::oklab_gradient(ANGLE_DOWN_DEG, base.lighten(lift), base.lighten(drop)))
@@ -588,6 +602,7 @@ fn row<V: 'static>(key: &'static str, i: usize, e: &Entry, hovered: bool, clear:
     let hint = e.hint.as_ref().map(|h| hint_el(h, palette));
     div()
         .id((key, i))
+        .flex_none()
         .h(px(row_h()))
         .px(px(row_pad()))
         .rounded(px(crate::style::radius(row_radius())))
@@ -717,6 +732,9 @@ pub struct DesktopMenu {
     sub_hover: Option<usize>,
     sub_open: SpringValue<f32>,
     sub_clock: FrameClock,
+    /// Where menus taller than the display are scrolled to.
+    scroll: ScrollHandle,
+    sub_scroll: ScrollHandle,
     focus: FocusHandle,
     sheet: Sheet,
 }
@@ -788,9 +806,14 @@ impl DesktopMenu {
                 self.sub_hover = None;
             }
             "escape" => self.sheet.close(),
-            "up" | "down" if self.sub && self.sub_hover.is_some() => self.sub_hover = step(self.sub_hover, add_entries(cx).len(), key == "up"),
+            "up" | "down" if self.sub && self.sub_hover.is_some() => {
+                let rows = add_entries(cx);
+                self.sub_hover = step(self.sub_hover, rows.len(), key == "up");
+                reveal(&self.sub_scroll, &rows, self.sub_hover);
+            }
             "up" | "down" => {
                 self.hover = step(self.hover, self.entries.len(), key == "up");
+                reveal(&self.scroll, &self.entries, self.hover);
                 self.sub = false;
             }
             k if k == open_key && self.hover.is_some() && self.hover == self.add_row() => {
@@ -824,12 +847,13 @@ impl Render for DesktopMenu {
         if self.sheet.gone() {
             return div().into_any_element();
         }
-        let h = height(&self.entries);
+        let most = room(screen.1);
+        let h = height(&self.entries).min(most);
         let ((x, y), down) = place(self.at, (menu_w(), h), screen, rtl, false);
         let slide = (1.0 - p.clamp(0.0, 1.0)) * OPEN_SLIDE * if down { -1.0 } else { 1.0 };
         let on_pick: OnRow<Self> = Rc::new(|this, i, window, cx| this.pick(i, window, cx));
         let on_hover: OnHover<Self> = Rc::new(|this, i, cx| this.hover_main(i, cx));
-        let main = card("desktop-menu-row", &self.entries, self.hover, menu_w(), p, &palette, behind.as_ref(), cx, on_pick, on_hover);
+        let main = card("desktop-menu-row", &self.entries, self.hover, (menu_w(), most), &self.scroll, p, &palette, behind.as_ref(), cx, on_pick, on_hover);
 
         // The flyout follows its own (quicker) spring.
         let reduce = mandara_core::spring::motion_profile().reduce;
@@ -842,10 +866,13 @@ impl Render for DesktopMenu {
             self.sub_clock.idle();
         }
         let q = self.sub_open.value().clamp(0.0, 1.0);
+        if q == 0.0 {
+            self.sub_scroll.set_offset(Default::default());
+        }
         let sub = (q > 0.0).then(|| {
             let rows = add_entries(cx);
-            let sh = height(&rows);
-            let row_y = y + self.add_row().map_or(0.0, |i| row_top(&self.entries, i));
+            let sh = height(&rows).min(most);
+            let row_y = y + self.add_row().map_or(0.0, |i| row_top(&self.entries, i)) + f32::from(self.scroll.offset().y);
             let (sx, sy) = place_sub(x, row_y, (sub_w(), sh), screen, rtl);
             let toward = if sx < x { 1.0 } else { -1.0 };
             let pick: OnRow<Self> = Rc::new(|this, i, window, cx| this.pick_sub(i, window, cx));
@@ -855,7 +882,7 @@ impl Render for DesktopMenu {
                     cx.notify();
                 }
             });
-            card("desktop-menu-sub", &rows, self.sub_hover, sub_w(), q, &palette, behind.as_ref(), cx, pick, hover)
+            card("desktop-menu-sub", &rows, self.sub_hover, (sub_w(), most), &self.sub_scroll, q, &palette, behind.as_ref(), cx, pick, hover)
                 .id("desktop-menu-sub")
                 .occlude()
                 .absolute()
@@ -974,7 +1001,7 @@ fn open_with(output: &str, at: (f32, f32), known: Option<(f32, f32)>, held: bool
             cx.new(|cx| {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
-                DesktopMenu { output, at, size, entries, hover: None, sub: false, sub_hover: None, sub_open: SpringValue::new(0.0, SUB_SPRING), sub_clock: FrameClock::new(), focus, sheet: Sheet::new(OPEN_SPRING) }
+                DesktopMenu { output, at, size, entries, hover: None, sub: false, sub_hover: None, sub_open: SpringValue::new(0.0, SUB_SPRING), sub_clock: FrameClock::new(), scroll: ScrollHandle::new(), sub_scroll: ScrollHandle::new(), focus, sheet: Sheet::new(OPEN_SPRING) }
             })
         })
         .map(Shown::Classic)
@@ -1138,6 +1165,17 @@ mod tests {
         assert_eq!(menu_surface_size(Some((0.0, 1080.0)), startup_first), (1707.0, 960.0));
         assert_eq!(menu_surface_size(Some((f32::NAN, 1080.0)), startup_first), (1707.0, 960.0));
         assert_eq!(menu_surface_size(None, || (0.0, 0.0)), (MIN_SURFACE_SIDE, MIN_SURFACE_SIDE));
+    }
+
+    /// However many rows, a menu ends above the display's edge.
+    #[test]
+    fn a_menu_never_leaves_the_display() {
+        let long = 2000.0_f32;
+        for h in [480.0, 720.0, 1080.0] {
+            let most = long.min(room(h));
+            let ((_, y), _) = place((300.0, h - 20.0), (200.0, most), (1280.0, h), false, false);
+            assert!(y >= EDGE && y + most <= h - EDGE, "{h}: {y} + {most}");
+        }
     }
 
     #[test]
