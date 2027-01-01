@@ -1,7 +1,7 @@
 # Maintainer: Ahmad Hamdi <ahmad dot hamdi dot emara at gmail dot com>
 
 pkgname=mandara-shell
-pkgver=0.83.0
+pkgver=0.85.0
 pkgrel=1
 pkgdesc="GPU-accelerated, design-first desktop shell for sixteen Wayland compositors, written in Rust"
 arch=('x86_64' 'aarch64')
@@ -30,7 +30,7 @@ backup=('etc/pam.d/mandara-lock')
 # Cargo does its own (fat) LTO; makepkg's -flto would also reach the C parts.
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('53cd79ade326eadfa372e76915e1be90f59a5aefd0e6f7396bf2364e98452d65')
+sha256sums=('4cb5bd03b5d8f71e233843d7b654089322e7aa57acf29414670bcdd517abe04d')
 
 prepare() {
   cd "mandara-$pkgver"
@@ -72,6 +72,10 @@ package() {
   install -Dm644 packaging/org.mandara.studio.desktop -t "$pkgdir/usr/share/applications/"
   install -Dm644 packaging/org.mandara.studio.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
   install -Dm644 packaging/pam/mandara-lock "$pkgdir/etc/pam.d/mandara-lock"
+  # Removing the package brings back the login screen used before.
+  if [ -f packaging/arch/mandara-login.hook ]; then
+    install -Dm644 packaging/arch/mandara-login.hook -t "$pkgdir/usr/share/libalpm/hooks/"
+  fi
   install -d "$pkgdir/usr/share/mandara/locales"
   cp -r --no-preserve=ownership target/langpacks/. "$pkgdir/usr/share/mandara/locales/"
   install -Dm644 README.md PLUGINS.md -t "$pkgdir/usr/share/doc/$pkgname/"

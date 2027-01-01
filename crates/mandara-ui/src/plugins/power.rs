@@ -70,6 +70,7 @@ use super::panel_fx::{
     switch, wash,
 };
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::{reveal, text, tokens};
@@ -871,7 +872,7 @@ fn battery_hero(d: &PowerDevice, named: bool, history: Option<&(Instant, Duratio
             div()
                 .ltr_row()
                 .items_start()
-                .child(div().font_features(tabular_nums()).text_size(px(GAUGE_VALUE_PX)).line_height(px(GAUGE_VALUE_LINE_PX)).font_weight(FontWeight::LIGHT).child(figure.to_string()))
+                .child(div().font_features(tabular_nums()).display_text(GAUGE_VALUE_PX, FontWeight::LIGHT).line_height(px(GAUGE_VALUE_LINE_PX)).child(figure.to_string()))
                 .child(div().mt(px(GAUGE_UNIT_DROP_PX)).text_size(px(GAUGE_UNIT_PX)).font_weight(FontWeight::LIGHT).text_color(muted.hsla()).child("%")),
         )
         .child(state)
@@ -1063,7 +1064,7 @@ fn info_card(icon_name: &'static str, title: &'static str, hint: impl Into<Share
         .row()
         .items_center()
         .gap(px(tokens::MD))
-        .child(icon_chip(icon_name, readable(tint, palette), INFO_CHIP_PX))
+        .child(icon_chip(icon_name, readable(tint, palette), INFO_CHIP_PX, palette))
         .child(
             div()
                 .flex_1()
@@ -1092,7 +1093,7 @@ fn limit_card(d: &PowerDevice, m: &Shared, busy: bool, radius: f32, palette: &Ma
             .gap(px(tokens::MD))
             .cursor_pointer()
             .when(busy, |el| el.opacity(LIMIT_BUSY_OPACITY))
-            .child(icon_chip("heart", readable(palette.success_emerald, palette), LIMIT_CHIP_PX))
+            .child(icon_chip("heart", readable(palette.success_emerald, palette), LIMIT_CHIP_PX, palette))
             .child(
                 div()
                     .flex_1()
@@ -1122,7 +1123,7 @@ fn peripheral_row(d: &PowerDevice, low_percent: f64, palette: &MandaraPalette) -
         .row()
         .items_center()
         .gap(px(PERIPH_GAP_PX))
-        .child(
+        .child(crate::components::badges::badge(crate::style::badge_shape(), kind_icon(d.kind), kind_icon(d.kind), palette.secondary, PERIPH_GLYPH_BOX_PX, palette).unwrap_or_else(|| {
             div()
                 .size(px(PERIPH_GLYPH_BOX_PX))
                 .flex_none()
@@ -1131,8 +1132,8 @@ fn peripheral_row(d: &PowerDevice, low_percent: f64, palette: &MandaraPalette) -
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(kind_icon(d.kind), PERIPH_GLYPH_PX, palette.on_surface_variant)),
-        )
+                .child(icon(kind_icon(d.kind), PERIPH_GLYPH_PX, palette.on_surface_variant))
+        }))
         .child(
             div()
                 .flex_1()
@@ -1624,7 +1625,8 @@ impl View {
 
             // ── Peripherals ──────────────────────────────────────────────
             if !peripherals.is_empty() {
-                let list = glass_card(palette).rounded(px(card_r)).p(px(PERIPH_CARD_PAD_PX)).flex().flex_col().children(peripherals.iter().map(|d| peripheral_row(d, peripheral_low, palette)));
+                let rows = peripherals.iter().map(|d| peripheral_row(d, peripheral_low, palette));
+                let list = super::panel_fx::list_card(palette, card_r, PERIPH_CARD_PAD_PX).flex().flex_col().children(crate::components::lists::items(palette, 0.0, rows));
                 let h = SECTION_H + SECTION_GAP + PERIPH_CARD_PAD_PX * 2.0 + PERIPHERAL_H * peripherals.len() as f32;
                 push(div().flex().flex_col().gap(px(SECTION_GAP)).child(section(t("Devices"), palette, None)).child(list).into_any_element(), h, &mut blocks);
             }

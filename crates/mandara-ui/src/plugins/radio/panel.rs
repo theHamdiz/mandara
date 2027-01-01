@@ -662,7 +662,7 @@ fn station_row(index: usize, st: Station<'_>, current: Option<&str>, favourite: 
         .h(px(ROW_H_PX))
         .px(px(ROW_PAD_X_PX))
         .flex_none()
-        .rounded(px(crate::style::radius(ROW_ART_RADIUS_PX + 4.0)))
+        .rounded(px(crate::components::lists::radius(crate::style::radius(ROW_ART_RADIUS_PX + 4.0))))
         .row()
         .items_center()
         .gap(px(tokens::MD))
@@ -875,6 +875,7 @@ fn stations(shared: &Shared, s: &Settings, search: &Entity<TextField>, palette: 
         rows.push(station_row(i, st, current.as_deref(), lib.is_favourite(st.id()), s, palette, flash, edit));
     }
     let found_none = rows.is_empty();
+    let rows = crate::components::lists::items(palette, LIST_GAP_PX, rows);
     // The directory, on request.
     let dir = &m.directory;
     let mut dir_rows: Vec<AnyElement> = Vec::new();
@@ -895,9 +896,8 @@ fn stations(shared: &Shared, s: &Settings, search: &Entity<TextField>, palette: 
             dir_rows.push(caption(e.clone(), palette).into_any_element());
         } else {
             dir_rows.push(caption(tf("{n} from radio-browser.info", &[("n", &dir.results.len())]), palette).into_any_element());
-            for (i, f) in dir.results.iter().enumerate() {
-                dir_rows.push(found_row(i, f, current.as_deref(), palette));
-            }
+            let found = dir.results.iter().enumerate().map(|(i, f)| found_row(i, f, current.as_deref(), palette));
+            dir_rows.extend(crate::components::lists::items(palette, tokens::XS, found));
         }
     }
     drop(m);
@@ -943,7 +943,7 @@ fn found_row(i: usize, f: &directory::Found, current: Option<&str>, palette: &Ma
         .id(("radio-found", i))
         .h(px(ROW_H_PX))
         .px(px(ROW_PAD_X_PX))
-        .rounded(px(crate::style::radius(ROW_ART_RADIUS_PX + 4.0)))
+        .rounded(px(crate::components::lists::radius(crate::style::radius(ROW_ART_RADIUS_PX + 4.0))))
         .row()
         .items_center()
         .gap(px(tokens::MD))

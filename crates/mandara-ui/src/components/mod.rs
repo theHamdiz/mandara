@@ -18,17 +18,20 @@
 //! "subpixel" quads for smooth diagonals), never tessellated paths, and in
 //! palette tokens only.
 
+pub mod badges;
 pub mod buttons;
 pub mod chips;
 pub mod cut;
 pub mod grain;
 pub mod inputs;
+pub mod lists;
 pub mod materials;
 pub mod motion;
 pub mod progress;
+pub mod ripple;
 pub mod shapes;
 pub mod surfaces;
 pub mod tonal;
 pub mod toggles;
 
-pub use mandara_config::components::{ButtonDesign, CardStyle, ChipDesign, ComponentPreset, InputDesign, ProgressDesign, SurfaceCorners, ToggleDesign};
+pub use mandara_config::components::{BadgeShape, ButtonDesign, CardStyle, ChipDesign, ComponentPreset, InputDesign, ListDesign, PressFeedback, ProgressDesign, SurfaceCorners, TileDesign, ToggleDesign};

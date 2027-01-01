@@ -68,6 +68,15 @@ fn bar_pointer(root: &serde_json::Value, ptr: &str) -> String {
     format!("/bars/{id}/{rest}")
 }
 
+/// `config set` on the contrast switch from before its three levels, as the
+/// level it means now.
+fn old_contrast(ptr: &str, new: serde_json::Value) -> (&str, serde_json::Value) {
+    match new.as_bool() {
+        Some(high) if ptr == "/theme/adjustments/high_contrast" => ("/theme/adjustments/contrast", if high { "high" } else { "standard" }.into()),
+        _ => (ptr, new),
+    }
+}
+
 /// Writes `new` at JSON pointer `ptr`. Missing keys are created only inside
 /// free-form tables (`/plugins/settings/...`); elsewhere the path must exist.
 fn set_pointer(
@@ -699,6 +708,9 @@ pub fn register(r: &mut PluginRegistry) {
                 "fidelity",
                 "fruit-salad",
                 "monochrome",
+                "neutral",
+                "content",
+                "rainbow",
             ]),
         )
         .arg(ArgSpec::optional(
@@ -1688,8 +1700,9 @@ pub fn register(r: &mut PluginRegistry) {
                     serde_json::from_str(&raw).unwrap_or(serde_json::Value::String(raw));
                 let mut value = serde_json::to_value(&*config(cx).read(cx).snapshot())
                     .map_err(|e| e.to_string())?;
-                let path = bar_pointer(&value, &ptr);
-                set_pointer(&mut value, &path, new.clone())?;
+                let (set, level) = old_contrast(&ptr, new.clone());
+                let path = bar_pointer(&value, set);
+                set_pointer(&mut value, &path, level)?;
                 let mut next: mandara_config::ShellConfig = serde_json::from_value(value)
                     .map_err(|e| format!("invalid value for {ptr}: {e}"))?;
                 // Keep bar order and map consistent so a later `bars style`
@@ -2221,6 +2234,14 @@ mod panel_tests {
     use super::*;
 
     /// Opening a panel that doesn't exist used to answer that it was open.
+    #[test]
+    fn the_old_contrast_switch_still_sets_contrast() {
+        let (high, low) = (serde_json::json!("high"), serde_json::json!("standard"));
+        assert_eq!(super::old_contrast("/theme/adjustments/high_contrast", true.into()), ("/theme/adjustments/contrast", high));
+        assert_eq!(super::old_contrast("/theme/adjustments/high_contrast", false.into()), ("/theme/adjustments/contrast", low));
+        assert_eq!(super::old_contrast("/bar/show_seconds", true.into()), ("/bar/show_seconds", true.into()));
+    }
+
     #[test]
     fn only_a_plugin_with_a_panel_opens_one() {
         let mut registry = PluginRegistry::default();

@@ -46,7 +46,7 @@ mod tui;
 pub use args::{InstallArgs, UninstallArgs};
 pub use family::Family;
 pub use image::ImageSystem;
-pub use installer::{Facts, Installer, LoginProbe};
+pub use installer::{Facts, Installer, LoginProbe, LoginRemoval};
 pub use pkg::{PackageManager, Privilege};
 
 use host::SystemHost;
@@ -63,6 +63,6 @@ pub fn install(args: InstallArgs, probe: &dyn LoginProbe, running: Option<&str>)
 pub fn uninstall(args: UninstallArgs, probe: &dyn LoginProbe) -> Result<(), String> {
     let mut host = SystemHost::new();
     let facts = Facts::detect(&host, None, None);
-    let args = InstallArgs { prefix: args.prefix, dry_run: args.dry_run, uninstall: true, ..Default::default() };
+    let args = InstallArgs { prefix: args.prefix, dry_run: args.dry_run, no_greeter: args.keep_login_screen, uninstall: true, ..Default::default() };
     Installer::new(&mut host, probe, facts, args).uninstall()
 }

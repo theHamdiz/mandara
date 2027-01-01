@@ -197,7 +197,7 @@ fn plugin_rows(pages: &[StudioPage], current: Option<&(String, String)>, open: b
 }
 
 /// The settings Home offers directly (config paths in the registry).
-pub(super) const QUICK_SETTINGS: &[&str] = &["/theme/mode", "/bar/layout", "/night_light/enabled", "/motion/reduce_motion", "/theme/adjustments/high_contrast"];
+pub(super) const QUICK_SETTINGS: &[&str] = &["/theme/mode", "/bar/layout", "/night_light/enabled", "/motion/reduce_motion", "/theme/adjustments/contrast"];
 
 /// Matching settings and pages per section for a search query; settings
 /// of a plugin that is off don't count, as the page doesn't show them.

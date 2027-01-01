@@ -2,11 +2,13 @@
 
 use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
+use mandara_i18n::{t, tf};
 
-use crate::install::{InstallPlan, Kiosk, UninstallPlan};
+use crate::install::{InstallPlan, Kiosk};
 use crate::keyring_pam::{Action, KeyringPlan};
 use crate::manager::{self, RestorePlan, Runner as _, SwitchPlan, SysRoot, SystemRunner};
 use crate::power_rule::PowerRulePlan;
+use crate::uninstall::{self, UninstallPlan};
 
 #[derive(Args, Debug, Clone)]
 pub struct GreeterArgs {
@@ -94,11 +96,26 @@ pub enum GreeterAction {
         #[arg(long)]
         from: Option<std::path::PathBuf>,
     },
-    /// Restore the previous greetd config and print how to re-enable the
-    /// previous display manager (--apply runs it).
+    /// Remove Mandara Login and go back to the login screen used before it
+    /// (another installed one, or the text login, when that one is gone).
+    /// Prints the plan; --apply carries it out (root only). Nothing is
+    /// started or stopped: it takes effect at the next boot.
+    #[command(about = t("Remove Mandara Login and bring back the login screen used before it. Only shows the plan unless you apply it."))]
     Uninstall {
-        #[arg(long)]
+        /// Go back and remove Mandara Login.
+        #[arg(long, help = t("Carry out the plan (needs administrator rights)."))]
         apply: bool,
+        /// Only print the plan.
+        #[arg(long, help = t("Only show the plan."))]
+        dry_run: bool,
+        /// Run while a distribution package is removed: says what to do
+        /// when the login screen can't be changed back.
+        #[arg(long, hide = true)]
+        package: bool,
+        /// pacman's hook: the files that go in the same transaction are on
+        /// standard input, and without Mandara's own nothing happens.
+        #[arg(long, hide = true, requires = "package")]
+        removed_files: bool,
     },
     /// Show the active login screen and every one you can switch to.
     List,
@@ -219,10 +236,28 @@ pub fn main(args: GreeterArgs) -> Result<()> {
             println!("{msg}");
             Ok(())
         }
-        Some(GreeterAction::Uninstall { apply }) => {
-            let plan = UninstallPlan::build();
+        Some(GreeterAction::Uninstall { apply, dry_run, package, removed_files }) => {
+            let mut root = SysRoot::system();
+            if removed_files {
+                match uninstall::package_removal(root, &std::io::read_to_string(std::io::stdin())?) {
+                    Some(after) => root = after,
+                    None => return Ok(()),
+                }
+            }
+            let plan = UninstallPlan::build(&root);
             println!("{}", plan.describe());
-            plan.execute(apply).map_err(anyhow::Error::msg)
+            if dry_run || manager::forced_dry_run() || !apply {
+                if !apply && !dry_run && plan.changes() && plan.errors.is_empty() {
+                    println!("{}", tf("To do this, run the command with sudo and {option}.", &[("option", &"--apply")]));
+                }
+                return if plan.errors.is_empty() { Ok(()) } else { bail!(t("Mandara Login can't be removed this way (see above).")) };
+            }
+            let said = plan.execute(&root, &mut SystemRunner).map_err(|e| anyhow::Error::msg(if package { format!("{e}\n{}", uninstall::choose_another()) } else { e }))?;
+            println!("{said}");
+            if let Some(note) = plan.restart_first().filter(|_| package) {
+                println!("{note}");
+            }
+            Ok(())
         }
         Some(GreeterAction::List) => {
             print!("{}", manager::describe_list(&manager::detect(&SysRoot::system())));

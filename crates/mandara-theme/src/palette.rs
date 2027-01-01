@@ -101,9 +101,28 @@ macro_rules! palette_tokens {
     };
 }
 
+/// How far apart text and surfaces are kept ([`PaletteAdjustments::contrast`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Contrast {
+    /// The palette as it comes.
+    #[default]
+    Standard,
+    /// Text reaches [`MC_MIN_CONTRAST`] on every surface, secondary text and
+    /// accents WCAG AA; the palette's surfaces stay as they are.
+    Medium,
+    /// Surfaces and text pushed apart until all text reaches WCAG AAA
+    /// ([`HC_MIN_CONTRAST`]) and outlines stay clearly visible.
+    High,
+}
+
+impl Contrast {
+    pub const ALL: [Self; 3] = [Self::Standard, Self::Medium, Self::High];
+}
+
 /// User-facing tuning applied on top of any palette source (Studio sliders).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "SavedAdjustments", into = "SavedAdjustments")]
 pub struct PaletteAdjustments {
     /// Multiplies every accent's chroma (`1.0` = unchanged).
     pub chroma_scale: f32,
@@ -115,9 +134,8 @@ pub struct PaletteAdjustments {
     pub glass_opacity: Option<f32>,
     /// Scales the specular rim alpha (`1.0` = unchanged).
     pub rim_intensity: f32,
-    /// Accessibility: push surfaces and text apart until body text meets
-    /// WCAG AAA (7:1) and outlines stay clearly visible.
-    pub high_contrast: bool,
+    /// Accessibility: how far text and surfaces are pushed apart.
+    pub contrast: Contrast,
     /// Render flat solid colors everywhere instead of accent/surface gradients.
     pub flat_colors: bool,
 }
@@ -130,9 +148,49 @@ impl Default for PaletteAdjustments {
             hue_shift: 0.0,
             glass_opacity: None,
             rim_intensity: 1.0,
-            high_contrast: false,
+            contrast: Contrast::Standard,
             flat_colors: false,
         }
+    }
+}
+
+/// [`PaletteAdjustments`] as a file holds them. Before there were three
+/// levels of contrast there was a switch, `high_contrast`: it is read where
+/// `contrast` is missing, and still written, so a version from before does as
+/// chosen.
+#[derive(Serialize, Deserialize)]
+#[serde(default = "SavedAdjustments::unset")]
+struct SavedAdjustments {
+    chroma_scale: f32,
+    lightness_shift: f32,
+    hue_shift: f32,
+    glass_opacity: Option<f32>,
+    rim_intensity: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    contrast: Option<Contrast>,
+    high_contrast: bool,
+    flat_colors: bool,
+}
+
+impl SavedAdjustments {
+    /// What a file that says nothing holds.
+    fn unset() -> Self {
+        Self { contrast: None, ..PaletteAdjustments::default().into() }
+    }
+}
+
+impl From<SavedAdjustments> for PaletteAdjustments {
+    fn from(s: SavedAdjustments) -> Self {
+        let SavedAdjustments { chroma_scale, lightness_shift, hue_shift, glass_opacity, rim_intensity, contrast, high_contrast, flat_colors } = s;
+        let contrast = contrast.unwrap_or(if high_contrast { Contrast::High } else { Contrast::Standard });
+        Self { chroma_scale, lightness_shift, hue_shift, glass_opacity, rim_intensity, contrast, flat_colors }
+    }
+}
+
+impl From<PaletteAdjustments> for SavedAdjustments {
+    fn from(a: PaletteAdjustments) -> Self {
+        let PaletteAdjustments { chroma_scale, lightness_shift, hue_shift, glass_opacity, rim_intensity, contrast, flat_colors } = a;
+        Self { chroma_scale, lightness_shift, hue_shift, glass_opacity, rim_intensity, contrast: Some(contrast), high_contrast: contrast == Contrast::High, flat_colors }
     }
 }
 
@@ -156,6 +214,12 @@ const HC_OUTLINE_LIGHT: f32 = 0.35;
 pub const HC_MIN_CONTRAST: f32 = 7.0;
 /// Accents (icons, large text) reach WCAG AA on the base surface.
 const HC_ACCENT_CONTRAST: f32 = 4.5;
+/// Medium contrast: what body text reaches on every surface, and what
+/// secondary text and accents do (WCAG AA).
+pub const MC_MIN_CONTRAST: f32 = 7.0;
+pub const MC_VARIANT_CONTRAST: f32 = 5.5;
+/// Outlines on the base surface (WCAG's 3:1 for shapes).
+const MC_OUTLINE_CONTRAST: f32 = 3.0;
 /// Lightness step used when nudging a token toward the contrast target.
 const HC_STEP: f32 = 0.02;
 
@@ -260,10 +324,52 @@ impl MandaraPalette {
         out.specular_rim_shadow = out
             .specular_rim_shadow
             .with_alpha((self.specular_rim_shadow.alpha() * adj.rim_intensity).clamp(0.0, 1.0));
-        if adj.high_contrast {
-            out.apply_high_contrast();
+        match adj.contrast {
+            Contrast::Standard => {}
+            Contrast::Medium => out.apply_medium_contrast(),
+            Contrast::High => out.apply_high_contrast(),
         }
         out
+    }
+
+    /// The surfaces of the ladder, darkest or lightest first.
+    fn ladder(&self) -> [Color; 5] {
+        [self.surface_dim, self.surface_base, self.surface_container_low, self.surface_container, self.surface_container_high]
+    }
+
+    /// `c` moved away from `surfaces` in small steps until it has `target`
+    /// contrast on each of them, or no lightness is left.
+    pub fn stepped(&self, c: Color, surfaces: &[Color], target: f32) -> Color {
+        let step = if self.is_dark { HC_STEP } else { -HC_STEP };
+        let worst = |c: Color| surfaces.iter().map(|s| c.contrast_ratio(*s)).fold(f32::INFINITY, f32::min);
+        let mut c = c;
+        while worst(c) < target && (0.0..=1.0).contains(&(c.lightness() + step)) {
+            c = Color::oklcha(c.lightness() + step, c.chroma(), c.hue(), c.alpha()).gamut_mapped();
+        }
+        c
+    }
+
+    /// Moves text, outlines and accents away from the surfaces, which stay
+    /// as they are, until each reaches its medium target.
+    fn apply_medium_contrast(&mut self) {
+        let ladder = self.ladder();
+        self.on_surface = self.stepped(self.on_surface, &ladder, MC_MIN_CONTRAST);
+        self.on_surface_variant = self.stepped(self.on_surface_variant, &ladder, MC_VARIANT_CONTRAST);
+        self.outline = self.stepped(self.outline, &ladder, MC_OUTLINE_CONTRAST);
+        let primary = self.stepped(self.primary, &ladder[1..2], HC_ACCENT_CONTRAST);
+        if primary != self.primary {
+            self.primary = primary;
+            self.rederive_accents();
+        }
+        self.keep_on_primary_readable();
+    }
+
+    /// Ink on the primary that is under WCAG AA becomes plain white or black:
+    /// one of them always reaches it.
+    fn keep_on_primary_readable(&mut self) {
+        if self.on_primary.contrast_ratio(self.primary) < HC_ACCENT_CONTRAST {
+            self.on_primary = self.primary.best_on(Color::oklch(1.0, 0.0, 0.0), Color::oklch(0.0, 0.0, 0.0));
+        }
     }
 
     /// Separates surfaces and content until every text token reaches
@@ -284,21 +390,13 @@ impl MandaraPalette {
         self.on_surface = set_l(self.on_surface, text);
         self.on_surface_variant = set_l(self.on_surface_variant, variant);
         self.outline = set_l(self.outline, outline);
-        let surfaces = [self.surface_dim, self.surface_base, self.surface_container_low, self.surface_container, self.surface_container_high];
-        let worst = |c: Color| surfaces.iter().map(|s| c.contrast_ratio(*s)).fold(f32::INFINITY, f32::min);
-        let step = if dark { HC_STEP } else { -HC_STEP };
-        for token in [&mut self.on_surface, &mut self.on_surface_variant] {
-            while worst(*token) < HC_MIN_CONTRAST && (0.0..=1.0).contains(&(token.lightness() + step)) {
-                *token = Color::oklcha(token.lightness() + step, token.chroma(), token.hue(), token.alpha()).gamut_mapped();
-            }
-        }
+        let ladder = self.ladder();
+        self.on_surface = self.stepped(self.on_surface, &ladder, HC_MIN_CONTRAST);
+        self.on_surface_variant = self.stepped(self.on_surface_variant, &ladder, HC_MIN_CONTRAST);
         // Accents must stay readable as text / icons on the base surface.
-        let mut primary = self.primary;
-        while primary.contrast_ratio(self.surface_base) < HC_ACCENT_CONTRAST && (0.0..=1.0).contains(&(primary.lightness() + step)) {
-            primary = Color::oklcha(primary.lightness() + step, primary.chroma(), primary.hue(), primary.alpha()).gamut_mapped();
-        }
-        self.primary = primary;
+        self.primary = self.stepped(self.primary, &ladder[1..2], HC_ACCENT_CONTRAST);
         self.rederive_accents();
+        self.keep_on_primary_readable();
     }
 
     /// `(token_name, color)` pairs in declaration order.
@@ -406,12 +504,78 @@ mod tests {
     fn high_contrast_reaches_aaa_on_every_surface() {
         for t in catalog::builtin() {
             for dark in [true, false] {
-                let p = t.palette(dark).adjusted(&PaletteAdjustments { high_contrast: true, ..Default::default() });
+                let p = t.palette(dark).adjusted(&PaletteAdjustments { contrast: Contrast::High, ..Default::default() });
                 for s in [p.surface_dim, p.surface_base, p.surface_container_low, p.surface_container, p.surface_container_high] {
                     assert!(p.on_surface.contrast_ratio(s) >= HC_MIN_CONTRAST, "{} dark={dark}: on_surface {}", p.name, p.on_surface.contrast_ratio(s));
                     assert!(p.on_surface_variant.contrast_ratio(s) >= HC_MIN_CONTRAST - 0.05, "{} dark={dark}: variant {}", p.name, p.on_surface_variant.contrast_ratio(s));
                 }
             }
+        }
+    }
+
+    /// Medium lifts what is hard to read and leaves the surfaces, so a theme
+    /// keeps its character; each level reads at least as well as the last.
+    #[test]
+    fn medium_contrast_reads_well_on_every_surface_and_keeps_them() {
+        for t in catalog::builtin() {
+            for dark in [true, false] {
+                let plain = t.palette(dark);
+                let p = plain.adjusted(&PaletteAdjustments { contrast: Contrast::Medium, ..Default::default() });
+                assert_eq!(p.ladder().map(|c| c.to_hex()), plain.ladder().map(|c| c.to_hex()), "{} dark={dark}", p.name);
+                for s in p.ladder() {
+                    assert!(p.on_surface.contrast_ratio(s) >= MC_MIN_CONTRAST, "{} dark={dark}: on_surface {}", p.name, p.on_surface.contrast_ratio(s));
+                    assert!(p.on_surface_variant.contrast_ratio(s) >= MC_VARIANT_CONTRAST - 0.05, "{} dark={dark}: variant {}", p.name, p.on_surface_variant.contrast_ratio(s));
+                    assert!(p.outline.contrast_ratio(s) >= MC_OUTLINE_CONTRAST - 0.05, "{} dark={dark}: outline {}", p.name, p.outline.contrast_ratio(s));
+                }
+                assert!(p.primary.contrast_ratio(p.surface_base) >= HC_ACCENT_CONTRAST, "{} dark={dark}: primary {}", p.name, p.primary.contrast_ratio(p.surface_base));
+                assert!(p.on_primary.contrast_ratio(p.primary) >= HC_ACCENT_CONTRAST, "{} dark={dark}: on_primary {}", p.name, p.on_primary.contrast_ratio(p.primary));
+            }
+        }
+    }
+
+    /// A primary that is clear enough keeps its ink and its gradient, as the
+    /// theme chose them; any other ink on it ends up readable.
+    #[test]
+    fn more_contrast_never_costs_the_ink_on_the_primary() {
+        let hex = |h: &str| Color::from_hex(h).unwrap();
+        let with = |primary: &str, on_primary: &str| {
+            let mut p = catalog::find("mandara-obsidian").unwrap().palette(true);
+            for (token, c) in [("surface_dim", "#000000"), ("surface_base", "#000000"), ("primary", primary), ("on_primary", on_primary), ("accent_gradient_end", "#3366ff")] {
+                assert!(p.set_token(token, hex(c)));
+            }
+            p
+        };
+        let adjusted = |p: &MandaraPalette, contrast| p.adjusted(&PaletteAdjustments { contrast, ..Default::default() });
+        let plain = with("#767676", "#ffffff");
+        let p = adjusted(&plain, Contrast::Medium);
+        for token in ["primary", "on_primary", "accent_gradient_end", "primary_glow"] {
+            assert_eq!(p.token(token).unwrap().to_hex(), plain.token(token).unwrap().to_hex(), "{token}");
+        }
+        for grey in 0u8..=255 {
+            let g = format!("#{grey:02x}{grey:02x}{grey:02x}");
+            for contrast in [Contrast::Medium, Contrast::High] {
+                let p = adjusted(&with(&g, &g), contrast);
+                let ratio = p.on_primary.contrast_ratio(p.primary);
+                assert!(ratio >= HC_ACCENT_CONTRAST, "{g} {contrast:?}: {ratio:.2}");
+            }
+        }
+    }
+
+    /// The switch from before the three levels reads as high contrast, stays
+    /// in the file for older versions, and never overrules the level.
+    #[test]
+    fn the_old_contrast_switch_is_read_and_written() {
+        let read = |json: &str| serde_json::from_str::<PaletteAdjustments>(json).unwrap();
+        assert_eq!(read("{}"), PaletteAdjustments::default());
+        assert_eq!(read(r#"{"high_contrast":true}"#).contrast, Contrast::High);
+        assert_eq!(read(r#"{"high_contrast":false,"chroma_scale":1.2}"#), PaletteAdjustments { chroma_scale: 1.2, ..Default::default() });
+        assert_eq!(read(r#"{"high_contrast":true,"contrast":"standard"}"#).contrast, Contrast::Standard);
+        assert_eq!(read(r#"{"high_contrast":false,"contrast":"medium"}"#).contrast, Contrast::Medium);
+        for contrast in Contrast::ALL {
+            let a = PaletteAdjustments { contrast, hue_shift: 12.0, glass_opacity: Some(0.5), flat_colors: true, ..Default::default() };
+            let saved = serde_json::to_value(a).unwrap();
+            assert_eq!(saved["high_contrast"], serde_json::Value::from(contrast == Contrast::High));
+            assert_eq!(serde_json::from_value::<PaletteAdjustments>(saved).unwrap(), a);
         }
     }
 

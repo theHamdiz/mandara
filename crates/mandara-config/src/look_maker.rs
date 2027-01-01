@@ -21,7 +21,7 @@
 mod art;
 mod items;
 
-pub use art::{Art, ORNAMENT_AREA, clock_size};
+pub use art::{Art, Elements, ORNAMENT_AREA, clock_size};
 pub use items::{Fill, Zones};
 
 use anyhow::{Context as _, Result};
@@ -347,6 +347,9 @@ fn draw_color(seed: u64, w: &Wishes, art: Art) -> ((f32, f32, f32), SchemeVarian
             // The one that keeps the strength you set.
             V::Fidelity
         } else {
+            if art == Art::Tonal && !asked {
+                return dice.pick(&[V::TonalSpot, V::TonalSpot, V::Vibrant, V::Expressive, V::Content, V::Rainbow]);
+            }
             let liked = art.direction().variants;
             let from: &[V] = if asked {
                 &[V::TonalSpot, V::Vibrant, V::Fidelity]
@@ -610,10 +613,13 @@ fn draw_shapes(seed: u64, w: &Wishes, art: Art) -> (f32, ComponentPreset) {
     (own.radius.map_or(radius, |r| r.clamp(0.0, RADIUS_MAX)), own.components.unwrap_or_else(|| dice.pick(if w.corners.is_none() { art.direction().components } else { from })))
 }
 
-fn draw_motion(seed: u64, w: &Wishes) -> Motion {
+fn draw_motion(seed: u64, w: &Wishes, art: Art) -> Motion {
     use Motion as M;
     if let Some(own) = w.own.motion {
         return own;
+    }
+    if art == Art::Tonal && w.feel.is_none() {
+        return M::Expressive;
     }
     let mut dice = Dice::new(seed, "motion");
     let feel = w.feel.unwrap_or_else(|| {
@@ -743,6 +749,8 @@ pub struct Made {
     pub widgets: Vec<DesktopWidget>,
     /// The art direction it follows.
     pub art: Art,
+    /// The single elements it has besides its component designs.
+    pub elements: Elements,
     /// The number it was made from.
     pub seed: u64,
     /// A suggested name.
@@ -807,7 +815,7 @@ pub fn make(seed: u64, wishes: &Wishes) -> Made {
         monitor: at.monitor,
         decoration: None,
         components,
-        motion: Some(draw_motion(seed, wishes)),
+        motion: Some(draw_motion(seed, wishes, art)),
         ink: art::ink(art, seed),
         // Between the pills of a bottom bar there is room for a dock
         // (its items leave the middle to it).
@@ -818,7 +826,7 @@ pub fn make(seed: u64, wishes: &Wishes) -> Made {
     };
     let accent = accent_of(&def);
     let widgets = art::desktop(&def, art, scene, seed, wishes);
-    Made { name: two_words(seed, accent, dark), seed, art, widgets, def, parent, bar: placed.bar, items: items::draw(seed ^ wishes.own.items, placed, wishes.mood, wishes.own.fill, shares_edge(seed, placed)) }
+    Made { name: two_words(seed, accent, dark), seed, art, elements: Elements::draw(seed, art, wishes), widgets, def, parent, bar: placed.bar, items: items::draw(seed ^ wishes.own.items, placed, wishes.mood, wishes.own.fill, shares_edge(seed, placed)) }
 }
 
 /// Whether the dock sits between the pills of a bottom bar.
@@ -854,6 +862,7 @@ impl Made {
         let mut applied = self.def.apply(&plain, LookOptions::default());
         crate::bar_items::replace_bar(&mut applied, &self.items);
         art::finish(&mut applied, &self.def, self.art, self.seed);
+        self.elements.dress(&mut applied);
         applied.dock.share_bar_edge = self.shares_edge() && applied.dock_inline_blocker(None).is_none();
         applied.looks.widgets = looks::merge_widgets(&mut applied, self.widgets.clone());
         // It says what the whole desktop looks like, also where that is the

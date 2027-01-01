@@ -54,10 +54,11 @@ use serde_json::json;
 use super::extras::{Flash, toast};
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, partner, pill_button, readable, scroll_list,
+    ANGLE_DIAGONAL_DEG, HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, partner, pill_button, readable, rows_list,
     rim,
 };
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::{icon_button, reveal, text, tokens};
@@ -591,9 +592,8 @@ fn hero(repos: usize, dirty: usize, unpushed: usize, scanned: bool, palette: &Ma
             .child(
                 div()
                     .font_features(tabular_nums())
-                    .text_size(px(HERO_VALUE_PX))
+                    .display_text(HERO_VALUE_PX, FontWeight::SEMIBOLD)
                     .line_height(px(HERO_VALUE_LINE_PX))
-                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tint.hsla())
                     .child(if scanned { value.to_string() } else { "–".into() }),
             )
@@ -659,7 +659,7 @@ impl View {
         };
         let shape = PanelShape::of(cx);
         let card_r = shape.inner(PAD);
-        let row_r = (card_r - ROW_RADIUS_INSET_PX).max(ROW_MIN_RADIUS_PX);
+        let row_r = crate::components::lists::radius((card_r - ROW_RADIUS_INSET_PX).max(ROW_MIN_RADIUS_PX));
 
         let accent = readable(palette.primary, palette);
         let subtitle = match (scanning, scanned) {
@@ -684,7 +684,7 @@ impl View {
             }
             .into_any_element()
         } else {
-            scroll_list("git-list", list_h, ROW_GAP, rows)
+            rows_list("git-list", list_h, ROW_GAP, rows, palette)
         };
         let height = PAD * 2.0 + HEADER_H + GAP + HERO_H + GAP + list_h;
         if (f32::from(self.size_cell.get().height) - height).abs() > SIZE_EPSILON_PX {

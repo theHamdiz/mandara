@@ -333,7 +333,7 @@ impl SurfaceKey {
                 .unwrap_or(FALLBACK_OUTPUT_H)
         };
         let output_h = output.map_or_else(first_h, |o| o.height);
-        let card_h = TOAST_MAX_H_PX * scale + STACK_GAP_PX;
+        let card_h = (TOAST_MAX_H_PX + crate::plugins::notifications::strip_extra(cfg.design)) * scale + STACK_GAP_PX;
         let extra: SmallVec<[f32; 8]> = extra.iter().map(|room| (room * scale).ceil()).collect();
         let (cards, stack_h) = cards_that_fit(cfg.max_visible, card_h, &extra, output_h * MAX_SURFACE_SHARE);
         let display = surface_display(

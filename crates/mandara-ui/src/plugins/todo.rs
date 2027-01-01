@@ -343,7 +343,7 @@ fn row(t: &Todo, palette: &MandaraPalette, ids: &'static Ids, ui: &Ui) -> AnyEle
         .group("todo-row")
         .min_h(px(ROW_MIN_H_PX))
         .px(px(ROW_PAD_X_PX))
-        .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
+        .rounded(px(crate::components::lists::radius(crate::style::radius(ROW_RADIUS_PX))))
         .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
@@ -666,25 +666,19 @@ fn fold(list: &TodoList, done: usize, palette: &MandaraPalette, ids: &'static Id
 fn list_rows(book: &TodoBook, list: &TodoList, prefs: Prefs, palette: &MandaraPalette, ids: &'static Ids, ui: &Ui, budget: &mut usize, hidden: &mut usize, out: &mut Vec<AnyElement>) {
     let tasks = book.tasks(list.id, prefs.sort);
     let done = tasks.iter().filter(|t| t.done).count();
-    for t in tasks.iter().filter(|t| !t.done) {
-        if *budget == 0 {
-            *hidden += 1;
-            continue;
-        }
-        *budget -= 1;
-        out.push(row(t, palette, ids, ui));
-    }
+    // The open ones or the completed ones, as many as the budget leaves.
+    let mut run = |completed: bool, count: usize, out: &mut Vec<AnyElement>| {
+        let shown = count.min(*budget);
+        *budget -= shown;
+        *hidden += count - shown;
+        let rows = tasks.iter().filter(|t| t.done == completed).take(shown).map(|t| row(t, palette, ids, ui));
+        out.extend(crate::components::lists::counted(palette, LIST_ROW_GAP_PX, shown, rows));
+    };
+    run(false, tasks.len() - done, out);
     if done > 0 && prefs.show_completed {
         out.push(fold(list, done, palette, ids));
         if list.show_done {
-            for t in tasks.iter().filter(|t| t.done) {
-                if *budget == 0 {
-                    *hidden += 1;
-                    continue;
-                }
-                *budget -= 1;
-                out.push(row(t, palette, ids, ui));
-            }
+            run(true, done, out);
         }
     }
 }

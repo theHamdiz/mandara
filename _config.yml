@@ -10,9 +10,9 @@ title: Mandara
 url: "https://mandara.sh"
 lang: en
 description: >-
-  Mandara is a free, design-first Wayland desktop shell written in Rust: bar,
-  dock, launcher, notifications, widgets, wallpapers, lock screen, login
-  screen and live settings in one program.
+  The last desktop shell you’ll ever need: a free Wayland bar, dock, launcher,
+  widgets, lock screen and live settings in one Rust program, for sixteen
+  compositors.
 logo: /assets/brand/mandara-512.png
 author:
   name: Ahmad Hamdi
@@ -20,8 +20,8 @@ author:
 
 # The homepage's own card; its other tags are in index.html.
 home_card:
-  title: "Your desktop, your rhythm."
-  description: "A free Wayland desktop shell in Rust: bar, dock, launcher, widgets, lock screen and live settings in one program."
+  title: "The last shell you’ll ever need."
+  description: "Change any part of it, run it on sixteen Wayland compositors, and keep your config as it is."
   picture: hero.webp
 
 defaults:

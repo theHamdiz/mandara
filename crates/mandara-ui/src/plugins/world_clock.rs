@@ -58,6 +58,7 @@ use super::panel_fx::{
     pill_button, readable, redraw_in, section, wash,
 };
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::{dot, icon};
 use crate::kit::{icon_button, reveal, text, tokens};
@@ -560,7 +561,7 @@ fn city_row(row: &Row, c: &Ctx<'_>) -> AnyElement {
         .h(px(ROW_H))
         .px(px(ROW_PAD_X_PX))
         .py(px(ROW_PAD_Y_PX))
-        .rounded(px(crate::style::concentric(c.radius, ROW_RADIUS_INSET_PX)))
+        .rounded(px(crate::components::lists::radius(crate::style::concentric(c.radius, ROW_RADIUS_INSET_PX))))
         .hover(|s| s.bg(palette.on_surface.with_alpha(ROW_HOVER_ALPHA).hsla()))
         .flex()
         .flex_col()
@@ -598,7 +599,7 @@ fn city_row(row: &Row, c: &Ctx<'_>) -> AnyElement {
                         .gap(px(CLOCK_GAP_PX))
                         .font_family(c.display.clone())
                         .font_features(tabular_nums())
-                        .child(div().text_size(px(CLOCK_PX)).line_height(px(CLOCK_LINE_PX)).font_weight(FontWeight::MEDIUM).child(row.time.clone()))
+                        .child(div().display_text(CLOCK_PX, FontWeight::MEDIUM).line_height(px(CLOCK_LINE_PX)).child(row.time.clone()))
                         .when_some(row.meridiem, |el, m| {
                             el.child(div().pb(px(MERIDIEM_PAD_PX)).text_size(px(MERIDIEM_PX)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(m))
                         }),
@@ -945,7 +946,7 @@ impl View {
         let cities: AnyElement = if rows.is_empty() {
             empty_state("globe", t("No cities yet"), t("Search below to add a city or time zone"), EMPTY_H, palette).into_any_element()
         } else {
-            glass_card(palette).rounded(px(radius)).p(px(CITIES_PAD_PX)).flex().flex_col().gap(px(ROW_GAP)).children(rows.iter().map(|row| city_row(row, &c))).into_any_element()
+            super::panel_fx::list_card(palette, radius, CITIES_PAD_PX).flex().flex_col().gap(px(ROW_GAP)).children(crate::components::lists::items(palette, ROW_GAP, rows.iter().map(|row| city_row(row, &c)))).into_any_element()
         };
         let count = tf("{n} of {max}", &[("n", &list.len()), ("max", &MAX_CITIES)]);
         let search = div()

@@ -1563,7 +1563,7 @@ pub(super) fn nix_view(
                     .flex()
                     .flex_col()
                     .gap(px(GEN_ROW_GAP))
-                    .children(rows),
+                    .children(crate::components::lists::items(palette, GEN_ROW_GAP, rows)),
             )
             .into_any_element();
         push(list, list_h, &mut out, &mut h);

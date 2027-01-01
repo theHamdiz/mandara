@@ -297,6 +297,10 @@ pub fn apply(cfg: &ShellConfig, profile: &Profile) -> Result<ShellConfig> {
             let target = bar_path(cfg, p);
             set_path(&mut table, &target, get_path(&profile.config, p).cloned());
         }
+        // One from before the levels of contrast holds only the switch.
+        if profile.paths.iter().any(|p| p == crate::user_looks::CONTRAST_SWITCH) {
+            crate::user_looks::contrast_from_switch(&profile.config, &mut table);
+        }
         Value::Table(table)
             .try_into()
             .context("the profile doesn't fit this version's config")?
@@ -980,6 +984,28 @@ mod tests {
         assert_eq!(applied.desktop, current.desktop);
         assert_eq!(applied.theme, current.theme);
         assert_eq!(applied.plugins, current.plugins);
+    }
+
+    /// A profile of the contrast switch alone, from before its levels, still
+    /// sets the contrast; one that names a level means that.
+    #[test]
+    fn the_old_contrast_switch_in_a_profile_still_counts() {
+        use mandara_theme::Contrast;
+        let with = |contrast| {
+            let mut c = ShellConfig::default();
+            c.theme.adjustments.contrast = contrast;
+            c
+        };
+        let switch = crate::user_looks::CONTRAST_SWITCH;
+        for (saved, high) in [(Contrast::High, true), (Contrast::Standard, false)] {
+            let p = snapshot_paths(&with(saved), "Contrast", "", &[switch], "").unwrap();
+            assert_eq!(get_path(&p.config, switch), Some(&Value::Boolean(high)));
+            for now in Contrast::ALL {
+                assert_eq!(apply(&with(now), &p).unwrap().theme.adjustments.contrast, saved, "over {now:?}");
+            }
+        }
+        let p = snapshot_paths(&with(Contrast::Medium), "Contrast", "", &[switch, "theme.adjustments.contrast"], "").unwrap();
+        assert_eq!(apply(&with(Contrast::High), &p).unwrap().theme.adjustments.contrast, Contrast::Medium);
     }
 
     #[test]

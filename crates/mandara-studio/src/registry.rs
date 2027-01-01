@@ -850,6 +850,9 @@ const BOOL_SCHEMES: &[(&str, &str)] = &[
     ("fidelity", tk("Fidelity")),
     ("fruit-salad", tk("Fruit salad")),
     ("monochrome", tk("Monochrome")),
+    ("neutral", tk("Neutral")),
+    ("content", tk("Content")),
+    ("rainbow", tk("Rainbow")),
 ];
 
 /// The depth plugin's group on the Wallpaper page.

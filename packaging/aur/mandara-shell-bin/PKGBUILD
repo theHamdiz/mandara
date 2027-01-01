@@ -1,7 +1,7 @@
 # Maintainer: Ahmad Hamdi <ahmad dot hamdi dot emara at gmail dot com>
 
 pkgname=mandara-shell-bin
-pkgver=0.83.0
+pkgver=0.85.0
 pkgrel=1
 pkgdesc="GPU-accelerated, design-first desktop shell for sixteen Wayland compositors, written in Rust"
 arch=('x86_64' 'aarch64')
@@ -36,7 +36,7 @@ source_aarch64=("$url/releases/download/v$pkgver/mandara-$pkgver-aarch64-linux-g
                 "$url/releases/download/v$pkgver/mandara-agent-$pkgver-aarch64-linux-gnu.tar.zst"
                 "$url/releases/download/v$pkgver/mandara-wallgen-$pkgver-aarch64-linux-gnu.tar.zst"
                 "$url/releases/download/v$pkgver/mandara-boot-look-$pkgver-aarch64-linux-gnu.tar.zst")
-sha256sums_x86_64=('8345e99e9b4842fec8ca9ae2fdcc586a456af7e72bab358d6b6e19d44be0e8b1' 'ab877b3a3d8179f100182cdf1ef5911f9e8068c82e6f332ef24541f80a01b9fd' 'eab26de4090c268f263d2bfea0d84cd760a9413361fe9c74408d280d0e545bc1' '9f2058ded98d4462a27b52899ba8b952ec4cbece8ceba130b544dce0d63ac9dc')
+sha256sums_x86_64=('1c8df5e21cac2bae027783ddd518a9beb478a596cf7ba7ff10de837b66aa7424' 'c276c36b052bd77f5f1ac3e95750dd7cac7af1f0bfe92440ecfaaaae11b915bc' 'de4e6f9af077c860a27cf1fef11aa90a5ea7c26af6384fc45383068f3a5066be' 'dbc89e96cc9d353248e19ef6e8a700318ee9edb7897a8ad0153806f43f9d2003')
 # With `-march=x86-64-v3` or newer in makepkg.conf, or `-march=native` on such
 # a processor, the build made for AVX2 is packaged. A package made for every
 # x86_64 processor (Arch's own default) gets the plain one.
@@ -52,9 +52,9 @@ if [[ $CARCH == x86_64 ]]; then
 fi
 if [[ -n $_tuned ]]; then
   source_x86_64=("${source_x86_64[@]/%.tar.zst/$_tuned.tar.zst}")
-  sha256sums_x86_64=('54b29609b5831763de2a9284ada61eed32d5863c7380e4b372247f6ac7f889b3' 'd68d94a706a1a9feac34804ca4accfbfe10d3331a1f6f19be72a2fd88547d4fa' 'b21c945dd3571150e2f13f22af3db72f4848f2e849c7710b0fba13709b67e0f7' '1176cf1269734e2f1c83df62f7813d1e99ee47886ebd0daaa04d8d2b10dfb1ee')
+  sha256sums_x86_64=('092a04d44a82ec9687274808a69314cab7637d705565d7e998e8405d3c4a4486' '579b0f585430976dc098a8951a9ae27095d7e8a40d95531cb7ca9d4acc39bae4' 'ac536cf0ed7d41411c604c919272fb4d26484e530585ceedc95ebce72eddb15a' 'ea9605e60a6abd9812bdc1e549aa0d5aaaa2cc51bfd2a2acd39d5ccb4e324a74')
 fi
-sha256sums_aarch64=('ff11393188321a364445c553acce54cefb702454583556b2b4bdff75cdf3b55f' '728c17f75b1c7a996bfb37d7290378b97890bc3bb69386199f3a30b3d3129509' 'fbae5e501c36839b14e7988a1b52d1f6f2aa602fb49df4dabaa3c927f4c1419b' '8c75f2668ca3ab7399d9cc11b1a10d76224e10b4a326888b02e9b4cc32c6296c')
+sha256sums_aarch64=('0e190c1f80f226aa9c908c0bd248776bb4ebef9f83689f758072a7ea4991d98b' '037afd412f7a1fe86a32ae68d006d795e3279ab3a0c3911b24e9df5a64276b8d' '754a192bae59a9d08d2c37f26a8e1bcc075d5a740e155af064d78b85839647c1' 'dfe67f06ac6ca167d96b18c587dd92717b63da4a7257191e0a828d24bfd55abd')
 
 package() {
   cd "mandara-$pkgver-$CARCH-linux-gnu$_tuned"
@@ -62,6 +62,8 @@ package() {
   install -Dm644 share/applications/org.mandara.studio.desktop -t "$pkgdir/usr/share/applications/"
   install -Dm644 share/icons/hicolor/scalable/apps/org.mandara.studio.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
   install -Dm644 share/pam.d/mandara-lock "$pkgdir/etc/pam.d/mandara-lock"
+  # Removing the package brings back the login screen used before.
+  install -Dm644 share/libalpm/hooks/mandara-login.hook -t "$pkgdir/usr/share/libalpm/hooks/"
   # Language packs for this version (share/mandara/locales/<version>/).
   install -d "$pkgdir/usr/share/mandara"
   cp -r --no-preserve=ownership share/mandara/locales "$pkgdir/usr/share/mandara/"

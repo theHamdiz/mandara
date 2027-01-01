@@ -306,7 +306,7 @@ mandara msg radio stations jazz                 # list (a shelf); favourite <sta
 mandara msg display list               # set <output> mode|scale|transform|position|vrr|enabled <value>, confirm, revert
 mandara msg display profile save Desk  # profile list|apply|delete <name>; persist / unpersist to the compositor drop-in
 mandara msg display test '{"before":null,"outputs":[{"name":"DP-1","scale":1.5}]}' # test JSON; confirm or revert
-mandara msg display brightness all 60  # DDC/CI external monitors; display brightness status
+mandara msg display brightness all 60  # external monitors (DDC/CI, or Plasma); display brightness status
 mandara msg brightness up 10           # down, set, status (laptop backlight through logind)
 mandara msg nightlight toggle          # on|off|auto, status, temperature <K>, schedule sun|fixed|always, preview <K> [s]
 ```
@@ -381,7 +381,8 @@ mandara greeter use tuigreet --dry-run     # use <name> [--apply] [--install] [-
 sudo mandara greeter restore latest --apply # undo a switch from its backup, the display manager included
 sudo mandara greeter keyring-unlock --apply  # unlock GNOME Keyring / KWallet at a password login (--remove undoes it)
 sudo mandara greeter power-rule --apply     # FreeBSD: the login screen's power buttons through ConsoleKit2, a polkit rule for greetd's user alone (--remove undoes it)
-mandara greeter --demo                     # preview Mandara Login; install, apply-config, uninstall
+sudo mandara greeter uninstall --apply     # remove Mandara Login: back to the login screen you had before (without --apply: print the plan)
+mandara greeter --demo                     # preview Mandara Login; install, apply-config
 ```
 
 ## Network and Bluetooth

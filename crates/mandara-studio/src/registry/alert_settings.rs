@@ -37,6 +37,9 @@ pub const POPUP_CONTENT: &str = tk("Popup content");
 pub const DND: &str = tk("Do not disturb");
 pub const HISTORY: &str = tk("History");
 pub const SERVER: &str = tk("Notification server");
+/// `notifications.design` and `osd.design`, in their `ALL`'s order.
+pub(crate) const NOTIFICATION_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("strip", tk("Header strip"))];
+pub(crate) const OSD_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("filled", tk("Filled"))];
 pub const TRY: &str = tk("Try it");
 pub const OSD_LOOK: &str = tk("Display");
 pub const OSD_KINDS: &str = tk("Show for");
@@ -57,6 +60,14 @@ pub fn entries() -> Vec<Setting> {
     };
     vec![
         // Notifications
+        s(
+            Notifications,
+            POPUPS,
+            "/notifications/design",
+            tk("Card design"),
+            tk("How notifications look, popping up and in the history"),
+            Choice(NOTIFICATION_DESIGN),
+        ),
         s(
             Notifications,
             POPUPS,
@@ -418,6 +429,14 @@ pub fn entries() -> Vec<Setting> {
             tk("Hide Plasma's own pills"),
             tk("Turns off Plasma's volume and brightness pills, so only these show. Turning this off brings them back"),
             Toggle,
+        ),
+        s(
+            Osd,
+            OSD_LOOK,
+            "/osd/design",
+            tk("Design"),
+            tk("How a level, a switch or a message is shown"),
+            Choice(OSD_DESIGN),
         ),
         s(
             Osd,

@@ -342,6 +342,7 @@ fn art_name(art: Art) -> &'static str {
         Art::CutPaper => tk("Cut paper"),
         Art::Porcelain => tk("Porcelain"),
         Art::Desert => tk("Desert"),
+        Art::Tonal => tk("Bold tonal"),
     }
 }
 

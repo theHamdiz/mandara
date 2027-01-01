@@ -51,6 +51,7 @@ use super::panel_fx::{
     readable, redraw_in, section,
 };
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::{reveal, text};
@@ -392,9 +393,8 @@ fn hero(rgb: [u8; 3], d: &Detail, display: SharedString, radius: f32) -> AnyElem
             div()
                 .font_family(display)
                 .font_features(tabular_nums())
-                .text_size(px(HERO_HEX_PX))
+                .display_text(HERO_HEX_PX, FontWeight::MEDIUM)
                 .line_height(px(HERO_HEX_LINE_PX))
-                .font_weight(FontWeight::MEDIUM)
                 .text_color(ink.hsla())
                 .child(d.hex.clone()),
         )

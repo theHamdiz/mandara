@@ -69,8 +69,8 @@ pub const DEFAULT_GREETER_USER: &str = "greeter";
 pub const FREEBSD_GREETD_DOC: &str = "https://github.com/theHamdiz/mandara/blob/main/docs/login-manager.md#freebsd";
 /// Id of Mandara Login in [`MANAGERS`]: the default choice everywhere.
 pub const MANDARA: &str = "mandara";
-const GREETD: &str = "greetd";
-const GREETD_UNIT: &str = "greetd.service";
+pub(crate) const GREETD: &str = "greetd";
+pub(crate) const GREETD_UNIT: &str = "greetd.service";
 const CAGE: &str = "cage";
 const UNIT_SUFFIX: &str = ".service";
 /// Marks a plan that only refreshes Mandara Login's installed copy (the
@@ -78,11 +78,11 @@ const UNIT_SUFFIX: &str = ".service";
 pub const OUTDATED: &str = "out of date";
 const BACKUP_ID_FORMAT: &str = "%Y%m%d-%H%M%S";
 /// Header comment of a greetd config written from scratch.
-const FRESH_CONFIG_HEADER: &str = "# Written by `mandara greeter use`.";
+pub(crate) const FRESH_CONFIG_HEADER: &str = "# Written by `mandara greeter use`.";
 /// VT greetd runs on in a config written from scratch.
-const FRESH_CONFIG_VT: i64 = 1;
+pub(crate) const FRESH_CONFIG_VT: i64 = 1;
 /// FreeBSD: `/dev/ttyv8`, past the eight gettys of `/etc/ttys`.
-const FREEBSD_FRESH_CONFIG_VT: i64 = 8;
+pub(crate) const FREEBSD_FRESH_CONFIG_VT: i64 = 8;
 /// Where FreeBSD's rc scripts live (ports, then base).
 pub const RC_DIRS: [&str; 2] = ["/usr/local/etc/rc.d", "/etc/rc.d"];
 /// rc.conf files, in the order rc.subr reads them (later wins); a
@@ -102,21 +102,35 @@ pub struct SysRoot {
     use_path_env: bool,
     /// A FreeBSD system: rc.conf services, OpenPAM, `/usr/local` ports.
     freebsd: bool,
+    /// Files a package removal under way takes along ([`Self::without`]).
+    leaving: Vec<PathBuf>,
 }
 
 impl SysRoot {
     pub fn system() -> SysRoot {
-        SysRoot { base: PathBuf::from("/"), use_path_env: true, freebsd: cfg!(target_os = "freebsd") }
+        SysRoot { base: PathBuf::from("/"), use_path_env: true, freebsd: cfg!(target_os = "freebsd"), leaving: Vec::new() }
     }
 
     pub fn at(base: impl Into<PathBuf>) -> SysRoot {
-        SysRoot { base: base.into(), use_path_env: false, freebsd: false }
+        SysRoot { base: base.into(), use_path_env: false, freebsd: false, leaving: Vec::new() }
     }
 
     /// The same root, as a FreeBSD system (tests on any platform).
     pub fn as_freebsd(mut self) -> SysRoot {
         self.freebsd = true;
         self
+    }
+
+    /// The same root, where the programs, units and greeters among `files`
+    /// (system paths) count as gone: they are about to be removed.
+    pub fn without<'a>(mut self, files: impl IntoIterator<Item = &'a str>) -> SysRoot {
+        self.leaving = files.into_iter().map(|f| in_real_folder(&self.path(f))).collect();
+        self
+    }
+
+    /// Whether `path` is one of the files being removed.
+    pub(crate) fn leaves(&self, path: &Path) -> bool {
+        !self.leaving.is_empty() && self.leaving.contains(&in_real_folder(path))
     }
 
     /// Whether services are FreeBSD rc scripts (no systemd).
@@ -134,17 +148,27 @@ impl SysRoot {
     }
 
     pub fn has_binary(&self, name: &str) -> bool {
-        if BIN_DIRS.iter().any(|d| self.path(d).join(name).is_file()) {
+        if BIN_DIRS.iter().any(|d| self.has_file(&self.path(d).join(name))) {
             return true;
         }
-        self.use_path_env && std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
+        self.use_path_env && std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| self.has_file(&d.join(name))))
+    }
+
+    fn has_file(&self, path: &Path) -> bool {
+        path.is_file() && !self.leaves(path)
+    }
+
+    /// Whether the program a command names is there: a full path as it is,
+    /// any other name where programs are looked up.
+    pub(crate) fn has_program(&self, name: &str) -> bool {
+        if name.contains('/') { self.has_file(&self.path(name)) } else { self.has_binary(name) }
     }
 
     pub fn has_unit(&self, unit: &str) -> bool {
         if self.freebsd {
             return RC_DIRS.iter().any(|d| self.path(d).join(rc_name(unit)).is_file());
         }
-        UNIT_DIRS.iter().any(|d| self.path(d).join(unit).exists())
+        UNIT_DIRS.iter().map(|d| self.path(d).join(unit)).any(|p| p.exists() && !self.leaves(&p))
     }
 
     /// Whether rc.conf turns `service` on (`<service>_enable="YES"`).
@@ -188,6 +212,13 @@ impl SysRoot {
     pub(crate) fn read(&self, abs: &str) -> Option<String> {
         std::fs::read_to_string(self.path(abs)).ok()
     }
+}
+
+/// `path` with the links in its folder resolved (`/lib` → `/usr/lib`), not
+/// the file's own.
+fn in_real_folder(path: &Path) -> PathBuf {
+    let folder = path.parent().and_then(|dir| std::fs::canonicalize(dir).ok());
+    folder.zip(path.file_name()).map_or_else(|| path.to_path_buf(), |(dir, name)| dir.join(name))
 }
 
 /// How a login manager is started.
@@ -494,7 +525,7 @@ pub fn runs_mandara(command: &str) -> bool {
 /// Splits a greetd command into the arguments `sh` would pass: quotes keep
 /// an argument together, and a backslash escapes the next character, so
 /// `--greeting foo=bar\ mandara.real\ greeter` is one argument.
-fn command_words(command: &str) -> Vec<String> {
+pub(crate) fn command_words(command: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut quote = None;
@@ -567,6 +598,40 @@ fn executable_position(words: &[&str], i: usize) -> bool {
     let Some(before) = i.checked_sub(1).and_then(|p| words.get(p)) else { return true };
     let base = before.rsplit('/').next().unwrap_or(before);
     *before == "--" || env_assignment_before(words, i) || WRAPPERS.contains(&base) || cage_program(words, i)
+}
+
+/// The programs a greetd command needs: its first one and, behind each
+/// wrapper that only starts another (`env`, `cage`, `dbus-run-session`, the
+/// shell's `exec`), the one it starts.
+pub(crate) fn programs(words: &[String]) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut words = words.iter().map(String::as_str).peekable();
+    while let Some(word) = words.next() {
+        let base = word.rsplit('/').next().unwrap_or(word);
+        // The options whose value is the next word.
+        let valued: &[&str] = match base {
+            "exec" => &["-a"],
+            "env" => &["-u", "--unset", "-C", "--chdir"],
+            "cage" => &["-m"],
+            "dbus-run-session" => &["--config-file", "--dbus-daemon"],
+            _ => {
+                found.push(word);
+                break;
+            }
+        };
+        if base != "exec" {
+            found.push(word);
+        }
+        let mut options = true;
+        while let Some(next) = words.next_if(|w| options && w.starts_with('-') || base == "env" && is_env_assignment(w)) {
+            if next == "--" {
+                options = false;
+            } else if valued.contains(&next) {
+                words.next();
+            }
+        }
+    }
+    found
 }
 
 /// Whether `option` is how Niri or Hyprland is given its config file.
@@ -654,7 +719,7 @@ fn is_env_assignment(word: &str) -> bool {
 }
 
 /// The manager whose unit is `dm` (`gdm3` → GDM, `ly@tty2` → Ly).
-fn manager_for_unit(dm: &str) -> Option<&'static LoginManager> {
+pub(crate) fn manager_for_unit(dm: &str) -> Option<&'static LoginManager> {
     let stem = dm.split('@').next().unwrap_or(dm);
     MANAGERS.iter().find(|m| m.kind == Kind::DisplayManager && (m.id == stem || m.units.iter().any(|u| u.trim_end_matches(UNIT_SUFFIX) == stem)))
 }
@@ -792,14 +857,16 @@ fn toml_string(s: &str) -> String {
     toml::Value::String(s.to_string()).to_string()
 }
 
-/// The table a header line opens (`[default_session]` → `default_session`).
-fn header_name(line: &str) -> Option<&str> {
+/// The table a header line opens, however its name is quoted
+/// (`['default_session'] # …` → `default_session`). Any other header is
+/// returned as it is written.
+fn header_name(line: &str) -> Option<String> {
     let t = line.trim();
-    if !t.starts_with('[') || t.starts_with("[[") {
+    if !t.starts_with('[') {
         return None;
     }
-    let end = t.find(']')?;
-    Some(t[1..end].trim())
+    let (name, inner) = toml::from_str::<toml::Table>(t).ok()?.into_iter().next()?;
+    Some(if inner.as_table().is_some_and(toml::Table::is_empty) { name } else { t.to_string() })
 }
 
 /// The key a `key = value` line assigns.
@@ -809,7 +876,7 @@ fn line_key(line: &str) -> Option<&str> {
         return None;
     }
     let (k, _) = t.split_once('=')?;
-    Some(k.trim().trim_matches('"'))
+    Some(k.trim().trim_matches(['"', '\'']))
 }
 
 /// Sets `[default_session] command` in greetd's config text, keeping every
@@ -820,7 +887,7 @@ pub fn set_default_session_command(existing: Option<&str>, command: &str, defaul
 }
 
 /// [`set_default_session_command`] with the VT a fresh config uses.
-fn set_default_session_command_on(existing: Option<&str>, command: &str, default_user: &str, fresh_vt: i64) -> String {
+pub(crate) fn set_default_session_command_on(existing: Option<&str>, command: &str, default_user: &str, fresh_vt: i64) -> String {
     let cmd_line = format!("command = {}", toml_string(command));
     let Some(text) = existing.filter(|t| !t.trim().is_empty()) else {
         return format!("{FRESH_CONFIG_HEADER}\n\n[terminal]\nvt = {fresh_vt}\n\n[default_session]\n{cmd_line}\nuser = {}\n", toml_string(default_user));
@@ -1006,7 +1073,7 @@ pub fn rc_yes(value: &str) -> bool {
 }
 
 /// The unit name for display manager `dm` (`sddm` → `sddm.service`).
-fn unit_of(dm: &str) -> String {
+pub(crate) fn unit_of(dm: &str) -> String {
     if dm.ends_with(UNIT_SUFFIX) { dm.to_string() } else { format!("{dm}{UNIT_SUFFIX}") }
 }
 
@@ -1365,6 +1432,7 @@ impl SwitchPlan {
             files: Vec::new(),
             left_groups: Vec::new(),
             refresh: self.refresh_only,
+            undone: false,
         };
         // The console drop-in is backed up with the switch, so restoring it
         // puts back (or removes) the drop-in too.
@@ -1458,7 +1526,7 @@ const SWITCH_LOCK: &str = "/var/lib/mandara-greeter-switch.lock";
 
 /// Takes [`SWITCH_LOCK`] under `root`, waiting for another holder; released
 /// when the file closes.
-fn switch_lock(root: &SysRoot) -> Result<std::fs::File, String> {
+pub(crate) fn switch_lock(root: &SysRoot) -> Result<std::fs::File, String> {
     use std::os::fd::AsRawFd as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     let path = root.path(SWITCH_LOCK);
@@ -1524,6 +1592,10 @@ pub struct Manifest {
     /// `restore <id>` can still use it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refresh: bool,
+    /// What this backup was made for doesn't hold: this backup or an older
+    /// one was restored since, or an uninstall didn't get to its end.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undone: bool,
 }
 
 /// A user the change took out of a group.
@@ -1579,7 +1651,7 @@ impl Backup {
 
     pub(crate) fn save(&self) -> Result<(), String> {
         let text = toml::to_string(&self.manifest).map_err(|e| e.to_string())?;
-        std::fs::write(self.dir.join(MANIFEST), text).map_err(|e| format!("writing the backup manifest: {e}"))
+        write_atomic(&self.dir.join(MANIFEST), &text).map_err(|e| format!("writing the backup manifest: {e}"))
     }
 
     pub(crate) fn logical_dir(&self) -> String {
@@ -1611,6 +1683,9 @@ fn put_back(root: &SysRoot, manifest: &Manifest, copies: &[Option<String>]) -> R
         let p = root.path(&f.path);
         match copy {
             Some(text) => {
+                if let Some(parent) = p.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+                }
                 write_atomic(&p, text)?;
                 done.push(format!("restored {}", f.path));
             }
@@ -1625,6 +1700,29 @@ fn put_back(root: &SysRoot, manifest: &Manifest, copies: &[Option<String>]) -> R
     Ok(done)
 }
 
+/// Notes that the switches and uninstalls backed up in `from` and after it
+/// are undone: `from` was just restored, so the system is as it was before
+/// them.
+fn mark_undone(root: &SysRoot, from: &str) -> Result<(), String> {
+    let base = root.path(BACKUP_DIR);
+    for (id, dir) in backup_dirs(root) {
+        if id.as_str() < from || dir.parent() != Some(base.as_path()) {
+            continue;
+        }
+        let Ok((manifest, _)) = read_backup(&base, &id) else { continue };
+        if !manifest.undone && changes_login_screen(&manifest) {
+            Backup { id, dir, manifest: Manifest { undone: true, ..manifest } }.save()?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `manifest` is a switch's or an uninstall's, not an update's
+/// refresh or a keyring or power-rule change.
+pub(crate) fn changes_login_screen(manifest: &Manifest) -> bool {
+    !manifest.refresh && (find(&manifest.target).is_some() || manifest.target == crate::uninstall::BACKUP_TARGET)
+}
+
 /// Backup ids under `root`, oldest first.
 pub fn backups(root: &SysRoot) -> Vec<String> {
     backup_dirs(root).into_iter().map(|(id, _)| id).collect()
@@ -1632,7 +1730,7 @@ pub fn backups(root: &SysRoot) -> Vec<String> {
 
 /// Backups under `root` and their folders, oldest first: those in
 /// [`BACKUP_DIR`], then trusted ones left in [`LEGACY_BACKUP_DIR`].
-fn backup_dirs(root: &SysRoot) -> Vec<(String, PathBuf)> {
+pub(crate) fn backup_dirs(root: &SysRoot) -> Vec<(String, PathBuf)> {
     let mut found: Vec<(String, PathBuf)> = Vec::new();
     for (base, legacy) in [(root.path(BACKUP_DIR), false), (root.path(LEGACY_BACKUP_DIR), true)] {
         if legacy && !owned_by_us(&base) {
@@ -1663,7 +1761,7 @@ pub(crate) fn owned_by_us(path: &Path) -> bool {
 
 /// A unit name a switch can record: `<name>.service` in systemd's unit
 /// name alphabet, no path and no leading `-` (never read as an option).
-fn plain_unit(unit: &str) -> bool {
+pub(crate) fn plain_unit(unit: &str) -> bool {
     unit.strip_suffix(UNIT_SUFFIX).is_some_and(plain_unit_stem)
 }
 
@@ -1726,7 +1824,7 @@ fn open_trusted(dir: Option<&std::fs::File>, name: &Path, folder: bool) -> Resul
 
 /// A backup's manifest and copies, read whole through verified handles
 /// (see [`open_trusted`]) from the folder `base`/`id`.
-fn read_backup(base: &Path, id: &str) -> Result<(Manifest, Vec<Option<String>>), String> {
+pub(crate) fn read_backup(base: &Path, id: &str) -> Result<(Manifest, Vec<Option<String>>), String> {
     use std::io::Read as _;
     let read = |dir: &std::fs::File, name: &str| -> Result<String, String> {
         // One plain name inside the backup, never a path out of it.
@@ -1821,7 +1919,7 @@ impl RestorePlan {
         if manifest.units_switched && !manifest.undo.is_empty() {
             // Only the service commands that switch writes, never another
             // program, unit or rc variable.
-            if let Some(c) = manifest.undo.iter().find(|c| !expected_undo(root, c, &units)) {
+            if let Some(c) = manifest.undo.iter().find(|c| !expected_undo(root, c, &units) && !crate::uninstall::turned_on_text_login(root, &manifest, c)) {
                 return Err(format!("backup {id}: unexpected undo command `{}`", c.join(" ")));
             }
             commands.clone_from(&manifest.undo);
@@ -1843,6 +1941,8 @@ impl RestorePlan {
             let _ = writeln!(s, "  Undoes a `greeter keyring-unlock` change.");
         } else if self.manifest.target == crate::power_rule::BACKUP_TARGET {
             let _ = writeln!(s, "  Undoes a `greeter power-rule` change.");
+        } else if self.manifest.target == crate::uninstall::BACKUP_TARGET {
+            let _ = writeln!(s, "  {}", mandara_i18n::t("Undoes the uninstall of Mandara Login."));
         } else if self.manifest.refresh {
             let _ = writeln!(s, "  Undoes an update's refresh of {}.", find(&self.manifest.target).map_or(self.manifest.target.as_str(), |m| m.name));
         } else {
@@ -1892,6 +1992,13 @@ impl RestorePlan {
             return Err("the login screen changed while this was being prepared (another switch or restore?): nothing was changed, try again".into());
         }
         let mut log = put_back(root, &self.manifest, &self.copies)?;
+        // Back to Mandara Login after an uninstall: its files stay.
+        if GreetdConfig::read(root).command.as_deref().is_some_and(runs_mandara) {
+            crate::uninstall::keep_files(root.base())?;
+        }
+        if changes_login_screen(&self.manifest) {
+            mark_undone(root, &self.id)?;
+        }
         if apply {
             for c in &self.commands {
                 runner.run(c)?;

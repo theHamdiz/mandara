@@ -185,7 +185,7 @@ fn tuned_and_mid_tone_palettes_still_meet_the_contrast_targets() {
         PaletteAdjustments { lightness_shift: 0.15, ..Default::default() },
         PaletteAdjustments { lightness_shift: -0.15, ..Default::default() },
         PaletteAdjustments { chroma_scale: 1.8, hue_shift: 90.0, ..Default::default() },
-        PaletteAdjustments { high_contrast: true, ..Default::default() },
+        PaletteAdjustments { contrast: crate::palette::Contrast::High, ..Default::default() },
     ];
     for p in every_builtin() {
         for adj in &tunings {

@@ -190,6 +190,7 @@ struct FakeProbe {
     outdated: bool,
     keyring: Option<String>,
     power_rule: Option<Result<Option<String>, String>>,
+    removal: LoginRemoval,
     /// The desktop's settings can't be put back.
     stuck: Option<String>,
     /// What the user has to look at themselves.
@@ -216,6 +217,10 @@ impl LoginProbe for FakeProbe {
 
     fn power_rule_plan(&self) -> Result<Option<String>, String> {
         self.power_rule.clone().unwrap_or(Ok(None))
+    }
+
+    fn removal(&self) -> LoginRemoval {
+        self.removal.clone()
     }
 
     fn restore_desktop(&self) -> Result<Option<String>, String> {
@@ -2331,13 +2336,59 @@ fn uninstall_removes_files_and_empties_dropins() {
     Installer::new(&mut host, &probe, f.facts(Family::Arch), InstallArgs::default()).uninstall().unwrap();
     assert_eq!(probe.restored.get(), 1);
     assert!(host.out.contains(&(Level::Warn, "look at plasmarc".into())));
-    // The login screen's undo switches its service back too.
-    assert!(host.text().contains("greeter restore latest --apply"), "{}", host.text());
     assert!(!bin.exists() && !desktop.exists());
     assert!(std::fs::read_to_string(generated.join("niri.kdl")).unwrap().starts_with("// Mandara Shell was uninstalled"));
     assert_eq!(std::fs::read_to_string(home.join(".config/mandara/config.toml")).unwrap(), "kept");
     assert_eq!(host.ran(), [format!("{} msg quit", bin.display())]);
-    assert!(host.text().contains("Mandara Login stays your login screen"));
+}
+
+/// The login screen used before Mandara Login comes back while Mandara is
+/// still there to do it; when it can't, nothing is uninstalled.
+#[test]
+fn uninstall_gives_the_old_login_screen_back_first() {
+    let setup = || {
+        let f = Fixture::new();
+        let bin = f.home().join(".local/bin/mandara");
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::fs::write(&bin, "x").unwrap();
+        (f, bin)
+    };
+    let uninstall = |f: &Fixture, host: &mut FakeHost, removal: LoginRemoval, args: InstallArgs| {
+        let probe = FakeProbe { active: true, removal, ..Default::default() };
+        Installer::new(host, &probe, f.facts(Family::Arch), InstallArgs { uninstall: true, ..args }).uninstall()
+    };
+    let ready = || LoginRemoval::Ready("Then:   SDDM (used before Mandara Login)".into());
+    let root = |f: &Fixture| format!("sudo {} greeter uninstall --apply", f.exe().display());
+    // First the login screen, then the shell.
+    let (f, bin) = setup();
+    let mut host = FakeHost::with(&["sudo"]);
+    uninstall(&f, &mut host, ready(), InstallArgs::default()).unwrap();
+    assert_eq!(host.ran(), [root(&f), format!("{} msg quit", bin.display())]);
+    assert!(!bin.exists() && host.text().contains("Your login screen is back."), "{}", host.text());
+    // A dry run shows the plan.
+    let (f, bin) = setup();
+    let mut host = FakeHost::with(&["sudo"]);
+    uninstall(&f, &mut host, ready(), dry(InstallArgs::default())).unwrap();
+    assert!(host.ran.is_empty() && bin.exists());
+    assert!(host.text().contains("SDDM (used before Mandara Login)") && host.text().contains(&format!("would run: {}", root(&f))), "{}", host.text());
+    // It failed, root isn't there, or it can't be done: Mandara stays whole.
+    for case in 0..3 {
+        let (f, bin) = setup();
+        let mut host = FakeHost::with(if case == 1 { &[] } else { &["sudo"] });
+        host.failing.insert(root(&f));
+        let removal = if case == 2 { LoginRemoval::Blocked("config.toml doesn't parse".into()) } else { ready() };
+        let err = uninstall(&f, &mut host, removal, InstallArgs::default()).unwrap_err();
+        assert!(err.contains("Mandara wasn't uninstalled") && err.contains("--keep-login-screen"), "{err}");
+        assert!(bin.exists() && !host.ran().iter().any(|c| c.ends_with("msg quit")), "{:?}", host.ran());
+    }
+    // Asked to keep it, the system's own configuration, or none of it there.
+    for (removal, keep, said) in [(ready(), true, "Mandara Login stays, as you asked."), (LoginRemoval::System("NixOS chooses the login screen".into()), false, "NixOS chooses"), (LoginRemoval::Nothing, false, "")] {
+        let (f, bin) = setup();
+        let mut host = FakeHost::with(&["sudo"]);
+        uninstall(&f, &mut host, removal, InstallArgs { no_greeter: keep, ..Default::default() }).unwrap();
+        assert!(!bin.exists() && host.text().contains(said), "{}", host.text());
+        assert_eq!(host.ran(), [format!("{} msg quit", bin.display())]);
+    }
 }
 
 /// `<bin> update skwir apply`, as the installer runs it.

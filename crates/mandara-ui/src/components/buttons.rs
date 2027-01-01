@@ -164,6 +164,17 @@ pub fn cut(h: f32) -> f32 {
     (h * CUT_SHARE).min(CUT_MAX_PX)
 }
 
+/// Corner radius that keeps what runs inside a resting button `h` tall (a
+/// press's wave) within its shape: a cut button's is the rounded rectangle
+/// inside its corners, since nothing clips to the cut itself.
+pub fn clip_radius(design: ButtonDesign, h: f32, icon: bool) -> f32 {
+    match design {
+        ButtonDesign::Cut => super::cut::Corner::Cut(cut(h)).inscribed_radius().min(h / 2.0),
+        _ if icon => icon_radius(design, h, 0.0),
+        _ => radius(design, h, 0.0),
+    }
+}
+
 /// Shapes a button in the current button design: `classic` styles it as
 /// it always looked (its rounding, fill and hover); any other design draws
 /// its shape from `ink` instead ([`dress`]). `el` carries `id` already and
@@ -279,6 +290,23 @@ mod tests {
                     }
                 }
                 assert!(cut(h) > 0.0 && cut(h) <= super::super::cut::clamp_cut(cut(h), h, h) + 1e-4, "{h}: the cut fits");
+            }
+        }
+    }
+
+    /// A wave inside a cut button stays clear of the corners it lacks; the
+    /// other designs clip to the corners they are drawn with.
+    #[test]
+    fn what_runs_inside_a_button_keeps_to_its_shape() {
+        for h in HEIGHTS {
+            for icon in [true, false] {
+                let (reach, r) = (cut(h), clip_radius(ButtonDesign::Cut, h, icon));
+                // From the corner to the arc, and to the cut, on the diagonal.
+                assert!(r * (std::f32::consts::SQRT_2 - 1.0) >= reach * std::f32::consts::FRAC_1_SQRT_2 - 1e-3, "{h}: {r} in a cut of {reach}");
+                assert!(r <= h / 2.0);
+            }
+            for design in ButtonDesign::ALL.into_iter().filter(|d| *d != ButtonDesign::Cut) {
+                assert_eq!((clip_radius(design, h, true), clip_radius(design, h, false)), (icon_radius(design, h, 0.0), radius(design, h, 0.0)), "{design:?}");
             }
         }
     }

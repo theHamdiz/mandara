@@ -23,4 +23,4 @@ pub use color::{Color, ColorParseError};
 pub use engine::{CubicBezier, ResolvedTheme, THEME_TRANSITION, ThemeEngine, ThemeSource};
 pub use material::{MiniPalette, SchemeVariant, SeedColor};
 pub use catalog::{DEFAULT_THEME, ThemeDef};
-pub use palette::{MandaraPalette, PaletteAdjustments};
+pub use palette::{Contrast, MandaraPalette, PaletteAdjustments};

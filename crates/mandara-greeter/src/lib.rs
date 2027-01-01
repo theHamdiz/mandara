@@ -7,7 +7,8 @@
 //!   Burns slideshow, or a generated aurora ([`background`]).
 //! * [`greetd`] speaks greetd's IPC and drives multi-step PAM logins.
 //! * [`install`] registers it as the system's display manager;
-//!   [`install_probe`] reports its state to `mandara install`.
+//!   [`install_probe`] reports its state to `mandara install`, and
+//!   [`uninstall`] brings back the login screen used before.
 //!
 //! The demo never contacts greetd, never checks the password against the
 //! system, never starts a session and never calls power actions.
@@ -35,6 +36,7 @@ pub mod revision;
 pub mod same_copy;
 pub mod session_log;
 pub mod sessions;
+pub mod uninstall;
 pub mod users;
 pub mod view;
 

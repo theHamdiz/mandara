@@ -44,6 +44,7 @@ use super::days::{self, GRID_DAYS, GRID_WEEKS, WEEK_DAYS, YEAR_MONTHS};
 use super::event_form;
 use super::{AGENDA_ROWS_RANGE, DEFAULT_AGENDA_ROWS, until_next_tick, week_start_days};
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::{reveal_box, text, tokens};
@@ -822,7 +823,7 @@ fn hero(h: &HeroText, palette: &MandaraPalette, radius: f32, nf: Option<SharedSt
         .items_end()
         .gap(px(tokens::XS))
         .font_features(tabular_nums())
-        .child(div().font_family(display).text_size(px(BIG_TIME_PX)).line_height(px(BIG_TIME_LINE_PX)).font_weight(FontWeight::LIGHT).child(h.hh_mm.clone()))
+        .child(div().font_family(display).display_text(BIG_TIME_PX, FontWeight::LIGHT).line_height(px(BIG_TIME_LINE_PX + crate::style::display_room(BIG_TIME_PX))).child(h.hh_mm.clone()))
         .child(div().pb(px(SECONDS_BASELINE_PX)).when_some(nf.clone(), |el, f| el.font_family(f)).text_size(px(text::TITLE)).text_color(muted).child(h.seconds.clone()));
     div()
         .relative()
@@ -1080,7 +1081,7 @@ fn agenda_card(a: &Agenda, palette: &MandaraPalette, radius: f32, nf: Option<Sha
             .child(icon("calendar", SMALL_ICON_PX, palette.on_surface_variant))
             .child(div().min_w(px(0.0)).truncate().child(a.empty.clone()))
     } else {
-        div().flex().flex_col().gap(px(AGENDA_ROW_GAP_PX)).children(a.rows.iter().enumerate().map(|(i, r)| agenda_row(i, r, accent, palette, nf.clone())))
+        div().flex().flex_col().gap(px(AGENDA_ROW_GAP_PX)).children(crate::components::lists::items(palette, AGENDA_ROW_GAP_PX, a.rows.iter().enumerate().map(|(i, r)| agenda_row(i, r, accent, palette, nf.clone()))))
     };
     glass_card(palette).rounded(px(radius)).p(px(CARD_PAD_PX)).flex().flex_col().child(head).child(body).into_any_element()
 }
@@ -1110,7 +1111,7 @@ fn agenda_row(i: usize, r: &AgendaRow, accent: Color, palette: &MandaraPalette, 
         .id(("agenda-row", i))
         .h(px(AGENDA_ROW_PX))
         .px(px(AGENDA_ROW_PAD_PX))
-        .rounded(px(crate::style::radius(tokens::MD)))
+        .rounded(px(crate::components::lists::radius(crate::style::radius(tokens::MD))))
         .when(r.now, |el| el.bg(stripe.with_alpha(alpha(NOW_FILL, palette)).hsla()))
         .row()
         .items_center()

@@ -7,7 +7,7 @@
 //! 2. **Published releases only.** The newest release of [`REPO`] that
 //!    GitHub doesn't mark as a pre-release and that carries this system's
 //!    `con-<version>-linux-<arch>.tar.gz` and a `SHA256SUMS-linux.txt`
-//!    listing it. con's versions are betas for now (`0.1.0-beta.248`).
+//!    listing it.
 //! 3. **A plain tarball app** ([`super::tarball`]). con updates itself only
 //!    in `~/.local/bin`, where its own installer puts it; anywhere else it
 //!    leaves updates to whoever installed it, so the two never meet.
@@ -71,7 +71,7 @@ pub static CON: TarballApp = TarballApp {
     limits: Limits { entries: 10_000, bytes: 2 << 30 },
 };
 
-/// `con-0.1.0-beta.248-linux-x86_64.tar.gz`.
+/// `con-1.0.0-linux-x86_64.tar.gz`.
 pub fn archive_name(version: &str) -> String {
     format!("con-{version}-linux-{}.tar.gz", ARCH.unwrap_or("none"))
 }
@@ -83,8 +83,7 @@ pub fn pick_release(body: &[u8]) -> Result<Option<Release>, String> {
     super::bundled::pick_release(body, &Rules { archive_name, sums_file: SUMS_FILE, accepts, wanted: |_| false })
 }
 
-/// con publishes builds for x86-64 and (since beta.250) 64-bit Arm, linked
-/// against glibc.
+/// con publishes glibc builds for x86-64 and 64-bit Arm.
 pub fn supported() -> bool {
     cfg!(all(target_os = "linux", target_env = "gnu")) && ARCH.is_some()
 }

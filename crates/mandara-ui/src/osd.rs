@@ -35,6 +35,7 @@ use std::time::{Duration, Instant};
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
 use gpui::{App, AppContext as _, Context, Entity, FontWeight, Global, IntoElement, ParentElement, Render, Styled, Window, WindowHandle, div, prelude::FluentBuilder as _, px};
+use mandara_config::alerts::OsdDesign;
 use mandara_config::{OsdPosition, PluginsConfig, ShellConfig};
 use mandara_core::{FrameClock, InputMaskRegistry, LayerSurfaceSpec, SpringConfig, SpringValue, SurfaceRole, ToGpui, oklab_gradient};
 use mandara_i18n::{t, tf, tk};
@@ -51,6 +52,8 @@ use crate::icons::{ICON_NAMES, icon};
 use crate::kit::text;
 use crate::plugins::panel_fx::{elevation, partner, readable, surface_edge};
 use crate::state::config;
+
+mod filled;
 
 /// The plugin's id.
 pub const ID: &str = "osd";
@@ -539,6 +542,16 @@ fn hold(cfg: &ShellConfig) -> Duration {
     Duration::from_millis(cfg.osd.hold_ms.max(MIN_HOLD_MS))
 }
 
+/// The pill's size in `design`, lying or upright, before scaling.
+fn card_size(design: OsdDesign, upright: bool) -> (f32, f32) {
+    match (design, upright) {
+        (OsdDesign::Classic, false) => (PILL_W, PILL_H),
+        (OsdDesign::Classic, true) => (VPILL_W, VPILL_H),
+        (OsdDesign::Filled, false) => filled::CARD,
+        (OsdDesign::Filled, true) => filled::UPRIGHT,
+    }
+}
+
 /// Surface and pill sizes for the current settings.
 #[derive(Copy, Clone, Debug, PartialEq)]
 struct Geometry {
@@ -552,8 +565,8 @@ impl Geometry {
     fn of(cfg: &ShellConfig) -> Self {
         let scale = cfg.osd.scale.clamp(SCALE_RANGE.0, SCALE_RANGE.1);
         let position = cfg.general.osd_position;
-        let w = (PILL_W + MARGIN_X * 2.0) * scale;
-        let h = if position.is_vertical() { (VPILL_H + MARGIN_Y * 2.0) * scale } else { (PILL_H + MARGIN_Y * 2.0) * scale };
+        let w = (card_size(cfg.osd.design, false).0 + MARGIN_X * 2.0) * scale;
+        let h = (card_size(cfg.osd.design, position.is_vertical()).1 + MARGIN_Y * 2.0) * scale;
         Self { position, scale, offset: (cfg.osd.offset_x, cfg.osd.offset_y), surface: (w.round(), h.round()) }
     }
 }
@@ -703,6 +716,20 @@ pub fn init(hub: &Entity<Hub>, cx: &mut App) {
                     crate::alerts::play_sound(mandara_services::sounds::SoundEvent::BrightnessChange, cx);
                     // The quick settings slider follows the brightness keys.
                     cx.refresh_windows();
+                });
+            }
+        })
+        .detach();
+    }
+    // Plasma's brightness keys change the monitors themselves, and its own
+    // pill for them is off while Mandara shows the pills.
+    if let Some(rx) = mandara_services::plasma_brightness::watch() {
+        cx.spawn(async move |cx| {
+            while let Ok(change) = rx.recv().await {
+                let Some(level) = crate::plugins::displays::changed_in_plasma(change, cx).await else { continue };
+                cx.update(|cx| {
+                    show(brightness_event(crate::soft_brightness::level(cx).unwrap_or(level), cx), cx);
+                    crate::alerts::play_sound(mandara_services::sounds::SoundEvent::BrightnessChange, cx);
                 });
             }
         })
@@ -942,7 +969,12 @@ impl Render for OsdView {
         self.presence.set_target(if visible { 1.0 } else { 0.0 });
         // A different kind starts its bar from its own value, not a slide
         // from the previous kind's.
-        let target = event.level.unwrap_or(0.0).clamp(0.0, MAX_LEVEL);
+        let design = cfg.osd.design;
+        let target = match design {
+            OsdDesign::Classic => event.level.unwrap_or(0.0),
+            OsdDesign::Filled => filled::level(&event),
+        };
+        let target = target.clamp(0.0, MAX_LEVEL);
         if self.last_kind != Some(event.kind) {
             self.last_kind = Some(event.kind);
             self.level.snap_to(target);
@@ -986,7 +1018,8 @@ impl Render for OsdView {
         };
         let vertical = g.position.is_vertical() && event.body() == Body::Level;
         let s = g.scale;
-        let (pw, ph) = if vertical { (VPILL_W * s, VPILL_H * s) } else { (PILL_W * s, PILL_H * s) };
+        let (pw, ph) = card_size(design, vertical);
+        let (pw, ph) = (pw * s, ph * s);
         // Centre the pill in the surface (left / right pills hug their edge).
         let left = match g.position {
             OsdPosition::Left => MARGIN_X * s,
@@ -996,7 +1029,9 @@ impl Render for OsdView {
         let top = (g.surface.1 - ph) / 2.0;
         let f = fonts(cx);
         let look = Look { scale: s, opacity: cfg.osd.opacity.clamp(0.0, 1.0), show_value: cfg.osd.show_value, rim: cfg.theme.adjustments.rim_intensity };
-        let body = if vertical { vertical_pill(&event, self.level.value(), p, &palette, look).into_any_element() } else { pill(&event, self.level.value(), p, &palette, look).into_any_element() };
+        let body = if design == OsdDesign::Filled {
+            filled::card(&event, self.level.value(), p, &palette, look, vertical).into_any_element()
+        } else if vertical { vertical_pill(&event, self.level.value(), p, &palette, look).into_any_element() } else { pill(&event, self.level.value(), p, &palette, look).into_any_element() };
         div()
             .size_full()
             .font_family(f.ui.clone())
@@ -1006,6 +1041,20 @@ impl Render for OsdView {
             .child(commit)
             .into_any_element()
     }
+}
+
+/// A volume display at `level` in `design`, as wide as its room: a
+/// picture for Studio.
+pub fn sample(design: OsdDesign, level: f32, scale: f32, palette: &MandaraPalette) -> gpui::Div {
+    // A preview has no room for a name beside the large number.
+    let title = (design == OsdDesign::Filled).then(String::new);
+    let event = OsdEvent::new(OsdKind::Volume, OsdPayload { title, ..OsdPayload::level(level) });
+    let look = Look { scale, opacity: 1.0, show_value: true, rim: 1.0 };
+    match design {
+        OsdDesign::Classic => pill(&event, level, 0.0, palette, look),
+        OsdDesign::Filled => filled::card(&event, level, 0.0, palette, look, false),
+    }
+    .w_full()
 }
 
 /// Look settings shared by both pill shapes.
@@ -1057,7 +1106,7 @@ fn pill_fill(palette: &MandaraPalette, opacity: f32) -> (Color, Color) {
     (fill.lighten(if palette.is_dark { SHEEN_TOP_DARK } else { SHEEN_TOP_LIGHT }), fill.lighten(SHEEN_BOTTOM))
 }
 
-fn pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraPalette, look: Look) -> impl IntoElement {
+fn pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraPalette, look: Look) -> gpui::Div {
     let s = look.scale;
     let dim = event.muted;
     let value = event.value();

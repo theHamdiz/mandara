@@ -2,8 +2,9 @@
 //!
 //! At the top, the **presets**: one click sets every component's design at
 //! once (Classic, Material You, Expressive, Minimal, Brutalist soft, Glass,
-//! Hairline, Soft touch, Playful, Blocks), each shown as a small strip of
-//! its button, switch and meter on a card in its own corners and style.
+//! Hairline, Soft touch, Playful, Blocks, Tonal), each shown as a small strip of
+//! its button, switch, badge and meter on a card in its own corners and
+//! style.
 //! Then one card per component: its designs side by side, each drawn as
 //! the real control (drag, flip or type into a preview to try it, click
 //! the design to use it), then the settings that refine the component.
@@ -13,17 +14,18 @@
 //!
 //! A component is one [`Component`] entry: the registry choice it writes,
 //! a line per design, the rows shown under the picker and how a preview is
-//! drawn.
-
+//! drawn. The on-screen display's and the notifications' designs live on
+//! their own pages and are drawn the same way ([`ELSEWHERE`]).
 
 use gpui::{AnyElement, ClickEvent, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
 use mandara_config::ShellConfig;
+use mandara_config::alerts::{NotificationDesign, OsdDesign};
 use mandara_config::components::ComponentPreset;
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tk, tr};
 use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
-use mandara_ui::components::{ButtonDesign, CardStyle, ChipDesign, InputDesign, ProgressDesign, SurfaceCorners, ToggleDesign};
+use mandara_ui::components::{BadgeShape, ButtonDesign, CardStyle, ChipDesign, InputDesign, ListDesign, PressFeedback, ProgressDesign, SurfaceCorners, TileDesign, ToggleDesign};
 use mandara_ui::slider::{Look, Progress, Size, SliderDesign};
 use mandara_ui::slider_visualizer::Sound;
 use serde_json::Value;
@@ -43,6 +45,17 @@ const PRESET_GRID: CardGrid = CardGrid { min_w: 190.0, max_w: 320.0, gap: SPACE_
 /// The well a preview sits in: its height and side padding.
 const PREVIEW_WELL_H_PX: f32 = DIM_64_PX;
 const PREVIEW_WELL_PAD_PX: f32 = SPACE_14_PX;
+/// The well of a taller preview: a few rows, a notification.
+const PREVIEW_TALL_WELL_H_PX: f32 = DIM_112_PX;
+/// A list preview's row, its glyph and the line of text it stands for.
+const PREVIEW_ROW_H_PX: f32 = DIM_28_PX;
+/// A tile preview's height, and a badge preview's side and icons.
+const PREVIEW_TILE_H_PX: f32 = DIM_40_PX;
+const PREVIEW_BADGE_PX: f32 = DIM_32_PX;
+const PREVIEW_BADGES: [&str; 4] = ["wifi-4", "calendar", "battery", "music"];
+/// How large the on-screen display and the notification are drawn.
+const PREVIEW_OSD_SCALE: f32 = 0.7;
+const PREVIEW_NOTIFICATION_SCALE: f32 = 0.9;
 /// A tile caption: its title row's height and the lines its description
 /// keeps (longer ones end in an ellipsis), the same in every tile.
 const CAPTION_TITLE_H_PX: f32 = DIM_24_PX;
@@ -89,6 +102,8 @@ pub(super) struct Component {
     pub blurbs: &'static [&'static str],
     /// More of the component's settings, as rows under the designs.
     pub rows: &'static [&'static str],
+    /// The preview well's height.
+    pub well: f32,
     /// Draws a live preview of the choice's design `index`.
     pub preview: fn(&mut StudioView, usize, &MandaraPalette, &mut Context<StudioView>) -> AnyElement,
 }
@@ -107,6 +122,7 @@ pub(super) const COMPONENTS: &[Component] = &[
             tk("Ten rounded steps that fill one after another"),
         ],
         rows: &["/style/slider_handle", "/style/slider_visualizer", "/style/slider_visualizer_style", "/style/slider_visualizer_rate", "/style/slider_visualizer_sensitivity", "/style/slider_visualizer_smoothing"],
+        well: PREVIEW_WELL_H_PX,
         preview: slider_preview,
     },
     Component {
@@ -123,6 +139,7 @@ pub(super) const COMPONENTS: &[Component] = &[
             tk("Two round corners and two small ones, rounding out as you press"),
         ],
         rows: &[],
+        well: PREVIEW_WELL_H_PX,
         preview: button_preview,
     },
     Component {
@@ -138,6 +155,7 @@ pub(super) const COMPONENTS: &[Component] = &[
             tk("A rounded-rectangle track and knob, crisp square check boxes"),
         ],
         rows: &[],
+        well: PREVIEW_WELL_H_PX,
         preview: toggle_preview,
     },
     Component {
@@ -153,6 +171,7 @@ pub(super) const COMPONENTS: &[Component] = &[
             tk("A soft well sunk into its surface, with an accent ring while you type"),
         ],
         rows: &[],
+        well: PREVIEW_WELL_H_PX,
         preview: input_preview,
     },
     Component {
@@ -166,6 +185,7 @@ pub(super) const COMPONENTS: &[Component] = &[
             tk("Plain labels over a hairline; the chosen one gets an accent bar"),
         ],
         rows: &[],
+        well: PREVIEW_WELL_H_PX,
         preview: chip_preview,
     },
     Component {
@@ -181,6 +201,7 @@ pub(super) const COMPONENTS: &[Component] = &[
             tk("The fill over a hairline rail"),
         ],
         rows: &[],
+        well: PREVIEW_WELL_H_PX,
         preview: progress_preview,
     },
     Component {
@@ -195,6 +216,7 @@ pub(super) const COMPONENTS: &[Component] = &[
             tk("Corners cut at an angle"),
         ],
         rows: &[],
+        well: PREVIEW_WELL_H_PX,
         preview: corners_preview,
     },
     Component {
@@ -203,12 +225,81 @@ pub(super) const COMPONENTS: &[Component] = &[
         path: "/style/card_style",
         blurbs: &[tk("A tonal surface with a soft rim of light"), tk("Raised on a soft shadow"), tk("Flat, with a fine outline"), tk("Sunk into the panel, with a soft shade along the top")],
         rows: &[],
+        well: PREVIEW_WELL_H_PX,
         preview: card_style_preview,
+    },
+    Component {
+        title: tk("Lists"),
+        detail: tk("How rows look in the lists of panels: networks, devices, the agenda, updates and more"),
+        path: "/style/list_design",
+        blurbs: &[tk("Plain rows on the panel, lit under the pointer"), tk("One block: large corners around it, small ones between its rows"), tk("Every row on a rounded plate of its own")],
+        rows: &[],
+        well: PREVIEW_TALL_WELL_H_PX,
+        preview: list_preview,
+    },
+    Component {
+        title: tk("Tiles"),
+        detail: tk("The shape of the quick settings tiles, off and on"),
+        path: "/style/tile_design",
+        blurbs: &[tk("The same rounded corners, off and on"), tk("A pill that squares off as it goes on")],
+        rows: &[],
+        well: PREVIEW_WELL_H_PX,
+        preview: tile_preview,
+    },
+    Component {
+        title: tk("Icon badges"),
+        detail: tk("The plate behind icons at the head of panels, in rows and tiles, on notifications and on-screen displays"),
+        path: "/style/badge_shape",
+        blurbs: &[
+            tk("Each place's own soft plate, or the icon alone"),
+            tk("A round tonal plate"),
+            tk("A circle with gently squared sides"),
+            tk("A soft scalloped edge"),
+            tk("Round petals around the icon"),
+            tk("Small, even points like a sun's"),
+            tk("Round above, nearly square below"),
+            tk("Wider than it is tall, fully rounded"),
+            tk("A shape and a tone for every icon, always the same ones"),
+        ],
+        rows: &[],
+        well: PREVIEW_WELL_H_PX,
+        preview: badge_preview,
+    },
+    Component {
+        title: tk("Press feedback"),
+        detail: tk("How buttons, tiles and rows answer a press; with reduced motion they keep the classic one"),
+        path: "/style/press_feedback",
+        blurbs: &[tk("A light tint under the pointer"), tk("A wave that spreads from where you press")],
+        rows: &[],
+        well: PREVIEW_WELL_H_PX,
+        preview: press_preview,
+    },
+];
+
+/// Designs picked on the page of what they style, drawn like the others.
+pub(super) const ELSEWHERE: &[Component] = &[
+    Component {
+        title: tk("Card design"),
+        detail: tk("How notifications look, popping up and in the history"),
+        path: "/notifications/design",
+        blurbs: &[tk("The app's icon beside the title and the text"), tk("The app and time in a filled strip on top, in the alert color when urgent")],
+        rows: &[],
+        well: PREVIEW_TALL_WELL_H_PX,
+        preview: notification_preview,
+    },
+    Component {
+        title: tk("Design"),
+        detail: tk("How a level, a switch or a message is shown"),
+        path: "/osd/design",
+        blurbs: &[tk("A pill with a slim level bar"), tk("The card itself fills up, under a badge and a large number")],
+        rows: &[],
+        well: PREVIEW_WELL_H_PX,
+        preview: osd_preview,
     },
 ];
 
 /// The presets with their names and lines, in `ComponentPreset::ALL`'s order.
-const PRESETS: [(&str, &str); 10] = [
+const PRESETS: [(&str, &str); 11] = [
     (tk("Classic"), tk("Mandara's own look, as it has always been")),
     (tk("Material You"), tk("Material 3: outlined toggles, filled fields, tinted choices")),
     (tk("Expressive"), tk("Shapes that morph as you press, waves and mixed corners")),
@@ -219,6 +310,7 @@ const PRESETS: [(&str, &str); 10] = [
     (tk("Soft touch"), tk("Raised buttons and knobs over sunken fields and cards")),
     (tk("Playful"), tk("Leaf buttons, bouncy toggles, dotted meters and mixed corners")),
     (tk("Blocks"), tk("Tiles and steps: square buttons and switches, crisp corners")),
+    (tk("Tonal"), tk("Grouped rows, morphing tiles, mixed badges and ripples")),
 ];
 
 /// A preset's name (`tk` text).
@@ -231,7 +323,7 @@ const PRESET_ROWS: &[&str] = &["/theme/adjustments/flat_colors", "/looks/keep_co
 
 /// The component whose design setting is `path`.
 pub(super) fn by_path(path: &str) -> Option<&'static Component> {
-    COMPONENTS.iter().find(|c| c.path == path)
+    COMPONENTS.iter().chain(ELSEWHERE).find(|c| c.path == path)
 }
 
 /// Design `index` of `all`, or its classic first one.
@@ -433,6 +525,97 @@ fn preview_card(family: SurfaceCorners, style: CardStyle, p: &MandaraPalette) ->
         .into_any_element()
 }
 
+/// Three short rows in list design `index`.
+fn list_preview(_: &mut StudioView, index: usize, p: &MandaraPalette, _: &mut Context<StudioView>) -> AnyElement {
+    let design = nth(&ListDesign::ALL, index);
+    let rows = ["wifi-4", "bluetooth", "headphones"];
+    let row = |i: usize| {
+        let radius = if design == ListDesign::Classic { RADIUS_8_PX } else { 0.0 };
+        div()
+            .id(("component-row", index * rows.len() + i))
+            .w_full()
+            .h(px(PREVIEW_ROW_H_PX))
+            .px(px(SPACE_10_PX))
+            .rounded(px(radius))
+            .row()
+            .items_center()
+            .gap(px(SPACE_8_PX))
+            .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+            .child(mandara_ui::icons::icon(rows[i], ICON_15_PX, if i == 0 { p.primary } else { p.on_surface_variant }))
+            .child(div().h(px(DIM_6_PX)).w(gpui::relative([0.5, 0.64, 0.42][i])).rounded_full().bg(p.on_surface_variant.with_alpha(ALPHA_25).hsla()))
+    };
+    let count = rows.len();
+    div().w_full().flex().flex_col().children((0..count).map(|i| match design {
+            ListDesign::Classic => row(i).into_any_element(),
+            _ => mandara_ui::components::lists::item_as(design, i, count, 0.0, p, row(i)).into_any_element(),
+        }))
+        .into_any_element()
+}
+
+/// A tile that is on and one that is off in design `index`; a click swaps
+/// them.
+fn tile_preview(this: &mut StudioView, index: usize, p: &MandaraPalette, cx: &mut Context<StudioView>) -> AnyElement {
+    let design = nth(&TileDesign::ALL, index);
+    let ids: [[&'static str; 2]; 2] = [["component-tile-a", "component-tile-b"], ["component-tile-c", "component-tile-d"]];
+    let tile = |id: &'static str, glyph: &'static str, on: bool, cx: &mut Context<StudioView>| {
+        let (bg, ink) = if on { (p.primary, p.on_primary) } else { (p.surface_container_high, p.on_surface) };
+        let el = div()
+            .id(id)
+            .flex_1()
+            .min_w(px(0.0))
+            .h(px(PREVIEW_TILE_H_PX))
+            .px(px(SPACE_12_PX))
+            .rounded(px(mandara_ui::style::radius(RADIUS_12_PX)))
+            .bg(bg.hsla())
+            .row()
+            .items_center()
+            .gap(px(SPACE_8_PX))
+            .cursor_pointer()
+            .child(mandara_ui::icons::icon(glyph, ICON_16_PX, ink))
+            .child(div().h(px(DIM_6_PX)).flex_1().rounded_full().bg(ink.with_alpha(ALPHA_25).hsla()))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.components.on = !this.components.on;
+                cx.notify();
+            }));
+        mandara_ui::kit::tile_shape_as(design, el, id, on)
+    };
+    let (on, [a, b]) = (this.components.on, ids[index.min(1)]);
+    div().w_full().row().gap(px(SPACE_8_PX)).child(tile(a, "wifi-4", on, cx)).child(tile(b, "moon", !on, cx)).into_any_element()
+}
+
+/// A few icons on the badges of shape `index`.
+fn badge_preview(_: &mut StudioView, index: usize, p: &MandaraPalette, _: &mut Context<StudioView>) -> AnyElement {
+    let design = nth(&BadgeShape::ALL, index);
+    let accent = mandara_ui::plugins::panel_fx::readable(p.primary, p);
+    div().row().items_center().gap(px(SPACE_8_PX)).overflow_hidden().children(PREVIEW_BADGES.map(|name| mandara_ui::plugins::panel_fx::icon_chip_as(design, name, accent, PREVIEW_BADGE_PX, p))).into_any_element()
+}
+
+/// A wide button that answers a press in feedback `index`.
+fn press_preview(_: &mut StudioView, index: usize, p: &MandaraPalette, _: &mut Context<StudioView>) -> AnyElement {
+    let (design, id) = (nth(&PressFeedback::ALL, index), ElementId::from(("component-press", index)));
+    let (radius, tint) = (PREVIEW_TILE_H_PX / 2.0, p.primary);
+    let el = div().id(id.clone()).w_full().h(px(PREVIEW_TILE_H_PX)).rounded(px(radius)).cursor_pointer().bg(tint.with_alpha(ALPHA_12).hsla()).hover(move |s| s.bg(tint.with_alpha(ALPHA_20).hsla()));
+    mandara_ui::components::ripple::feedback_as(design, el, id, radius, tint)
+        .row()
+        .items_center()
+        .justify_center()
+        .text_size(px(TEXT_13_PX))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(p.on_surface.hsla())
+        .child(t("Press here"))
+        .into_any_element()
+}
+
+/// The on-screen display in design `index`, at the previews' value.
+fn osd_preview(this: &mut StudioView, index: usize, p: &MandaraPalette, _: &mut Context<StudioView>) -> AnyElement {
+    mandara_ui::osd::sample(nth(&OsdDesign::ALL, index), this.component_preview, PREVIEW_OSD_SCALE, p).into_any_element()
+}
+
+/// A notification in design `index`.
+fn notification_preview(_: &mut StudioView, index: usize, p: &MandaraPalette, _: &mut Context<StudioView>) -> AnyElement {
+    mandara_ui::plugins::notifications::sample(nth(&NotificationDesign::ALL, index), PREVIEW_NOTIFICATION_SCALE, p)
+}
+
 /// The well a preset's strip sits in: a card in its corner family and card
 /// style (the tile's own fill, so every style shows on it).
 fn preset_well(family: SurfaceCorners, style: CardStyle, p: &MandaraPalette) -> gpui::Div {
@@ -499,7 +682,15 @@ impl StudioView {
                 .flex_col()
                 .justify_center()
                 .gap(px(SPACE_10_PX))
-                .child(div().row().items_center().gap(px(SPACE_10_PX)).child(button_as(d.button, sample_button_id(SAMPLE_PRESET, i), "check", t("Apply"), true, p)).child(mandara_ui::plugins::panel_fx::switch_as(d.toggle, true, p)))
+                .child(div().row().items_center().gap(px(SPACE_10_PX)).child(button_as(d.button, sample_button_id(SAMPLE_PRESET, i), "check", t("Apply"), true, p)).map(|el| {
+                    // A preset with badges of its own shows two in the
+                    // switch's place.
+                    if d.badge == BadgeShape::Classic {
+                        return el.child(mandara_ui::plugins::panel_fx::switch_as(d.toggle, true, p));
+                    }
+                    let accent = mandara_ui::plugins::panel_fx::readable(p.primary, p);
+                    el.children(["moon", "music"].map(|name| mandara_ui::plugins::panel_fx::icon_chip_as(d.badge, name, accent, DIM_28_PX, p)))
+                }))
                 .child(div().w_full().child(mandara_ui::plugins::panel_fx::meter_as(d.progress, PREVIEW_VALUE, PREVIEW_METER_PX, p.primary, to, p)));
             div()
                 .id(("component-preset", i))
@@ -565,7 +756,7 @@ impl StudioView {
                     .hover(|s| s.bg(p.primary.with_alpha(ALPHA_8).hsla()))
                     .child(
                         div()
-                            .h(px(PREVIEW_WELL_H_PX))
+                            .h(px(component.well))
                             .px(px(PREVIEW_WELL_PAD_PX))
                             .rounded(px(RADIUS_14_PX))
                             .bg(p.surface_container.hsla())
@@ -625,6 +816,18 @@ mod tests {
         lines_up("/style/progress_design", &ProgressDesign::ALL);
         lines_up("/style/surface_corners", &SurfaceCorners::ALL);
         lines_up("/style/card_style", &CardStyle::ALL);
+        lines_up("/style/list_design", &ListDesign::ALL);
+        lines_up("/style/tile_design", &TileDesign::ALL);
+        lines_up("/style/badge_shape", &BadgeShape::ALL);
+        lines_up("/style/press_feedback", &PressFeedback::ALL);
+        lines_up("/notifications/design", &NotificationDesign::ALL);
+        lines_up("/osd/design", &OsdDesign::ALL);
+        for c in ELSEWHERE {
+            let setting = registry::by_path(c.path).unwrap();
+            let Control::Choice(choices) = setting.control else { panic!("{}: a choice", c.path) };
+            assert_eq!(choices.len(), c.blurbs.len(), "{}: one line per design", c.path);
+            assert!(c.rows.is_empty() && setting.section != registry::Section::Themes, "{}: a row of its own page", c.path);
+        }
         // Every Components setting has its card (or sits under one).
         for s in registry::in_section(registry::Section::Themes).filter(|s| s.group == crate::registry::desktop_settings::COMPONENTS) {
             assert!(by_path(s.path).is_some() || COMPONENTS.iter().any(|c| c.rows.contains(&s.path)) || PRESET_ROWS.contains(&s.path), "{}: shown in the section", s.path);
@@ -634,6 +837,7 @@ mod tests {
         }
         assert_eq!(preset_name(ComponentPreset::BrutalistSoft), PRESETS[4].0);
         assert_eq!(preset_name(ComponentPreset::Blocks), PRESETS[9].0);
+        assert_eq!(preset_name(ComponentPreset::Tonal), PRESETS[10].0);
         // Every preset has its own name.
         for (i, (a, _)) in PRESETS.iter().enumerate() {
             assert!(PRESETS[i + 1..].iter().all(|(b, _)| a != b), "{a}: named once");

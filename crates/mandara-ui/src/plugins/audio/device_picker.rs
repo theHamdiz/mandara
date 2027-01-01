@@ -239,7 +239,7 @@ pub(super) fn controls(
         .flex()
         .flex_col()
         .overflow_y_scroll();
-    for device in visible(kind.list(snapshot), &config.audio) {
+    for (i, device) in visible(kind.list(snapshot), &config.audio).enumerate() {
         let label = config
             .audio
             .device_label(&device.name, &device.description)
@@ -249,7 +249,10 @@ pub(super) fn controls(
         let active = device.is_default;
         let tint = if active { p.primary } else { p.on_surface };
         let hover = p.on_surface.with_alpha(HOVER_ALPHA).hsla();
-        rows = rows.child(
+        rows = rows.child(crate::components::lists::item(
+            i,
+            count,
+            p,
             div()
                 .id(SharedString::from(format!("{id}-{}", device.name)))
                 .role(gpui::Role::Button)
@@ -260,7 +263,7 @@ pub(super) fn controls(
                 .h(px(ROW_H))
                 .flex_none()
                 .px(px(tokens::XS))
-                .rounded(px(tokens::SM))
+                .rounded(px(crate::components::lists::radius(tokens::SM)))
                 .row()
                 .items_center()
                 .gap(px(tokens::SM))
@@ -298,7 +301,7 @@ pub(super) fn controls(
                         changed(&keys, cx);
                     }
                 }),
-        );
+        ));
     }
     if count == 0 {
         rows = rows.child(
