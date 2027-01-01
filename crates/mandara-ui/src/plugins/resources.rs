@@ -61,7 +61,7 @@ use serde_json::json;
 
 use super::model_view;
 use super::panel_fx::{
-    HEADER_H, History, LINK_H_PX, LINK_HOVER_ALPHA, LINK_PAD_X_PX, PERCENT_STEP, PanelShape, SECTION_H_PX, SMALL_ICON_PX, ViewSet, chip,
+    header_h, History, LINK_H_PX, LINK_HOVER_ALPHA, LINK_PAD_X_PX, PERCENT_STEP, PanelShape, section_h_px, SMALL_ICON_PX, ViewSet, chip,
     glass_card, header, meter, partner, percent_text, readable, section, sparkline,
 };
 use crate::bidi::Bidi as _;
@@ -247,6 +247,8 @@ const AVATAR_C: f32 = 0.12;
 const LINK_GAP_PX: f32 = 2.0;
 /// Sidebar card sparkline height.
 const SIDEBAR_SPARK_H_PX: f32 = 26.0;
+/// The shapes its figures' icons sit on in Material.
+const SIDEBAR_SEAT_PX: f32 = 28.0;
 
 /// Panel reveal order.
 const REVEAL_HEADER: usize = 0;
@@ -272,8 +274,8 @@ const OCTAL: u8 = 8;
 
 /// `extra` is the height of the optional GPU + temperature sections.
 fn panel_height(disks: usize, extra: f32, top_apps: usize) -> f32 {
-    let storage = if disks == 0 { 0.0 } else { GAP_PX + SECTION_H_PX + SECTION_GAP_PX + DISK_H_PX * disks as f32 };
-    PAD_PX * 2.0 + HEADER_H + GAP_PX + TILE_H_PX + extra + storage + GAP_PX + SECTION_H_PX + TOP_SECTION_GAP_PX + PROC_H_PX * top_apps as f32
+    let storage = if disks == 0 { 0.0 } else { GAP_PX + section_h_px() + SECTION_GAP_PX + DISK_H_PX * disks as f32 };
+    PAD_PX * 2.0 + header_h() + GAP_PX + TILE_H_PX + extra + storage + GAP_PX + section_h_px() + TOP_SECTION_GAP_PX + PROC_H_PX * top_apps as f32
 }
 
 /// Height of the temperature section showing `cells` components.
@@ -282,7 +284,7 @@ fn temps_height(cells: usize) -> f32 {
         return 0.0;
     }
     let rows = cells.div_ceil(TEMP_COLUMNS) as f32;
-    GAP_PX + SECTION_H_PX + SECTION_GAP_PX + rows * TEMP_CELL_H_PX + (rows - 1.0) * TEMP_ROW_GAP_PX
+    GAP_PX + section_h_px() + SECTION_GAP_PX + rows * TEMP_CELL_H_PX + (rows - 1.0) * TEMP_ROW_GAP_PX
 }
 
 fn gpu_card_h(g: &Gpu) -> f32 {
@@ -305,7 +307,7 @@ fn gpus_height(gpus: &[Gpu]) -> f32 {
         return 0.0;
     }
     let rows = gpu_rows(gpus);
-    GAP_PX + SECTION_H_PX + SECTION_GAP_PX + rows.iter().sum::<f32>() + (rows.len() as f32 - 1.0) * GPU_GAP_PX
+    GAP_PX + section_h_px() + SECTION_GAP_PX + rows.iter().sum::<f32>() + (rows.len() as f32 - 1.0) * GPU_GAP_PX
 }
 
 /// Number of temperature cells on screen.
@@ -1098,7 +1100,7 @@ fn tile(
                 .items_center()
                 .gap(px(ROW_GAP_PX))
                 .child(icon(icon_name, TILE_ICON_PX, from))
-                .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(label)),
+                .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(label)),
         )
         .child(
             div()
@@ -1128,11 +1130,11 @@ fn tile(
                             .pb(px(TILE_UNIT_NUDGE_PX))
                             .row()
                             .justify_end()
-                            .child(div().min_w(px(0.0)).truncate().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(c))),
+                            .child(div().min_w(px(0.0)).truncate().text_size(px(text::label())).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(c))),
                     )
                 }),
         )
-        .child(div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).truncate().child(crate::bidi::paragraph(detail)))
+        .child(div().text_size(px(text::label())).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).truncate().child(crate::bidi::paragraph(detail)))
         .child(div().flex_1())
         .child(sparkline(history, TILE_SPARK_H_PX, from.with_alpha(SPARK_FROM_ALPHA), to, palette))
 }
@@ -1173,7 +1175,7 @@ fn storage(disks: &[DiskLabels], tuning: Tuning, palette: &MandaraPalette) -> im
                     .child(icon("disk", TILE_ICON_PX, readable(a, palette)))
                     // The figures always stay whole: a long name is cut once
                     // the path has given all its room away.
-                    .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(d.label.clone()))
+                    .child(div().min_w(px(0.0)).truncate().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).child(d.label.clone()))
                     // Takes what is left. A file system that doesn't fit
                     // beside its path wraps to a second line, which is hidden.
                     .child(
@@ -1191,7 +1193,7 @@ fn storage(disks: &[DiskLabels], tuning: Tuning, palette: &MandaraPalette) -> im
                             .child(div().min_w(px(0.0)).truncate().child(d.mount.clone()))
                             .child(div().whitespace_nowrap().child(d.fstype.clone())),
                     )
-                    .child(div().flex_none().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(d.usage.clone()))
+                    .child(div().flex_none().font_features(tabular_nums()).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(d.usage.clone()))
                     .child(
                         div()
                             .w(px(DISK_PERCENT_W_PX))
@@ -1199,7 +1201,7 @@ fn storage(disks: &[DiskLabels], tuning: Tuning, palette: &MandaraPalette) -> im
                             .row()
                             .justify_end()
                             .font_features(tabular_nums())
-                            .text_size(px(text::BODY_S))
+                            .text_size(px(text::body_s()))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(d.percent.clone()),
                     ),
@@ -1259,12 +1261,12 @@ fn temp_cell(c: &ComponentTemp, l: &TempLabels, palette: &MandaraPalette) -> imp
                 .items_center()
                 .gap(px(ROW_GAP_PX))
                 .child(icon(component_icon(c), CARD_ICON_PX, readable(from, palette)))
-                .child(div().flex_1().min_w(px(0.0)).text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).truncate().child(l.name.clone()))
+                .child(div().flex_1().min_w(px(0.0)).text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).truncate().child(l.name.clone()))
                 .child(
                     div()
                         .flex_none()
                         .font_features(tabular_nums())
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(heat_text(c.heat(), palette))
                         .child(l.value.clone()),
@@ -1308,7 +1310,7 @@ fn link(id: &'static str, palette: &MandaraPalette) -> gpui::Stateful<gpui::Div>
         .row()
         .items_center()
         .cursor_pointer()
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg.hsla())
         .hover(move |s| s.bg(hover.hsla()))
@@ -1346,11 +1348,11 @@ fn gpu_card(g: &Gpu, l: &GpuLabels, history: Option<&History>, compact: bool, he
         .font_features(tabular_nums())
         .child(div().text_size(px(GPU_LOAD_PX)).line_height(px(GPU_LOAD_LINE_PX)).font_weight(FontWeight::MEDIUM).child(l.load.clone()))
         .when(g.load.is_some(), |el| {
-            el.child(div().pb(px(GPU_UNIT_NUDGE_PX)).text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child("%"))
+            el.child(div().pb(px(GPU_UNIT_NUDGE_PX)).text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child("%"))
         });
     let graph = match (history, g.load) {
         (Some(h), Some(_)) => sparkline(h, GPU_SPARK_H_PX, accent.with_alpha(SPARK_FROM_ALPHA), partner(accent), palette).into_any_element(),
-        _ => div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(t("No load data")).into_any_element(),
+        _ => div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(t("No load data")).into_any_element(),
     };
     glass_card(palette)
         .rounded(px(radius))
@@ -1371,7 +1373,7 @@ fn gpu_card(g: &Gpu, l: &GpuLabels, history: Option<&History>, compact: bool, he
                     div()
                         .flex_1()
                         .min_w(px(0.0))
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
                         .child(if compact { l.short_name.clone() } else { l.full_name.clone() }),
@@ -1384,7 +1386,7 @@ fn gpu_card(g: &Gpu, l: &GpuLabels, history: Option<&History>, compact: bool, he
                 .row()
                 .items_center()
                 .gap(px(ROW_GAP_PX))
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .child(div().flex_1().min_w(px(0.0)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).truncate().child(crate::bidi::paragraph(l.sub.clone())))
                 .children(temp),
         )
@@ -1407,7 +1409,7 @@ fn gpu_card(g: &Gpu, l: &GpuLabels, history: Option<&History>, compact: bool, he
                     .row()
                     .items_center()
                     .gap(px(ROW_GAP_PX))
-                    .text_size(px(text::LABEL))
+                    .text_size(px(text::label()))
                     .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("VRAM")))
                     .child(div().flex_1())
                     .child(div().min_w(px(0.0)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).truncate().child(usage)),
@@ -1423,7 +1425,7 @@ fn gpu_card(g: &Gpu, l: &GpuLabels, history: Option<&History>, compact: bool, he
                     .row()
                     .items_center()
                     .gap(px(ROW_GAP_PX))
-                    .text_size(px(text::LABEL))
+                    .text_size(px(text::label()))
                     .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Shared")))
                     .child(div().flex_1())
                     .child(div().min_w(px(0.0)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).truncate().child(usage)),
@@ -1457,7 +1459,7 @@ fn processes(snap: &Snapshot, labels: &[TopLabels], top_apps: usize, palette: &M
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .text_color(palette.on_surface_variant.hsla())
                 .child(t("Measuring…"))
                 .into_any_element(),
@@ -1499,7 +1501,7 @@ fn processes(snap: &Snapshot, labels: &[TopLabels], top_apps: usize, palette: &M
                             .row()
                             .items_center()
                             .gap(px(ROW_GAP_PX))
-                            .child(div().min_w(px(0.0)).text_size(px(text::BODY_S)).truncate().child(l.name.clone()))
+                            .child(div().min_w(px(0.0)).text_size(px(text::body_s())).truncate().child(l.name.clone()))
                             .when_some(l.count.clone(), |el, count| {
                                 el.child(
                                     div()
@@ -1521,7 +1523,7 @@ fn processes(snap: &Snapshot, labels: &[TopLabels], top_apps: usize, palette: &M
                             .row()
                             .justify_end()
                             .font_features(tabular_nums())
-                            .text_size(px(text::BODY_S))
+                            .text_size(px(text::body_s()))
                             .font_weight(FontWeight::MEDIUM)
                             .child(l.cpu.clone()),
                     )
@@ -1531,7 +1533,7 @@ fn processes(snap: &Snapshot, labels: &[TopLabels], top_apps: usize, palette: &M
                             .row()
                             .justify_end()
                             .font_features(tabular_nums())
-                            .text_size(px(text::LABEL))
+                            .text_size(px(text::label()))
                             .text_color(palette.on_surface_variant.hsla())
                             .child(l.rss.clone()),
                     )
@@ -1640,6 +1642,38 @@ fn panel_view(p: PanelCx, live: Rc<RefCell<Live>>, size_cell: Rc<Cell<gpui::Size
     }
 }
 
+/// The sidebar card in Material: a card each for the processor and the
+/// memory, led by its figure, over the disks.
+fn sidebar_tiles(meters: [(&'static str, &'static str, f32, &History, (Color, Color)); 2], disks: &[DiskLabels], tuning: Tuning, palette: &MandaraPalette) -> AnyElement {
+    use crate::m3::{self, Tone};
+    let tones = [Tone::primary_container(palette), Tone::tertiary_container(palette)];
+    let tile = |((name, label, v, h, (a, b)), tone): ((&'static str, &'static str, f32, &History, (Color, Color)), Tone)| {
+        m3::card(palette)
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(ROW_GAP_PX))
+            .child(
+                div()
+                    .row()
+                    .items_center()
+                    .gap(px(ROW_GAP_PX))
+                    .child(m3::badge(crate::components::shapes::Shape::Circle, SIDEBAR_SEAT_PX, tone, name))
+                    .child(m3::line(label, m3::TITLE_SMALL, palette.on_surface_variant).flex_1()),
+            )
+            .child(m3::figure(percent_text(v), m3::HEADLINE_LARGE, palette.on_surface))
+            .child(sparkline(h, SIDEBAR_SPARK_H_PX, a.with_alpha(SPARK_FROM_ALPHA), b, palette))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(tokens::SM))
+        .child(div().row().gap(px(tokens::SM)).children(meters.into_iter().zip(tones).map(tile)))
+        .when(!disks.is_empty(), |el| el.child(m3::card(palette).child(storage(disks, tuning, palette))))
+        .into_any_element()
+}
+
 /// The sidebar card: CPU and memory with their sparklines and the first
 /// disks, from `side_live`.
 fn sidebar_card(side_live: Rc<RefCell<Live>>, window: &mut Window, cx: &mut App) -> gpui::AnyView {
@@ -1671,12 +1705,15 @@ fn sidebar_card(side_live: Rc<RefCell<Live>>, window: &mut Window, cx: &mut App)
                             .items_center()
                             .gap(px(ROW_GAP_PX))
                             .child(icon(icon_name, CARD_ICON_PX, a))
-                            .child(div().flex_1().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(label))
-                            .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).child(percent_text(v))),
+                            .child(div().flex_1().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(label))
+                            .child(div().font_features(tabular_nums()).text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).child(percent_text(v))),
                     )
                     .child(sparkline(h, SIDEBAR_SPARK_H_PX, a.with_alpha(SPARK_FROM_ALPHA), b, palette))
             };
             let disks = l.labels.as_ref().map_or(&[][..], |labels| &labels.disks[..labels.disks.len().min(SIDEBAR_DISKS)]);
+            if crate::m3::on() {
+                return sidebar_tiles([("cpu", t("CPU"), cpu, &l.cpu, cpu_c), ("memory", t("Memory"), mem, &l.mem, mem_c)], disks, l.tuning, palette);
+            }
             card(palette)
                 .flex()
                 .flex_col()
@@ -1931,7 +1968,7 @@ mod tests {
     #[test]
     fn hardware_sections_size_to_content() {
         assert_eq!(temps_height(0), 0.0);
-        assert_eq!(temps_height(2), GAP_PX + SECTION_H_PX + SECTION_GAP_PX + TEMP_CELL_H_PX);
+        assert_eq!(temps_height(2), GAP_PX + section_h_px() + SECTION_GAP_PX + TEMP_CELL_H_PX);
         assert_eq!(temps_height(3) - temps_height(2), TEMP_CELL_H_PX + TEMP_ROW_GAP_PX);
         assert_eq!(temps_shown(12, false, 8), 8);
         assert_eq!(temps_shown(12, true, 8), 12);
@@ -1940,7 +1977,7 @@ mod tests {
         let pair = [gpu("a", true), gpu("b", false)];
         assert_eq!(gpu_rows(&pair), vec![GPU_BASE_H_PX + GPU_VRAM_H_PX]);
         let three = [gpu("a", true), gpu("b", false), gpu("c", false)];
-        assert_eq!(gpus_height(&three), GAP_PX + SECTION_H_PX + SECTION_GAP_PX + GPU_BASE_H_PX + GPU_VRAM_H_PX + GPU_BASE_H_PX + GPU_GAP_PX);
+        assert_eq!(gpus_height(&three), GAP_PX + section_h_px() + SECTION_GAP_PX + GPU_BASE_H_PX + GPU_VRAM_H_PX + GPU_BASE_H_PX + GPU_GAP_PX);
     }
 
     #[test]

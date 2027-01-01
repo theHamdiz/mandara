@@ -24,13 +24,14 @@ use mandara_i18n::t;
 use mandara_services::calendar::own::{self, Change, Draft, MAX_TITLE_BYTES, Problem, Repeat};
 use mandara_theme::{Color, MandaraPalette};
 
-use super::panel::{CARD_PAD_PX, Opts};
+use super::panel::{card_pad_px, Opts};
+use crate::components::notice::{Level, height as notice_height, notice};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::{text, tokens};
-use crate::plugins::extras::{CONTROL_H, Segment, segmented};
-use crate::plugins::panel_fx::{PILL_H_PX, TINT_FILL, TINT_HOVER, WASH_SOFT, WASH_STRONG, alpha, controls, glass_card, pill_button, readable, switch, wash};
+use crate::plugins::extras::{control_h, Segment, segmented};
+use crate::plugins::panel_fx::{pill_h_px, TINT_FILL, TINT_HOVER, WASH_SOFT, WASH_STRONG, alpha, controls, glass_card, pill_button, readable, switch, wash};
 use crate::text_field::TextField;
 use crate::widgets::clock as fmt;
 
@@ -42,6 +43,8 @@ const ROW_PX: f32 = 38.0;
 const CAPTION_PX: f32 = 24.0;
 const NOTE_LINE_PX: f32 = 16.0;
 const NOTE_LINES: usize = 4;
+/// Lines of what keeps an event from being saved.
+const PROBLEM_LINES: usize = 2;
 /// A date or time to press: height, side padding and corner radius.
 const CHIP_H_PX: f32 = 26.0;
 const CHIP_PAD_PX: f32 = 9.0;
@@ -650,11 +653,11 @@ impl Labels {
         let system = window.text_system();
         let lines = if crate::bidi::has_rtl(note) {
             // As the paragraph wraps it: whole words, each measured alone.
-            let measure = |s: &str| f32::from(system.shape_line(SharedString::from(s.to_string()), px(text::LABEL), &[style.to_run(s.len())], None).width);
+            let measure = |s: &str| f32::from(system.shape_line(SharedString::from(s.to_string()), px(text::label()), &[style.to_run(s.len())], None).width);
             rows_of(crate::bidi::breaks::words(note).map(measure), measure(" "), width)
         } else {
             system
-                .shape_text(note.clone(), px(text::LABEL), &[style.to_run(note.len())], Some(px(width)), None)
+                .shape_text(note.clone(), px(text::label()), &[style.to_run(note.len())], Some(px(width)), None)
                 .map_or(1, |lines| lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum())
         };
         let lines = lines.clamp(1, NOTE_LINES);
@@ -703,11 +706,15 @@ impl Form {
     fn card(&mut self, frame: &Frame<'_>, palette: &MandaraPalette, window: &Window, cx: &App) -> (AnyElement, f32) {
         self.labels.update(&self.fields, frame.opts, frame.pattern, frame.today.year());
         let note = self.note();
-        let note_h = note.as_ref().map_or(0.0, |n| tokens::SM + NOTE_LINE_PX * self.labels.note_lines(n, frame.width - CARD_PAD_PX * 2.0, window) as f32);
-        let height = CARD_PAD_PX * 2.0 + HEAD_PX + tokens::XS + FIELD_PX + tokens::XS + ROW_PX * 3.0 + CAPTION_PX + CONTROL_H + note_h + tokens::MD + PILL_H_PX;
+        let note_h = match &note {
+            None => 0.0,
+            Some(_) if self.problem.is_some() => tokens::SM + notice_height(PROBLEM_LINES),
+            Some(n) => tokens::SM + NOTE_LINE_PX * self.labels.note_lines(n, frame.width - card_pad_px() * 2.0, window) as f32,
+        };
+        let height = card_pad_px() * 2.0 + HEAD_PX + tokens::XS + FIELD_PX + tokens::XS + ROW_PX * 3.0 + CAPTION_PX + control_h() + note_h + tokens::MD + pill_h_px();
         let accent = readable(palette.primary, palette);
         let heading = if self.editing.is_some() { t("Edit event") } else { t("New event") };
-        let row = || div().h(px(ROW_PX)).row().items_center().gap(px(tokens::SM)).text_size(px(text::BODY_S));
+        let row = || div().h(px(ROW_PX)).row().items_center().gap(px(tokens::SM)).text_size(px(text::body_s()));
         let label = |s: &'static str| div().flex_1().min_w(px(0.0)).truncate().child(s);
         let line = wash(WASH_SOFT, palette);
         let on = self.fields.all_day;
@@ -729,28 +736,30 @@ impl Form {
             .h(px(height))
             .flex_none()
             .rounded(px(frame.radius))
-            .p(px(CARD_PAD_PX))
+            .p(px(card_pad_px()))
             .flex()
             .flex_col()
-            .child(div().h(px(HEAD_PX)).row().items_center().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(heading))
-            .child(div().mt(px(tokens::XS)).h(px(FIELD_PX)).flex().flex_col().text_size(px(text::BODY)).child(self.title.clone()))
+            .child(div().h(px(HEAD_PX)).row().items_center().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(heading))
+            .child(div().mt(px(tokens::XS)).h(px(FIELD_PX)).flex().flex_col().text_size(px(text::body())).child(self.title.clone()))
             .child(row().mt(px(tokens::XS)).child(label(t("All day"))).child(toggle))
             .child(self.when_row(Row::Start, row().border_t_1().border_color(line.hsla()).child(label(t("Starts"))), frame, palette, window))
             .child(self.when_row(Row::End, row().border_t_1().border_color(line.hsla()).child(label(t("Ends"))), frame, palette, window))
-            .child(div().h(px(CAPTION_PX)).border_t_1().border_color(line.hsla()).row().items_center().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(t("Repeats")))
+            .child(div().h(px(CAPTION_PX)).border_t_1().border_color(line.hsla()).row().items_center().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(t("Repeats")))
             .child(segmented("event-repeat", repeats, palette))
             .when_some(note, |el, note| {
-                let ink = if self.problem.is_some() { readable(palette.urgent_coral, palette) } else { palette.on_surface_variant };
+                if self.problem.is_some() {
+                    return el.child(div().mt(px(tokens::SM)).child(notice(Level::Error, note).fixed(PROBLEM_LINES).draw(palette)));
+                }
                 el.child(
                     div()
                         .mt(px(tokens::SM))
                         .h(px(note_h - tokens::SM))
                         .overflow_hidden()
                         .clamp_text(NOTE_LINES)
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .line_height(px(NOTE_LINE_PX))
                         .when(crate::bidi::rtl(), |el| el.text_right())
-                        .text_color(ink.hsla())
+                        .text_color(palette.on_surface_variant.hsla())
                         .child(crate::bidi::paragraph(note)),
                 )
             })
@@ -769,7 +778,7 @@ impl Form {
         let save_button = keys(pill_button("event-save", None, if self.saving { t("Saving…") } else { t("Save") }, accent, palette, |_, cx| save(cx)), accent);
         div()
             .mt(px(tokens::MD))
-            .h(px(PILL_H_PX))
+            .h(px(pill_h_px()))
             .row()
             .items_center()
             .gap(px(tokens::SM))

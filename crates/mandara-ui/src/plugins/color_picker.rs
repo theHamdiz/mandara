@@ -47,7 +47,7 @@ use serde_json::json;
 use super::extras::{Flash, caption, toast};
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, LINK_HOVER_ALPHA, PanelShape, SECTION_H_PX, ViewSet, WASH_TRACK, empty_state, header, pill_button,
+    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, header_h, LINK_HOVER_ALPHA, PanelShape, section_h_px, ViewSet, WASH_TRACK, empty_state, header, pill_button,
     readable, redraw_in, section,
 };
 use crate::bidi::Bidi as _;
@@ -64,7 +64,9 @@ const RESIZE_EPSILON_PX: f32 = 0.5;
 const PANEL_W: f32 = 404.0;
 const PAD: f32 = 14.0;
 const GAP: f32 = 12.0;
-const SECTION_H: f32 = SECTION_H_PX;
+fn section_h() -> f32 {
+    section_h_px()
+}
 /// Gap between a section label and its content.
 const SECTION_GAP: f32 = 6.0;
 /// Gap between the hero and the format rows.
@@ -398,7 +400,7 @@ fn hero(rgb: [u8; 3], d: &Detail, display: SharedString, radius: f32) -> AnyElem
                 .text_color(ink.hsla())
                 .child(d.hex.clone()),
         )
-        .child(div().row().justify_between().text_size(px(text::LABEL)).text_color(ink.with_alpha(HERO_META_ALPHA).hsla()).child(d.lch.clone()).child(d.when.clone()))
+        .child(div().row().justify_between().text_size(px(text::label())).text_color(ink.with_alpha(HERO_META_ALPHA).hsla()).child(d.lch.clone()).child(d.when.clone()))
         .into_any_element()
 }
 
@@ -423,8 +425,8 @@ fn format_rows(d: &Detail, copied: Option<&'static str>, flash: &Flash, mono: Sh
                 .gap(px(FORMAT_GAP_PX))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover.hsla()))
-                .child(div().w(px(FORMAT_LABEL_W_PX)).text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(*label))
-                .child(div().flex_1().min_w(px(0.0)).font_family(mono.clone()).font_features(tabular_nums()).text_size(px(text::BODY_S)).truncate().child(value.clone()))
+                .child(div().w(px(FORMAT_LABEL_W_PX)).text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(*label))
+                .child(div().flex_1().min_w(px(0.0)).font_family(mono.clone()).font_features(tabular_nums()).text_size(px(text::body_s())).truncate().child(value.clone()))
                 .child(icon(if done { "check" } else { "copy" }, COPY_ICON_PX, if done { readable(palette.success_emerald, palette) } else { accent }))
                 .on_click(move |_, _, cx| copy_and_flash(&v, Some(key), &flash, cx))
         }))
@@ -512,7 +514,7 @@ fn contrast(rgb: [u8; 3], d: &Detail, palette: &MandaraPalette, radius: f32) -> 
                         .row()
                         .items_end()
                         .justify_between()
-                        .child(div().font_features(tabular_nums()).text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).text_color(bg_ink.hsla()).child(ratio.clone()))
+                        .child(div().font_features(tabular_nums()).text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).text_color(bg_ink.hsla()).child(ratio.clone()))
                         .child(div().text_size(px(GRADE_TEXT_PX)).text_color(bg_ink.with_alpha(CONTRAST_LABEL_ALPHA).hsla()).child(*label)),
                 )
         }))
@@ -573,17 +575,17 @@ fn swatch_rows(n: usize) -> usize {
 }
 
 fn panel_height(has_selection: bool, n: usize) -> f32 {
-    let head = PAD * 2.0 + HEADER_H;
+    let head = PAD * 2.0 + header_h();
     if n == 0 {
         return head + GAP + EMPTY_H;
     }
     let detail = if has_selection {
-        GAP + HERO_H + HERO_GAP + FORMAT_H * FORMATS as f32 + GAP + SECTION_H + SECTION_GAP + RAMP_H + GAP + SECTION_H + SECTION_GAP + CONTRAST_H
+        GAP + HERO_H + HERO_GAP + FORMAT_H * FORMATS as f32 + GAP + section_h() + SECTION_GAP + RAMP_H + GAP + section_h() + SECTION_GAP + CONTRAST_H
     } else {
         0.0
     };
     let rows = swatch_rows(n) as f32;
-    head + detail + GAP + SECTION_H + SECTION_GAP + rows * SWATCH + (rows - 1.0) * SWATCH_GAP
+    head + detail + GAP + section_h() + SECTION_GAP + rows * SWATCH + (rows - 1.0) * SWATCH_GAP
 }
 
 struct View {
@@ -660,7 +662,7 @@ impl View {
                     .px(px(CLEAR_PAD_X_PX))
                     .rounded_full()
                     .cursor_pointer()
-                    .text_size(px(text::LABEL))
+                    .text_size(px(text::label()))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(fg.hsla())
                     .hover(move |s| s.bg(fg.with_alpha(LINK_HOVER_ALPHA).hsla()))

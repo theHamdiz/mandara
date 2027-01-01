@@ -78,24 +78,53 @@ fn layered(x: f32, y: f32, period: i32, layers: u32, seed: u32) -> f32 {
     sum / total
 }
 
-/// Round lumps in `0..1`: how near the closest of scattered points is.
-fn lumps(x: f32, y: f32, period: i32, seed: u32) -> f32 {
-    let (xi, yi) = (x.floor() as i32, y.floor() as i32);
-    let mut nearest = 1.0f32;
-    for dy in -1..=1 {
-        for dx in -1..=1 {
-            let (cx, cy) = (xi + dx, yi + dy);
-            let wrapped = cx.rem_euclid(period);
-            let px = cx as f32 + hash(wrapped, cy, seed) - x;
-            let py = cy as f32 + hash(wrapped, cy, seed + 1) - y;
-            nearest = nearest.min(px * px + py * py);
-        }
-    }
-    1.0 - nearest.sqrt()
+/// A round part of a cloud: its middle from the middle of the base, up, and
+/// its radius, in half widths of the cloud.
+type Billow = (f32, f32, f32);
+
+/// The billows of a wide heap, of a low one and of a puff.
+const WIDE: [Billow; 11] = [(-0.84, 0.09, 0.15), (-0.58, 0.25, 0.23), (-0.28, 0.40, 0.25), (0.08, 0.46, 0.27), (0.40, 0.34, 0.23), (0.64, 0.23, 0.21), (0.86, 0.08, 0.13), (-0.30, 0.14, 0.27), (0.04, 0.20, 0.32), (0.36, 0.12, 0.25), (-0.60, 0.06, 0.20)];
+const LOW: [Billow; 6] = [(-0.76, 0.05, 0.15), (-0.42, 0.12, 0.21), (-0.04, 0.21, 0.26), (0.36, 0.13, 0.22), (0.74, 0.05, 0.16), (0.04, 0.04, 0.24)];
+const PUFF: [Billow; 4] = [(-0.56, 0.07, 0.20), (-0.10, 0.20, 0.29), (0.34, 0.13, 0.24), (0.66, 0.05, 0.16)];
+/// Heaps of cumulus: middle and base in field units, half width in texels,
+/// and what they are made of. None reaches into another.
+const HEAPS: [(f32, f32, f32, &[Billow]); 6] = [(0.16, 0.74, 78.0, &WIDE), (0.345, 0.50, 30.0, &PUFF), (0.45, 0.28, 44.0, &LOW), (0.625, 0.82, 92.0, &WIDE), (0.86, 0.62, 48.0, &LOW), (0.95, 0.30, 28.0, &PUFF)];
+/// How far billows melt into each other, and the haze at a cloud's base, in
+/// half widths.
+const MELT: f32 = 0.11;
+const BASE_HAZE: f32 = 0.11;
+/// A half width of a cloud in the units its light is reckoned in.
+const DEEP: f32 = 78.0;
+
+/// The larger of two, rounded where they are within `k` of each other.
+fn smooth_max(a: f32, b: f32, k: f32) -> f32 {
+    let h = (k - (a - b).abs()).max(0.0) / k;
+    a.max(b) + h * h * k * 0.25
 }
 
-/// Heaps of cumulus: `(middle, base, half width, height)` in field units.
-const HEAPS: [(f32, f32, f32, f32); 6] = [(0.12, 0.70, 0.120, 0.44), (0.235, 0.71, 0.070, 0.24), (0.40, 0.45, 0.062, 0.15), (0.60, 0.80, 0.150, 0.58), (0.735, 0.79, 0.090, 0.30), (0.90, 0.50, 0.070, 0.19)];
+/// The heap at `u`, `v`: how high it stands there (texels, less than zero
+/// outside it), and how much of its base's haze lies over it (`0..1`).
+fn heap(u: f32, v: f32) -> (f32, f32) {
+    let (mut high, mut haze) = (f32::MIN, 0.0);
+    for (cx, base, half, billows) in HEAPS {
+        let dx = u - cx;
+        let (x, up) = ((dx - dx.round()) * FIELD_W as f32 / half, (base - v) * FIELD_H as f32 / half);
+        if x.abs() > 1.3 || !(-0.4..1.4).contains(&up) {
+            continue;
+        }
+        let mut dome = f32::MIN;
+        for (bx, by, r) in billows {
+            let (dx, dy) = (x - bx, up - by);
+            // Falls away ever steeper, by one at its edge.
+            let ball = (r * r - dx * dx - dy * dy) / (2.0 * r);
+            dome = if dome == f32::MIN { ball } else { smooth_max(dome, ball, MELT) };
+        }
+        if dome > high {
+            (high, haze) = (dome, 1.0 - smooth(-BASE_HAZE, BASE_HAZE, up));
+        }
+    }
+    (high, haze)
+}
 
 /// How high the cloud's surface stands toward the viewer at `u`, `v` (`0..1`
 /// across and down the field); nothing below zero.
@@ -103,45 +132,30 @@ fn relief(field: Field, u: f32, v: f32) -> f32 {
     const SEED: u32 = 11;
     let tall = FIELD_H as f32 / FIELD_W as f32;
     match field {
+        // Bent, then torn by finer and finer air, so that no edge is a line.
         Field::Heaps => {
-            let mut heap = -1.0f32;
-            for (cx, base, half, height) in HEAPS {
-                let dx: f32 = u - cx;
-                let across = (dx - dx.round()) / half;
-                let up = (base - v) / height;
-                if across.abs() > 1.6 || !(-0.25..1.6).contains(&up) {
-                    continue;
-                }
-                // A dome whose widest place is a little over its base.
-                let r = (across * across + ((up - 0.22) / 0.78).powi(2) * if up < 0.22 { 2.2 } else { 1.0 }).sqrt();
-                let under = smooth(-0.02, 0.10, up);
-                heap = heap.max((1.0 - r.powf(1.7)) * 0.85 * under - (1.0 - under) * 0.6);
-            }
-            if heap < -0.55 {
+            let (x, y) = (layered(u * 10.0, v * 10.0 * tall, 10, 3, SEED + 40) - 0.5, layered(u * 10.0, v * 10.0 * tall, 10, 3, SEED + 44) - 0.5);
+            let (high, haze) = heap(u + x * 0.030, v + y * 0.030 / tall);
+            if high < -0.25 {
                 return -1.0;
             }
-            // Lumps on lumps, each bent a little so that none is a circle.
-            let bend = layered(u * 16.0, v * 16.0 * tall, 16, 3, SEED + 40) - 0.5;
-            let mut lump = 0.0;
-            for (cells, weight, seed) in [(13, 0.50, 1), (27, 0.27, 5), (56, 0.14, 9), (112, 0.07, 13)] {
-                let p = cells as f32;
-                lump += (round_lumps(u * p + bend * 0.9, v * p * tall + bend * 0.9, cells, SEED + seed) - 0.55) * weight;
-            }
-            heap + lump * 0.95 + (layered(u * 48.0, v * 48.0 * tall, 48, 3, SEED + 60) - 0.5) * 0.10
+            let torn = layered(u * 16.0 + x, v * 16.0 * tall + y, 16, 5, SEED + 48) - 0.5;
+            (high.min(0.20) + 0.035 + torn * 0.20) * DEEP - haze * 34.0
         }
         Field::Cover | Field::Storm => {
             // Seen from below: rows closing up toward the horizon.
             let depth = 5.0 * v / (1.22 - v);
             let bend = layered(u * 5.0, depth * 0.8, 5, 3, SEED + 20) - 0.5;
             let (x, y) = (u * 7.0 + bend * 1.3, depth + bend * 0.9);
-            let big = layered(x, y, 7, 5, SEED + 21);
-            let lump = round_lumps(x * 2.0, y * 2.0, 14, SEED + 25) * 0.6 + round_lumps(x * 4.0, y * 4.0, 28, SEED + 27) * 0.4;
-            0.25 + (big - 0.5) * 1.9 + (lump - 0.5) * 0.42
+            let big = layered(x, y, 7, 3, SEED + 21);
+            let roll = noise(x * 2.0 + bend, y * 2.0, 14, SEED + 25);
+            // The far rows run together instead of ending in thin lines.
+            0.25 + ((big - 0.5) * 1.7 + (roll - 0.5) * 0.22) * (1.0 - smooth(0.35, 0.85, v) * 0.8)
         }
         Field::Wisps => {
             let bend = layered(u * 3.0, v * 2.0, 3, 2, SEED + 30) - 0.5;
             let fall = (u * std::f32::consts::TAU).sin() * 1.1;
-            let streak = layered(u * 5.0 + bend * 0.5, v * 17.0 + bend * 4.0 + fall, 5, 5, SEED + 31);
+            let streak = layered(u * 5.0 + bend * 0.5, v * 15.0 + bend * 3.6 + fall, 5, 4, SEED + 31);
             let place = layered(u * 4.0 + 0.3, v * 2.5, 4, 3, SEED + 38);
             smooth(0.42, 0.80, streak) * smooth(0.40, 0.66, place) * smooth(0.0, 0.12, v) * (1.0 - smooth(0.60, 1.0, v))
         }
@@ -153,12 +167,6 @@ fn relief(field: Field, u: f32, v: f32) -> f32 {
     }
 }
 
-/// Half balls side by side, `0..1`.
-fn round_lumps(x: f32, y: f32, period: i32, seed: u32) -> f32 {
-    let gap = 1.0 - lumps(x, y, period, seed);
-    (1.0 - (gap * gap * 0.95).min(1.0)).sqrt()
-}
-
 /// How much of the light (`0..1`) and how opaque the field is at a texel.
 fn shine(field: Field, at: &impl Fn(f32, f32) -> f32, x: f32, y: f32) -> (f32, f32) {
     let here = at(x, y);
@@ -167,34 +175,18 @@ fn shine(field: Field, at: &impl Fn(f32, f32) -> f32, x: f32, y: f32) -> (f32, f
     let slope = |reach: f32| (at(x + reach * 0.62, y - reach * 0.78) - at(x - reach * 0.62, y + reach * 0.78)) / reach;
     match field {
         Field::Heaps => {
-            if here <= -0.1 {
+            if here <= 0.0 {
                 return (1.0, 0.0);
             }
-            let alpha = smooth(-0.06, 0.13, here);
-            // Lit where the surface falls away toward the light, dim where
-            // something higher stands in between.
-            let solid = |x: f32, y: f32| at(x, y).max(0.0);
-            let broad = [9.0f32, 15.0, 23.0, 32.0].map(|d| (solid(x + d * 0.62, y - d * 0.78) - solid(x - d * 0.62, y + d * 0.78)) / d).iter().sum::<f32>() / 4.0;
-            let facing = 0.34 - slope(1.6) * 2.8 - slope(5.0) * 4.5 - broad * 13.0;
-            let mut over = 0.0f32;
-            for step in 2..9 {
-                let d = step as f32 * 3.2;
-                over = over.max((at(x + d * 0.62, y - d * 0.78) - here) - d * 0.012);
-            }
-            let open = (-over.max(0.0) * 3.2).exp();
-            // The base sees only the ground.
-            let mut roof = 0.0;
-            for step in 1..7 {
-                roof += at(x, y + step as f32 * 5.0).max(0.0);
-            }
-            let base = smooth(0.0, 0.9, roof);
-            let edge = (1.0 - smooth(0.0, 0.3, here)) * 0.22;
-            ((facing.clamp(0.0, 1.0) * open * 0.72 + 0.20 + edge) * mix(0.62, 1.0, base) + 0.10 * base, alpha)
+            // What lies between here and the light takes some of it away.
+            let over: f32 = [3.0f32, 7.0, 12.0, 18.0].iter().map(|reach| at(x + reach * 0.5, y - reach * 0.86).max(0.0)).sum();
+            let light = 0.34 + 0.66 * (-over * 0.017).exp();
+            (light, 1.0 - (-here * here * 0.022 - here * 0.05).exp())
         }
         Field::Cover | Field::Storm => {
             let storm = field == Field::Storm;
             // Thin places glow, thick ones are dark bellies.
-            let light = 0.52 - here * if storm { 0.62 } else { 0.50 } + slope(2.5) * 1.6 + slope(7.0) * 2.2 + (v - 0.35) * 0.35;
+            let light = 0.52 - here * if storm { 0.62 } else { 0.50 } + slope(4.0) * 1.0 + slope(10.0) * 2.2 + (v - 0.35) * 0.35;
             let end = if storm { 0.70 } else { 0.78 } + (here - 0.25) * 0.20;
             let gaps = if storm { 1.0 } else { smooth(-0.75, -0.05, here) };
             (light, gaps * (1.0 - smooth(end - 0.38, end, v)))

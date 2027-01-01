@@ -35,6 +35,7 @@ use mandara_theme::MandaraPalette;
 
 use super::{model_view, integration};
 use super::panel_fx::{EXPIRY_MARGIN, glass_card, header, pill_button, readable, redraw_in};
+use crate::components::notice::{Level, notice};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{text, tokens};
@@ -112,16 +113,16 @@ fn device_card(device: &Device, pending: bool, confirm: &Rc<RefCell<Option<Strin
             .child(icon(if device.kind == "desktop" { "monitor" } else { "phone" }, DEVICE_ICON_PX, readable(p.primary, p)))
             .child(div().flex_1().min_w_0().row().flex_col().gap(px(tokens::XS))
                 .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(device.name.clone()))
-                .child(div().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(state)))
-            .children(device.battery.as_ref().map(|battery| div().text_size(px(text::BODY_S)).font_features(crate::fonts::tabular_nums())
+                .child(div().text_size(px(text::body_s())).text_color(p.on_surface_variant.hsla()).child(state)))
+            .children(device.battery.as_ref().map(|battery| div().text_size(px(text::body_s())).font_features(crate::fonts::tabular_nums())
                 .child(if battery.charging { tf("{percent}% · charging", &[("percent", &battery.percent)]) } else { format!("{}%", battery.percent) }))));
-    if pending { return card.child(div().text_size(px(text::LABEL)).child(t("Working…"))).into_any_element(); }
+    if pending { return card.child(div().text_size(px(text::label())).child(t("Working…"))).into_any_element(); }
     let mut actions = div().row().flex_wrap().gap(px(tokens::SM));
     if device.incoming_pair && !device.paired {
-        card = card.child(div().text_size(px(text::BODY_S)).child(crate::bidi::paragraph(t("This device is asking to pair. Check the name on your phone before accepting."))));
+        card = card.child(div().text_size(px(text::body_s())).child(crate::bidi::paragraph(t("This device is asking to pair. Check the name on your phone before accepting."))));
         actions = actions.child(action_button(device, Action::AcceptPair, t("Accept"), "check", p)).child(action_button(device, Action::RejectPair, t("Reject"), "close", p));
     } else if device.reachable && !device.paired {
-        card = card.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(device.id.clone()));
+        card = card.child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(device.id.clone()));
         actions = actions.child(action_button(device, Action::Pair, t("Pair"), "plus", p));
     }
     if device.supports("kdeconnect_findmyphone") { actions = actions.child(action_button(device, Action::Ring, t("Ring"), "bell", p)); }
@@ -136,7 +137,7 @@ fn device_card(device: &Device, pending: bool, confirm: &Rc<RefCell<Option<Strin
     if device.paired {
         let id = device.id.clone();
         if confirm.borrow().as_ref() == Some(&id) {
-            card = card.child(div().text_size(px(text::BODY_S)).child(t("Forget this paired device?")));
+            card = card.child(div().text_size(px(text::body_s())).child(t("Forget this paired device?")));
             actions = actions.child(action_button(device, Action::Unpair, t("Forget device"), "close", p));
             let confirm = confirm.clone();
             actions = actions.child(pill_button(SharedString::from(format!("phone-cancel-{id}")), None, t("Cancel"), p.on_surface_variant, p, move |_, cx| {
@@ -169,7 +170,7 @@ fn panel(context: &PanelCx, confirm: &Rc<RefCell<Option<String>>>, p: &MandaraPa
         .child(header("phone", readable(p.primary, p), t("Phone Connect"), t("Your devices, within reach"), p, Some(pill_button("phone-settings", Some("sliders"), t("Settings"), readable(p.primary, p), p,
             |_, cx| crate::state::open_studio_at(Some("plugins/phone-connect/settings".into()), cx)).focusable().tab_index(0).into_any_element())));
     if let Some(error) = model.error.as_deref().or_else(|| actions.error_for(&())) {
-        column = column.child(glass_card(p).p(px(tokens::SM)).text_size(px(text::BODY_S)).text_color(readable(p.warning_amber, p).hsla()).child(crate::bidi::paragraph(error.to_owned())));
+        column = column.child(notice(Level::Error, error.to_owned()).draw(p));
     }
     let available = cfg.plugins.setting(ID, "show_unpaired", true);
     let devices = model.value.as_deref().map_or(&[][..], Vec::as_slice);
@@ -178,7 +179,7 @@ fn panel(context: &PanelCx, confirm: &Rc<RefCell<Option<String>>>, p: &MandaraPa
         div().flex_1().row().flex_col().items_center().justify_center().gap(px(tokens::MD))
             .child(icon("phone", DEVICE_ICON_PX, p.on_surface_variant))
             .child(if model.busy() { t("Looking for your devices…") } else { t("No devices yet") })
-            .child(div().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Install KDE Connect on your computer and phone, then pair them here.")))).into_any_element()
+            .child(div().text_size(px(text::body_s())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Install KDE Connect on your computer and phone, then pair them here.")))).into_any_element()
     } else {
         div().id("phone-devices").flex_1().min_h_0().overflow_y_scroll().row().flex_col().gap(px(tokens::SM))
             .children(devices.map(|device| device_card(device, actions.busy(), confirm, view, p))).into_any_element()

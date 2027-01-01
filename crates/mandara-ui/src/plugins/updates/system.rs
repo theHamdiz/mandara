@@ -29,10 +29,11 @@ use mandara_services::sysupdate::{self, FailureKind, Phase, System};
 use mandara_theme::{Color, MandaraPalette};
 
 use super::super::panel_fx::{
-    ANGLE_RIGHT_DEG, PILL_H_PX, SECTION_H_PX, SMALL_ICON_PX, TINT_FILL, TINT_HOVER, WASH_SOFT,
+    ANGLE_RIGHT_DEG, pill_h_px, section_h_px, SMALL_ICON_PX, TINT_FILL, TINT_HOVER, WASH_SOFT,
     alpha, glass_card, meter, partner, pill_button, readable, section, wash,
 };
 use super::{Shared, alive, notify_panels};
+use crate::components::notice::{Level, Notice, height as notice_height, notice};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
@@ -45,7 +46,9 @@ const CARD_GAP_PX: f32 = 8.0;
 const TITLE_ROW_H: f32 = 32.0;
 const BAR_H: f32 = 8.0;
 const META_ROW_H: f32 = 16.0;
-const BUTTON_ROW_H: f32 = PILL_H_PX;
+fn button_row_h() -> f32 {
+    pill_h_px()
+}
 const ICON_DISC_PX: f32 = 32.0;
 const ICON_GLYPH_PX: f32 = 15.0;
 const LOG_LINE_H: f32 = 15.0;
@@ -54,11 +57,10 @@ const LOG_TEXT_PX: f32 = 10.5;
 /// Log lines shown when the log is open (the whole log is in the file).
 const LOG_VISIBLE: usize = 12;
 const LOG_H: f32 = LOG_VISIBLE as f32 * LOG_LINE_H + LOG_PAD_PX * 2.0;
-const BANNER_H: f32 = 40.0;
+/// Lines of what needs a restart.
+const FINISH_LINES: usize = 2;
 /// A failure's advice: two lines of body text.
 const ADVICE_LINES: usize = 2;
-const ADVICE_H: f32 = 40.0;
-const BANNER_PAD_X_PX: f32 = 10.0;
 const INPUT_ROW_H: f32 = 20.0;
 /// Flake inputs listed in the summary at most.
 const INPUTS_SHOWN: usize = 4;
@@ -463,7 +465,7 @@ fn primary_button(
     let ink = palette.on_primary;
     div()
         .id(id)
-        .h(px(PILL_H_PX))
+        .h(px(pill_h_px()))
         .px(px(MODE_CHIP_PAD_X_PX + 2.0))
         .flex_none()
         .rounded_full()
@@ -477,7 +479,7 @@ fn primary_button(
             0.0,
             1.0,
         )])
-        .text_size(px(text::LABEL + 0.5))
+        .text_size(px(text::label() + 0.5))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(ink.hsla())
         .child(icon(icon_name, SMALL_ICON_PX, ink))
@@ -663,7 +665,7 @@ fn running_card(
         .into_any_element()
     } else if s.cancel_requested {
         div()
-            .text_size(px(text::LABEL))
+            .text_size(px(text::label()))
             .text_color(palette.on_surface_variant.hsla())
             .child(t("Stopping…"))
             .into_any_element()
@@ -678,7 +680,7 @@ fn running_card(
         )
     {
         div()
-            .text_size(px(text::LABEL))
+            .text_size(px(text::label()))
             .text_color(palette.on_surface_variant.hsla())
             .child(t("Can't stop now"))
             .into_any_element()
@@ -692,7 +694,7 @@ fn running_card(
         + CARD_GAP_PX
         + META_ROW_H
         + CARD_GAP_PX
-        + BUTTON_ROW_H;
+        + button_row_h();
     if log_open {
         h += CARD_GAP_PX + LOG_H;
     }
@@ -700,9 +702,8 @@ fn running_card(
         .then(|| m.borrow().held_restart.clone())
         .flatten();
     if held.is_some() {
-        h += CARD_GAP_PX + BANNER_H;
+        h += CARD_GAP_PX + notice_height(FINISH_LINES);
     }
-    let warn = readable(palette.warning_amber, palette);
     let el = glass_card(palette)
         .rounded(px(card_r))
         .p(px(CARD_PAD_PX))
@@ -724,14 +725,14 @@ fn running_card(
                         .flex_col()
                         .child(
                             div()
-                                .text_size(px(text::BODY))
+                                .text_size(px(text::body()))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .truncate()
                                 .child(what),
                         )
                         .child(
                             div()
-                                .text_size(px(text::LABEL))
+                                .text_size(px(text::label()))
                                 .text_color(palette.on_surface_variant.hsla())
                                 .truncate()
                                 .child(current),
@@ -752,14 +753,14 @@ fn running_card(
                 .row()
                 .justify_between()
                 .font_features(tabular_nums())
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .text_color(palette.on_surface_variant.hsla())
                 .child(meta)
                 .child(elapsed),
         )
         .child(
             div()
-                .h(px(BUTTON_ROW_H))
+                .h(px(button_row_h()))
                 .row()
                 .items_center()
                 .gap(px(PILL_GAP_PX))
@@ -768,28 +769,15 @@ fn running_card(
         )
         .when(log_open, |el| el.child(log_box(m, palette, cx)))
         .when_some(held, |el, reason| {
-            el.child(
-                div()
-                    .h(px(BANNER_H))
-                    .px(px(BANNER_PAD_X_PX))
-                    .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
-                    .bg(warn.with_alpha(alpha(TINT_FILL, palette)).hsla())
-                    .row()
-                    .items_center()
-                    .gap(px(CARD_GAP_PX))
-                    .child(icon("refresh", SMALL_ICON_PX, warn))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .truncate()
-                            .text_size(px(text::BODY_S))
-                            .child(tf("Restart to finish: {reason}", &[("reason", &reason)])),
-                    ),
-            )
+            el.child(finish(&reason).draw(palette))
         })
         .into_any_element();
     (el, h)
+}
+
+/// What a restart finishes.
+fn finish(reason: &str) -> Notice {
+    notice(Level::Warning, tf("Restart to finish: {reason}", &[("reason", &reason)])).icon("refresh").fixed(FINISH_LINES)
 }
 
 fn finished_card(
@@ -824,7 +812,7 @@ fn finished_card(
     .collect::<Vec<_>>()
     .join(" · ");
     let request = s.request.clone();
-    let mut h = CARD_PAD_PX * 2.0 + TITLE_ROW_H + CARD_GAP_PX + BUTTON_ROW_H;
+    let mut h = CARD_PAD_PX * 2.0 + TITLE_ROW_H + CARD_GAP_PX + button_row_h();
     let restart = f
         .restart
         .clone()
@@ -838,13 +826,13 @@ fn finished_card(
                 || matches!(s.request, Request::Cargo { .. })
         });
     if restart.is_some() {
-        h += CARD_GAP_PX + BANNER_H;
+        h += CARD_GAP_PX + notice_height(FINISH_LINES);
     }
     if failure_detail.is_some() {
         h += CARD_GAP_PX + META_ROW_H;
     }
     if advice.is_some() {
-        h += CARD_GAP_PX + ADVICE_H;
+        h += CARD_GAP_PX + notice_height(ADVICE_LINES);
     }
     let inputs: Vec<_> = f.inputs.iter().take(INPUTS_SHOWN).cloned().collect();
     if !inputs.is_empty() {
@@ -853,7 +841,6 @@ fn finished_card(
     if log_open {
         h += CARD_GAP_PX + LOG_H;
     }
-    let warn = readable(palette.warning_amber, palette);
     let m2 = m.clone();
     let retry_m = m.clone();
     // An AUR failure that needs a person: the helper's own command in your
@@ -888,7 +875,7 @@ fn finished_card(
                         .flex_col()
                         .child(
                             div()
-                                .text_size(px(text::BODY))
+                                .text_size(px(text::body()))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .truncate()
                                 .child(headline),
@@ -896,7 +883,7 @@ fn finished_card(
                         .child(
                             div()
                                 .font_features(tabular_nums())
-                                .text_size(px(text::LABEL))
+                                .text_size(px(text::label()))
                                 .text_color(palette.on_surface_variant.hsla())
                                 .truncate()
                                 .child(sub),
@@ -904,13 +891,7 @@ fn finished_card(
                 ),
         )
         .when_some(advice, |el, a| {
-            el.child(
-                div()
-                    .h(px(ADVICE_H))
-                    .clamp_text(ADVICE_LINES)
-                    .text_size(px(text::BODY_S))
-                    .child(crate::bidi::paragraph(a)),
-            )
+            el.child(notice(Level::Error, a).fixed(ADVICE_LINES).draw(palette))
         })
         .when_some(failure_detail, |el, d| {
             el.child(
@@ -949,7 +930,7 @@ fn finished_card(
                             .row()
                             .items_center()
                             .gap(px(INLINE_GAP_PX))
-                            .text_size(px(text::BODY_S))
+                            .text_size(px(text::body_s()))
                             .child(div().font_weight(FontWeight::MEDIUM).child(i.name))
                             .child(div().flex_1())
                             .child(
@@ -960,7 +941,7 @@ fn finished_card(
                             )
                             .child(
                                 div()
-                                    .text_size(px(text::LABEL))
+                                    .text_size(px(text::label()))
                                     .text_color(palette.on_surface_variant.hsla())
                                     .child(when),
                             )
@@ -969,46 +950,20 @@ fn finished_card(
         })
         .when_some(restart, |el, reason| {
             el.child(
-                div()
-                    .h(px(BANNER_H))
-                    .px(px(BANNER_PAD_X_PX))
-                    .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
-                    .bg(warn.with_alpha(alpha(TINT_FILL, palette)).hsla())
-                    .row()
-                    .items_center()
-                    .gap(px(CARD_GAP_PX))
-                    .child(icon("refresh", SMALL_ICON_PX, warn))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .truncate()
-                            .text_size(px(text::BODY_S))
-                            .child(tf("Restart to finish: {reason}", &[("reason", &reason)])),
-                    )
-                    .child(pill_button(
-                        "upd-restart",
-                        Some("refresh"),
-                        t("Restart…"),
-                        warn,
-                        palette,
-                        |_, cx| {
-                            let registry = cx
-                                .global::<mandara_plugins::PluginRegistry>()
-                                .commands
-                                .clone();
-                            let words: Vec<String> =
-                                ["session", "menu", "open"].map(String::from).to_vec();
-                            if let Err(e) = registry.execute(&words, cx) {
-                                tracing::warn!("updates: {e}");
-                            }
-                        },
-                    )),
+                finish(&reason)
+                    .action("upd-restart", t("Restart…"), |_, cx| {
+                        let registry = cx.global::<mandara_plugins::PluginRegistry>().commands.clone();
+                        let words: Vec<String> = ["session", "menu", "open"].map(String::from).to_vec();
+                        if let Err(e) = registry.execute(&words, cx) {
+                            tracing::warn!("updates: {e}");
+                        }
+                    })
+                    .draw(palette),
             )
         })
         .child(
             div()
-                .h(px(BUTTON_ROW_H))
+                .h(px(button_row_h()))
                 .row()
                 .items_center()
                 .gap(px(PILL_GAP_PX))
@@ -1331,7 +1286,7 @@ pub(super) fn nix_view(
                 .flex_col()
                 .child(
                     div()
-                        .text_size(px(text::BODY))
+                        .text_size(px(text::body()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
                         .child(setup_title),
@@ -1339,7 +1294,7 @@ pub(super) fn nix_view(
                 .child(
                     div()
                         .font_features(tabular_nums())
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(palette.on_surface_variant.hsla())
                         .truncate()
                         .child(setup_sub),
@@ -1374,7 +1329,7 @@ pub(super) fn nix_view(
                 .row()
                 .items_center()
                 .cursor_pointer()
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(tint.hsla())
                 .when(on, |el| {
@@ -1423,7 +1378,7 @@ pub(super) fn nix_view(
     push(actions, MODES_H, &mut out, &mut h);
     let hint = div()
         .h(px(MODE_HINT_H))
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .text_color(palette.on_surface_variant.hsla())
         .truncate()
         .child(mode_hint(mode))
@@ -1444,7 +1399,7 @@ pub(super) fn nix_view(
                 && !reasons[..index].contains(&Some(*reason))
             {
                 let label = div()
-                    .text_size(px(text::LABEL))
+                    .text_size(px(text::label()))
                     .text_color(palette.on_surface_variant.hsla())
                     .child(mandara_i18n::tr(reason.message()))
                     .into_any_element();
@@ -1479,7 +1434,7 @@ pub(super) fn nix_view(
                 div()
                     .flex_1()
                     .min_w(px(0.0))
-                    .text_size(px(text::BODY_S))
+                    .text_size(px(text::body_s()))
                     .font_weight(FontWeight::MEDIUM)
                     .truncate()
                     .child(confirm_text(action, confirm_deletes)),
@@ -1526,7 +1481,7 @@ pub(super) fn nix_view(
     .into_any_element();
     push(
         section(t("Generations"), palette, Some(rollback)).into_any_element(),
-        SECTION_H_PX.max(PILL_H_PX),
+        section_h_px().max(pill_h_px()),
         &mut out,
         &mut h,
     );
@@ -1602,7 +1557,7 @@ pub(super) fn nix_view(
         .row()
         .items_center()
         .gap(px(INLINE_GAP_PX))
-        .text_size(px(text::BODY_S))
+        .text_size(px(text::body_s()))
         .child(icon("trash", SMALL_ICON_PX, palette.on_surface_variant))
         .child(div().child(t("Keep the newest")))
         .child(stepper("nix-keep-minus", "minus", minus, -1))
@@ -1652,7 +1607,7 @@ pub(super) fn nix_view(
     if !home.is_empty() {
         push(
             section(t("Home Manager"), palette, None).into_any_element(),
-            SECTION_H_PX,
+            section_h_px(),
             &mut out,
             &mut h,
         );
@@ -1667,7 +1622,7 @@ pub(super) fn nix_view(
                     .row()
                     .items_center()
                     .gap(px(INLINE_GAP_PX))
-                    .text_size(px(text::BODY_S))
+                    .text_size(px(text::body_s()))
                     .font_features(tabular_nums())
                     .child(
                         div()
@@ -1727,7 +1682,7 @@ fn gen_row(
                 .w(px(GEN_BADGE_PX + 8.0))
                 .flex_none()
                 .font_features(tabular_nums())
-                .text_size(px(text::BODY))
+                .text_size(px(text::body()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if g.current {
                     accent.hsla()
@@ -1745,14 +1700,14 @@ fn gen_row(
                 .child(
                     div()
                         .font_features(tabular_nums())
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .font_weight(FontWeight::MEDIUM)
                         .truncate()
                         .child(detail),
                 )
                 .child(
                     div()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(palette.on_surface_variant.hsla())
                         .child(ago(g.date)),
                 ),
@@ -1833,7 +1788,7 @@ fn gen_actions(
         .when(g.current, |el| {
             el.child(
                 div()
-                    .text_size(px(text::LABEL))
+                    .text_size(px(text::label()))
                     .text_color(palette.on_surface_variant.hsla())
                     .child(t("This is the running configuration")),
             )
@@ -1884,7 +1839,7 @@ fn diff_card(
                         .row()
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .font_features(tabular_nums())
                         .child(
                             div()
@@ -1902,7 +1857,7 @@ fn diff_card(
                         .when(c.delta != 0, |el| {
                             el.child(
                                 div()
-                                    .text_size(px(text::LABEL))
+                                    .text_size(px(text::label()))
                                     .text_color(palette.on_surface_variant.hsla())
                                     .child(signed_size(c.delta)),
                             )
@@ -1937,7 +1892,7 @@ fn diff_card(
                         .flex_col()
                         .child(
                             div()
-                                .text_size(px(text::BODY))
+                                .text_size(px(text::body()))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .truncate()
                                 .child(title),
@@ -1945,7 +1900,7 @@ fn diff_card(
                         .child(
                             div()
                                 .font_features(tabular_nums())
-                                .text_size(px(text::LABEL))
+                                .text_size(px(text::label()))
                                 .text_color(palette.on_surface_variant.hsla())
                                 .truncate()
                                 .child(sub),

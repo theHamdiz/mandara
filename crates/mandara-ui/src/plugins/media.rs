@@ -66,6 +66,7 @@ use super::panel_fx::{
     glow, readable, redraw_in, wash,
 };
 use crate::bidi::Bidi as _;
+use crate::components::glass::Lit as _;
 use crate::fonts::tabular_nums;
 use crate::hub::hub;
 use crate::icons::icon;
@@ -148,6 +149,8 @@ const TITLE_PX: f32 = 18.0;
 const TITLE_LINE_PX: f32 = 23.0;
 const TITLE_LINE_RTL_PX: f32 = 28.0;
 const TITLE_MAX_LINES: usize = 2;
+/// The title of Material's panel.
+const TITLE_M3_PX: f32 = 20.0;
 const ALBUM_GAP_PX: f32 = 5.0;
 const ALBUM_ICON_PX: f32 = 11.0;
 const ALBUM_ICON_ALPHA: f32 = 0.7;
@@ -176,8 +179,17 @@ const TRANSPORT_GAP_SCALE: f32 = 0.32;
 const PLAY_GLOW_BLUR_SCALE: f32 = 0.36;
 const PLAY_GLOW_SPREAD_PX: f32 = -2.0;
 const PLAY_GLOW_DY_SCALE: f32 = 0.1;
+/// How much of its colour the play button keeps as glass.
+const PLAY_GLASS_ALPHA: f32 = 0.78;
 const PLAY_HOVER_OPACITY: f32 = 0.9;
 const PLAY_PANEL_PX: f32 = 56.0;
+/// Material's transport, as shares of its height: the wide button, its
+/// corners while it plays, the glyphs, and the gaps.
+const PLAY_W_SHARE: f32 = 1.75;
+const PLAY_CORNER_SHARE: f32 = 0.29;
+const SIDE_ICON_SHARE: f32 = 0.43;
+const SIDE_GAP_SHARE: f32 = 0.14;
+const SIDE_FILL_ALPHA: f32 = 0.10;
 const PLAY_SIDEBAR_PX: f32 = 40.0;
 /// Light / dark ink choices on the play button (OKLCH L, C).
 const INK_LIGHT: (f32, f32) = (0.99, 0.0);
@@ -196,6 +208,8 @@ const EMPTY_TITLE_GAP_PX: f32 = 10.0;
 const BACKDROP_ALPHA: (f32, f32) = (0.42, 0.34);
 const SETTLE_ALPHA: f32 = 0.7;
 const SEAM_STOP: f32 = 0.3;
+/// How much of all that stays on glass.
+const GLASS_SHARE: f32 = 0.3;
 /// Gradient angle pointing up (attached bottom bars).
 const ANGLE_UP_DEG: f32 = 0.0;
 
@@ -635,7 +649,8 @@ fn backdrop(
 ) -> Backdrop {
     {
         let mut f = fx.borrow_mut();
-        if request_art(&mut f.jobs, path, device_px(ART, window), true) && path.is_none() {
+        // (Material shows no blurred cover.)
+        if request_art(&mut f.jobs, path, device_px(ART, window), !crate::m3::on()) && path.is_none() {
             let gone = [f.previous.take(), f.cover.take()];
             drop_images(window, gone.into_iter().flatten());
             f.previous = f.backdrop.take();
@@ -941,7 +956,7 @@ fn head(
                 })
                 .child(
                     div()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.on_surface_variant.hsla())
                         .child(snap.player.clone()),
@@ -950,7 +965,7 @@ fn head(
         .child(div().flex_1())
         .child(
             div()
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if playing {
                     m.a.hsla()
@@ -981,6 +996,8 @@ fn info(
     arabic: &SharedString,
 ) -> impl IntoElement {
     let rtl_title = snap.title.arabic;
+    let material = crate::m3::on();
+    let radius = crate::style::radius(crate::m3::or(ART_RADIUS_PX, crate::m3::CORNER_XL));
     div()
         // As tall as the art box whatever the text: a long title, a missing
         // artist or album never changes the panel's layout.
@@ -991,9 +1008,9 @@ fn info(
         // A tight glow that fades out well inside the panel padding.
         .child(
             div()
-                .rounded(px(crate::style::radius(ART_RADIUS_PX)))
-                .shadow(vec![glow(m.glow, ART_GLOW.0, ART_GLOW.1, ART_GLOW.2)])
-                .child(art(cover, ART, crate::style::radius(ART_RADIUS_PX), m)),
+                .rounded(px(radius))
+                .when(!material, |el| el.shadow(vec![glow(m.glow, ART_GLOW.0, ART_GLOW.1, ART_GLOW.2)]))
+                .child(art(cover, ART, radius, m)),
         )
         .child(
             div()
@@ -1004,7 +1021,7 @@ fn info(
                 .gap(px(INFO_TEXT_GAP_PX))
                 .child(
                     script_text(&snap.title, arabic)
-                        .text_size(px(TITLE_PX))
+                        .text_size(px(crate::m3::or(TITLE_PX, TITLE_M3_PX)))
                         .line_height(px(if rtl_title {
                             TITLE_LINE_RTL_PX
                         } else {
@@ -1018,7 +1035,7 @@ fn info(
                 .when(!snap.state.artist.is_empty(), |el| {
                     el.child(
                         script_text(&snap.artist, arabic)
-                            .text_size(px(text::BODY))
+                            .text_size(px(text::body()))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(m.a.hsla())
                             .truncate(),
@@ -1038,7 +1055,7 @@ fn info(
                             ))
                             .child(
                                 script_text(&snap.album, arabic)
-                                    .text_size(px(text::BODY_S))
+                                    .text_size(px(text::body_s()))
                                     .text_color(palette.on_surface_variant.hsla())
                                     .truncate(),
                             ),
@@ -1081,7 +1098,7 @@ fn scrubber(
             .flex()
             .items_center()
             .justify_center()
-            .child(live_label(text::LABEL, palette))
+            .child(live_label(text::label(), palette))
             .into_any_element();
     }
     let now = Instant::now();
@@ -1116,7 +1133,7 @@ fn scrubber(
     if live {
         // In the times' row, clear of the play button under its middle.
         return column
-            .child(div().row().child(live_label(text::LABEL, palette)))
+            .child(div().row().child(live_label(text::label(), palette)))
             .into_any_element();
     }
     let shown_pos = match (held, length) {
@@ -1141,7 +1158,7 @@ fn scrubber(
                 .flex()
                 .justify_between()
                 .font_features(tabular_nums())
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .text_color(palette.on_surface_variant.hsla())
                 .child(elapsed)
                 .child(remaining),
@@ -1177,6 +1194,7 @@ fn transport_button(
     side: f32,
     enabled: bool,
     palette: &MandaraPalette,
+    over_cover: bool,
     command: MediaCommand,
 ) -> impl IntoElement {
     let fg = if enabled {
@@ -1184,7 +1202,8 @@ fn transport_button(
     } else {
         palette.on_surface.with_alpha(DISABLED_ALPHA)
     };
-    use crate::components::buttons::{Ink, designed};
+    use crate::components::buttons::{Ink, designed, icon_radius};
+    use mandara_config::components::ButtonDesign;
     let hover = palette.on_surface.with_alpha(BUTTON_HOVER_ALPHA);
     // Disabled it shows no hover (a clear one in the designed shapes).
     let ink = Ink {
@@ -1205,6 +1224,11 @@ fn transport_button(
     .items_center()
     .justify_center()
     .when(enabled, |el| el.cursor_pointer())
+    .when(enabled && crate::style::glass_controls(), |el| match crate::style::button_design() {
+        // These bring their own edge, or have none.
+        ButtonDesign::Glass | ButtonDesign::Cut | ButtonDesign::Leaf => el,
+        design => el.relative().child(crate::components::glass::sheet().corners(px(icon_radius(design, side, 0.0))).bends(over_cover)),
+    })
     .child(icon(icon_name, side * BUTTON_ICON_SCALE, fg))
     .on_click(move |_, _, cx| {
         if enabled {
@@ -1228,7 +1252,9 @@ pub(crate) fn transport(
     m: &ArtTheme,
     palette: &MandaraPalette,
     big: f32,
-) -> impl IntoElement {
+) -> gpui::Div {
+    // Only the panel's lie on the cover, blurred behind it.
+    let over_cover = matches!(which, Transport::Panel);
     let playing = state.status == PlaybackStatus::Playing;
     let mid = m.a.mix(m.b, 0.5);
     let fg = mid.best_on(
@@ -1240,6 +1266,10 @@ pub(crate) fn transport(
         Transport::Sidebar => ("media-prev-s", "media-play-s", "media-next-s"),
         Transport::Card => ("media-prev-c", "media-play-c", "media-next-c"),
     };
+    if crate::m3::on() {
+        let ink = m.a.best_on(Color::oklch(INK_LIGHT.0, INK_LIGHT.1, 0.0), Color::oklch(INK_DARK.0, INK_DARK.1, m.a.hue()));
+        return material_transport((prev_id, play_id, next_id), state, (m.a, ink), palette, big);
+    }
     div()
         .flex()
         .items_center()
@@ -1251,6 +1281,7 @@ pub(crate) fn transport(
             big * SIDE_BUTTON_SCALE,
             state.can_go_previous,
             palette,
+            over_cover,
             MediaCommand::Previous,
         ))
         .child(
@@ -1259,7 +1290,14 @@ pub(crate) fn transport(
                 .size(px(big))
                 .flex_none()
                 .rounded_full()
-                .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, m.a, m.b))
+                .map(|el| {
+                    // As glass it lets the cover's colours through.
+                    if over_cover && crate::style::glass_controls() {
+                        el.relative().child(crate::components::glass::sheet().bends(true).tint(mid.with_alpha(PLAY_GLASS_ALPHA).hsla()))
+                    } else {
+                        el.relative().bg(oklab_gradient(ANGLE_DIAGONAL_DEG, m.a, m.b)).lit(px(big / 2.0))
+                    }
+                })
                 .shadow(vec![glow(
                     m.glow,
                     big * PLAY_GLOW_BLUR_SCALE,
@@ -1284,8 +1322,56 @@ pub(crate) fn transport(
             big * SIDE_BUTTON_SCALE,
             state.can_go_next,
             palette,
+            over_cover,
             MediaCommand::Next,
         ))
+}
+
+/// Material's transport: one row of filled buttons, the middle one wide and
+/// round until it plays, then squared. `accent` is the cover's colour and
+/// what is read on it.
+fn material_transport(ids: (&'static str, &'static str, &'static str), state: &MediaState, accent: (Color, Color), p: &MandaraPalette, big: f32) -> gpui::Div {
+    let playing = state.status == PlaybackStatus::Playing;
+    let corner = if playing { big * PLAY_CORNER_SHARE } else { big / 2.0 };
+    let side = |id, glyph, enabled: bool, command: MediaCommand| {
+        let bg = p.on_surface.with_alpha(SIDE_FILL_ALPHA);
+        let hover = p.on_surface.with_alpha(SIDE_FILL_ALPHA + crate::m3::HOVER);
+        div()
+            .id(id)
+            .w(px(big))
+            .h(px(big))
+            .flex_none()
+            .rounded(px(big / 2.0))
+            .bg(bg.hsla())
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon(glyph, big * SIDE_ICON_SHARE, if enabled { p.on_surface } else { p.on_surface.with_alpha(DISABLED_ALPHA) }))
+            .when(enabled, |el| el.cursor_pointer().hover(move |s| s.bg(hover.hsla())).on_click(move |_, _, cx| send(cx, command.clone())))
+    };
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(big * SIDE_GAP_SHARE))
+        .child(side(ids.0, "previous", state.can_go_previous, MediaCommand::Previous))
+        .child(
+            div()
+                .id(ids.1)
+                .w(px(big * PLAY_W_SHARE))
+                .h(px(big))
+                .flex_none()
+                .rounded(px(corner))
+                .bg(accent.0.hsla())
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|s| s.opacity(PLAY_HOVER_OPACITY))
+                .child(icon(if playing { "pause" } else { "play" }, big * SIDE_ICON_SHARE, accent.1))
+                .on_click(|_, _, cx| send(cx, MediaCommand::PlayPause)),
+        )
+        .child(side(ids.2, "next", state.can_go_next, MediaCommand::Next))
 }
 
 fn empty(p: &PanelCx, palette: &MandaraPalette, idle_player: Option<&str>) -> AnyElement {
@@ -1325,7 +1411,7 @@ fn empty(p: &PanelCx, palette: &MandaraPalette, idle_player: Option<&str>) -> An
             1,
             div()
                 .mt(px(EMPTY_TITLE_GAP_PX))
-                .text_size(px(text::TITLE))
+                .text_size(px(text::title()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(t("Nothing playing")),
         ))
@@ -1333,7 +1419,7 @@ fn empty(p: &PanelCx, palette: &MandaraPalette, idle_player: Option<&str>) -> An
             p,
             2,
             div()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .text_color(palette.on_surface_variant.hsla())
                 .child(match idle_player {
                     Some(name) => tf(
@@ -1379,13 +1465,13 @@ fn active_audio(
                         .gap(px(EMPTY_GAP_PX))
                         .child(
                             div()
-                                .text_size(px(text::TITLE))
+                                .text_size(px(text::title()))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(t("Live audio")),
                         )
                         .child(
                             div()
-                                .text_size(px(text::BODY_S))
+                                .text_size(px(text::body_s()))
                                 .text_color(palette.on_surface_variant.hsla())
                                 .child(t("Visualizing sound from apps and games")),
                         ),
@@ -1650,7 +1736,10 @@ fn panel_view(
             }
         }
 
-        let art_alpha = alpha(BACKDROP_ALPHA, palette) * p.progress();
+        // On glass the art only colours what shows through.
+        let glass = crate::style::glass_panels();
+        let share = if glass { GLASS_SHARE } else { 1.0 };
+        let art_alpha = alpha(BACKDROP_ALPHA, palette) * p.progress() * share;
         let backdrop_layer = |image: Arc<RenderImage>, a: f32| {
             layer(shape)
                 .opacity(a)
@@ -1658,7 +1747,7 @@ fn panel_view(
         };
         // Attached panels blend into the bar: fade the tint in from the
         // frame colour along the bar-side edge so there is no seam.
-        let seam = attached.then(|| {
+        let seam = (attached && !glass).then(|| {
             let angle = if bottom_bar {
                 ANGLE_UP_DEG
             } else {
@@ -1671,10 +1760,15 @@ fn panel_view(
             ))
         });
         let ring_art = art.cover.clone().map(ImageSource::Render);
-        shape
-            .clip(div().size_full().relative().overflow_hidden())
+        // Material: one flat surface of the cover's colour.
+        let flat = crate::m3::on();
+        let body = shape.clip(div().size_full().relative().overflow_hidden());
+        let body = if flat {
+            body.child(layer(shape).bg(m.bg_top.hsla()))
+        } else {
+            body
             // 1 · art-tinted surface gradient
-            .child(layer(shape).bg(oklab_gradient(ANGLE_DOWN_DEG, m.bg_top, m.bg_bottom)))
+            .child(layer(shape).bg(oklab_gradient(ANGLE_DOWN_DEG, m.bg_top.with_alpha(share), m.bg_bottom.with_alpha(share))))
             // 2 · blurred artwork colour field (crossfading between tracks)
             .when_some(
                 art.previous.filter(|_| art.previous_t > 0.0),
@@ -1687,17 +1781,18 @@ fn panel_view(
             .child(layer(shape).bg(oklab_gradient(
                 ANGLE_DOWN_DEG,
                 m.bg_bottom.with_alpha(0.0),
-                m.bg_bottom.with_alpha(SETTLE_ALPHA),
+                m.bg_bottom.with_alpha(SETTLE_ALPHA * share),
             )))
             .when_some(seam, |el, s| el.child(s))
             // 4 · anti-banding grain
-            .child(texture(
+            .when(!glass, |el| el.child(texture(
                 shape,
                 mandara_core::material::grain_image(),
                 ObjectFit::Fill,
                 height,
-            ))
-            .child(
+            )))
+        };
+        body.child(
                 div()
                     .size_full()
                     .relative()
@@ -1896,11 +1991,15 @@ pub fn register(r: &mut PluginRegistry) {
                     );
                     let arabic = crate::fonts::fonts(cx).arabic;
                     card(palette)
-                        .bg(oklab_gradient(
-                            ANGLE_DOWN_DEG,
-                            palette.surface_container.mix(m.bg_top, SIDE_TINT.0),
-                            palette.surface_container.mix(m.bg_bottom, SIDE_TINT.1),
-                        ))
+                        .bg(if crate::m3::on() {
+                            palette.surface_container.tinted(m.bg_top, SIDE_TINT.0).hsla().into()
+                        } else {
+                            oklab_gradient(
+                                ANGLE_DOWN_DEG,
+                                palette.surface_container.tinted(m.bg_top, SIDE_TINT.0),
+                                palette.surface_container.tinted(m.bg_bottom, SIDE_TINT.1),
+                            )
+                        })
                         .flex()
                         .flex_col()
                         .gap(px(tokens::MD))
@@ -1928,7 +2027,7 @@ pub fn register(r: &mut PluginRegistry) {
                                         )
                                         .child(
                                             script_text(&snap.artist, &arabic)
-                                                .text_size(px(text::LABEL))
+                                                .text_size(px(text::label()))
                                                 .text_color(m.a.hsla())
                                                 .truncate(),
                                         ),
@@ -2258,8 +2357,8 @@ mod tests {
         const { assert!(PLAYING_SOUND_H < PLAYING_H) };
         assert!(
             TITLE_MAX_LINES as f32 * TITLE_LINE_PX
-                + text::BODY
-                + text::BODY_S
+                + text::body()
+                + text::body_s()
                 + 2.0 * INFO_TEXT_GAP_PX
                 < ART,
             "the info text fits the art box"

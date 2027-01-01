@@ -266,7 +266,7 @@ pub(crate) fn compact(id: &'static str, item: &str, texts: impl IntoIterator<Ite
 /// Says that these words begin after their narrators, wherever a hadith is
 /// shown without its chain: nothing of the hadith itself is missing.
 pub(crate) fn chain_note(palette: &MandaraPalette) -> Div {
-    div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(t(CHAIN_NOTE))
+    div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(t(CHAIN_NOTE))
 }
 
 /// The way to a hadith's chain of narrators, and with it `shown` the way
@@ -283,10 +283,10 @@ pub(crate) fn chain_toggle(id: &'static str, shown: bool, tint: Color, on_activa
         .items_center()
         .gap(px(tokens::XS))
         .cursor_pointer()
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tint.hsla())
-        .child(icon(if shown { "eye-off" } else { "eye" }, text::LABEL + 1.0, tint))
+        .child(icon(if shown { "eye-off" } else { "eye" }, text::label() + 1.0, tint))
         .child(label)
         .on_click(move |_, _, cx| on_activate(cx))
         .on_key_down(move |event, _, cx| {
@@ -336,7 +336,7 @@ pub(crate) fn end_mark(label: impl Into<SharedString>, tint: Color, palette: &Ma
         .items_center()
         .gap(px(tokens::SM + 2.0))
         .child(rule())
-        .child(div().flex_none().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(label.into()))
+        .child(div().flex_none().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(label.into()))
         .child(rule())
         .into_any_element()
 }
@@ -383,11 +383,11 @@ pub(crate) fn link(id: &'static str, label: impl Into<SharedString>, tint: Color
         .items_center()
         .gap(px(tokens::XS))
         .cursor_pointer()
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tint.hsla())
         .child(label)
-        .child(icon(crate::bidi::dir_icon("chevron-right"), text::LABEL + 1.0, tint))
+        .child(icon(crate::bidi::dir_icon("chevron-right"), text::label() + 1.0, tint))
         .on_click(move |_, _, cx| {
             on_activate(cx);
             cx.stop_propagation();

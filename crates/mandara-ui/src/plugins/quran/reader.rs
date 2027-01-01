@@ -479,7 +479,7 @@ fn banner(rc: &RowCx) -> AnyElement {
             .flex()
             .items_center()
             .bg(g.with_alpha(alpha(CHIP_FILL, palette)).hsla())
-            .text_size(px(text::LABEL))
+            .text_size(px(text::label()))
             .font_weight(FontWeight::SEMIBOLD)
             .font_features(tabular_nums())
             .text_color(g.hsla())
@@ -512,7 +512,7 @@ fn banner(rc: &RowCx) -> AnyElement {
                         .gap(px(tokens::XS + 2.0))
                         .child(kicker(digits(tf("SURAH {n}", &[("n", &n)])), palette))
                         .child(div().font_family(rc.scripture.clone()).text_size(px(BANNER_NAME_PX)).line_height(gpui::relative(NAME_LINE)).mt(px(-BANNER_NAME_PX * NAME_TRIM)).text_color(g.hsla()).child(crate::bidi::paragraph(s.name.clone())))
-                        .when(!arabic_ui(), |el| el.child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).child(s.title())))
+                        .when(!arabic_ui(), |el| el.child(div().text_size(px(text::title())).font_weight(FontWeight::SEMIBOLD).child(s.title())))
                         .child(
                             div()
                                 .pt(px(tokens::XS))
@@ -632,10 +632,10 @@ fn study(rc: &Rc<RowCx>, g: u16) -> AnyElement {
         .row()
         .items_center()
         .gap(px(tokens::SM))
-        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(g_.hsla()).child(digits(r.to_string())))
+        .child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(g_.hsla()).child(digits(r.to_string())))
         .when(ay.sajda, |el| el.child(caption(t("Prostration"), palette)))
         .child(div().flex_1())
-        .when(bookmarked, |el| el.child(icon("pin", text::LABEL + 1.0, g_)));
+        .when(bookmarked, |el| el.child(icon("pin", text::label() + 1.0, g_)));
     div()
         .pb(px(tokens::SM))
         .child(
@@ -664,7 +664,7 @@ fn study(rc: &Rc<RowCx>, g: u16) -> AnyElement {
                             vec![(ay.text.len() + '\u{00A0}'.len_utf8()..ay.text.len() + '\u{00A0}'.len_utf8() + ayah_mark(r.ayah).len(), HighlightStyle { color: Some(g_.hsla()), ..Default::default() })],
                         )),
                 )
-                .when_some(meaning, |el, m| el.child(div().w_full().text_size(px(text::BODY)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(m))))
+                .when_some(meaning, |el, m| el.child(div().w_full().text_size(px(text::body())).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(m))))
                 .on_click(move |_, _, cx| {
                     if let Some(rc) = weak.upgrade() {
                         select(&rc, g, cx);
@@ -762,7 +762,7 @@ fn sheet(c: &Ctx, g: u16) -> AnyElement {
                 .w_full()
                 .p(px(SHEET_PAD))
                 .rounded(px(c.radius))
-                .bg(palette.surface_container_high.hsla())
+                .bg(crate::glass::opaque(palette.surface_container_high, palette).hsla())
                 .shadow(elevation(palette, SHEET_ELEVATION))
                 .flex()
                 .flex_col()

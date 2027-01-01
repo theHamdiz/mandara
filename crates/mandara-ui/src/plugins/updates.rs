@@ -66,7 +66,7 @@ use serde_json::json;
 
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, rows_list,
+    ANGLE_DIAGONAL_DEG, ANGLE_RIGHT_DEG, EXPIRY_MARGIN, header_h, pill_h_px, rows_list,
     PanelShape, SMALL_ICON_PX, TINT_FILL, TINT_HOVER, ViewSet, alpha, empty_state, glass_card,
     glow, header, partner, readable, redraw_in,
 };
@@ -130,7 +130,9 @@ const VISIBLE_ROWS: f32 = 9.5;
 /// Visible list height before it scrolls (the cut row hints at more).
 const LIST_MAX_H: f32 = VISIBLE_ROWS * (ROW_H + ROW_GAP);
 const EMPTY_H: f32 = 196.0;
-const BUTTON_H: f32 = PILL_H_PX;
+fn button_h() -> f32 {
+    pill_h_px()
+}
 const OLD_VERSION_MAX_W: f32 = 150.0;
 /// Height changes smaller than this don't resize the panel.
 const SIZE_EPSILON_PX: f32 = 0.5;
@@ -143,7 +145,9 @@ const BADGE_PAD_X_PX: f32 = 6.0;
 const BADGE_TEXT_PX: f32 = 10.0;
 const BADGE_TINT: (f32, f32) = (0.14, 0.1);
 /// Label size of buttons: half a step above the label size.
-const BUTTON_TEXT_PX: f32 = text::LABEL + 0.5;
+fn button_text_px() -> f32 {
+    text::label() + 0.5
+}
 const BUTTON_PAD_X_PX: f32 = 12.0;
 const CHECK_PAD_X_PX: f32 = 11.0;
 const BUTTON_GAP_PX: f32 = 6.0;
@@ -883,13 +887,13 @@ fn update_button(
     let hover = from.mix(ink, crate::kit::alpha::HOVER_FILLED);
     let el = div()
         .id(id.clone())
-        .h(px(BUTTON_H))
+        .h(px(button_h()))
         .px(px(BUTTON_PAD_X_PX))
         .flex_none();
     designed(
         el,
         id,
-        BUTTON_H,
+        button_h(),
         false,
         Ink {
             bg: Some(from),
@@ -913,7 +917,7 @@ fn update_button(
     .items_center()
     .gap(px(BUTTON_GAP_PX))
     .cursor_pointer()
-    .text_size(px(BUTTON_TEXT_PX))
+    .text_size(px(button_text_px()))
     .font_weight(FontWeight::SEMIBOLD)
     .text_color(ink.hsla())
     .child(icon(glyph, SMALL_ICON_PX, ink))
@@ -939,7 +943,7 @@ fn version_cell(p: &Package, palette: &MandaraPalette) -> AnyElement {
         .items_center()
         .gap(px(INLINE_GAP_PX))
         .font_features(tabular_nums())
-        .text_size(px(text::BODY_S));
+        .text_size(px(text::body_s()));
     if p.old.is_empty() && p.new.is_empty() {
         return cell
             .text_color(dim.hsla())
@@ -1011,7 +1015,7 @@ fn package_row(index: usize, p: &Package, radius: f32, palette: &MandaraPalette)
                     div()
                         .min_w(px(0.0))
                         .truncate()
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .font_weight(FontWeight::MEDIUM)
                         .child(p.name.clone()),
                 )
@@ -1103,7 +1107,7 @@ fn group_row(
                         .gap(px(INLINE_GAP_PX))
                         .child(
                             div()
-                                .text_size(px(text::BODY))
+                                .text_size(px(text::body()))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(kind.label()),
                         )
@@ -1119,7 +1123,7 @@ fn group_row(
                 )
                 .child(
                     div()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(tint.hsla())
                         .truncate()
                         .child(detail),
@@ -1222,7 +1226,7 @@ fn tile(report: &SourceReport, radius: f32, palette: &MandaraPalette, width: f32
                 .child(icon(source_icon(report.kind), TILE_ICON_PX, tint))
                 .child(
                     div()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(palette.on_surface_variant.hsla())
                         .child(report.kind.label()),
@@ -1334,14 +1338,14 @@ fn news_card(m: &Shared, i: usize, radius: f32, palette: &MandaraPalette) -> Any
                 .gap(px(LINE_GAP_PX))
                 .child(
                     div()
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
                         .child(title),
                 )
                 .child(
                     div()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(palette.on_surface_variant.hsla())
                         .truncate()
                         .child(sub),
@@ -1371,7 +1375,7 @@ fn check_button(m: &Shared, checking: bool, palette: &MandaraPalette) -> AnyElem
     let accent = readable(palette.primary, palette);
     let hover = accent.with_alpha(alpha(TINT_HOVER, palette));
     let spinner = gpui::svg()
-        .path("icons/refresh.svg")
+        .path(crate::icons::path("refresh"))
         .size(px(SMALL_ICON_PX))
         .flex_none()
         .text_color(accent.hsla())
@@ -1386,13 +1390,13 @@ fn check_button(m: &Shared, checking: bool, palette: &MandaraPalette) -> AnyElem
     };
     let el = div()
         .id("upd-check")
-        .h(px(BUTTON_H))
+        .h(px(button_h()))
         .px(px(CHECK_PAD_X_PX))
         .flex_none();
     designed(
         el,
         "upd-check",
-        BUTTON_H,
+        button_h(),
         false,
         ink_of,
         Some(palette),
@@ -1405,7 +1409,7 @@ fn check_button(m: &Shared, checking: bool, palette: &MandaraPalette) -> AnyElem
     .row()
     .items_center()
     .gap(px(CHECK_GAP_PX))
-    .text_size(px(BUTTON_TEXT_PX))
+    .text_size(px(button_text_px()))
     .font_weight(FontWeight::SEMIBOLD)
     .text_color(accent.hsla())
     .when(checking, |el| {
@@ -1514,7 +1518,7 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
                     div()
                         .min_w(px(0.0))
                         .truncate()
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .font_weight(FontWeight::MEDIUM)
                         .child(msg),
                 ),
@@ -1555,7 +1559,7 @@ impl View {
     fn reloading(&self, checked_at: i64, checking: bool, palette: &MandaraPalette) -> AnyElement {
         let accent = readable(palette.primary, palette);
         let body_h =
-            (f32::from(self.size_cell.get().height) - PAD * 2.0 - HEADER_H - GAP).max(EMPTY_H);
+            (f32::from(self.size_cell.get().height) - PAD * 2.0 - header_h() - GAP).max(EMPTY_H);
         let head = header(
             "package",
             accent,
@@ -1841,7 +1845,7 @@ impl View {
                         .flex_1()
                         .min_w(px(0.0))
                         .truncate()
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .text_color(palette.on_surface_variant.hsla())
                         .child(tf(
                             "{count} packages from {sources} sources",
@@ -1858,7 +1862,7 @@ impl View {
             ));
 
         // ── Size ─────────────────────────────────────────────────────────
-        let mut height = PAD * 2.0 + HEADER_H;
+        let mut height = PAD * 2.0 + header_h();
         let tiles_h = if nixos { 0.0 } else { tiles_h };
         if let Some((_, h)) = &job {
             height += GAP + h;
@@ -2027,7 +2031,7 @@ pub fn register(r: &mut PluginRegistry) {
         let field = cx.new(|cx| TextField::new(String::new(), t("Filter packages…"), true, Rc::new(move |_, _, cx| views.notify(cx)), cx));
         let bar_m = m.clone();
         let bar = model_view(None, move |palette, window, cx| chip(&bar_m, palette, window, cx), window, cx);
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(EMPTY_H + HEADER_H + PAD * 2.0 + GAP))));
+        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(EMPTY_H + header_h() + PAD * 2.0 + GAP))));
         let secondary_m = m.clone();
         let view = View { p: panel_cx.clone(), m, field, size_cell: size_cell.clone(), watching: Rc::default() };
         let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);

@@ -200,7 +200,7 @@ impl Render for QuickLook {
                 .p(px(tokens::LG))
                 .rounded(px(TEXT_RADIUS))
                 .bg(p.surface_container.hsla())
-                .text_size(px(text::BODY))
+                .text_size(px(text::body()))
                 .text_color(p.on_surface.hsla())
                 .child(text_.clone())
                 .into_any_element(),
@@ -213,7 +213,7 @@ impl Render for QuickLook {
                     ItemKind::Image { .. } => "image",
                     _ => "box",
                 };
-                div().size_full().flex().flex_col().items_center().justify_center().gap(px(tokens::MD)).child(icon(glyph, 96.0, p.primary)).child(div().text_size(px(text::TITLE)).text_color(p.on_surface.hsla()).child(title.clone())).into_any_element()
+                div().size_full().flex().flex_col().items_center().justify_center().gap(px(tokens::MD)).child(icon(glyph, 96.0, p.primary)).child(div().text_size(px(text::title())).text_color(p.on_surface.hsla()).child(title.clone())).into_any_element()
             }
         };
         let shelf = self.shelf;
@@ -225,7 +225,7 @@ impl Render for QuickLook {
             .track_focus(&self.focus)
             .size_full()
             .rounded(px(crate::style::radius(22.0)))
-            .bg(p.surface_container_low.with_alpha(0.98).hsla())
+            .bg(p.surface_container_low.fade(0.98).hsla())
             .shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow))
             .overflow_hidden()
             .flex()
@@ -252,8 +252,8 @@ impl Render for QuickLook {
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .child(div().truncate().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface.hsla()).child(title))
-                            .child(div().truncate().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(detail)),
+                            .child(div().truncate().text_size(px(text::title())).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface.hsla()).child(title))
+                            .child(div().truncate().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(detail)),
                     )
                     .child(crate::kit::icon_button("stash-ql-open", "external", 34.0, p.on_surface, Some(p.surface_container_high), move |_, cx| {
                         super::open_item(&item, shelf, cx);

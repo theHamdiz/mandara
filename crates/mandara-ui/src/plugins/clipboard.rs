@@ -63,7 +63,7 @@ use mandara_theme::MandaraPalette;
 use serde_json::json;
 
 use self::rows::{PICKER_H, RowAction, RowActions, RowCx, RowText, THUMB_H_PX, THUMB_W_PX, Thumb, collection_tint, entry_row, kind_icon, kind_label, row_h};
-use super::panel_fx::{HEADER_H, SECTION_H_PX, ViewSet, WASH_SOFT, alpha, empty_state, header, pill_button, readable, wash};
+use super::panel_fx::{header_h, section_h_px, ViewSet, WASH_SOFT, alpha, empty_state, header, pill_button, readable, wash};
 use super::domain_view;
 use crate::hub::Domains;
 use crate::hub::hub;
@@ -869,7 +869,7 @@ fn pager(ui: &Shared, pages: &[Range<usize>], page: usize, n: usize, palette: &M
         .items_center()
         .gap(px(PAGER_GAP_PX))
         .font_features(crate::fonts::tabular_nums())
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .text_color(palette.on_surface_variant.hsla())
         .child(step("clip-newer", "‹", page > 0, page.saturating_sub(1)))
         .child(format!("{}–{} / {n}", range.start + 1, range.end))
@@ -883,8 +883,8 @@ fn section_label(label: SharedString, palette: &MandaraPalette, trailing: Option
         .row()
         .items_center()
         .justify_between()
-        .h(px(SECTION_H_PX))
-        .child(div().min_w(px(0.0)).truncate().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(label))
+        .h(px(section_h_px()))
+        .child(div().min_w(px(0.0)).truncate().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(label))
         .when_some(trailing, |el, t| el.child(t))
         .into_any_element()
 }
@@ -901,7 +901,7 @@ fn chip(id: impl Into<gpui::ElementId>, marker: AnyElement, label: SharedString,
         .items_center()
         .gap(px(CHIP_INNER_GAP_PX))
         .cursor_pointer()
-        .text_size(px(text::BODY_S))
+        .text_size(px(text::body_s()))
         .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
         .bg(if active { tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla() } else { palette.on_surface.with_alpha(CHIP_IDLE_ALPHA).hsla() })
         .text_color(if active { palette.on_surface.hsla() } else { palette.on_surface_variant.hsla() })
@@ -1274,15 +1274,15 @@ impl View {
             div().flex().flex_col().child(row).child(rows::picker(e, collections, palette, toggle, new)).into_any_element()
         };
         let picker_h = if picker.is_some() { PICKER_H } else { 0.0 };
-        let block_h = |rows: &[&ClipEntry]| if rows.is_empty() { 0.0 } else { SECTION_H_PX + LIST_GAP + rows.iter().map(|e| row_h(e, look.preview_lines)).sum::<f32>() };
+        let block_h = |rows: &[&ClipEntry]| if rows.is_empty() { 0.0 } else { section_h_px() + LIST_GAP + rows.iter().map(|e| row_h(e, look.preview_lines)).sum::<f32>() };
         let empty = listing.pinned.is_empty() && page_rows.is_empty();
         let list_h = if empty {
             EMPTY_H
         } else {
             block_h(&listing.pinned) + block_h(page_rows) + picker_h + if listing.pinned.is_empty() || page_rows.is_empty() { 0.0 } else { GAP - LIST_GAP }
         };
-        let controls_h = FIELD_H + CONTROL_GAP + CHIPS_H + CONTROL_GAP + SECTION_H_PX + if naming.is_some() { CONTROL_GAP + FIELD_H } else { 0.0 };
-        self.size_cell.set(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + controls_h + GAP + list_h)));
+        let controls_h = FIELD_H + CONTROL_GAP + CHIPS_H + CONTROL_GAP + section_h_px() + if naming.is_some() { CONTROL_GAP + FIELD_H } else { 0.0 };
+        self.size_cell.set(size(px(PANEL_W), px(PAD * 2.0 + header_h() + GAP + controls_h + GAP + list_h)));
 
         let body = if empty {
             let (title, hint) = match (n, filter, query.trim().is_empty(), spilled_pending) {
@@ -1296,14 +1296,14 @@ impl View {
             let u = ui.borrow();
             let mut col = div().flex().flex_col().gap(px(LIST_GAP));
             if !listing.pinned.is_empty() {
-                col = col.child(section_label(t("PINNED").into(), palette, None)).child(div().flex().flex_col().children(listing.pinned.iter().enumerate().map(|(i, e)| crate::components::lists::item(i, listing.pinned.len(), palette, row_with_picker(e, i, &u)))));
+                col = col.child(section_label(crate::m3::label(t("PINNED")), palette, None)).child(div().flex().flex_col().children(listing.pinned.iter().enumerate().map(|(i, e)| crate::components::lists::item(i, listing.pinned.len(), palette, row_with_picker(e, i, &u)))));
             }
             if !page_rows.is_empty() {
                 let at = listing.pinned.len();
                 let paged = (pages.len() > 1).then(|| pager(ui, pages, page, listing.main.len(), palette));
                 let label: SharedString = match filter {
-                    Filter::All => t("RECENT").into(),
-                    Filter::Pinned => t("PINNED").into(),
+                    Filter::All => crate::m3::label(t("RECENT")),
+                    Filter::Pinned => crate::m3::label(t("PINNED")),
                     Filter::Kind(k) => tr(kind_label(k)).to_uppercase().into(),
                     Filter::Collection(id) => collections.iter().find(|c| c.id == id).map(|c| c.name.to_uppercase()).unwrap_or_default().into(),
                 };
@@ -1319,7 +1319,7 @@ impl View {
             col.into_any_element()
         };
         let mut controls = div().flex().flex_col().gap(px(CONTROL_GAP)).child(search).child(chips)
-            .child(div().h(px(SECTION_H_PX)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Tab: results · ↑↓: select · Enter: use"))));
+            .child(div().h(px(section_h_px())).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Tab: results · ↑↓: select · Enter: use"))));
         if let Some(row) = naming_row {
             controls = controls.child(row);
         }
@@ -1407,7 +1407,7 @@ impl View {
                     .items_center()
                     .gap(px(PAGER_GAP_PX))
                     .cursor_pointer()
-                    .text_size(px(text::LABEL))
+                    .text_size(px(text::label()))
                     .text_color(if armed { palette.urgent_coral.hsla() } else { palette.on_surface_variant.hsla() })
                     .hover(|s| s.bg(wash(WASH_SOFT, palette).hsla()))
                     .child(icon("trash", SECTION_ICON_PX, if armed { palette.urgent_coral } else { palette.on_surface_variant }))

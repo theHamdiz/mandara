@@ -32,12 +32,12 @@ use mandara_services::hadith::store::{self, Loaded};
 use mandara_services::hadith::{Grade, GradeClass, Library, refs};
 use mandara_theme::MandaraPalette;
 
-use super::super::extras::{CONTROL_H, Flash, Segment, caption, search_box, segmented, toast};
+use super::super::extras::{control_h, Flash, Segment, caption, search_box, section_tabs, tabs_h, toast};
 use super::super::model_view;
 use super::super::jannah::gold;
 use super::super::reading;
 use super::super::plugin_lang::{caps, digits};
-use super::super::panel_fx::{HEADER_H, PanelShape, WASH_SOFT, alpha, dot_ring, empty_state, glass_card, header, meter, partner, pill_button, readable, section, wash};
+use super::super::panel_fx::{header_h, PanelShape, WASH_SOFT, alpha, dot_ring, empty_state, glass_card, header, meter, partner, pill_button, readable, section, wash};
 use super::reader::{self, Mode, Shown};
 use super::{ARABIC_LINE_EM, Settings, Shared, arabic_ui, citation, downloaded, grade_color, grade_label, library, model, on_disk, settings, short_ref, status, title, wants_meaning};
 use crate::bidi::Bidi as _;
@@ -54,7 +54,9 @@ const GAP: f32 = 12.0;
 /// Inner width of the body.
 const INNER_W: f32 = PANEL_W - PAD * 2.0;
 /// Everything above the body: padding, header, tabs and their gaps.
-const CHROME_H: f32 = PAD * 2.0 + HEADER_H + GAP + CONTROL_H + GAP;
+fn chrome_h() -> f32 {
+    PAD * 2.0 + header_h() + GAP + tabs_h(3) + GAP
+}
 /// The body springs to its content between these heights.
 const BODY_MIN: f32 = 160.0;
 const BODY_MAX: f32 = 640.0;
@@ -172,7 +174,7 @@ pub(super) fn build(p: PanelCx, window: &mut Window, cx: &mut App) -> PanelSpec 
     let shared = model(cx);
     let views = shared.borrow().views.clone();
     let field = cx.new(|cx| TextField::new(String::new(), t("Search Arabic, meaning or reference…"), true, Rc::new(move |_, _, cx| views.notify(cx)), cx));
-    let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(CHROME_H + BODY_GUESS))));
+    let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(chrome_h() + BODY_GUESS))));
     let ui = Rc::new(RefCell::new(Ui {
         tab: Tab::Home,
         stack: Vec::new(),
@@ -269,7 +271,7 @@ impl View {
                     }),
                 }
             };
-            segmented("hadith-tabs", vec![seg(tk("Home"), "home", Tab::Home), seg(tk("Search"), "search", Tab::Search), seg(tk("Bookmarks"), "bookmark", Tab::Bookmarks)], palette)
+            section_tabs("hadith-tabs", vec![seg(tk("Home"), "home", Tab::Home), seg(tk("Search"), "search", Tab::Search), seg(tk("Bookmarks"), "bookmark", Tab::Bookmarks)], palette)
         };
         let page = self.ui.borrow().stack.last().cloned();
         let fixed = matches!(page, Some(Page::Collection(_) | Page::Book(..))) || (page.is_none() && matches!(tab, Tab::Search | Tab::Bookmarks));
@@ -287,7 +289,7 @@ impl View {
             move |bounds, _, _| {
                 let content = f32::from(bounds.size.height);
                 let body = if fixed { content } else { content.clamp(BODY_MIN, BODY_MAX) };
-                let height = CHROME_H + body;
+                let height = chrome_h() + body;
                 if (f32::from(size_cell.get().height) - height).abs() > SIZE_EPSILON_PX {
                     size_cell.set(size(px(PANEL_W), px(height)));
                 }
@@ -369,7 +371,7 @@ impl View {
         }
         let results = self.search(c, query.trim(), &have, cx);
         let chips = filter_chips(c, &have);
-        let list_h = LIST_H - CHIPS_H - CONTROL_H - GAP * 2.0;
+        let list_h = LIST_H - CHIPS_H - control_h() - GAP * 2.0;
         let (body, note): (AnyElement, Option<String>) = match &results {
             _ if query.trim().is_empty() => (empty_state("search", t("Search the library"), t("Arabic with or without diacritics, words of the meaning, or a reference like bukhari 1"), list_h, palette).into_any_element(), None),
             None => (div().h(px(list_h)).into_any_element(), Some(t("Searching…").into())),
@@ -464,11 +466,11 @@ fn home(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
         Some(card) => {
             let book = super::book_title(card.collection, card.book, &card.book_name);
             let kicker = match peek {
-                0 => t("HADITH OF THE DAY"),
-                p if p > 0 => t("COMING NEXT"),
-                _ => t("EARLIER"),
+                0 => crate::m3::label(t("HADITH OF THE DAY")),
+                p if p > 0 => crate::m3::label(t("COMING NEXT")),
+                _ => crate::m3::label(t("EARLIER")),
             };
-            let label = format!("{kicker} · {}", book.to_uppercase());
+            let label = if crate::m3::on() { format!("{kicker} · {book}") } else { format!("{kicker} · {}", book.to_uppercase()) };
             // The lead grade's own words and grader (none for the two Sahih).
             let grades: Vec<Grade> = card.grade.iter().filter(|g| !g.grade.is_empty()).map(|g| Grade::new(&g.grader, &g.grade)).collect();
             let shown = Shown {
@@ -535,8 +537,8 @@ fn download_card(c: &Ctx) -> Option<AnyElement> {
                     .flex()
                     .flex_col()
                     .gap(px(tokens::XS))
-                    .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).child(title_))
-                    .child(div().text_size(px(text::BODY_S)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(line))
+                    .child(div().text_size(px(text::title())).font_weight(FontWeight::SEMIBOLD).child(title_))
+                    .child(div().text_size(px(text::body_s())).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(line))
                     .child(source())
                     .when_some(extra, |el, e| el.child(div().pt(px(tokens::XS)).child(e))),
             )
@@ -545,7 +547,7 @@ fn download_card(c: &Ctx) -> Option<AnyElement> {
     if let Some(p) = &m.current {
         let frac = if p.total > 0 { p.done as f32 / p.total as f32 } else { 0.0 };
         let pct = digits(format!("{}%", (frac * 100.0).round() as u32));
-        let ring = dot_ring(frac, RING_D, RING_DOTS, RING_DOT, g, partner(g), wash(WASH_SOFT, palette), div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).child(pct).into_any_element()).into_any_element();
+        let ring = dot_ring(frac, RING_D, RING_DOTS, RING_DOT, g, partner(g), wash(WASH_SOFT, palette), div().text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).child(pct).into_any_element()).into_any_element();
         let what = if p.step == "verify" {
             t("Checking the files").to_string()
         } else if p.step.starts_with("ara-") {
@@ -559,7 +561,7 @@ fn download_card(c: &Ctx) -> Option<AnyElement> {
     }
     let coral = readable(palette.urgent_coral, palette);
     if let Some((col, why)) = m.errors.iter().next().map(|(k, v)| (*k, v.clone())) {
-        let ring = div().size(px(RING_D)).flex_none().rounded_full().bg(coral.with_alpha(alpha(WASH_SOFT, palette) * 2.0).hsla()).flex().items_center().justify_center().child(icon("alert", text::TITLE + 4.0, coral)).into_any_element();
+        let ring = div().size(px(RING_D)).flex_none().rounded_full().bg(coral.with_alpha(alpha(WASH_SOFT, palette) * 2.0).hsla()).flex().items_center().justify_center().child(icon("alert", text::title() + 4.0, coral)).into_any_element();
         let shared = c.shared.clone();
         let retry = pill_button("hadith-retry", Some("refresh"), t("Try again"), g, palette, move |_, cx| {
             super::queue(&shared, &[col], cx);
@@ -570,7 +572,7 @@ fn download_card(c: &Ctx) -> Option<AnyElement> {
     if m.statuses_lang.is_some() && on_disk(&m).is_empty() {
         let want = if c.settings.collections.is_empty() { collections::defaults() } else { c.settings.collections.clone() };
         let bytes: u64 = want.iter().map(|x| collections::download_size(*x, collections::translation(*x, c.settings.lang.code()).map(|(l, _)| l))).sum();
-        let ring = div().size(px(RING_D)).flex_none().rounded_full().bg(g.with_alpha(alpha(WASH_SOFT, palette) * 2.0).hsla()).flex().items_center().justify_center().child(icon("download", text::TITLE + 4.0, g)).into_any_element();
+        let ring = div().size(px(RING_D)).flex_none().rounded_full().bg(g.with_alpha(alpha(WASH_SOFT, palette) * 2.0).hsla()).flex().items_center().justify_center().child(icon("download", text::title() + 4.0, g)).into_any_element();
         let names = want.iter().map(|x| title(*x)).collect::<Vec<_>>().join(" · ");
         let action: AnyElement = if offline {
             caption(t("Offline mode is on: nothing is downloaded until you turn it off (Studio → Privacy)"), palette).into_any_element()
@@ -615,8 +617,8 @@ fn continue_card(c: &Ctx) -> Option<AnyElement> {
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(t("Continue where you left off")))
-                            .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).truncate().child(citation(col, &r))),
+                            .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(t("Continue where you left off")))
+                            .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).truncate().child(citation(col, &r))),
                     )
                     .child(icon(crate::bidi::dir_icon("chevron-right"), ROW_ICON, palette.on_surface_variant))
                     .on_click(move |_, _, cx| super::open_key(&shared, &key, cx)),
@@ -728,7 +730,7 @@ fn collection_card(c: &Ctx, col: Collection) -> AnyElement {
                 .gap(px(tokens::XS))
                 .when(have, |el| el.cursor_pointer().hover(move |st| st.bg(hover.hsla())))
                 .child(div().w_full().font_family(c.hadith_font.clone()).text_size(px(CARD_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM * 0.8)).text_right().text_color(g.hsla()).truncate().child(crate::bidi::paragraph(i.arabic)))
-                .when(!arabic_ui(), |el| el.child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(t(i.title))))
+                .when(!arabic_ui(), |el| el.child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).truncate().child(t(i.title))))
                 .child(caption(format!("{}{graded}", tn("1 hadith", "{n} hadith", i.hadith, &[("n", &count(i.hadith))])), palette).font_features(tabular_nums()))
                 .child(div().pt(px(tokens::XS)).min_h(px(CARD_FOOT_H)).row().items_center().child(foot))
                 .on_click(move |_, _, cx| {
@@ -757,13 +759,13 @@ fn crumbs(c: &Ctx, steps: Vec<(String, Option<Vec<Page>>)>, trailing: Option<Any
     let mut trail = div().flex_1().min_w(px(0.0)).row().items_center().gap(px(tokens::XS)).overflow_hidden();
     for (i, (label, to)) in steps.into_iter().enumerate() {
         if i > 0 {
-            trail = trail.child(icon(crate::bidi::dir_icon("chevron-right"), text::LABEL, palette.on_surface_variant));
+            trail = trail.child(icon(crate::bidi::dir_icon("chevron-right"), text::label(), palette.on_surface_variant));
         }
         let el = div()
             .id(("hadith-crumb", i))
             .min_w(px(0.0))
             .truncate()
-            .text_size(px(if i == last { text::TITLE } else { text::BODY_S }))
+            .text_size(px(if i == last { text::title() } else { text::body_s() }))
             .font_weight(if i == last { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .text_color(if i == last { palette.on_surface.hsla() } else { palette.on_surface_variant.hsla() })
             // A place between the two gives way first: the hadith's own
@@ -826,7 +828,7 @@ fn collection_page(c: &Ctx, col: Collection, cx: &mut App) -> AnyElement {
         .items_center()
         .gap(px(tokens::XS))
         .child(div().font_family(c.hadith_font.clone()).text_size(px(HEAD_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM * 0.8)).text_color(g.hsla()).child(crate::bidi::paragraph(i.arabic)))
-        .when(!arabic_ui(), |el| el.child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(t(i.title))))
+        .when(!arabic_ui(), |el| el.child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(t(i.title))))
         .child(caption(format!("{} · {}", tn("1 book", "{n} books", lib.books.len(), &[("n", &count(lib.books.len()))]), tn("1 hadith", "{n} hadith", lib.hadith.len(), &[("n", &count(lib.hadith.len()))])), palette).font_features(tabular_nums()))
         .child(div().w_full().pt(px(tokens::SM)).row().items_center().gap(px(tokens::SM)).child(div().flex_1().child(meter(frac, CARD_METER_H, g, partner(g), palette))).child(caption(tn("1 read", "{n} read", read, &[("n", &count(read))]), palette).font_features(tabular_nums())))
         .when_some(resume, |el, r| el.child(div().pt(px(tokens::XS)).child(r)));
@@ -867,14 +869,14 @@ fn book_row(lib: &Arc<Library>, col: Collection, b: u32, palette: &MandaraPalett
         .row()
         .items_center()
         .gap(px(tokens::MD))
-        .child(div().size(px(NUMBER_BADGE)).flex_none().rounded(px(ROW_RADIUS - 2.0)).bg(g.with_alpha(alpha(super::super::jannah::panel::CHIP_FILL, palette)).hsla()).flex().items_center().justify_center().text_size(px(text::LABEL)).font_weight(FontWeight::BOLD).font_features(tabular_nums()).text_color(g.hsla()).child(n))
+        .child(div().size(px(NUMBER_BADGE)).flex_none().rounded(px(ROW_RADIUS - 2.0)).bg(g.with_alpha(alpha(super::super::jannah::panel::CHIP_FILL, palette)).hsla()).flex().items_center().justify_center().text_size(px(text::label())).font_weight(FontWeight::BOLD).font_features(tabular_nums()).text_color(g.hsla()).child(n))
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(book_name(lib, b)))
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).truncate().child(book_name(lib, b)))
                 .child(caption(format!("{}{range}", tn("1 hadith", "{n} hadith", book.hadith.len(), &[("n", &count(book.hadith.len()))])), palette).font_features(tabular_nums())),
         )
         .child(icon(crate::bidi::dir_icon("chevron-right"), ROW_ICON, palette.on_surface_variant))
@@ -989,9 +991,9 @@ fn hadith_row(
                 .items_center()
                 .gap(px(tokens::SM))
                 .when(read, |el| el.child(div().size(px(READ_DOT)).flex_none().rounded_full().bg(g.with_alpha(0.7).hsla())))
-                .child(div().flex_none().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(g.hsla()).child(reference))
+                .child(div().flex_none().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(g.hsla()).child(reference))
                 .when_some(class, |el, cl| el.child(div().size(px(READ_DOT)).flex_none().rounded_full().bg(grade_color(cl, palette).hsla())))
-                .when_some(meaning, |el, mm| el.child(div().flex_1().min_w(px(0.0)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(mm))),
+                .when_some(meaning, |el, mm| el.child(div().flex_1().min_w(px(0.0)).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(mm))),
         )
         .on_click(move |_, _, cx| {
             let (list, at) = match &walk {
@@ -1114,7 +1116,7 @@ fn filter_chips(c: &Ctx, have: &[Collection]) -> AnyElement {
             .row()
             .items_center()
             .gap(px(tokens::XS + 1.0))
-            .text_size(px(text::LABEL))
+            .text_size(px(text::label()))
             .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .when(active, |el| el.bg(accent.with_alpha(alpha(super::super::jannah::panel::CHIP_FILL, palette)).hsla()).text_color(accent.hsla()))
             .when(!active, |el| el.bg(wash(WASH_SOFT, palette).hsla()).text_color(palette.on_surface_variant.hsla()))
@@ -1187,7 +1189,7 @@ fn bookmarks(c: &Ctx, cx: &mut App) -> AnyElement {
 fn about(c: &Ctx) -> AnyElement {
     let palette = c.palette;
     let g = gold(palette);
-    let para = |s: String| div().text_size(px(text::BODY_S)).line_height(gpui::relative(super::super::jannah::panel::MEANING_LINE_EM)).child(crate::bidi::paragraph(s));
+    let para = |s: String| div().text_size(px(text::body_s())).line_height(gpui::relative(super::super::jannah::panel::MEANING_LINE_EM)).child(crate::bidi::paragraph(s));
     let head = crumbs(c, vec![(t("About the library").into(), None)], None);
     div()
         .flex()
@@ -1220,7 +1222,7 @@ mod tests {
     #[test]
     fn the_panel_fits() {
         const { assert!(BODY_GUESS < BODY_MAX) };
-        const { assert!(LIST_H > CHIPS_H + CONTROL_H + GAP * 2.0 + ROW_H * 4.0) };
+        assert!(LIST_H > CHIPS_H + control_h() + GAP * 2.0 + ROW_H * 4.0);
         const { assert!(CARD_W * 2.0 + CARD_GAP <= INNER_W) };
     }
 

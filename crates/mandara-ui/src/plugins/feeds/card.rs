@@ -169,16 +169,16 @@ pub(super) fn render(palette: &MandaraPalette, window: &mut Window, cx: &mut App
     let title: SharedString = if folder.is_empty() { t("Feeds").into() } else { folder.to_string().into() };
     let head = div().id("feeds-card-head").row().items_center().gap(px(tokens::SM)).cursor_pointer()
         .child(icon("rss", HEAD_ICON, accent))
-        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(title))
+        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(title))
         .when(unread > 0, |el| el.child(div().h(px(COUNT_H)).px(px(COUNT_PAD_X)).rounded_full().bg(accent.with_alpha(super::super::panel_fx::alpha(super::super::panel_fx::TINT_FILL, palette)).hsla())
-            .flex().items_center().text_size(px(text::CAPTION)).font_weight(FontWeight::SEMIBOLD).font_features(crate::fonts::tabular_nums()).text_color(accent.hsla())
+            .flex().items_center().text_size(px(text::caption())).font_weight(FontWeight::SEMIBOLD).font_features(crate::fonts::tabular_nums()).text_color(accent.hsla())
             .child(tf("{count} unread", &[("count", &unread)]))))
         .on_click(|_, _, cx| crate::state::shell(cx).update(cx, |shell, cx| shell.set_panel(Some(ID.into()), cx)));
     let mut body = div().flex().flex_col().gap(px(tokens::XS)).child(head);
     if settings.subs.is_empty() {
         body = body.child(div().pt(px(tokens::SM)).row().child(pill_button("feeds-card-add", Some("plus"), t("Add feeds"), accent, palette, |_, cx| crate::state::open_studio_at(Some("plugins/feeds/settings".into()), cx))));
     } else if items.is_empty() {
-        body = body.child(div().py(px(tokens::SM)).row().items_center().gap(px(tokens::SM)).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla())
+        body = body.child(div().py(px(tokens::SM)).row().items_center().gap(px(tokens::SM)).text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla())
             .child(icon("check", HEAD_ICON, palette.on_surface_variant)).child(t("All caught up")));
     }
     let hover = wash(WASH_SOFT, palette);
@@ -190,12 +190,12 @@ pub(super) fn render(palette: &MandaraPalette, window: &mut Window, cx: &mut App
             .hover(move |s| s.bg(hover.hsla())).row().items_start().gap(px(tokens::SM))
             .child(monogram(&initial, color, MONOGRAM))
             .child(div().flex_1().min_w(px(0.0)).flex().flex_col()
-                .child(div().row().items_center().gap(px(META_GAP)).text_size(px(text::CAPTION)).text_color(palette.on_surface_variant.hsla())
+                .child(div().row().items_center().gap(px(META_GAP)).text_size(px(text::caption())).text_color(palette.on_surface_variant.hsla())
                     .child(div().size(px(DOT)).flex_none().rounded_full().bg(color.hsla()))
                     .child(div().min_w(px(0.0)).truncate().font_weight(FontWeight::MEDIUM).text_color(color.hsla()).child(row.feed.clone()))
                     .child("·")
                     .child(div().flex_none().font_features(crate::fonts::tabular_nums()).child(ago(row.when, now))))
-                .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).clamp_text(2).child(crate::bidi::paragraph(row.title.clone()))))
+                .child(div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).clamp_text(2).child(crate::bidi::paragraph(row.title.clone()))))
             .on_click(move |_, _, cx| open(url.clone(), link.clone(), cx)));
     }
     card(palette).child(body).into_any_element()

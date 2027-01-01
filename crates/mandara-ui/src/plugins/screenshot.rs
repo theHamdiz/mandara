@@ -54,10 +54,18 @@ const MAX_DELAY_S: u64 = 60;
 /// After the panel is dropped, the compositor needs a frame or two before
 /// a capture no longer shows it.
 const PANEL_GONE: std::time::Duration = std::time::Duration::from_millis(120);
-const PANEL_W_PX: f32 = 400.0;
+fn panel_w_px() -> f32 {
+    crate::m3::or(400.0, 504.0)
+}
 /// The screenshot part of the panel: padding, the title line and three rows
 /// of tiles with their gaps (the recording section adds its own height).
-const PANEL_BASE_H_PX: f32 = tokens::LG * 2.0 + record::SECTION_H_PX + (metrics::TILE_H + tokens::MD) * 2.0 + tokens::MD + metrics::TILE_H + tokens::SM;
+fn title_h_px() -> f32 {
+    if crate::m3::on() { super::panel_fx::header_h() } else { record::section_h_px() }
+}
+
+fn panel_base_h_px() -> f32 {
+    tokens::LG * 2.0 + title_h_px() + (metrics::tile_h() + tokens::MD) * 2.0 + tokens::MD + metrics::tile_h() + tokens::SM
+}
 
 /// The next timer step after `delay` (off after the longest).
 fn next_delay(delay: u64) -> u64 {
@@ -274,7 +282,7 @@ pub fn register(r: &mut PluginRegistry) {
         };
         let bar = domain_view_observing(Domains::NONE, None, watch_recorder, |palette, _, cx| record::bar_chip(palette, cx), window, cx);
         let p = panel_cx.clone();
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W_PX), px(PANEL_BASE_H_PX))));
+        let size_cell = Rc::new(Cell::new(size(px(panel_w_px()), px(panel_base_h_px()))));
         let cell = size_cell.clone();
         let panel = domain_view_observing(
             Domains::NONE,
@@ -313,16 +321,16 @@ pub fn register(r: &mut PluginRegistry) {
                         palette,
                         move |_, cx| set_option(cx, "delay", toml::Value::Integer(i64::try_from(next_delay(o.delay)).unwrap_or(0))),
                     ));
-                let mut height = PANEL_BASE_H_PX;
+                let mut height = panel_base_h_px();
                 let mut col = div()
                     .size_full()
                     .p(px(tokens::LG))
                     .flex()
                     .flex_col()
                     .gap(px(tokens::MD))
-                    .child(reveal(&p, 0, div().h(px(record::SECTION_H_PX)).row().items_center().justify_between().child(div().font_weight(FontWeight::MEDIUM).child(mandara_i18n::t("Screenshot"))).child(
-                        div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(dir_label(cx)),
-                    )))
+                    .child(reveal(&p, 0, if crate::m3::on() { crate::m3::top_bar(mandara_i18n::t("Screenshot"), Some(dir_label(cx)), None, palette).h(px(title_h_px())) } else { div().h(px(record::section_h_px())).row().items_center().justify_between().child(div().font_weight(FontWeight::MEDIUM).child(mandara_i18n::t("Screenshot"))).child(
+                        div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(dir_label(cx)),
+                    ) }))
                     .child(reveal(&p, 1, modes))
                     .child(reveal(&p, 2, opts));
                 let (blocks, h) = record::section(&p, 3, palette, cx);
@@ -333,7 +341,7 @@ pub fn register(r: &mut PluginRegistry) {
                     col = col.child(recent);
                 }
                 // Every block counted the gap after it; the last has none.
-                cell.set(size(px(PANEL_W_PX), px(height - tokens::MD)));
+                cell.set(size(px(panel_w_px()), px(height - tokens::MD)));
                 col.into_any_element()
             },
             window,

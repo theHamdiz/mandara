@@ -48,7 +48,7 @@ use mandara_services::tray::{ItemStatus, MenuNode, Pixmap, ToggleKind, TrayComma
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
-use super::panel_fx::{ANGLE_DIAGONAL_DEG, HEADER_CHIP_PX, HEADER_H, PanelShape, SMALL_ICON_PX, ViewSet, empty_state, glass_card, partner, pill_button, readable};
+use super::panel_fx::{ANGLE_DIAGONAL_DEG, header_chip_px, header_h, PanelShape, SMALL_ICON_PX, ViewSet, empty_state, glass_card, partner, pill_button, readable};
 use super::{follow, json, model_view};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
@@ -61,12 +61,20 @@ pub const ID: &str = "tray";
 
 const ICON: f32 = 16.0;
 const CELL: f32 = 22.0;
-const PANEL_W: f32 = 312.0;
+fn panel_w() -> f32 {
+    crate::m3::or(312.0, 340.0)
+}
 const PAD: f32 = 12.0;
 const GAP: f32 = 10.0;
-const ROW_H: f32 = 34.0;
-const SEP_H: f32 = 11.0;
-const ITEM_ROW_H: f32 = 46.0;
+fn row_h() -> f32 {
+    crate::m3::or(34.0, 44.0)
+}
+fn sep_h() -> f32 {
+    crate::m3::or(11.0, 17.0)
+}
+fn item_row_h() -> f32 {
+    crate::m3::or(46.0, 56.0)
+}
 const MAX_LIST_H: f32 = 600.0;
 /// Panel height before the first render sizes it.
 const INITIAL_PANEL_H: f32 = 200.0;
@@ -75,7 +83,9 @@ const EMPTY_H: f32 = 150.0;
 /// The "Ask the app for its menu" button under the no-menu state.
 const ASK_BUTTON_H: f32 = 36.0;
 /// Padding inside the menu card (and the matching height allowance).
-const MENU_CARD_PAD: f32 = tokens::XS;
+fn menu_card_pad() -> f32 {
+    crate::m3::or(tokens::XS, 8.0)
+}
 /// Bar: gap between cells, cell radius, hover / open alphas, attention dot
 /// (inset, side).
 const BAR_GAP_PX: f32 = 3.0;
@@ -86,13 +96,23 @@ const ATTENTION_INSET_PX: f32 = 1.0;
 const ATTENTION_DOT_PX: f32 = 6.0;
 /// Menu rows: padding, radius, gap, hover alpha `(dark, light)`, disabled
 /// opacity, lead-slot side, chevron size.
-const ROW_PAD_X_PX: f32 = 10.0;
-const ROW_RADIUS_PX: f32 = 10.0;
-const ROW_GAP_PX: f32 = 10.0;
+fn row_pad_x_px() -> f32 {
+    crate::m3::or(10.0, 12.0)
+}
+fn row_radius_px() -> f32 {
+    crate::m3::or(10.0, 12.0)
+}
+fn row_gap_px() -> f32 {
+    crate::m3::or(10.0, 12.0)
+}
 const ROW_HOVER_ALPHA: (f32, f32) = (0.07, 0.06);
 const ROW_DISABLED_OPACITY: f32 = 0.42;
-const LEAD_PX: f32 = 16.0;
-const CHEVRON_PX: f32 = 14.0;
+fn lead_px() -> f32 {
+    crate::m3::or(16.0, 20.0)
+}
+fn chevron_px() -> f32 {
+    crate::m3::or(14.0, 20.0)
+}
 /// Toggle marks: ring alpha, check box radius, indeterminate fill (the
 /// radio is [`crate::components::toggles::classic_radio`]).
 const MARK_RING_ALPHA: f32 = 0.55;
@@ -692,16 +712,16 @@ fn toggle_mark(kind: ToggleKind, on: Option<bool>, palette: &MandaraPalette) -> 
     let design = crate::style::toggle_design();
     if design != crate::components::ToggleDesign::Classic {
         return match kind {
-            ToggleKind::Radio => crate::components::toggles::radio(on == Some(true), LEAD_PX, design, palette),
-            _ => crate::components::toggles::checkbox(on, LEAD_PX, design, palette),
+            ToggleKind::Radio => crate::components::toggles::radio(on == Some(true), lead_px(), design, palette),
+            _ => crate::components::toggles::checkbox(on, lead_px(), design, palette),
         };
     }
     let accent = readable(palette.primary, palette);
     let ring = palette.on_surface_variant.with_alpha(MARK_RING_ALPHA);
     let fill = oklab_gradient(ANGLE_DIAGONAL_DEG, palette.primary, partner(palette.primary).with_lightness(palette.primary.lightness()));
-    let base = div().size(px(LEAD_PX)).flex_none().flex().items_center().justify_center();
+    let base = div().size(px(lead_px())).flex_none().flex().items_center().justify_center();
     match (kind, on) {
-        (ToggleKind::Radio, on) => crate::components::toggles::classic_radio(on == Some(true), LEAD_PX, palette),
+        (ToggleKind::Radio, on) => crate::components::toggles::classic_radio(on == Some(true), lead_px(), palette),
         (_, Some(true)) => base.rounded(px(crate::style::radius(CHECK_RADIUS_PX))).bg(fill).child(icon("check", SMALL_ICON_PX, palette.on_primary)).into_any_element(),
         (_, None) => base.rounded(px(crate::style::radius(CHECK_RADIUS_PX))).bg(accent.with_alpha(MIXED_ALPHA).hsla()).child(icon("minus", SMALL_ICON_PX, palette.on_primary)).into_any_element(),
         (_, Some(false)) => base.rounded(px(crate::style::radius(CHECK_RADIUS_PX))).border_1().border_color(ring.hsla()).into_any_element(),
@@ -714,26 +734,26 @@ fn menu_row(node: &MenuNode, lead_slot: bool, monochrome: bool, palette: &Mandar
     let lead: Option<AnyElement> = if node.toggle != ToggleKind::None {
         Some(toggle_mark(node.toggle, node.toggled, palette))
     } else if let Some(p) = &node.icon {
-        Some(pixmap_icon(p, LEAD_PX, Some(palette.on_surface), IconCache::Menu))
+        Some(pixmap_icon(p, lead_px(), Some(palette.on_surface), IconCache::Menu))
     } else {
-        named_icon(&node.icon_name, "", LEAD_PX, palette.on_surface_variant, monochrome, false)
+        named_icon(&node.icon_name, "", lead_px(), palette.on_surface_variant, monochrome, false)
     };
     let (id, submenu) = (node.id, node.submenu);
     div()
         .id(("tray-row", usize::try_from(node.id).unwrap_or(0)))
-        .h(px(ROW_H))
+        .h(px(row_h()))
         .flex_none()
-        .px(px(ROW_PAD_X_PX))
-        .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
+        .px(px(row_pad_x_px()))
+        .rounded(px(crate::style::radius(row_radius_px())))
         .row()
         .items_center()
-        .gap(px(ROW_GAP_PX))
+        .gap(px(row_gap_px()))
         .when(enabled, |el| el.cursor_pointer().hover(move |s| s.bg(hover.hsla())))
         .when(!enabled, |el| el.opacity(ROW_DISABLED_OPACITY))
-        .when(lead_slot, |el| el.child(div().size(px(LEAD_PX)).flex_none().flex().items_center().justify_center().when_some(lead, |el, l| el.child(l))))
-        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY)).child(node.label.clone()))
-        .when(!node.shortcut.is_empty(), |el| el.child(div().flex_none().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(node.shortcut.clone())))
-        .when(submenu, |el| el.child(icon(crate::bidi::dir_icon("chevron-right"), CHEVRON_PX, palette.on_surface_variant)))
+        .when(lead_slot, |el| el.child(div().size(px(lead_px())).flex_none().flex().items_center().justify_center().when_some(lead, |el, l| el.child(l))))
+        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::body())).child(node.label.clone()))
+        .when(!node.shortcut.is_empty(), |el| el.child(div().flex_none().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(node.shortcut.clone())))
+        .when(submenu, |el| el.child(icon(crate::bidi::dir_icon("chevron-right"), chevron_px(), palette.on_surface_variant)))
         .when(enabled, |el| {
             el.on_click(move |_, _, cx| {
                 if submenu {
@@ -756,9 +776,9 @@ fn menu_row(node: &MenuNode, lead_slot: bool, monochrome: bool, palette: &Mandar
 
 fn separator(palette: &MandaraPalette) -> AnyElement {
     div()
-        .h(px(SEP_H))
+        .h(px(sep_h()))
         .flex_none()
-        .px(px(ROW_PAD_X_PX))
+        .px(px(row_pad_x_px()))
         .row()
         .items_center()
         .child(div().h(px(1.0)).w_full().bg(palette.on_surface.with_alpha(super::panel_fx::alpha(SEP_ALPHA, palette)).hsla()))
@@ -773,17 +793,17 @@ fn back_row(label: String, palette: &MandaraPalette) -> AnyElement {
     let back_turn = if crate::bidi::rtl() { 0.0 } else { std::f32::consts::PI };
     div()
         .id("tray-back")
-        .h(px(ROW_H))
+        .h(px(row_h()))
         .flex_none()
         .px(px(BACK_PAD_X_PX))
-        .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
+        .rounded(px(crate::style::radius(row_radius_px())))
         .row()
         .items_center()
         .gap(px(BACK_PAD_X_PX))
         .cursor_pointer()
         .hover(move |s| s.bg(hover.hsla()))
-        .child(gpui::svg().path("icons/chevron-right.svg").size(px(CHEVRON_PX)).flex_none().text_color(accent.hsla()).with_transformation(gpui::Transformation::rotate(gpui::radians(back_turn))))
-        .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).truncate().child(label))
+        .child(gpui::svg().path(crate::icons::path("chevron-right")).size(px(chevron_px())).flex_none().text_color(accent.hsla()).with_transformation(gpui::Transformation::rotate(gpui::radians(back_turn))))
+        .child(div().text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).truncate().child(label))
         .on_click(|_, _, cx| {
             model(cx).update(cx, |m, cx| {
                 m.stack.pop();
@@ -808,11 +828,11 @@ fn level_rows(node: &MenuNode, monochrome: bool, palette: &MandaraPalette) -> (V
         }
         if pending_sep {
             rows.push(separator(palette));
-            h += SEP_H;
+            h += sep_h();
             pending_sep = false;
         }
         rows.push(menu_row(c, lead_slot, monochrome, palette));
-        h += ROW_H;
+        h += row_h();
     }
     (rows, h)
 }
@@ -832,7 +852,7 @@ fn item_header(item: &TrayItem, monochrome: bool, palette: &MandaraPalette) -> A
             ItemStatus::Active => t("Running").to_string(),
         });
     let chip = div()
-        .size(px(HEADER_CHIP_PX))
+        .size(px(header_chip_px()))
         .flex_none()
         .rounded(px(crate::style::radius(ITEM_CHIP_RADIUS_PX)))
         .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, accent.with_alpha(ITEM_CHIP_FILL.0), partner(accent).with_alpha(ITEM_CHIP_FILL.1)))
@@ -843,7 +863,7 @@ fn item_header(item: &TrayItem, monochrome: bool, palette: &MandaraPalette) -> A
     let key = item.key.clone();
     let can_activate = !item.item_is_menu;
     div()
-        .h(px(HEADER_H))
+        .h(px(header_h()))
         .row()
         .items_center()
         .gap(px(tokens::MD))
@@ -854,8 +874,8 @@ fn item_header(item: &TrayItem, monochrome: bool, palette: &MandaraPalette) -> A
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).truncate().child(item.display_name()))
-                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(subtitle)),
+                .child(div().text_size(px(text::title())).font_weight(FontWeight::SEMIBOLD).truncate().child(item.display_name()))
+                .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(subtitle)),
         )
         .when(can_activate, |el| {
             el.child(pill_button("tray-open", None, t("Open"), accent, palette, move |_, cx| {
@@ -876,9 +896,9 @@ fn overview_row(i: usize, item: &TrayItem, monochrome: bool, palette: &MandaraPa
     };
     div()
         .id(("tray-overview", i))
-        .h(px(ITEM_ROW_H))
+        .h(px(item_row_h()))
         .flex_none()
-        .px(px(ROW_PAD_X_PX))
+        .px(px(row_pad_x_px()))
         .rounded(px(crate::style::radius(OVERVIEW_RADIUS_PX)))
         .row()
         .items_center()
@@ -902,10 +922,10 @@ fn overview_row(i: usize, item: &TrayItem, monochrome: bool, palette: &MandaraPa
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).truncate().child(item.display_name()))
-                .child(div().text_size(px(text::LABEL)).text_color(if item.status == ItemStatus::NeedsAttention { palette.urgent_coral.hsla() } else { palette.on_surface_variant.hsla() }).truncate().child(detail)),
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).truncate().child(item.display_name()))
+                .child(div().text_size(px(text::label())).text_color(if item.status == ItemStatus::NeedsAttention { palette.urgent_coral.hsla() } else { palette.on_surface_variant.hsla() }).truncate().child(detail)),
         )
-        .when(item.menu.is_some(), |el| el.child(icon(crate::bidi::dir_icon("chevron-right"), CHEVRON_PX, palette.on_surface_variant)))
+        .when(item.menu.is_some(), |el| el.child(icon(crate::bidi::dir_icon("chevron-right"), chevron_px(), palette.on_surface_variant)))
         .on_click(move |_, _, cx| {
             let item = model(cx).read(cx).state.items.iter().find(|i| i.key == key).cloned();
             if let Some(item) = item {
@@ -934,7 +954,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
             (r.state.clone(), selected, r.stack.clone())
         };
         let item = selected.as_ref().and_then(|k| state.items.iter().find(|i| &i.key == k));
-        let mut h = PAD * 2.0 + HEADER_H + GAP;
+        let mut h = PAD * 2.0 + header_h() + GAP;
         let mut col = div().size_full().p(px(PAD)).flex().flex_col();
 
         match item {
@@ -949,7 +969,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
                     h += EMPTY_H;
                     col = col.child(div().h(px(GAP))).child(reveal(&p, 1, empty_state("grid", t("Nothing here yet"), t("Apps that support the system tray appear here"), EMPTY_H, palette)));
                 } else {
-                    let list_h = (n as f32 * ITEM_ROW_H).min(MAX_LIST_H);
+                    let list_h = (n as f32 * item_row_h()).min(MAX_LIST_H);
                     h += list_h;
                     col = col.child(div().h(px(GAP))).child(reveal(
                         &p,
@@ -992,32 +1012,32 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
                     }
                     let (rows, rows_h) = level_rows(level, monochrome, palette);
                     let back = !crumbs.is_empty();
-                    let body_h = if rows.is_empty() { ROW_H } else { rows_h } + if back { ROW_H + SEP_H } else { 0.0 };
+                    let body_h = if rows.is_empty() { row_h() } else { rows_h } + if back { row_h() + sep_h() } else { 0.0 };
                     let list_h = body_h.min(MAX_LIST_H);
-                    h += list_h + MENU_CARD_PAD * 2.0;
+                    h += list_h + menu_card_pad() * 2.0;
                     let mut list = div().id("tray-menu-list").h(px(list_h)).overflow_y_scroll().flex().flex_col();
                     if back {
                         let parent = crumbs.iter().rev().nth(1).map_or_else(|| item.display_name(), |s| s.to_string());
                         list = list.child(back_row(parent, palette)).child(separator(palette));
                     }
                     if rows.is_empty() {
-                        list = list.child(div().h(px(ROW_H)).px(px(ROW_PAD_X_PX)).row().items_center().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(t("Empty")));
+                        list = list.child(div().h(px(row_h())).px(px(row_pad_x_px())).row().items_center().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(t("Empty")));
                     } else {
                         list = list.children(rows);
                     }
-                    col = col.child(div().h(px(GAP))).child(reveal(&p, 1, glass_card(palette).rounded(px(shape.inner(PAD))).p(px(MENU_CARD_PAD)).child(list)));
+                    col = col.child(div().h(px(GAP))).child(reveal(&p, 1, glass_card(palette).rounded(px(shape.inner(PAD))).p(px(menu_card_pad())).child(list)));
                 } else {
                     // Same height as a one-row menu so the panel doesn't jump when it loads.
-                    h += ROW_H + MENU_CARD_PAD * 2.0;
+                    h += row_h() + menu_card_pad() * 2.0;
                     col = col.child(div().h(px(GAP))).child(reveal(
                         &p,
                         1,
                         div()
-                            .h(px(ROW_H + MENU_CARD_PAD * 2.0))
+                            .h(px(row_h() + menu_card_pad() * 2.0))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(text::BODY_S))
+                            .text_size(px(text::body_s()))
                             .text_color(palette.on_surface_variant.hsla())
                             .child(t("Loading menu…")),
                     ));
@@ -1025,7 +1045,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
             }
         }
         if (f32::from(size_cell.get().height) - h).abs() > SIZE_EPSILON_PX {
-            size_cell.set(size(px(PANEL_W), px(h)));
+            size_cell.set(size(px(panel_w()), px(h)));
         }
         col.into_any_element()
     }
@@ -1046,7 +1066,7 @@ pub fn register(r: &mut PluginRegistry) {
         let bar = model_view(None, bar_view, window, cx);
         // Minimized shelves show here too.
         follow(&bar, &stash, cx);
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(INITIAL_PANEL_H))));
+        let size_cell = Rc::new(Cell::new(size(px(panel_w()), px(INITIAL_PANEL_H))));
         let render = panel_view(panel_cx.clone(), size_cell.clone());
         let panel = model_view(None, render, window, cx);
         PluginInstance {

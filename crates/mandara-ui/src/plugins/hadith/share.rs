@@ -277,7 +277,7 @@ fn document(entry: Entry<'_>, design: Design) -> Document {
             doc.blocks.push(block(
                 mandara_i18n::tf("Narrated by {narrator}", &[("narrator", &narrator)]),
                 Family::Ui,
-                crate::kit::text::LABEL,
+                crate::kit::text::label(),
                 palette.on_surface_variant,
                 Some(cosmic_text::Align::Center),
                 super::reader::SHARE_GAP,
@@ -289,7 +289,7 @@ fn document(entry: Entry<'_>, design: Design) -> Document {
             doc.blocks.push(block(
                 meaning.into(),
                 Family::Ui,
-                crate::kit::text::BODY,
+                crate::kit::text::body(),
                 palette.on_surface,
                 align,
                 super::reader::SHARE_GAP,
@@ -304,7 +304,7 @@ fn document(entry: Entry<'_>, design: Design) -> Document {
                     doc.blocks.push(block(
                         credit,
                         Family::Ui,
-                        crate::kit::text::LABEL,
+                        crate::kit::text::label(),
                         palette.on_surface_variant,
                         Some(cosmic_text::Align::Center),
                         super::reader::SHARE_GAP,
@@ -318,7 +318,7 @@ fn document(entry: Entry<'_>, design: Design) -> Document {
             doc.blocks.push(block(
                 format!("{} · {}", grade.grade, grade.grader),
                 Family::Ui,
-                crate::kit::text::LABEL,
+                crate::kit::text::label(),
                 super::grade_color(grade.class, &palette),
                 Some(cosmic_text::Align::Center),
                 crate::kit::tokens::XS,
@@ -329,7 +329,7 @@ fn document(entry: Entry<'_>, design: Design) -> Document {
         doc.blocks.push(block(
             t(super::super::reading::CHAIN_NOTE).into(),
             Family::Ui,
-            crate::kit::text::LABEL,
+            crate::kit::text::label(),
             palette.on_surface_variant,
             Some(cosmic_text::Align::Center),
             crate::kit::tokens::XS,
@@ -338,7 +338,7 @@ fn document(entry: Entry<'_>, design: Design) -> Document {
     let mut reference = block(
         super::citation(collection, entry.reference),
         Family::Ui,
-        crate::kit::text::LABEL,
+        crate::kit::text::label(),
         accent,
         Some(cosmic_text::Align::Center),
         0.0,

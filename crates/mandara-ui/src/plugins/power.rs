@@ -65,10 +65,11 @@ use serde_json::json;
 
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, EXPIRY_MARGIN, HEADER_H, PARTNER_HUE_DEG, PERCENT_STEP, PanelShape, SECTION_H_PX, SMALL_ICON_PX, ViewSet, WASH_FAINT,
+    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, EXPIRY_MARGIN, header_h, PARTNER_HUE_DEG, PERCENT_STEP, PanelShape, section_h_px, SMALL_ICON_PX, ViewSet, WASH_FAINT,
     WASH_SOFT, alpha, empty_state, glass_card, glow, header, icon_chip, meter, partner, percent_text, readable, redraw_in, rim, section,
     switch, wash,
 };
+use crate::components::notice::{Level, height, notice};
 use crate::bidi::Bidi as _;
 use crate::style::DisplayText as _;
 use crate::fonts::tabular_nums;
@@ -90,10 +91,11 @@ const MODERN_W: f32 = 420.0;
 const CLASSIC_W: f32 = 468.0;
 const PAD: f32 = 14.0;
 const GAP: f32 = tokens::MD;
-const SECTION_H: f32 = SECTION_H_PX;
+fn section_h() -> f32 {
+    section_h_px()
+}
 const SECTION_GAP: f32 = tokens::SM;
 const HOLD_H: f32 = 34.0;
-const NOTICE_H: f32 = 34.0;
 const ERROR_H: f32 = 74.0;
 const NO_BATTERY_H: f32 = 76.0;
 const PERIPHERAL_H: f32 = 46.0;
@@ -203,14 +205,12 @@ const SEG_SPRING: SpringConfig = SpringConfig::SNAPPY;
 /// The indicator rests once it is this close to its slot (in slots).
 const SEG_SETTLE: f32 = 0.002;
 
-// Notice / hold rows.
+// Hold rows.
 /// Rows are this much shorter than their slot.
 const ROW_INSET_PX: f32 = 4.0;
 const ROW_PAD_X_PX: f32 = 10.0;
 const ROW_RADIUS_PX: f32 = 10.0;
-const ROW_ICON_PX: f32 = 13.0;
 const HOLD_FILL: (f32, f32) = (0.04, 0.035);
-const NOTICE_FILL: (f32, f32) = (0.12, 0.09);
 
 // Info cards.
 const INFO_PAD_X_PX: f32 = 14.0;
@@ -827,7 +827,7 @@ fn stat(value: impl Into<SharedString>, label: impl Into<SharedString>, tint: Op
                 .truncate()
                 .child(value.into()),
         )
-        .child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(label.into()))
+        .child(div().font_features(tabular_nums()).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(label.into()))
         .into_any_element()
 }
 
@@ -862,7 +862,7 @@ fn battery_hero(d: &PowerDevice, named: bool, history: Option<&(Instant, Duratio
         .items_center()
         .gap(px(tokens::XS))
         .when(d.state.is_charging(), |el| el.child(icon("zap", SMALL_ICON_PX, colors.0)))
-        .child(div().text_size(px(text::BODY_S)).text_color(muted.hsla()).child(state_text(d)));
+        .child(div().text_size(px(text::body_s())).text_color(muted.hsla()).child(state_text(d)));
     let inner = div()
         .flex()
         .flex_col()
@@ -885,7 +885,7 @@ fn battery_hero(d: &PowerDevice, named: bool, history: Option<&(Instant, Duratio
         .items_center()
         .justify_center()
         .font_features(tabular_nums())
-        .text_size(px(text::TITLE))
+        .text_size(px(text::title()))
         .font_weight(FontWeight::MEDIUM)
         .children(time_line(d));
     let mut height = HERO_PAD_PX * 2.0 + GAUGE_D + TIME_GAP + TIME_H;
@@ -895,7 +895,7 @@ fn battery_hero(d: &PowerDevice, named: bool, history: Option<&(Instant, Duratio
             div()
                 .h(px(HERO_NAME_H))
                 .mb(px(HERO_NAME_GAP))
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(muted.hsla())
                 .truncate()
@@ -931,7 +931,7 @@ fn battery_hero(d: &PowerDevice, named: bool, history: Option<&(Instant, Duratio
             .items_center()
             .justify_between()
             .font_features(tabular_nums())
-            .text_size(px(text::LABEL))
+            .text_size(px(text::label()))
             .text_color(muted.hsla())
             .child(tf("{hours} h ago", &[("hours", &hours)]))
             .child(t("Now"));
@@ -985,7 +985,7 @@ fn profile_switcher(profiles: &Profiles, switching: Option<&str>, slot: f32, m: 
                 div()
                     .min_w(px(0.0))
                     .truncate()
-                    .text_size(px(text::BODY_S))
+                    .text_size(px(text::body_s()))
                     .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                     .text_color(if active { palette.on_surface.hsla() } else { palette.on_surface_variant.hsla() })
                     .child(profile_label(name)),
@@ -1034,25 +1034,20 @@ fn hold_row(app: &str, reason: &str, profile: &str, palette: &MandaraPalette) ->
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .child(if reason.is_empty() { tf("{app} holds {profile}", &[("app", &app), ("profile", &profile_label(profile))]) } else { tf("{app} holds {profile} · {reason}", &[("app", &app), ("profile", &profile_label(profile)), ("reason", &reason)]) }),
         )
         .into_any_element()
 }
 
-fn notice(icon_name: &'static str, msg: String, tint: Color, palette: &MandaraPalette) -> AnyElement {
-    let tint = readable(tint, palette);
-    div()
-        .h(px(NOTICE_H - ROW_INSET_PX))
-        .px(px(ROW_PAD_X_PX))
-        .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
-        .bg(tint.with_alpha(alpha(NOTICE_FILL, palette)).hsla())
-        .row()
-        .items_center()
-        .gap(px(tokens::SM))
-        .child(icon(icon_name, ROW_ICON_PX, tint))
-        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(tint.hsla()).child(msg))
-        .into_any_element()
+/// Height of [`held_back`].
+fn notice_h() -> f32 {
+    height(1)
+}
+
+/// Why the performance profile is held back.
+fn held_back(reason: &str, palette: &MandaraPalette) -> AnyElement {
+    notice(Level::Warning, degraded_text(reason)).icon("thermometer").fixed(1).draw(palette).into_any_element()
 }
 
 /// A compact explanatory card (missing daemon, no battery).
@@ -1072,8 +1067,8 @@ fn info_card(icon_name: &'static str, title: &'static str, hint: impl Into<Share
                 .flex()
                 .flex_col()
                 .gap(px(INFO_LINE_GAP_PX))
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(title))
-                .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(hint.into())),
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(div().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(hint.into())),
         )
         .into_any_element()
 }
@@ -1101,8 +1096,8 @@ fn limit_card(d: &PowerDevice, m: &Shared, busy: bool, radius: f32, palette: &Ma
                     .flex()
                     .flex_col()
                     .gap(px(INFO_LINE_GAP_PX))
-                    .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).child(t("Charge limit")))
-                    .child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(limit_text(th.start, th.end))),
+                    .child(div().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).child(t("Charge limit")))
+                    .child(div().font_features(tabular_nums()).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(limit_text(th.start, th.end))),
             )
             .child(switch(on, palette))
             .on_click(move |_, _, cx| {
@@ -1141,8 +1136,8 @@ fn peripheral_row(d: &PowerDevice, low_percent: f64, palette: &MandaraPalette) -
                 .flex()
                 .flex_col()
                 .gap(px(1.0))
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).truncate().child(d.display_name()))
-                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(if d.state.is_charging() { tf("{kind} · charging", &[("kind", &kind_label(d.kind))]) } else { kind_label(d.kind) })),
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).truncate().child(d.display_name()))
+                .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(if d.state.is_charging() { tf("{kind} · charging", &[("kind", &kind_label(d.kind))]) } else { kind_label(d.kind) })),
         )
         .child(div().w(px(PERIPH_METER_W_PX)).flex_none().child(meter(frac, PERIPH_METER_H_PX, from, to, palette)))
         .child(
@@ -1152,7 +1147,7 @@ fn peripheral_row(d: &PowerDevice, low_percent: f64, palette: &MandaraPalette) -
                 .row()
                 .justify_end()
                 .font_features(tabular_nums())
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(percent_text(frac)),
         )
@@ -1237,7 +1232,7 @@ fn details(groups: &[DetailGroup], open: bool, m: &Shared, radius: f32, palette:
     let hover = palette.on_surface.with_alpha(alpha(FOLD_HOVER, palette));
     let toggle = m.clone();
     let chevron = gpui::svg()
-        .path(format!("icons/{}.svg", crate::bidi::dir_icon("chevron-right")))
+        .path(crate::icons::path(crate::bidi::dir_icon("chevron-right")))
         .size(px(FOLD_CHEVRON_PX))
         .flex_none()
         .text_color(muted.hsla())
@@ -1252,7 +1247,7 @@ fn details(groups: &[DetailGroup], open: bool, m: &Shared, radius: f32, palette:
         .gap(px(tokens::SM))
         .cursor_pointer()
         .hover(move |s| s.bg(hover.hsla()))
-        .child(div().flex_1().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).text_color(muted.hsla()).child(t("Details")))
+        .child(div().flex_1().text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).text_color(muted.hsla()).child(t("Details")))
         .child(chevron)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
@@ -1276,7 +1271,7 @@ fn details(groups: &[DetailGroup], open: bool, m: &Shared, radius: f32, palette:
                     .items_center()
                     .justify_between()
                     .gap(px(tokens::MD))
-                    .text_size(px(text::BODY_S))
+                    .text_size(px(text::body_s()))
                     .child(div().flex_none().text_color(muted.hsla()).child(*label))
                     .child(div().min_w(px(0.0)).truncate().font_features(tabular_nums()).font_weight(FontWeight::MEDIUM).child(value.clone()))
             });
@@ -1284,7 +1279,7 @@ fn details(groups: &[DetailGroup], open: bool, m: &Shared, radius: f32, palette:
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().h(px(DETAIL_HEAD_H)).row().items_center().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(muted.hsla()).truncate().child(g.title.clone()))
+                    .child(div().h(px(DETAIL_HEAD_H)).row().items_center().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(muted.hsla()).truncate().child(g.title.clone()))
                     .children(rows),
             );
             card_h += DETAIL_HEAD_H + DETAIL_ROW_H * g.rows.len() as f32;
@@ -1327,7 +1322,7 @@ fn toast(ok: bool, msg: SharedString, width: f32, palette: &MandaraPalette) -> A
                         .justify_center()
                         .child(icon(if ok { "check" } else { "close" }, SMALL_ICON_PX, tint)),
                 )
-                .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(msg)),
+                .child(div().min_w(px(0.0)).truncate().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).child(msg)),
         )
         .into_any_element()
 }
@@ -1423,9 +1418,9 @@ fn chip_view(m: &Shared, palette: &MandaraPalette, window: &Window, pulse: Optio
             .when(b.state.is_charging(), |el| el.child(crate::icons::breathing_icon("zap", CHIP_BOLT_PX, ink(from), every)))
             .when(show_percent, |el| {
                 let figure = if vertical {
-                    crate::bar::column_figure(percent_text(frac), text::LABEL, window)
+                    crate::bar::column_figure(percent_text(frac), text::label(), window)
                 } else {
-                    div().font_features(tabular_nums()).text_size(px(text::BODY_S)).child(percent_text(frac))
+                    div().font_features(tabular_nums()).text_size(px(text::body_s())).child(percent_text(frac))
                 };
                 el.child(figure.font_weight(FontWeight::MEDIUM))
             })
@@ -1548,7 +1543,7 @@ impl View {
         let head = header(glyph, accent, t("Power"), subtitle, palette, None);
 
         let mut blocks: Vec<AnyElement> = Vec::new();
-        let mut height = PAD * 2.0 + HEADER_H;
+        let mut height = PAD * 2.0 + header_h();
         let mut push = |el: AnyElement, h: f32, blocks: &mut Vec<AnyElement>| {
             blocks.push(el);
             height += GAP + h;
@@ -1601,8 +1596,8 @@ impl View {
                     let mut col = div().flex().flex_col().gap(px(SECTION_GAP)).child(profile_switcher(profiles, switching, slot, m, palette));
                     let mut h = SEG_H;
                     if !profiles.degraded.is_empty() {
-                        col = col.child(notice("thermometer", degraded_text(&profiles.degraded), palette.warning_amber, palette));
-                        h += SECTION_GAP + NOTICE_H - ROW_INSET_PX;
+                        col = col.child(held_back(&profiles.degraded, palette));
+                        h += SECTION_GAP + notice_h();
                     }
                     for hold in &profiles.holds {
                         col = col.child(hold_row(&hold.application_id, &hold.reason, &hold.profile, palette));
@@ -1627,7 +1622,7 @@ impl View {
             if !peripherals.is_empty() {
                 let rows = peripherals.iter().map(|d| peripheral_row(d, peripheral_low, palette));
                 let list = super::panel_fx::list_card(palette, card_r, PERIPH_CARD_PAD_PX).flex().flex_col().children(crate::components::lists::items(palette, 0.0, rows));
-                let h = SECTION_H + SECTION_GAP + PERIPH_CARD_PAD_PX * 2.0 + PERIPHERAL_H * peripherals.len() as f32;
+                let h = section_h() + SECTION_GAP + PERIPH_CARD_PAD_PX * 2.0 + PERIPHERAL_H * peripherals.len() as f32;
                 push(div().flex().flex_col().gap(px(SECTION_GAP)).child(section(t("Devices"), palette, None)).child(list).into_any_element(), h, &mut blocks);
             }
 
@@ -1734,7 +1729,7 @@ pub fn register(r: &mut PluginRegistry) {
             }, cx);
         }
         let first_w = if crate::state::config(cx).read(cx).get().power.panel_style == PowerPanelStyle::Classic { CLASSIC_W } else { MODERN_W };
-        let size_cell = Rc::new(Cell::new(size(px(first_w), px(PAD * 2.0 + HEADER_H + GAP + LOADING_H))));
+        let size_cell = Rc::new(Cell::new(size(px(first_w), px(PAD * 2.0 + header_h() + GAP + LOADING_H))));
         let view = View { p: panel_cx.clone(), m: m.clone(), size_cell: size_cell.clone(), scroll: (gpui::ScrollHandle::new(), crate::scrollbar::ScrollbarState::new()) };
         let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         let cycle_m = m.clone();

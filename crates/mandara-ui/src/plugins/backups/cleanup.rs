@@ -18,6 +18,7 @@ use mandara_theme::MandaraPalette;
 
 use super::super::{integration, panel_fx::{glass_card, pill_button, readable}};
 use super::{Page, Shared, jobs};
+use crate::components::notice::{Level, notice};
 use crate::bidi::Bidi as _;
 use crate::kit::{text, tokens};
 
@@ -133,7 +134,7 @@ pub(super) fn render(model: &Shared, p: &MandaraPalette, window: &mut Window, cx
     let busy = state.active.is_some();
     let mut body = div().flex_1().min_h_0().row().flex_col().gap(px(tokens::MD));
     if let Some(error) = candidates.error.as_ref().or(preview.error.as_ref()) {
-        body = body.child(div().text_size(px(text::BODY_S)).text_color(p.warning_amber.hsla()).child(crate::bidi::paragraph(error.clone())));
+        body = body.child(notice(Level::Error, error.clone()).draw(p));
     }
     if let Some(candidate) = &cleanup.selected {
         let shared = model.clone();
@@ -142,13 +143,13 @@ pub(super) fn render(model: &Shared, p: &MandaraPalette, window: &mut Window, cx
             shared.borrow_mut().cleanup.clear(); load(&shared, cx); shared.borrow().views.notify(cx);
         }))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(candidate.name.clone()))
-            .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(candidate.path.display().to_string()));
+            .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(candidate.path.display().to_string()));
         if let Some(preview) = cleanup.command_preview.as_ref().or(preview.value.as_ref()) {
             body = body.child(glass_card(p).p(px(tokens::LG)).row().flex_col().gap(px(tokens::SM))
                 .child(tf("{count} files selected", &[("count", &preview.file_count())]))
                 .child(crate::widgets::system::format_bytes(preview.logical_bytes))
-                .child(div().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("These are logical file sizes. Snapshots, hard links and shared blocks can keep some space in use."))))
-                .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(tf("{count} items stay untouched", &[("count", &preview.left_untouched)]))));
+                .child(div().text_size(px(text::body_s())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("These are logical file sizes. Snapshots, hard links and shared blocks can keep some space in use."))))
+                .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(tf("{count} items stay untouched", &[("count", &preview.left_untouched)]))));
             let page = cleanup.paths_page.min(preview.file_count().saturating_sub(1) / PATHS_PER_PAGE);
             let mut list = div().id("cleanup-reviewed-files").flex_1().min_h_0().overflow_y_scroll().row().flex_col().gap(px(tokens::SM));
             for (path, bytes) in preview.files().skip(page * PATHS_PER_PAGE).take(PATHS_PER_PAGE) {
@@ -164,7 +165,7 @@ pub(super) fn render(model: &Shared, p: &MandaraPalette, window: &mut Window, cx
             body = body.child(list);
             if preview.file_count() > 0 && !busy {
                 let selected = preview.clone(); let shared = model.clone();
-                body = body.child(div().text_size(px(text::BODY_S)).text_color(p.warning_amber.hsla()).child(crate::bidi::paragraph(t("Removal is permanent. Close affected apps first; caches may need to download again. Files added after this preview stay untouched."))))
+                body = body.child(notice(Level::Warning, t("Removal is permanent. Close affected apps first; caches may need to download again. Files added after this preview stay untouched.")).draw(p))
                     .child(action("cleanup-remove-reviewed", t("Permanently remove these files"), "trash", p, move |_, cx| remove(&shared, selected.clone(), cx)));
             } else if preview.file_count() == 0 {
                 body = body.child(crate::bidi::paragraph(t("No files qualify for removal. Recent files, links and protected locations stay untouched.")));
@@ -173,7 +174,7 @@ pub(super) fn render(model: &Shared, p: &MandaraPalette, window: &mut Window, cx
     } else {
         body = body.child(glass_card(p).p(px(tokens::LG)).row().flex_col().gap(px(tokens::SM))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(t("Make room, with a clear view")))
-            .child(div().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Review old cache files or one Trash item at a time. Personal documents and application settings are not cleanup locations.")))));
+            .child(div().text_size(px(text::body_s())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Review old cache files or one Trash item at a time. Personal documents and application settings are not cleanup locations.")))));
         if let Some(report) = &cleanup.report {
             body = body.child(div().text_color(p.success_emerald.hsla()).child(tf("Removed {count} reviewed files", &[("count", &report.files_removed)])));
         }
@@ -184,7 +185,7 @@ pub(super) fn render(model: &Shared, p: &MandaraPalette, window: &mut Window, cx
             let selected = candidate.clone(); let shared = model.clone();
             list = list.child(glass_card(p).p(px(tokens::MD)).row().flex_col().gap(px(tokens::SM))
                 .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(candidate.name.clone()))
-                .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(match candidate.kind { Kind::Cache => t("Old cache files"), Kind::Trash => t("Trash item") }))
+                .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(match candidate.kind { Kind::Cache => t("Old cache files"), Kind::Trash => t("Trash item") }))
                 .child(action(format!("cleanup-preview-{index}"), t("Preview files…"), "eye", p, move |_, cx| select(&shared, selected.clone(), cx))));
         }
         if rows.is_empty() { list = list.child(if candidates.busy() { t("Reading cleanup locations…") } else { t("No cleanup items found") }); }

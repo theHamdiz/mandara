@@ -137,7 +137,7 @@ fn api_key(settings: &Settings) -> Result<Option<Secret>, String> {
 use super::extras::{Flash, caption, toast};
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, SECTION_H_PX, SMALL_ICON_PX, ViewSet,
+    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, header_h, pill_h_px, section_h_px, SMALL_ICON_PX, ViewSet,
     WASH_FAINT, WASH_TRACK, alpha, dot_ring, duration_short, empty_state, glass_card, header,
     partner, pill_button, readable, redraw_in, section, wash,
 };
@@ -470,7 +470,7 @@ fn act(action: Action, cx: &mut App) -> async_channel::Receiver<Result<String, S
 
 fn spinner(tint: mandara_theme::Color) -> AnyElement {
     gpui::svg()
-        .path("icons/refresh.svg")
+        .path(crate::icons::path("refresh"))
         .size(px(SMALL_ICON_PX))
         .flex_none()
         .text_color(tint.hsla())
@@ -482,7 +482,7 @@ fn spinner(tint: mandara_theme::Color) -> AnyElement {
 fn busy_pill(label: &'static str, palette: &MandaraPalette) -> AnyElement {
     let accent = readable(palette.primary, palette);
     div()
-        .h(px(PILL_H_PX))
+        .h(px(pill_h_px()))
         .px(px(BUSY_PAD_X_PX))
         .flex_none()
         .rounded_full()
@@ -490,7 +490,7 @@ fn busy_pill(label: &'static str, palette: &MandaraPalette) -> AnyElement {
         .row()
         .items_center()
         .gap(px(SECTION_GAP_PX))
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .text_color(palette.on_surface_variant.hsla())
         .child(spinner(accent))
         .child(label)
@@ -601,7 +601,7 @@ fn loaded_card(i: usize, m: &Loaded, unloading: bool, palette: &MandaraPalette) 
                 )
                 .child(
                     div()
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(accent.hsla())
                         .font_features(tabular_nums())
@@ -629,12 +629,12 @@ fn installed_row(
         busy_pill(t("Loading…"), palette)
     } else if loaded {
         div()
-            .h(px(PILL_H_PX))
+            .h(px(pill_h_px()))
             .px(px(BUSY_PAD_X_PX))
             .row()
             .items_center()
             .gap(px(tokens::XS))
-            .text_size(px(text::LABEL))
+            .text_size(px(text::label()))
             .text_color(readable(palette.success_emerald, palette).hsla())
             .child(icon(
                 "check",
@@ -681,7 +681,7 @@ fn installed_row(
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(text::BODY))
+                        .text_size(px(text::body()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(m.name.clone()),
                 )
@@ -698,7 +698,7 @@ fn installed_row(
                 .flex_none()
                 .text_end()
                 .font_features(tabular_nums())
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .text_color(palette.on_surface_variant.hsla())
                 .child(gib(m.size)),
         )
@@ -741,7 +741,7 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
             el.child(
                 div()
                     .font_features(tabular_nums())
-                    .text_size(px(text::BODY_S))
+                    .text_size(px(text::body_s()))
                     .font_weight(FontWeight::MEDIUM)
                     .child(label),
             )
@@ -797,7 +797,7 @@ impl View {
         };
         let flash = flash.current(window, cx);
         let accent = readable(palette.primary, palette);
-        let mut h = PAD * 2.0 + HEADER_H;
+        let mut h = PAD * 2.0 + header_h();
         let mut blocks: Vec<AnyElement> = Vec::new();
         match data.as_deref() {
             None => {
@@ -832,7 +832,7 @@ impl View {
                 } else {
                     s.loaded.len() as f32 * (CARD_H + CARD_GAP_PX) - CARD_GAP_PX
                 };
-                h += GAP + SECTION_H_PX + SECTION_GAP_PX + loaded_h;
+                h += GAP + section_h_px() + SECTION_GAP_PX + loaded_h;
                 let loaded: AnyElement =
                     if s.loaded.is_empty() {
                         div()
@@ -884,7 +884,7 @@ impl View {
                     let list_h = (s.installed.len() as f32).min(VISIBLE_ROWS)
                         * (ROW_H + ROW_GAP_PX)
                         - ROW_GAP_PX;
-                    h += GAP + SECTION_H_PX + SECTION_GAP_PX + list_h;
+                    h += GAP + section_h_px() + SECTION_GAP_PX + list_h;
                     let rows: Vec<AnyElement> = s
                         .installed
                         .iter()
@@ -976,7 +976,7 @@ pub fn register(r: &mut PluginRegistry) {
             let bar = model_view(None, bar_view, window, cx);
             let size_cell = Rc::new(Cell::new(size(
                 px(PANEL_W),
-                px(PAD * 2.0 + HEADER_H + GAP + EMPTY_H),
+                px(PAD * 2.0 + header_h() + GAP + EMPTY_H),
             )));
             let view = View {
                 p: panel_cx.clone(),

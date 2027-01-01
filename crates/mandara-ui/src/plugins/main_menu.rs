@@ -38,6 +38,7 @@
 //    never lose an update, and add no other memory allocator.
 
 mod card_decoration;
+mod material;
 pub(crate) mod ornament;
 mod theme_card;
 
@@ -601,7 +602,7 @@ fn profile(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut 
         .min_w(px(0.0))
         .child(
             div()
-                .text_size(px(text::TITLE))
+                .text_size(px(text::title()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(white)
                 .truncate()
@@ -609,7 +610,7 @@ fn profile(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut 
         )
         .child(
             div()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .text_color(white.opacity(SOFT_TEXT))
                 .truncate()
                 .child(format!("{}@{}", me.login, me.host)),
@@ -617,14 +618,14 @@ fn profile(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut 
         .when_some(uptime(), |el, up| {
             el.child(
                 div()
-                    .text_size(px(text::BODY_S))
+                    .text_size(px(text::body_s()))
                     .text_color(white.opacity(SOFT_TEXT))
                     .child(tf("Up {time}", &[("time", &up)])),
             )
         })
         .child(
             div()
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .text_color(white.opacity(SOFT_TEXT))
                 .child(format!(
                     "Mandara {}",
@@ -759,14 +760,14 @@ fn media(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut Ap
                 .gap(px(LINE_GAP))
                 .child(
                     div()
-                        .text_size(px(text::BODY))
+                        .text_size(px(text::body()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
                         .child(m.title.clone()),
                 )
                 .child(
                     div()
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .text_color(palette.on_surface_variant.hsla())
                         .truncate()
                         .child(m.artist.clone()),
@@ -826,9 +827,13 @@ fn clock(palette: &MandaraPalette, tc: &TileCx, cx: &App) -> gpui::AnyElement {
         tc,
     )
     .flex_1()
-    .row()
-    .items_center()
-    .gap(px(tokens::LG))
+    .map(|el| {
+        // Material's card reads from the top: the time, then the day.
+        if crate::m3::on() {
+            return el.flex().flex_col().justify_center().text_start().gap(px(tokens::XS));
+        }
+        el.row().items_center().gap(px(tokens::LG))
+    })
     .child(
         div()
             .font_family(fonts(cx).display)
@@ -845,14 +850,14 @@ fn clock(palette: &MandaraPalette, tc: &TileCx, cx: &App) -> gpui::AnyElement {
             .min_w(px(0.0))
             .child(
                 div()
-                    .text_size(px(text::BODY))
+                    .text_size(px(text::body()))
                     .font_weight(FontWeight::MEDIUM)
                     .child(crate::bidi::paragraph(date)),
             )
             .when_some(weather, |el, w| {
                 el.child(
                     div()
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .text_color(palette.on_surface_variant.hsla())
                         .truncate()
                         .child(w),
@@ -915,7 +920,7 @@ fn home(
                 .child(clock(palette, tc, cx)),
         );
     let toggles = div()
-        .w(px(TOGGLES_W))
+        .w(px(crate::m3::or(TOGGLES_W, material::TOGGLES_W)))
         .flex_none()
         .flex()
         .flex_col()
@@ -925,8 +930,11 @@ fn home(
             true,
             cx,
             |tile, key, active| {
+                if crate::m3::on() {
+                    return tile.h_auto().min_h(px(crate::kit::metrics::tile_h()));
+                }
                 card_decoration::toggle(
-                    tile.h_auto().min_h(px(crate::kit::metrics::TILE_H)),
+                    tile.h_auto().min_h(px(crate::kit::metrics::tile_h())),
                     key,
                     home_toggle_ornament(key),
                     palette,
@@ -953,7 +961,7 @@ fn home(
         .flex()
         .flex_col()
         .gap(px(tokens::SM))
-        .child(reveal(p, 1, profile(palette, tc, window, cx)))
+        .child(reveal(p, 1, if crate::m3::on() { material::profile(palette) } else { profile(palette, tc, window, cx) }))
         .child(fill(
             p,
             2,
@@ -975,6 +983,9 @@ fn home_card(
     palette: &MandaraPalette,
     tc: &TileCx,
 ) -> gpui::Stateful<gpui::Div> {
+    if crate::m3::on() {
+        return crate::m3::card(palette).id(key).relative();
+    }
     card_decoration::decorate(
         card(palette).id(key).relative(),
         key,
@@ -1239,8 +1250,16 @@ fn tiles(
         let mut row = div().flex_1().min_h(px(0.0)).row().gap(px(tokens::SM));
         for (c, a) in chunk.iter().enumerate() {
             let run = a.run;
+            let id = ("menu-tile", r * TILES_PER_ROW + c);
+            if crate::m3::on() {
+                row = row.child(material::action(id, a, palette).on_click(move |_, window, cx| match crate::outputs::output_of(window, cx) {
+                    Some(output) => crate::state::on_bar(&output, cx, run),
+                    None => run(cx),
+                }));
+                continue;
+            }
             let tile = div()
-                .id(("menu-tile", r * TILES_PER_ROW + c))
+                .id(id)
                 .relative()
                 .flex_1()
                 .min_w(px(0.0))
@@ -1274,7 +1293,7 @@ fn tiles(
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(text::BODY))
+                                .text_size(px(text::body()))
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(crate::bidi::paragraph(tr(a.label))),
                         )
@@ -1282,7 +1301,7 @@ fn tiles(
                             el.child(
                                 div()
                                     .truncate()
-                                    .text_size(px(text::LABEL))
+                                    .text_size(px(text::label()))
                                     .text_color(palette.on_surface_variant.hsla())
                                     .child(crate::bidi::paragraph(tr(a.hint))),
                             )
@@ -1349,7 +1368,7 @@ fn look(
         .gap(px(tokens::SM))
         .child(
             div()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .text_color(palette.on_surface_variant.hsla())
                 .child(t("Themes")),
         )
@@ -1403,7 +1422,7 @@ fn render(
                 .row()
                 .items_center()
                 .cursor_pointer()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .font_weight(FontWeight::MEDIUM)
                 .when(compact, |el| el.w(px(RAIL_BUTTON)).justify_center())
                 .when(!compact, |el| {
@@ -1457,8 +1476,8 @@ fn render(
             .when(!compact, |el| el.mx(px(tokens::SM)))
             .bg(palette.outline.with_alpha(RAIL_RULE_ALPHA).hsla())
     };
-    let panels = &config(cx).read(cx).get().panels;
-    let patterns = panels.menu_patterns;
+    let cfg = config(cx).read(cx).get();
+    let (panels, patterns) = (&cfg.panels, cfg.menu_patterns());
     let plan = rail_plan(
         panels.menu_rail_height,
         compact,
@@ -1529,7 +1548,7 @@ fn render(
         el.child(
             div()
                 .px(px(tokens::SM + RAIL_CAPTION_PAD))
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(
                     palette
@@ -1557,7 +1576,7 @@ fn render(
         .child(
             div()
                 .flex_1()
-                .text_size(px(text::TITLE))
+                .text_size(px(text::title()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(crate::bidi::paragraph(tr(now.title()))),
         )
@@ -1784,6 +1803,7 @@ pub fn register(r: &mut PluginRegistry) {
             let glow = Rc::new(RefCell::new(Glow::default()));
             let fit = Rc::new(Cell::new(size(px(WIDTH), px(HEIGHT))));
             let measured = fit.clone();
+            let sheet = crate::m3::Sheet::new(fit.clone());
             let themes = Rc::new(RefCell::new(theme_card::Catalog::default()));
             let clear = themes.clone();
             let cover = Rc::new(RefCell::new(super::media::CoverSlot::default()));
@@ -1811,6 +1831,9 @@ pub fn register(r: &mut PluginRegistry) {
                     // Its clock and uptime show minutes.
                     let minute = super::clock::until_next_tick(&chrono::Local::now(), false);
                     super::panel_fx::redraw_in(minute, window, cx);
+                    if crate::m3::on() {
+                        return material::render(&page, &glow, &cover, &themes, &measured, &sheet, palette, &p, window, cx);
+                    }
                     render(&page, &glow, &cover, &themes, &measured, palette, &p, window, cx)
                 },
                 window,

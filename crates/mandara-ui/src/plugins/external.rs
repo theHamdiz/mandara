@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AnyElement, App, IntoElement, ParentElement, SharedString, Styled, div, px, size};
+use gpui::{AnyElement, App, IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder as _, px, size};
 use mandara_config::desktop_cards as dc;
 use mandara_core::ToGpui;
 use mandara_plugins::wasm::{self, Discovered, Palette, Source, Tone, WasmPlugin};
@@ -24,6 +24,7 @@ use mandara_theme::{Color, MandaraPalette};
 use super::plugin_view::{self as plugin_view, Frame};
 use super::model_view;
 use super::panel_fx::{ViewSet, redraw_in};
+use crate::components::notice::{Level, notice};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{text, tokens};
@@ -605,8 +606,8 @@ impl Surface {
 /// What a surface shows when the plugin has no view: why, if it stopped.
 fn stopped(plugin: &Shared, palette: &MandaraPalette) -> AnyElement {
     match &*plugin.borrow() {
-        Some(p) if p.disabled.is_some() => div().text_size(px(text::LABEL)).text_color(palette.urgent_coral.hsla()).child(mandara_i18n::t("plugin stopped")).into_any_element(),
-        None => div().text_size(px(text::LABEL)).text_color(palette.urgent_coral.hsla()).child(mandara_i18n::t("plugin failed")).into_any_element(),
+        Some(p) if p.disabled.is_some() => div().text_size(px(text::label())).text_color(palette.urgent_coral.hsla()).child(mandara_i18n::t("plugin stopped")).into_any_element(),
+        None => div().text_size(px(text::label())).text_color(palette.urgent_coral.hsla()).child(mandara_i18n::t("plugin failed")).into_any_element(),
         _ => div().into_any_element(),
     }
 }
@@ -650,7 +651,7 @@ fn follows(id: &str, snapshot: &std::sync::Arc<mandara_config::ShellConfig>, ins
 /// A notice drawn where a plugin's view was refused (too large, …).
 fn refused(reason: &str, palette: &MandaraPalette) -> AnyElement {
     tracing::warn!(target: "mandara::plugin", "plugin view refused: {reason}");
-    div().text_size(px(text::LABEL)).text_color(palette.urgent_coral.hsla()).child(mandara_i18n::t("plugin view too large")).into_any_element()
+    div().text_size(px(text::label())).text_color(palette.urgent_coral.hsla()).child(mandara_i18n::t("plugin view too large")).into_any_element()
 }
 
 /// Asks for the next redraw of the view being drawn after the plugin's
@@ -720,7 +721,53 @@ fn placed_key(id: &str, which: Surface) -> SharedString {
     format!("plg-{id}-{}-{nth}", which.kind() as u8).into()
 }
 
-fn surface_view(d: &Discovered, which: Surface, views: ViewSet, window: &mut gpui::Window, cx: &mut App) -> gpui::AnyView {
+/// A plugin's panel: as big as its manifest says. Material's pieces are
+/// taller than the ones a plugin was laid out with, so there the panel grows
+/// to what it holds, and scrolls where the screen ends first.
+struct PanelRoom {
+    size: Rc<std::cell::Cell<gpui::Size<gpui::Pixels>>>,
+    declared: gpui::Size<gpui::Pixels>,
+    scroll: gpui::ScrollHandle,
+}
+
+/// What a plugin's panel adds to its view: the room around it and the line
+/// that says whose it is.
+const PANEL_CHROME_H_PX: f32 = PANEL_PAD_PX * 2.0 + tokens::SM + ATTRIBUTION_H_PX;
+const ATTRIBUTION_H_PX: f32 = 16.0;
+/// A height within this of the last one is the same.
+const SAME_H_PX: f32 = 0.5;
+
+impl PanelRoom {
+    fn new(declared: gpui::Size<gpui::Pixels>) -> Self {
+        Self { size: Rc::new(std::cell::Cell::new(declared)), declared, scroll: gpui::ScrollHandle::new() }
+    }
+
+    fn around(&self, el: AnyElement) -> AnyElement {
+        use gpui::{InteractiveElement as _, StatefulInteractiveElement as _};
+        if !crate::m3::on() {
+            if self.size.get() != self.declared {
+                self.size.set(self.declared);
+            }
+            return div().flex_1().min_h(px(0.0)).child(el).into_any_element();
+        }
+        let (size, declared) = (self.size.clone(), self.declared);
+        let measure = gpui::canvas(
+            move |b, _, _| {
+                let h = b.size.height + px(PANEL_CHROME_H_PX);
+                if (size.get().height - h).abs() > px(SAME_H_PX) {
+                    size.set(gpui::size(declared.width, h));
+                }
+            },
+            |_, (), _, _| {},
+        );
+        // Never lower than the manifest's own room, which a view may fill.
+        let room = declared.height - px(PANEL_CHROME_H_PX);
+        let body = div().relative().flex_none().min_h(room).flex().flex_col().child(measure.absolute().top_0().left_0().size_full()).child(el);
+        div().id("plugin-panel").flex_1().min_h(px(0.0)).flex().flex_col().overflow_y_scroll().track_scroll(&self.scroll).child(body).into_any_element()
+    }
+}
+
+fn surface_view(d: &Discovered, which: Surface, room: Option<PanelRoom>, views: ViewSet, window: &mut gpui::Window, cx: &mut App) -> gpui::AnyView {
     let id = d.id.clone();
     let declared = d.clone();
     let plugin_views = views_of(&d.id);
@@ -750,12 +797,17 @@ fn surface_view(d: &Discovered, which: Surface, views: ViewSet, window: &mut gpu
                         let by = div()
                             .row()
                             .items_center()
+                            .when(crate::m3::on(), |el| el.h(px(ATTRIBUTION_H_PX)).flex_none())
                             .gap(px(tokens::XS))
-                            .text_size(px(text::CAPTION))
+                            .text_size(px(text::caption()))
                             .text_color(palette.on_surface_variant.with_alpha(ATTRIBUTION_ALPHA).hsla())
-                            .child(icon("plug", text::CAPTION, palette.on_surface_variant.with_alpha(ATTRIBUTION_ALPHA)))
+                            .child(icon("plug", text::caption(), palette.on_surface_variant.with_alpha(ATTRIBUTION_ALPHA)))
                             .child(name);
-                        div().size_full().p(px(PANEL_PAD_PX)).flex().flex_col().gap(px(tokens::SM)).child(div().flex_1().min_h(px(0.0)).child(el)).child(by).into_any_element()
+                        let body = match &room {
+                            Some(room) => room.around(el),
+                            None => el,
+                        };
+                        div().size_full().p(px(PANEL_PAD_PX)).flex().flex_col().gap(px(tokens::SM)).child(body).child(by).into_any_element()
                     }
                     _ => el,
                 };
@@ -823,15 +875,16 @@ fn register_one(r: &mut PluginRegistry, d: Discovered) {
         let views = ViewSet::default();
         if panel_cx.is_card() {
             // A sidebar card: one surface (each costs a call into the plugin).
-            return PluginInstance { sidebar: Some(surface_view(&d, Surface::Sidebar, views, window, cx)), ..PluginInstance::empty() };
+            return PluginInstance { sidebar: Some(surface_view(&d, Surface::Sidebar, None, views, window, cx)), ..PluginInstance::empty() };
         }
+        let room = PanelRoom::new(size(px(d.panel.width), px(d.panel.height)));
         PluginInstance {
-            bar: Some(surface_view(&d, Surface::Bar, views.clone(), window, cx)),
+            bar: Some(surface_view(&d, Surface::Bar, None, views.clone(), window, cx)),
             panel: Some(PanelSpec {
-                view: surface_view(&d, Surface::Panel, views.clone(), window, cx),
-                size: Rc::new(std::cell::Cell::new(size(px(d.panel.width), px(d.panel.height)))),
+                size: room.size.clone(),
+                view: surface_view(&d, Surface::Panel, Some(room), views.clone(), window, cx),
             }),
-            sidebar: Some(surface_view(&d, Surface::Sidebar, views, window, cx)),
+            sidebar: Some(surface_view(&d, Surface::Sidebar, None, views, window, cx)),
             ..PluginInstance::empty()
         }
     });
@@ -1099,14 +1152,14 @@ pub fn studio_tab_view(plugin: &str, tab: &str, width: f32, palette: &MandaraPal
         return el;
     }
     match &*shared.borrow() {
-        Some(p) if p.disabled.is_some() => note(mandara_i18n::t("plugin stopped"), palette),
-        None => note(mandara_i18n::t("plugin failed"), palette),
+        Some(p) if p.disabled.is_some() => notice(Level::Error, mandara_i18n::t("plugin stopped")).draw(palette).into_any_element(),
+        None => notice(Level::Error, mandara_i18n::t("plugin failed")).draw(palette).into_any_element(),
         _ => note(mandara_i18n::t("This plugin has nothing to show here"), palette),
     }
 }
 
 fn note(text: impl Into<gpui::SharedString>, palette: &MandaraPalette) -> AnyElement {
-    div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(text.into()).into_any_element()
+    div().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(text.into()).into_any_element()
 }
 
 // ── Launcher providers ───────────────────────────────────────────────────

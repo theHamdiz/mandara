@@ -31,6 +31,7 @@
 //    never lose an update, and add no other memory allocator.
 
 mod art;
+mod material;
 mod scene;
 
 use std::cell::{Cell, RefCell};
@@ -38,7 +39,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Entity, FontWeight, Global, IntoElement, ParentElement, SharedString, Styled, canvas, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, relative, size,
+    AnyElement, App, Div, Entity, FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement, SharedString, StatefulInteractiveElement as _, Styled, canvas, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, relative, size,
 };
 use scene::{Sky, scene};
 use mandara_config::desktop::WindUnit;
@@ -369,7 +370,7 @@ fn hero(id: &'static str, sky: Entity<Sky>, w: &Weather, l: &Labels, palette: &M
                 .cross_start()
                 .justify_between()
                 .text_color(gpui::white())
-                .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).opacity(HERO_PLACE_OPACITY).child(l.place.clone()))
+                .child(div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).opacity(HERO_PLACE_OPACITY).child(l.place.clone()))
                 .child(
                     div()
                         .flex()
@@ -383,9 +384,9 @@ fn hero(id: &'static str, sky: Entity<Sky>, w: &Weather, l: &Labels, palette: &M
                                 .font_features(tabular_nums())
                                 .child(l.temp.clone()),
                         )
-                        .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).child(w.condition.label()))
+                        .child(div().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).child(w.condition.label()))
                         .when_some(l.hi_lo.clone(), |el, range| {
-                            el.child(div().text_size(px(text::BODY_S)).opacity(HERO_RANGE_OPACITY).font_features(tabular_nums()).child(range))
+                            el.child(div().text_size(px(text::body_s())).opacity(HERO_RANGE_OPACITY).font_features(tabular_nums()).child(range))
                         }),
                 ),
         )
@@ -416,7 +417,7 @@ fn stat(icon_name: &'static str, label: &'static str, value: SharedString, palet
                 .items_center()
                 .gap(px(STAT_ICON_GAP_PX))
                 .child(icon(icon_name, SMALL_ICON_PX, palette.on_surface_variant))
-                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(label)),
+                .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(label)),
         )
         .child(div().font_weight(FontWeight::MEDIUM).font_features(tabular_nums()).child(value))
 }
@@ -443,18 +444,22 @@ fn hourly(hours: &[Hour], labels: &[HourLabels], count: usize, palette: &Mandara
             .w(px(HOUR_W_PX))
             .py(px(HOUR_PAD_Y_PX))
             .when(i == 0, |el| el.rounded(px(crate::style::radius(HOUR_RADIUS_PX))).bg(palette.primary.with_alpha(HOUR_NOW_ALPHA).hsla()))
-            .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).font_features(tabular_nums()).child(l.time.clone()))
+            .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).font_features(tabular_nums()).child(l.time.clone()))
             .child(icon(condition_icon(h.condition, h.is_day), HOUR_ICON_PX, icon_color(h.condition, h.is_day, palette)))
-            .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).font_features(tabular_nums()).child(l.temp.clone()))
+            .child(div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).font_features(tabular_nums()).child(l.temp.clone()))
             .when(wet, |el| el.child(div().h(px(PRECIP_LINE_H_PX)).text_size(px(PRECIP_TEXT_PX)).text_color(palette.primary.hsla()).children(l.precip.clone())))
     }))
+}
+
+/// The coldest and warmest readings of `days`.
+fn week(days: &[Day]) -> (f32, f32) {
+    days.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), d| (low.min(d.min), high.max(d.max)))
 }
 
 /// 5-day rows with a temperature-range bar on a shared week scale, the
 /// fill blended cool → warm in OKLCH.
 fn daily(days: &[Day], labels: &[DayLabels], now: f32, palette: &MandaraPalette) -> impl IntoElement {
-    let lo = days.iter().map(|d| d.min).fold(f32::INFINITY, f32::min);
-    let hi = days.iter().map(|d| d.max).fold(f32::NEG_INFINITY, f32::max);
+    let (lo, hi) = week(days);
     let span = (hi - lo).max(1.0);
     let cool = Color::hex(RANGE_COOL).mix(palette.primary, RANGE_COOL_TINT);
     let warm = Color::hex(RANGE_WARM).mix(palette.primary, RANGE_WARM_TINT);
@@ -522,7 +527,7 @@ fn placeholder(state: &WeatherState, palette: &MandaraPalette, height: f32) -> A
         .justify_center()
         .gap(px(PLACEHOLDER_GAP_PX))
         .child(icon("cloud", PLACEHOLDER_ICON_PX, palette.on_surface_variant.with_alpha(PLACEHOLDER_ICON_ALPHA)))
-        .child(div().px(px(PLACEHOLDER_PAD_X_PX)).text_center().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(msg))
+        .child(div().px(px(PLACEHOLDER_PAD_X_PX)).text_center().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(msg))
         .into_any_element()
 }
 
@@ -562,9 +567,18 @@ pub fn register(r: &mut PluginRegistry) {
             // The panel is as tall as what it shows (measured each frame).
             let panel_size = Rc::new(Cell::new(size(px(PANEL_W_PX), px(PANEL_H_PX))));
             let measured = panel_size.clone();
+            let sheet = crate::m3::Sheet::new(panel_size.clone());
             let panel = domain_view(Domains::WEATHER,
                 None,
                 move |palette, window, cx| {
+                    if crate::m3::on() {
+                        let cx: &App = cx;
+                        let state = &hub(cx).read(cx).weather;
+                        let Some(w) = &state.weather else { return material::waiting(&sheet, state, palette) };
+                        let mut cache = panel_cache.borrow_mut();
+                        let l = labels(&mut cache, w, &config(cx).read(cx).snapshot());
+                        return material::panel(&sheet, &pcx, w, l, palette);
+                    }
                     let sky = Sky::of("weather-panel-sky", window, cx);
                     let cx: &App = cx;
                     let state = &hub(cx).read(cx).weather;
@@ -606,6 +620,13 @@ pub fn register(r: &mut PluginRegistry) {
             let sidebar = domain_view(Domains::WEATHER,
                 None,
                 move |palette, window, cx| {
+                    if crate::m3::on() {
+                        let cx: &App = cx;
+                        let state = &hub(cx).read(cx).weather;
+                        let Some(w) = &state.weather else { return placeholder(state, palette, SIDEBAR_PLACEHOLDER_H_PX) };
+                        let mut cache = side_cache.borrow_mut();
+                        return material::sidebar(w, labels(&mut cache, w, &config(cx).read(cx).snapshot()), palette);
+                    }
                     let sky = Sky::of("weather-sidebar-sky", window, cx);
                     let cx: &App = cx;
                     let state = &hub(cx).read(cx).weather;

@@ -67,7 +67,7 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::extras::caption;
-use super::panel_fx::{ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, duration_short, empty_state, glass_card, header, partner, percent_text, pill_button, readable, redraw_in, wash, WASH_TRACK};
+use super::panel_fx::{ANGLE_RIGHT_DEG, EXPIRY_MARGIN, header_h, duration_short, empty_state, glass_card, header, partner, percent_text, pill_button, readable, redraw_in, wash, WASH_TRACK};
 use super::{follow, json, model_view};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
@@ -324,7 +324,7 @@ fn row(i: usize, r: &RowText, now: i64, palette: &MandaraPalette, mono: &SharedS
         .bg(tint.with_alpha(PILL_FILL_ALPHA).hsla())
         .row()
         .items_center()
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tint.hsla())
         .child(r.state.label(now));
@@ -340,8 +340,8 @@ fn row(i: usize, r: &RowText, now: i64, palette: &MandaraPalette, mono: &SharedS
                 .row()
                 .items_center()
                 .gap(px(INLINE_GAP_PX))
-                .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(r.label.clone()))
-                .when_some(r.amount.clone(), |el, a| el.child(div().flex_none().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(a)))
+                .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(r.label.clone()))
+                .when_some(r.amount.clone(), |el, a| el.child(div().flex_none().font_features(tabular_nums()).text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(a)))
                 .child(pill)
                 .when(r.finished, |el| {
                     el.child(icon_button(("progress-remove", i), "close", REMOVE_PX, palette.on_surface_variant, None, move |_, cx| {
@@ -363,7 +363,7 @@ fn row(i: usize, r: &RowText, now: i64, palette: &MandaraPalette, mono: &SharedS
 
 fn panel_height(rows: usize, more: bool) -> f32 {
     let body = if rows == 0 { EMPTY_H } else { rows as f32 * ROW_H + (rows as f32 - 1.0) * ROW_GAP + if more { ROW_GAP + MORE_H } else { 0.0 } };
-    PAD * 2.0 + HEADER_H + GAP + body
+    PAD * 2.0 + header_h() + GAP + body
 }
 
 /// Formatted task text depends on the board, elapsed second and resolved locale.
@@ -847,8 +847,8 @@ mod tests {
 
     #[test]
     fn panel_height_fits_rows() {
-        assert_eq!(panel_height(0, false), PAD * 2.0 + HEADER_H + GAP + EMPTY_H);
-        assert_eq!(panel_height(2, false), PAD * 2.0 + HEADER_H + GAP + ROW_H * 2.0 + ROW_GAP);
+        assert_eq!(panel_height(0, false), PAD * 2.0 + header_h() + GAP + EMPTY_H);
+        assert_eq!(panel_height(2, false), PAD * 2.0 + header_h() + GAP + ROW_H * 2.0 + ROW_GAP);
         assert!(panel_height(MAX_ROWS, true) > panel_height(MAX_ROWS, false));
     }
 

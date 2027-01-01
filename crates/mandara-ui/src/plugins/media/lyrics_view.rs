@@ -283,7 +283,7 @@ impl LyricsPane {
                 .items_center()
                 .justify_center()
                 .gap(px(NOTE_GAP_PX))
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .text_color(palette.on_surface_variant.with_alpha(NOTE_TEXT_ALPHA).hsla())
                 .child(icon(icon_name, NOTE_ICON_PX, palette.on_surface_variant.with_alpha(NOTE_ICON_ALPHA)))
                 .child(label)

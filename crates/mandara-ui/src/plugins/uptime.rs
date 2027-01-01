@@ -51,9 +51,10 @@ use serde_json::{Value, json};
 use super::extras::caption;
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, SECTION_H_PX, SMALL_ICON_PX, ViewSet, WASH_FAINT, alpha, duration_short, empty_state, glass_card, glow, header, partner,
+    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, header_h, pill_h_px, section_h_px, SMALL_ICON_PX, ViewSet, WASH_FAINT, alpha, duration_short, empty_state, glass_card, glow, header, partner,
     pill_button, readable, redraw_in, section, wash,
 };
+use crate::components::notice::{Level, height, notice};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::kit::{reveal, text, tokens};
@@ -74,8 +75,8 @@ const HERO_FILL: (f32, f32) = (0.22, 0.08);
 const HERO_DOT_PX: f32 = 14.0;
 const HERO_TITLE_PX: f32 = 18.0;
 const HERO_GLOW: (f32, f32) = (0.6, 10.0);
-/// Skipped-entry note.
-const NOTE_H: f32 = 18.0;
+/// Lines of the checks left out.
+const SKIPPED_LINES: usize = 2;
 /// Check rows.
 const ROW_H: f32 = 60.0;
 const ROW_GAP_PX: f32 = 4.0;
@@ -443,10 +444,10 @@ fn row_view(r: &Row, palette: &MandaraPalette) -> AnyElement {
                 .items_center()
                 .gap(px(tokens::SM))
                 .child(div().size(px(DOT_PX)).flex_none().rounded_full().bg(tint.hsla()).when(r.health.is_some(), |el| el.shadow(vec![glow(tint.with_alpha(DOT_GLOW.0), DOT_GLOW.1, 0.0, 0.0)])))
-                .child(div().flex_none().max_w(px(NAME_MAX_W_PX)).truncate().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(r.check.name.clone()))
-                .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(r.target.clone()))
+                .child(div().flex_none().max_w(px(NAME_MAX_W_PX)).truncate().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(r.check.name.clone()))
+                .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(r.target.clone()))
                 .child(status)
-                .child(div().w(px(LATENCY_W_PX)).flex_none().text_end().font_features(tabular_nums()).text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(r.latency.clone())),
+                .child(div().w(px(LATENCY_W_PX)).flex_none().text_end().font_features(tabular_nums()).text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).child(r.latency.clone())),
         )
         .child(
             div()
@@ -456,7 +457,7 @@ fn row_view(r: &Row, palette: &MandaraPalette) -> AnyElement {
                 .child(div().w(px(DOT_PX)).flex_none())
                 .child(caption(when, palette).flex_1().min_w(px(0.0)).truncate().font_features(tabular_nums()))
                 .child(mini_spark(&r.results, palette))
-                .child(div().w(px(UPTIME_W_PX)).flex_none().text_end().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(r.uptime.clone())),
+                .child(div().w(px(UPTIME_W_PX)).flex_none().text_end().font_features(tabular_nums()).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(r.uptime.clone())),
         )
         .into_any_element()
 }
@@ -507,7 +508,7 @@ fn check_button(running: bool, palette: &MandaraPalette) -> AnyElement {
     let accent = readable(palette.primary, palette);
     if running {
         return div()
-            .h(px(PILL_H_PX))
+            .h(px(pill_h_px()))
             .px(px(BUSY_PAD_X_PX))
             .flex_none()
             .rounded_full()
@@ -515,11 +516,11 @@ fn check_button(running: bool, palette: &MandaraPalette) -> AnyElement {
             .row()
             .items_center()
             .gap(px(SECTION_GAP_PX))
-            .text_size(px(text::LABEL))
+            .text_size(px(text::label()))
             .text_color(palette.on_surface_variant.hsla())
             .child(
                 gpui::svg()
-                    .path("icons/refresh.svg")
+                    .path(crate::icons::path("refresh"))
                     .size(px(SMALL_ICON_PX))
                     .flex_none()
                     .text_color(accent.hsla())
@@ -554,7 +555,7 @@ fn bar_view(mon: &Rc<RefCell<Mon>>, palette: &MandaraPalette, window: &mut Windo
         .items_center()
         .gap(px(CHIP_GAP_PX))
         .child(div().size(px(CHIP_DOT_PX)).flex_none().rounded_full().bg(tint.hsla()).when(state.is_some(), |el| el.shadow(vec![glow(tint.with_alpha(CHIP_GLOW.0), CHIP_GLOW.1, 0.0, 0.0)])))
-        .when(down > 0 && !m.offline, |el| el.child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(tint.hsla()).child(down.to_string())))
+        .when(down > 0 && !m.offline, |el| el.child(div().font_features(tabular_nums()).text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(tint.hsla()).child(down.to_string())))
         .into_any_element()
 }
 
@@ -584,7 +585,7 @@ impl View {
             None => tf("Every {every}", &[("every", &duration_short(m.every.as_secs() as i64))]),
         };
         let trailing = (!m.rows.is_empty()).then(|| check_button(m.running, palette));
-        let mut h = PAD * 2.0 + HEADER_H;
+        let mut h = PAD * 2.0 + header_h();
         let mut blocks: Vec<AnyElement> = Vec::new();
         if m.rows.is_empty() {
             h += GAP + EMPTY_H;
@@ -593,7 +594,7 @@ impl View {
             h += GAP + HERO_H;
             blocks.push(hero(&m, palette));
             let list_h = (m.rows.len() as f32).min(VISIBLE_ROWS) * (ROW_H + ROW_GAP_PX) - ROW_GAP_PX;
-            h += GAP + SECTION_H_PX + SECTION_GAP_PX + list_h;
+            h += GAP + section_h_px() + SECTION_GAP_PX + list_h;
             let rows = m.rows.iter().map(|r| row_view(r, palette));
             let rows = crate::components::lists::items(palette, ROW_GAP_PX, rows);
             blocks.push(
@@ -607,9 +608,8 @@ impl View {
             );
         }
         if !m.problems.is_empty() {
-            h += GAP + NOTE_H;
-            let coral = readable(palette.urgent_coral, palette);
-            blocks.push(div().h(px(NOTE_H)).truncate().text_size(px(text::LABEL)).text_color(coral.hsla()).child(tf("Skipped: {problems}", &[("problems", &m.problems.join("; "))])).into_any_element());
+            h += GAP + height(SKIPPED_LINES);
+            blocks.push(notice(Level::Warning, tf("Skipped: {problems}", &[("problems", &m.problems.join("; "))])).fixed(SKIPPED_LINES).draw(palette).into_any_element());
         }
         drop(m);
         self.set_height(h);
@@ -642,7 +642,7 @@ pub fn register(r: &mut PluginRegistry) {
         let mon = shared(cx);
         let bar_mon = mon.clone();
         let bar = model_view(None, move |palette, window, cx| bar_view(&bar_mon, palette, window, cx), window, cx);
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + EMPTY_H))));
+        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + header_h() + GAP + EMPTY_H))));
         let view = View { p: panel_cx.clone(), mon, size_cell: size_cell.clone() };
         let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }

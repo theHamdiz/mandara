@@ -18,12 +18,13 @@ use mandara_i18n::{t, tf};
 use mandara_plugins::PanelCx;
 use mandara_theme::{Color, MandaraPalette};
 
-use super::super::extras::{CONTROL_H, Segment, monogram, name_color, search_box, segmented, toast};
+use super::super::extras::{control_h, Segment, monogram, name_color, search_box, segmented, toast};
 use super::super::panel_fx::{WASH_FAINT, WASH_SOFT, alpha, empty_state, header, pill_button, readable, redraw_in, wash};
 use super::images::{self, Fit};
 use super::library::{Filter, FeedRow, Item, Scope};
 use super::reader::{self, Body};
 use super::{BarStyle, Pictures, cached_settings, hub};
+use crate::components::notice::{Level, notice};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{icon_button, metrics, reveal, text, tokens};
@@ -128,7 +129,7 @@ pub(super) fn bar(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -
     let accent = readable(palette.primary, palette);
     match style {
         BarStyle::Count => div().row().items_center().gap(px(BAR_GAP)).child(glyph)
-            .when(unread > 0, |el| el.child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).font_features(crate::fonts::tabular_nums()).child(count_text(unread))))
+            .when(unread > 0, |el| el.child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).font_features(crate::fonts::tabular_nums()).child(count_text(unread))))
             .into_any_element(),
         BarStyle::Icon => div().relative().child(glyph)
             .when(unread > 0, |el| el.child(div().absolute().top(px(DOT_OFFSET)).right(px(DOT_OFFSET)).size(px(BAR_DOT)).rounded_full().bg(accent.hsla()).border_1().border_color(crate::shell::frame_color(palette).hsla())))
@@ -254,12 +255,8 @@ impl View {
             }
         };
         if let Some((problem, retry_at)) = &problem {
-            let warn = readable(palette.warning_amber, palette);
             let retry = (*retry_at > chrono::Utc::now().timestamp()).then(|| tf("Trying again at {time}", &[("time", &chrono::Local.timestamp_opt(*retry_at, 0).single().map(|d| d.format("%H:%M").to_string()).unwrap_or_default())]));
-            pane = pane.child(div().flex_none().px(px(tokens::MD)).py(px(tokens::SM)).rounded(px(crate::style::radius(SIDE_ROW_RADIUS))).bg(warn.with_alpha(alpha(SELECTED_FILL, palette)).hsla())
-                .row().items_center().gap(px(tokens::SM)).text_size(px(text::LABEL)).text_color(warn.hsla())
-                .child(icon("alert", ERROR_ICON, warn))
-                .child(div().flex_1().min_w(px(0.0)).child(crate::bidi::paragraph(match retry { Some(retry) => format!("{problem} · {retry}"), None => problem.clone() }))));
+            pane = pane.child(notice(Level::Warning, match retry { Some(retry) => format!("{problem} · {retry}"), None => problem.clone() }).draw(palette));
         }
         let height = LIST_GUESS_H;
         let content = if items.is_empty() {
@@ -337,7 +334,7 @@ fn card(lib: &super::Library, item: Item, index: usize, selected: bool, now: i64
             None => div().size(px(THUMB)).flex_none().rounded(px(crate::style::radius(THUMB_RADIUS))).bg(wash(WASH_SOFT, palette).hsla()).into_any_element(),
         }
     });
-    let meta = div().row().items_center().gap(px(META_GAP)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla())
+    let meta = div().row().items_center().gap(px(META_GAP)).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla())
         .when(!read, |el| el.child(div().size(px(UNREAD_DOT)).flex_none().rounded_full().bg(tint.hsla())))
         .child(favicon(row, FAVICON - 2.0, pictures, images, palette, scale))
         .child(div().min_w(px(0.0)).truncate().font_weight(FontWeight::MEDIUM).text_color(tint.hsla()).child(row.name().to_owned()))
@@ -348,7 +345,7 @@ fn card(lib: &super::Library, item: Item, index: usize, selected: bool, now: i64
     let words = div().flex_1().min_w(px(0.0)).h_full().flex().flex_col().gap(px(LINE_GAP))
         .child(meta)
         .child(div().text_size(px(TITLE_PX)).font_weight(if read { FontWeight::NORMAL } else { FontWeight::SEMIBOLD }).text_color(fg.hsla()).clamp_text(2).child(crate::bidi::paragraph(entry.title.clone())))
-        .when(!entry.summary.is_empty(), |el| el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.with_alpha(if read { READ_ALPHA } else { 1.0 }).hsla()).truncate().child(entry.summary.clone())));
+        .when(!entry.summary.is_empty(), |el| el.child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.with_alpha(if read { READ_ALPHA } else { 1.0 }).hsla()).truncate().child(entry.summary.clone())));
     div().h(px(CARD_H)).pb(px(CARD_GAP)).child(
         div().id(("feeds-card", index)).size_full().relative().rounded(px(crate::style::radius(CARD_RADIUS))).bg(fill.hsla()).hover(move |s| if selected { s } else { s.bg(hover.hsla()) }).cursor_pointer().overflow_hidden()
             .pl(px(CARD_PAD_X)).pr(px(CARD_PAD_X)).py(px(CARD_PAD_Y)).row().items_center().gap(px(tokens::MD))
@@ -370,13 +367,13 @@ fn side_row(id: SharedString, leading: AnyElement, label: String, count: usize, 
         .rounded(px(crate::style::radius(SIDE_ROW_RADIUS))).row().items_center().gap(px(tokens::SM)).cursor_pointer()
         .when(active, |el| el.bg(accent.with_alpha(alpha(SELECTED_FILL, palette)).hsla()))
         .when(!active, |el| el.hover(move |s| s.bg(hover.hsla())))
-        .text_size(px(text::BODY_S)).font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+        .text_size(px(text::body_s())).font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
         .text_color(if active { accent.hsla() } else { palette.on_surface.hsla() })
         .child(leading)
         .child(div().flex_1().min_w(px(0.0)).truncate().child(label))
         .when(failing, |el| el.child(icon("alert", ERROR_ICON - 2.0, readable(palette.warning_amber, palette))))
         .when(count > 0, |el| el.child(div().h(px(COUNT_H)).px(px(COUNT_PAD_X)).rounded_full().bg(wash(WASH_SOFT, palette).hsla())
-            .flex().items_center().text_size(px(text::CAPTION)).font_weight(FontWeight::SEMIBOLD).font_features(crate::fonts::tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(count_text(count))))
+            .flex().items_center().text_size(px(text::caption())).font_weight(FontWeight::SEMIBOLD).font_features(crate::fonts::tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(count_text(count))))
         .on_click(move |_, _, cx| choose(scope.clone(), cx))
         .into_any_element()
 }
@@ -432,7 +429,7 @@ fn reader_pane(url: &str, link: &str, pictures: Pictures, images: &images::Share
     let accent = readable(palette.primary, palette);
     let copy = link.to_owned();
     let browse = link.to_owned();
-    let toolbar = div().flex_none().h(px(CONTROL_H)).row().items_center().gap(px(tokens::XS))
+    let toolbar = div().flex_none().h(px(control_h())).row().items_center().gap(px(tokens::XS))
         .child(icon_button("feeds-back", crate::bidi::dir_icon("chevron-left"), TOOL_BTN, fg, None, |_, cx| close_reader(cx)))
         .child(div().flex_1())
         .child(icon_button("feeds-save", "bookmark", TOOL_BTN, if saved { readable(palette.tertiary, palette) } else { fg }, saved.then(|| readable(palette.tertiary, palette).with_alpha(alpha(SELECTED_FILL, palette))), move |_, cx| super::set_starred(item, !saved, cx)))
@@ -445,7 +442,7 @@ fn reader_pane(url: &str, link: &str, pictures: Pictures, images: &images::Share
             if let Err(error) = super::open_in_browser(&browse) { super::say(false, error, cx); }
         }));
     let mono = crate::fonts::fonts(cx).mono.clone();
-    let width = (f32::from(window.viewport_size().width).min(super::PANEL_W) - PAD * 2.0 - SIDEBAR_W - GAP - READER_PAD * 2.0 - tokens::MD).max(metrics::ROW_H);
+    let width = (f32::from(window.viewport_size().width).min(super::PANEL_W) - PAD * 2.0 - SIDEBAR_W - GAP - READER_PAD * 2.0 - tokens::MD).max(metrics::row_h());
     let now = chrono::Utc::now().timestamp();
     let article = {
         let h = hub.borrow();
@@ -477,7 +474,7 @@ fn welcome(palette: &MandaraPalette) -> AnyElement {
     div().size_full().flex().flex_col().items_center().justify_center().gap(px(tokens::MD))
         .child(empty_state("rss", t("No feeds yet"), t("Follow sites you like: add their addresses or pick from tested starter feeds in Studio."), LIST_GUESS_H * EMPTY_SHARE, palette))
         .child(pill_button("feeds-add", Some("plus"), t("Add feeds"), readable(palette.primary, palette), palette, |_, cx| crate::state::open_studio_at(Some("plugins/feeds/settings".into()), cx)).focusable().tab_index(0))
-        .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Or type a site's address in the launcher and choose Subscribe in Feeds."))))
+        .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Or type a site's address in the launcher and choose Subscribe in Feeds."))))
         .into_any_element()
 }
 

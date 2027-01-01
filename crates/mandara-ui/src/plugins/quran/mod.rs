@@ -1087,7 +1087,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
             .items_center()
             .gap(px(tokens::SM))
             .child(icon("book", SIDEBAR_ICON_PX, accent))
-            .child(div().flex_1().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(muted.hsla()).child(t("Qur'an")))
+            .child(div().flex_1().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(muted.hsla()).child(t("Qur'an")))
             .when_some(trailing, |el, x| el.child(x))
     };
     let Some(book) = book(&shared) else {
@@ -1102,7 +1102,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
             .flex_col()
             .gap(px(tokens::SM))
             .child(head(None))
-            .child(div().id("quran-sidebar-open").cursor_pointer().text_size(px(text::BODY_S)).text_color(muted.hsla()).child(line).on_click(|_, _, cx| open_panel(cx)))
+            .child(div().id("quran-sidebar-open").cursor_pointer().text_size(px(text::body_s())).text_color(muted.hsla()).child(line).on_click(|_, _, cx| open_panel(cx)))
             .into_any_element();
     };
     let (progress, last) = {
@@ -1123,7 +1123,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(text::LABEL - 1.0))
+                .text_size(px(text::label() - 1.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .font_features(tabular_nums())
                 .text_color(accent.hsla())
@@ -1139,14 +1139,14 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
             .flex()
             .flex_col()
             .cursor_pointer()
-            .child(div().text_size(px(text::LABEL)).text_color(muted.hsla()).child(t("Continue reading")))
+            .child(div().text_size(px(text::label())).text_color(muted.hsla()).child(t("Continue reading")))
             .child(
                 div()
                     .row()
                     .items_baseline()
                     .gap(px(tokens::SM))
                     .child(div().font_family(f.scripture.clone()).text_size(px(SIDEBAR_NAME_PX)).text_color(accent.hsla()).child(surah.map(|s| s.short_name().to_string()).unwrap_or_default()))
-                    .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).child(book.place(last))),
+                    .child(div().text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).child(book.place(last))),
             )
             .on_click(move |_, _, cx| open_at(&shared, last, cx))
     };
@@ -1158,7 +1158,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
         // Whole with its meaning, scrolling in the card when it is long; the
         // reader is one link away.
         let arabic = (div().font_family(f.scripture.clone()).text_size(px(SIDEBAR_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right(), format!("{a}\u{00A0}{mark}"));
-        let meaning = book.meaning_of(g).filter(|_| !arabic_ui()).map(|m| (div().text_size(px(text::BODY_S)).text_color(muted.hsla()), m.to_string()));
+        let meaning = book.meaning_of(g).filter(|_| !arabic_ui()).map(|m| (div().text_size(px(text::body_s())).text_color(muted.hsla()), m.to_string()));
         let open = {
             let shared = shared.clone();
             link("quran-sidebar-open", t("Open in the reader"), tint, move |cx| open_at(&shared, g, cx))
@@ -1174,8 +1174,8 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
                     .row()
                     .items_center()
                     .gap(px(tokens::SM))
-                    .child(div().flex_1().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(t("Ayah of the day")))
-                    .child(div().text_size(px(text::LABEL)).text_color(muted.hsla()).font_features(tabular_nums()).child(key.clone())),
+                    .child(div().flex_1().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(t("Ayah of the day")))
+                    .child(div().text_size(px(text::label())).text_color(muted.hsla()).font_features(tabular_nums()).child(key.clone())),
             )
             .child(compact("quran-sidebar-text", &key, std::iter::once(arabic).chain(meaning), t("End of the verse"), accent, false, open, palette, window, cx))
     });

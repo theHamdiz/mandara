@@ -54,7 +54,7 @@ use serde_json::json;
 use super::extras::{Flash, Segment, caption, segmented, toast};
 use super::model_view;
 use super::panel_fx::{
-    Cached, HEADER_H, History, PanelShape, SECTION_H_PX, SMALL_ICON_PX, ViewSet, WASH_FAINT, chip, glass_card, glow, header, partner, pill_button,
+    Cached, header_h, History, PanelShape, section_h_px, SMALL_ICON_PX, ViewSet, WASH_FAINT, chip, glass_card, glow, header, partner, pill_button,
     readable, redraw_in, section, sparkline, wash,
 };
 use crate::bidi::Bidi as _;
@@ -599,7 +599,7 @@ fn tile(
                 .items_center()
                 .gap(px(ROW_GAP_PX))
                 .child(icon(icon_name, ICON_PX, from))
-                .child(div().flex_1().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(label))
+                .child(div().flex_1().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(label))
                 .child(caption(peak, palette).font_features(tabular_nums())),
         )
         .child(
@@ -613,7 +613,7 @@ fn tile(
                 .font_family(display)
                 .font_features(tabular_nums())
                 .child(div().display_text(TILE_VALUE_PX, FontWeight::MEDIUM).line_height(px(TILE_VALUE_LINE_PX)).child(v))
-                .child(div().pb(px(TILE_UNIT_PAD_PX)).text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(u)),
+                .child(div().pb(px(TILE_UNIT_PAD_PX)).text_size(px(text::body())).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(u)),
         )
         .child(div().flex_1())
         .child(sparkline(series, TILE_SPARK_H_PX, from.with_alpha(TILE_SPARK_FROM_ALPHA), to, palette))
@@ -772,7 +772,7 @@ fn iface_row(r: &IfaceRate, txt: &IfaceText, palette: &MandaraPalette) -> AnyEle
             .justify_end()
             .gap(px(RATE_ICON_GAP_PX))
             .child(icon(icon_name, RATE_ICON_PX, c))
-            .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(v))
+            .child(div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).child(v))
     };
     div()
         .h(px(IFACE_H))
@@ -802,7 +802,7 @@ fn iface_row(r: &IfaceRate, txt: &IfaceText, palette: &MandaraPalette) -> AnyEle
                         .row()
                         .items_center()
                         .gap(px(ROW_GAP_PX))
-                        .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).child(SharedString::from(r.name.clone())))
+                        .child(div().text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).child(SharedString::from(r.name.clone())))
                         .child(caption(link_label(r.kind), palette)),
                 )
                 .child(caption(txt.addr.clone(), palette).truncate()),
@@ -828,7 +828,7 @@ fn totals(d: &Derived, palette: &MandaraPalette, radius: f32) -> AnyElement {
                     .items_center()
                     .gap(px(tokens::SM))
                     .font_features(tabular_nums())
-                    .text_size(px(text::BODY_S))
+                    .text_size(px(text::body_s()))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(figure("arrow-down", down, rx))
                     .child(figure("arrow-up", up, tx)),
@@ -971,10 +971,10 @@ fn speed_card(l: &mut Live, unit: Unit, mb: u64, palette: &MandaraPalette, displ
                 .flex()
                 .flex_col()
                 .gap(px(tokens::XS))
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(status))
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(status))
                 .child(
                     div()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .font_features(tabular_nums())
                         .text_color(if failed { readable(palette.urgent_coral, palette).hsla() } else { palette.on_surface_variant.hsla() })
                         .child(crate::bidi::paragraph(detail)),
@@ -986,7 +986,7 @@ fn speed_card(l: &mut Live, unit: Unit, mb: u64, palette: &MandaraPalette, displ
 
 fn panel_height(ifaces: usize) -> f32 {
     let list = if ifaces == 0 { IFACE_H } else { ifaces as f32 * IFACE_H };
-    PAD * 2.0 + HEADER_H + GAP + TILE_H + GAP + GRAPH_H + GAP + SECTION_H_PX + SECTION_GAP_PX + list + GAP + TOTALS_CARD_H + GAP + TEST_H
+    PAD * 2.0 + header_h() + GAP + TILE_H + GAP + GRAPH_H + GAP + section_h_px() + SECTION_GAP_PX + list + GAP + TOTALS_CARD_H + GAP + TEST_H
 }
 
 struct View {
@@ -1121,7 +1121,7 @@ impl View {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(text::BODY_S))
+                    .text_size(px(text::body_s()))
                     .text_color(palette.on_surface_variant.hsla())
                     .child(if long { t("Collecting 10-second averages…") } else { t("Measuring…") })
                     .into_any_element()
@@ -1133,7 +1133,7 @@ impl View {
                 .h(px(IFACE_H * rows.max(1) as f32))
                 .row()
                 .items_center()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .text_color(palette.on_surface_variant.hsla())
                 .child(if measured && lb.iface_hint == 0 { t("No network interfaces with traffic") } else { t("Measuring…") })
                 .into_any_element()

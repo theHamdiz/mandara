@@ -34,7 +34,7 @@ use mandara_plugins::{CommandSpec, PanelCx, PanelSpec, PluginInstance, PluginMan
 use mandara_services::privacy::{AppUse, PrivacyState};
 use mandara_theme::MandaraPalette;
 
-use super::panel_fx::{ANGLE_DIAGONAL_DEG, HEADER_H, SECTION_H_PX, empty_state, glow, header, partner, readable, section};
+use super::panel_fx::{ANGLE_DIAGONAL_DEG, header_h, section_h_px, empty_state, glow, header, partner, readable, section};
 use super::{domain_view, json};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
@@ -95,8 +95,8 @@ fn app_row(app: &AppUse, glyph: &'static str, palette: &MandaraPalette) -> AnyEl
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(app.name.clone()))
-                .when_some(app.pid, |el, pid| el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(format!("PID {pid}")))),
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).truncate().child(app.name.clone()))
+                .when_some(app.pid, |el, pid| el.child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(format!("PID {pid}")))),
         )
         .into_any_element()
 }
@@ -125,7 +125,7 @@ pub fn register(r: &mut PluginRegistry) {
             cx,
         );
         let p: PanelCx = panel_cx.clone();
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + tokens::MD + EMPTY_H))));
+        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + header_h() + tokens::MD + EMPTY_H))));
         let sc = size_cell.clone();
         let panel = domain_view(
             crate::hub::Domains::PRIVACY,
@@ -135,7 +135,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let accent = readable(if st.any() { palette.urgent_coral } else { palette.primary }, palette);
                 let subtitle = if st.any() { crate::alerts::privacy_summary(&st) } else { t("Nothing in use").into() };
                 let mut col = div().flex().flex_col().gap(px(tokens::MD)).child(reveal(&p, 0, header("shield", accent, t("Privacy"), subtitle, palette, None)));
-                let mut h = PAD * 2.0 + HEADER_H;
+                let mut h = PAD * 2.0 + header_h();
                 if !st.any() {
                     h += tokens::MD + EMPTY_H;
                     col = col.child(empty_state("shield", t("All clear"), t("Apps using your microphone, camera or screen show up here"), EMPTY_H, palette));
@@ -144,7 +144,7 @@ pub fn register(r: &mut PluginRegistry) {
                         if apps.is_empty() {
                             continue;
                         }
-                        h += tokens::MD + SECTION_H_PX + SECTION_GAP_PX + apps.len() as f32 * (ROW_H + LIST_GAP_PX);
+                        h += tokens::MD + section_h_px() + SECTION_GAP_PX + apps.len() as f32 * (ROW_H + LIST_GAP_PX);
                         let list = div().flex().flex_col().gap(px(LIST_GAP_PX)).children(crate::components::lists::items(palette, LIST_GAP_PX, apps.iter().map(|a| app_row(a, glyph, palette))));
                         col = col.child(reveal(&p, i + 1, div().flex().flex_col().gap(px(SECTION_GAP_PX)).child(section(label, palette, None)).child(list)));
                     }

@@ -1206,8 +1206,8 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
         .items_center()
         .gap(px(tokens::SM))
         .child(icon("arch", SIDEBAR_ICON_PX, accent))
-        .child(div().flex_1().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Jannah")))
-        .when_some(item, |el, i| el.child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(catalog::reference(i, arabic))));
+        .child(div().flex_1().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Jannah")))
+        .when_some(item, |el, i| el.child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(catalog::reference(i, arabic))));
     // Whole, scrolling in the card when it is long; the panel's reader
     // (with a hadith's chain) is one link away.
     let body = item.map(|i| {
@@ -1215,7 +1215,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
         let tint = readable(palette.primary, palette);
         let words = panel::words(i);
         let arabic = (div().font_family(f.scripture.clone()).text_size(px(SIDEBAR_ARABIC_PX)).line_height(gpui::relative(line_em(&words))).text_right(), words);
-        let meaning = meaning.map(|m| (div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()), m.text));
+        let meaning = meaning.map(|m| (div().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()), m.text));
         let id = i.id;
         let open = link("jannah-sidebar-open", t("Open in the reader"), tint, move |cx| open_item(id, cx));
         compact("jannah-sidebar-text", &i.key, std::iter::once(arabic).chain(meaning), panel::end_label(i), accent, i.chain().is_some(), open, palette, window, cx)
@@ -1235,8 +1235,8 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(if done { t("Today's step · done") } else { t("Today's step") }))
-                    .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).truncate().child(t(p.title))),
+                    .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(if done { t("Today's step · done") } else { t("Today's step") }))
+                    .child(div().text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).truncate().child(t(p.title))),
             )
             .on_click(|_, _, cx| {
                 mark_step_done(cx);

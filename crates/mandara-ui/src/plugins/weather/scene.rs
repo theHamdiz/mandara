@@ -92,8 +92,10 @@ const BOLT_STEPS: u32 = 13;
 const BOLT_SPAN: (f32, f32) = (0.24, 0.95);
 /// The bolt's glow and its core: width and alpha.
 const BOLT_INKS: [(f32, f32); 2] = [(6.5, 0.22), (1.5, 0.96)];
-/// Darkens the text's side of the sky.
-const SCRIM: (f32, f32) = (0.44, 0.72);
+/// Darkens the text's side of the sky: how much, how far it stays so dark
+/// and where it ends (shares of the width). White words keep their contrast
+/// on a white cloud.
+const SCRIM: (f32, f32, f32) = (0.66, 0.26, 0.66);
 /// Haze over the ground in rain and snow.
 const HAZE: (f32, f32) = (0.55, 0.42);
 /// Sky gradient tint toward the theme accent (top, bottom).
@@ -151,7 +153,7 @@ fn cloud_inks(condition: Condition, day: bool) -> (&'static str, &'static str) {
     match (condition, day) {
         (Condition::Clear, true) => ("#ffffff", "#dfeaf6"),
         (Condition::Clear, false) => ("#a9b2ec", "#4a4f96"),
-        (Condition::PartlyCloudy, true) => ("#ffffff", "#8ba2c2"),
+        (Condition::PartlyCloudy, true) => ("#ffffff", "#a9bcd6"),
         (Condition::PartlyCloudy, false) => ("#6f7aa0", "#161c36"),
         (Condition::Cloudy, true) => ("#dde3ea", "#6f7f95"),
         (Condition::Cloudy, false) => ("#525c72", "#171c2a"),
@@ -610,12 +612,12 @@ fn lightning(window: &mut Window, s: &Stage, glow: Option<&Arc<RenderImage>>) {
 
 /// The text's side of the sky, a little darker.
 fn scrim(window: &mut Window, s: &Stage) {
-    let (alpha, reach) = SCRIM;
+    let (alpha, held, reach) = SCRIM;
     let dark = ink().dark;
     let w = s.w * reach;
     let angle = if s.rtl { ANGLE_RIGHT_DEG + HALF_TURN_DEG } else { ANGLE_RIGHT_DEG };
     let x = if s.rtl { s.x + s.w - w } else { s.x };
-    let scrim = fill(rect(x, s.y, w, s.h), linear_gradient(angle, linear_color_stop(dark.with_alpha(alpha).hsla(), 0.0), linear_color_stop(dark.with_alpha(0.0).hsla(), 1.0)));
+    let scrim = fill(rect(x, s.y, w, s.h), linear_gradient(angle, linear_color_stop(dark.with_alpha(alpha).hsla(), held / reach), linear_color_stop(dark.with_alpha(0.0).hsla(), 1.0)));
     window.paint_layer(s.bounds(), |window| window.paint_quad(scrim));
 }
 
