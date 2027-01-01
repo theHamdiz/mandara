@@ -10,9 +10,10 @@ use std::time::Duration;
 use gpui::{App, FontWeight};
 use mandara_config::ShellConfig;
 use mandara_config::desktop::{
-    ButtonDesign, CardStyle, ChipDesign, InputDesign, ProgressDesign, SliderDesign, SliderVisualizer,
-    SliderVisualizerRate, SliderVisualizerStyle, SurfaceCorners, ToggleDesign,
+    BadgeShape, ButtonDesign, CardStyle, ChipDesign, InputDesign, ListDesign, PressFeedback, ProgressDesign, SliderDesign, SliderVisualizer,
+    SliderVisualizerRate, SliderVisualizerStyle, SurfaceCorners, TileDesign, ToggleDesign,
 };
+use mandara_config::alerts::NotificationDesign;
 use mandara_config::surfaces;
 
 use crate::slider_visualizer::Tuning;
@@ -73,6 +74,15 @@ static CHIP_DESIGN: AtomicU8 = AtomicU8::new(0);
 static PROGRESS_DESIGN: AtomicU8 = AtomicU8::new(0);
 static SURFACE_CORNERS: AtomicU8 = AtomicU8::new(0);
 static CARD_STYLE: AtomicU8 = AtomicU8::new(0);
+static LIST_DESIGN: AtomicU8 = AtomicU8::new(0);
+static TILE_DESIGN: AtomicU8 = AtomicU8::new(0);
+static BADGE_SHAPE: AtomicU8 = AtomicU8::new(0);
+static PRESS_FEEDBACK: AtomicU8 = AtomicU8::new(0);
+/// `notifications.design`.
+static NOTIFICATION_DESIGN: AtomicU8 = AtomicU8::new(0);
+/// Weight of large titles and numbers (0: each one's own) and their scale.
+static DISPLAY_WEIGHT: AtomicU32 = AtomicU32::new(0);
+static DISPLAY_SCALE: AtomicU32 = AtomicU32::new(ONE_BITS);
 /// Body text weight, CSS scale.
 static WEIGHT: AtomicU32 = AtomicU32::new(mandara_config::defaults::FONT_WEIGHT_REGULAR as u32);
 
@@ -314,6 +324,74 @@ pub fn card_style() -> CardStyle {
     design(&CARD_STYLE, &CardStyle::ALL)
 }
 
+/// The design of lists (`style.list_design`).
+pub fn list_design() -> ListDesign {
+    design(&LIST_DESIGN, &ListDesign::ALL)
+}
+
+/// The design of quick settings tiles (`style.tile_design`).
+pub fn tile_design() -> TileDesign {
+    design(&TILE_DESIGN, &TileDesign::ALL)
+}
+
+/// The plate behind icons (`style.badge_shape`).
+pub fn badge_shape() -> BadgeShape {
+    design(&BADGE_SHAPE, &BadgeShape::ALL)
+}
+
+/// What a press looks like (`style.press_feedback`).
+pub fn press_feedback() -> PressFeedback {
+    design(&PRESS_FEEDBACK, &PressFeedback::ALL)
+}
+
+/// The design of notification cards (`notifications.design`).
+pub fn notification_design() -> NotificationDesign {
+    design(&NOTIFICATION_DESIGN, &NotificationDesign::ALL)
+}
+
+/// A large title's or number's designed size `px` at
+/// `typography.display_scale`.
+pub fn display_px(px: f32) -> f32 {
+    px * f32::from_bits(DISPLAY_SCALE.load(Ordering::Relaxed))
+}
+
+/// The room a large title or number designed `px` large needs over the tight
+/// line it was given, once it is scaled up.
+pub fn display_room(px: f32) -> f32 {
+    (display_px(px) - px).max(0.0) * ROOM_SHARE
+}
+
+/// How much of the added size goes into the line: figures fill about three
+/// quarters of theirs, and half keeps the air around them.
+const ROOM_SHARE: f32 = 0.5;
+
+/// The weight of a large title or number designed in `own`
+/// (`typography.display_weight`).
+pub fn display_weight(own: FontWeight) -> FontWeight {
+    match DISPLAY_WEIGHT.load(Ordering::Relaxed) {
+        0 => own,
+        weight => FontWeight(weight as f32),
+    }
+}
+
+/// The line height of text that sets none, as a share of its size (GPUI's).
+const LINE_SHARE: f32 = std::f32::consts::GOLDEN_RATIO;
+
+/// Large titles and numbers: the temperature, a panel's clock, a total.
+pub trait DisplayText: gpui::Styled + Sized {
+    /// Text designed `px` large in `weight`, in the display size and weight
+    /// the user picked. It keeps the line height it was designed with (the
+    /// scale's range fits figures and capitals in it), so no panel changes
+    /// its height.
+    fn display_text(self, px: f32, weight: FontWeight) -> Self {
+        let size = display_px(px);
+        let el = self.text_size(gpui::px(size)).font_weight(display_weight(weight));
+        if size == px { el } else { el.line_height(gpui::px(px * LINE_SHARE)) }
+    }
+}
+
+impl<E: gpui::Styled> DisplayText for E {}
+
 /// Body text weight.
 pub fn body_weight() -> FontWeight {
     FontWeight(WEIGHT.load(Ordering::Relaxed) as f32)
@@ -399,6 +477,14 @@ fn apply_from<S: StyleSource>(cfg: &ShellConfig) {
     store_design(&PROGRESS_DESIGN, &ProgressDesign::ALL, &st.progress_design);
     store_design(&SURFACE_CORNERS, &SurfaceCorners::ALL, &st.surface_corners);
     store_design(&CARD_STYLE, &CardStyle::ALL, &st.card_style);
+    store_design(&LIST_DESIGN, &ListDesign::ALL, &st.list_design);
+    store_design(&TILE_DESIGN, &TileDesign::ALL, &st.tile_design);
+    store_design(&BADGE_SHAPE, &BadgeShape::ALL, &st.badge_shape);
+    store_design(&PRESS_FEEDBACK, &PressFeedback::ALL, &st.press_feedback);
+    store_design(&NOTIFICATION_DESIGN, &NotificationDesign::ALL, &cfg.notifications.design);
+    let (weight, scale) = S::typography(cfg).display();
+    DISPLAY_WEIGHT.store(u32::from(weight), Ordering::Relaxed);
+    DISPLAY_SCALE.store(scale.to_bits(), Ordering::Relaxed);
     WEIGHT.store(
         u32::from(S::typography(cfg).weight.clamp(MIN_WEIGHT, MAX_WEIGHT)),
         Ordering::Relaxed,
@@ -487,6 +573,7 @@ struct LookKey {
     sidebar: mandara_config::SidebarConfig,
     panels: surfaces::PanelsConfig,
     osd: mandara_config::alerts::OsdConfig,
+    notifications: NotificationDesign,
     dock: mandara_config::workflow::DockConfig,
     switcher: mandara_config::workflow::SwitcherConfig,
     launcher: mandara_config::LauncherConfig,
@@ -504,6 +591,7 @@ impl LookKey {
             sidebar: c.sidebar.clone(),
             panels: c.panels.clone(),
             osd: c.osd.clone(),
+            notifications: c.notifications.design,
             dock: c.dock.clone(),
             switcher: c.switcher.clone(),
             launcher: c.launcher.clone(),
@@ -598,6 +686,12 @@ mod tests {
             surface_corners(),
             card_style(),
         );
+        assert_eq!((list_design(), tile_design(), badge_shape(), press_feedback()), Default::default());
+        assert_eq!((display_px(26.0), display_weight(FontWeight::SEMIBOLD)), (26.0, FontWeight::SEMIBOLD));
+        cfg.typography.display_weight = 800;
+        cfg.typography.display_scale = 1.25;
+        apply(&cfg);
+        assert_eq!((display_px(20.0), display_weight(FontWeight::SEMIBOLD)), (25.0, FontWeight(800.0)));
         assert_eq!(
             classic,
             (
@@ -630,6 +724,7 @@ mod tests {
                 ),
                 "{preset:?}"
             );
+            assert_eq!((list_design(), tile_design(), badge_shape(), press_feedback()), (d.list, d.tile, d.badge, d.press), "{preset:?}");
         }
         apply(&ShellConfig::default());
     }

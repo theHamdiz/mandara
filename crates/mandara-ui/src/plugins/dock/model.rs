@@ -475,10 +475,8 @@ pub fn pulse(t: f32) -> f32 {
 /// A ring spreading from under a launching icon `t` seconds in: its size
 /// (icon sizes) and opacity. A new ring starts every [`RIPPLE_S`].
 pub fn ripple(t: f32) -> (f32, f32) {
-    let x = (t.max(0.0) / RIPPLE_S).fract();
-    let ease = 1.0 - (1.0 - x).powi(3);
-    // Fades in over the first tenth so a new ring never pops.
-    (1.0 + (RIPPLE_REACH - 1.0) * ease, RIPPLE_ALPHA * (1.0 - x) * (x * 10.0).min(1.0))
+    let (spread, strength) = crate::components::ripple::ring((t.max(0.0) / RIPPLE_S).fract());
+    (1.0 + (RIPPLE_REACH - 1.0) * spread, RIPPLE_ALPHA * strength)
 }
 
 /// A launching icon's nudge `t` seconds in (Ripple draws a ring instead,

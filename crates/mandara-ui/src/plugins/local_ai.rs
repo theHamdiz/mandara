@@ -666,7 +666,7 @@ fn installed_row(
         .h(px(ROW_H))
         .flex_none()
         .px(px(ROW_PAD_X_PX))
-        .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
+        .rounded(px(crate::components::lists::radius(crate::style::radius(ROW_RADIUS_PX))))
         .bg(wash(WASH_FAINT, palette).hsla())
         .row()
         .items_center()
@@ -899,6 +899,7 @@ impl View {
                             )
                         })
                         .collect();
+                    let rows = crate::components::lists::items(palette, ROW_GAP_PX, rows);
                     blocks.push(
                         div()
                             .flex()

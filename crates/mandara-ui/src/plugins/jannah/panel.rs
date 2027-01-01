@@ -395,7 +395,10 @@ impl View {
                         Row::Collection(col, k) => collection_head(col, k, &palette, &scripture),
                         Row::Item(id) => {
                             let at = list_ids.iter().position(|x| *x == id).unwrap_or_default();
-                            item_row(("jannah-list-row", i), id, &m, &palette, &scripture, &shared, &ui, list_ids.clone(), at)
+                            // The items under one head are one list.
+                            let item = |row: Option<&Row>| matches!(row, Some(Row::Item(_)));
+                            let (first, last) = (i == 0 || !item(rows.get(i - 1)), !item(rows.get(i + 1)));
+                            crate::components::lists::item(usize::from(!first), 1 + usize::from(!first) + usize::from(!last), &palette, item_row(("jannah-list-row", i), id, &m, &palette, &scripture, &shared, &ui, list_ids.clone(), at))
                         }
                     })
                     .collect::<Vec<_>>()
@@ -947,7 +950,7 @@ fn paths(c: &Ctx) -> AnyElement {
                 .id(SharedString::from(format!("jannah-path-{id}-{i}")))
                 .px(px(PATH_ROW_PAD))
                 .py(px(tokens::SM))
-                .rounded(px(ROW_RADIUS))
+                .rounded(px(crate::components::lists::radius(ROW_RADIUS)))
                 .cursor_pointer()
                 .hover(move |st| st.bg(hover.hsla()))
                 .row()
@@ -971,7 +974,7 @@ fn paths(c: &Ctx) -> AnyElement {
         });
         let paths = PATHS.iter().filter(|p| catalog::same_group(&p.group, group)).count();
         col = col.child(section(t(label), palette, Some(caption(digits(tn("1 path", "{n} paths", paths, &[("n", &paths)])), palette).font_features(tabular_nums()).into_any_element()))).child(
-            glass_card(palette).rounded(px(c.radius)).p(px(tokens::XS)).flex().flex_col().children(rows),
+            super::super::panel_fx::list_card(palette, c.radius, tokens::XS).flex().flex_col().children(crate::components::lists::items(palette, 0.0, rows.map(IntoElement::into_any_element).collect())),
         );
     }
     col.into_any_element()
@@ -1077,7 +1080,7 @@ fn item_row(
         .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
-        .rounded(px(ROW_RADIUS))
+        .rounded(px(crate::components::lists::radius(ROW_RADIUS)))
         .cursor_pointer()
         .hover(move |st| st.bg(hover.hsla()))
         .flex()
@@ -1179,12 +1182,10 @@ fn saved(c: &Ctx) -> AnyElement {
         return empty_state("heart", t("Nothing saved yet"), t("Tap the heart on a verse or hadith to keep it here"), BODY_MIN, palette).into_any_element();
     }
     let list: Rc<[ItemId]> = ids.clone().into();
-    glass_card(palette)
-        .rounded(px(c.radius))
-        .p(px(tokens::XS))
+    super::super::panel_fx::list_card(palette, c.radius, tokens::XS)
         .flex()
         .flex_col()
-        .children(ids.iter().enumerate().map(|(i, id)| item_row(("jannah-saved", i), *id, &m, palette, &c.scripture, c.shared, c.ui, list.clone(), i)))
+        .children(ids.iter().enumerate().map(|(i, id)| crate::components::lists::item(i, ids.len(), palette, item_row(("jannah-saved", i), *id, &m, palette, &c.scripture, c.shared, c.ui, list.clone(), i))))
         .into_any_element()
 }
 
@@ -1285,7 +1286,7 @@ fn path_sheet(c: &Ctx, p: &'static Path) -> AnyElement {
                 .child(div().text_size(px(text::BODY)).child(crate::bidi::paragraph(t(p.line)))),
         )
         .child(section(t("EVIDENCE"), palette, Some(caption(digits(ids.len().to_string()), palette).font_features(tabular_nums()).into_any_element())))
-        .child(glass_card(palette).rounded(px(c.radius)).p(px(tokens::XS)).flex().flex_col().children(ids.iter().enumerate().map(|(i, id)| item_row(("jannah-evidence", i), *id, &m, palette, &c.scripture, c.shared, c.ui, ids.clone(), i))))
+        .child(super::super::panel_fx::list_card(palette, c.radius, tokens::XS).flex().flex_col().children(ids.iter().enumerate().map(|(i, id)| crate::components::lists::item(i, ids.len(), palette, item_row(("jannah-evidence", i), *id, &m, palette, &c.scripture, c.shared, c.ui, ids.clone(), i)))))
         .into_any_element()
 }
 

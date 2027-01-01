@@ -52,6 +52,7 @@ use super::panel_fx::{HEADER_H, PanelShape, SpectrumTap, TINT_FILL, alpha, big_s
 use crate::hub::Domains;
 use super::{domain_view, domain_view_observing, json, on_panel_open};
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::hub::hub;
 use crate::icons::icon;
@@ -308,8 +309,7 @@ fn channel_head(
             div()
                 .font_family(display)
                 .font_features(tabular_nums())
-                .text_size(px(VOLUME_TEXT_PX))
-                .font_weight(FontWeight::MEDIUM)
+                .display_text(VOLUME_TEXT_PX, FontWeight::MEDIUM)
                 .text_color(if ch.muted { palette.on_surface_variant.hsla() } else { palette.on_surface.hsla() })
                 .child(volume_text(volume)),
         )
@@ -399,7 +399,7 @@ fn muted_banner(palette: &MandaraPalette, radius: f32) -> impl IntoElement {
         .row()
         .items_center()
         .gap(px(BANNER_GAP_PX))
-        .child(icon_chip("volume-off", coral, BANNER_CHIP_PX))
+        .child(icon_chip("volume-off", coral, BANNER_CHIP_PX, palette))
         .child(
             div()
                 .flex_1()

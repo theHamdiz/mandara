@@ -65,6 +65,7 @@ use super::extras::caption;
 use super::panel_fx::{EXPIRY_MARGIN, HEADER_H, PILL_H_PX, dot_ring, duration_short, glass_card, header, partner, pill_button, readable, redraw_in, wash, WASH_IDLE_BAR};
 use super::{follow, model_view};
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::{icon, ring};
 use crate::kit::{format_duration, reveal, text, tokens};
@@ -568,7 +569,7 @@ fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &m
         .flex()
         .flex_col()
         .items_center()
-        .child(div().font_family(display).font_features(tabular_nums()).text_size(px(HERO_CLOCK_PX)).font_weight(FontWeight::MEDIUM).child(clock))
+        .child(div().font_family(display).font_features(tabular_nums()).display_text(HERO_CLOCK_PX, FontWeight::MEDIUM).child(clock))
         .child(caption(under, palette).text_center())
         .into_any_element();
     let dial = dot_ring(n.frac, HERO_RING_PX, HERO_DOTS, HERO_DOT_PX, ring_color, partner(ring_color).with_lightness(ring_color.lightness()), wash(WASH_IDLE_BAR, palette), inner);
@@ -678,8 +679,7 @@ impl Render for BreakOverlay {
         let inner = div()
             .font_family(f.display.clone())
             .font_features(tabular_nums())
-            .text_size(px(OVERLAY_CLOCK_PX))
-            .font_weight(FontWeight::MEDIUM)
+            .display_text(OVERLAY_CLOCK_PX, FontWeight::MEDIUM)
             .child(format_duration(left.as_secs() + u64::from(left.subsec_millis() > 0)))
             .into_any_element();
         let card = glass_card(&palette)

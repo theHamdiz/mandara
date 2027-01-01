@@ -35,9 +35,10 @@ use std::time::{Duration, Instant};
 
 use chrono::{Local, TimeZone};
 use gpui::{
-    AnyElement, App, AppContext as _, ElementId, Entity, FontStyle, FontWeight, HighlightStyle, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString,
+    AnyElement, App, AppContext as _, ElementId, Entity, FontStyle, FontWeight, HighlightStyle, Div, InteractiveElement, IntoElement, ObjectFit, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, StyledImage as _, UnderlineStyle, Window, div, img, prelude::FluentBuilder as _, px, size,
 };
+use mandara_config::alerts::NotificationDesign;
 use mandara_core::{ToGpui, oklab_gradient};
 use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
@@ -52,6 +53,7 @@ use super::panel_fx::{
 use crate::hub::Domains;
 use super::{domain_view, domain_view_observing, json};
 use crate::bidi::Bidi as _;
+use crate::components::surfaces::Surface as _;
 use crate::fonts::tabular_nums;
 use crate::hub::hub;
 use crate::icons::icon;
@@ -145,6 +147,15 @@ const ACTION_TEXT_PX: f32 = text::LABEL + 0.5;
 const ACTION_FILL_ALPHA: f32 = 0.14;
 const ACTION_HOVER_ALPHA: f32 = 0.22;
 const DISMISS_INSET_PX: f32 = 6.0;
+/// The header strip (`notifications.design = "strip"`): its height, leading
+/// padding, picture and bare glyph, the fill of its count, and the room over
+/// the title below it.
+const STRIP_H_PX: f32 = 36.0;
+const STRIP_PAD_PX: f32 = 10.0;
+const STRIP_ICON_PX: f32 = 22.0;
+const STRIP_GLYPH_SHARE: f32 = 0.72;
+const STRIP_COUNT_ALPHA: f32 = 0.14;
+const STRIP_TEXT_TOP_PX: f32 = 9.0;
 const DISMISS_PX: f32 = 24.0;
 
 // Card height estimate (sizes the panel before layout).
@@ -423,7 +434,10 @@ pub fn notification_icon(n: &Notification, size_px: f32, palette: &MandaraPalett
         Some(p) => img(thumbnail_source(p, size_px)).size(px(size_px)).flex_none().rounded(px(crate::style::radius(size_px * ICON_RADIUS_FRAC))).object_fit(ObjectFit::Cover).into_any_element(),
         // Shell-posted notifications name a Mandara icon (e.g. "timer").
         None => {
-            let accent = readable(palette.primary, palette);
+            let (accent, name) = (readable(palette.primary, palette), glyph_of(path));
+            if let Some(badge) = crate::components::badges::badge(crate::style::badge_shape(), name, name, palette.primary, size_px, palette) {
+                return badge.into_any_element();
+            }
             div()
                 .size(px(size_px))
                 .flex_none()
@@ -432,7 +446,7 @@ pub fn notification_icon(n: &Notification, size_px: f32, palette: &MandaraPalett
                 .row()
                 .items_center()
                 .justify_center()
-                .child(icon(crate::icons::ICON_NAMES.iter().find(|n| **n == path).copied().unwrap_or("bell"), size_px * ICON_GLYPH_FRAC, accent))
+                .child(icon(name, size_px * ICON_GLYPH_FRAC, accent))
                 .into_any_element()
         }
     }
@@ -494,12 +508,16 @@ pub struct CardStyle {
     pub hide_body: bool,
     /// Clicking the body invokes the sender's default action or opens its app.
     pub click_action: bool,
+    /// `notifications.design`.
+    pub design: NotificationDesign,
+    /// The card's place in a list whose rows are one block: `(index, count)`.
+    pub place: Option<(usize, usize)>,
 }
 
 impl CardStyle {
     /// The notification center and sidebar.
     pub fn list(cfg: &mandara_config::alerts::NotificationsConfig) -> Self {
-        Self { body_lines: BODY_LINES_COMPACT, scale: 1.0, show_actions: true, show_app_name: false, markup: cfg.markup, hide_body: false, click_action: true }
+        Self { body_lines: BODY_LINES_COMPACT, scale: 1.0, show_actions: true, show_app_name: false, markup: cfg.markup, hide_body: false, click_action: true, design: crate::style::notification_design(), place: None }
     }
 
     /// Popup toasts.
@@ -512,6 +530,8 @@ impl CardStyle {
             markup: cfg.markup,
             hide_body: cfg.privacy,
             click_action: cfg.click_action,
+            design: cfg.design,
+            place: None,
         }
     }
 }
@@ -559,13 +579,29 @@ fn body_text(n: &Notification, accent: mandara_theme::Color, markup: bool) -> An
 }
 
 /// One notification card (shared by the panel and the sidebar).
-pub fn notification_card(n: &Notification, palette: &MandaraPalette, compact: bool) -> AnyElement {
+pub fn notification_card(n: &Notification, palette: &MandaraPalette, compact: bool, place: Option<(usize, usize)>) -> AnyElement {
     let cfg = mandara_config::alerts::NotificationsConfig::default();
-    let mut style = CardStyle::list(&cfg);
+    let mut style = CardStyle { place, ..CardStyle::list(&cfg) };
     if !compact {
         style.body_lines = BODY_LINES_FULL;
     }
     notification_card_styled(n, palette, &style)
+}
+
+/// A notification in `design`, a picture for Studio: nothing in it can be
+/// pressed.
+pub fn sample(design: NotificationDesign, scale: f32, palette: &MandaraPalette) -> AnyElement {
+    let n = Notification {
+        id: u32::MAX,
+        app_name: t("Calendar").into(),
+        icon: "calendar".into(),
+        summary: t("Lunch").into(),
+        timestamp: Local::now().timestamp(),
+        read: true,
+        ..Default::default()
+    };
+    let style = CardStyle { scale, show_app_name: true, click_action: false, design, ..CardStyle::list(&Default::default()) };
+    div().relative().w_full().child(notification_card_styled(&n, palette, &style)).child(div().absolute().top_0().left_0().size_full().occlude()).into_any_element()
 }
 
 /// One notification card drawn with `style` (toasts use their settings).
@@ -636,41 +672,29 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
     } else {
         base
     };
+    // A list design rounds the cards of one app as a block.
+    let base = match style.place.filter(|_| crate::style::list_design() != crate::components::ListDesign::Classic) {
+        Some((i, count)) => base.with_corners(crate::components::lists::corners(crate::style::list_design(), i, count, crate::style::radius_scale())),
+        None => base,
+    };
     let show_body = !n.body.is_empty() && !style.hide_body;
-    base.id(("notification", id))
+    let base = base
+        .id(("notification", id))
         .relative()
         .text_start()
-        .p(z(CARD_PAD_PX))
-        .row()
-        .gap(z(CARD_GAP_PX))
         .when(can_open, |el| el.cursor_pointer())
         .on_click(move |_, _, cx| {
             if can_open { activation::open(target.clone(), cx); }
-        })
-        .child(notification_icon(n, CARD_ICON_PX * s, palette))
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .gap(z(TEXT_GAP_PX))
-                .when(style.show_app_name && !n.app_name.is_empty(), |el| {
-                    el.child(div().pad_end(z(DISMISS_CLEARANCE_PX)).truncate().text_size(z(APP_NAME_TEXT_PX)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(n.app_name.clone()))
-                })
-                .child(
-                    div()
-                        .row()
-                        .items_center()
-                        .gap(z(TITLE_GAP_PX))
-                        .pad_end(z(DISMISS_CLEARANCE_PX))
-                        .when(!n.read, |el| el.child(div().size(z(UNREAD_DOT_PX)).flex_none().rounded_full().bg(accent.hsla())))
-                        .child(div().flex_1().min_w(px(0.0)).truncate().font_weight(FontWeight::SEMIBOLD).text_size(z(text::BODY)).text_color(palette.on_surface.hsla()).child(crate::bidi::paragraph(n.summary.clone())))
-                        .when(n.repeats > 0, |el| {
-                            el.child(div().flex_none().px(z(COUNT_PAD_X_PX)).rounded_full().bg(palette.on_surface.with_alpha(COUNT_FILL_ALPHA).hsla()).text_size(z(COUNT_TEXT_PX)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(format!("×{}", n.repeats + 1)))
-                        })
-                        .child(div().text_size(z(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(ago(n.timestamp))),
-                )
+        });
+    let title = || div().flex_1().min_w(px(0.0)).truncate().font_weight(FontWeight::SEMIBOLD).text_size(z(text::BODY)).text_color(palette.on_surface.hsla()).child(crate::bidi::paragraph(n.summary.clone()));
+    let count = |fill: mandara_theme::Color, ink: mandara_theme::Color| div().flex_none().px(z(COUNT_PAD_X_PX)).rounded_full().bg(fill.hsla()).text_size(z(COUNT_TEXT_PX)).font_features(tabular_nums()).text_color(ink.hsla()).child(format!("×{}", n.repeats + 1));
+    let dismiss = |ink: mandara_theme::Color, side: f32| icon_button(("dismiss", id), "close", side * s, ink, None, move |_, cx| {
+        cx.stop_propagation();
+        send(cx, NotificationCommand::Dismiss(id))
+    });
+    // The words under the title, the progress and the buttons.
+    let rest = |el: Div| {
+        el
                 .when(show_body, |el| {
                     el.child(div().text_size(z(text::BODY_S)).line_height(z(body_line_px(&n.body))).text_color(palette.on_surface_variant.hsla()).when_some(lines(n, style), |el, most| el.clamp_text(most)).child(body_text(n, accent, style.markup)))
                 })
@@ -695,15 +719,90 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                             .child(div().h_full().w(gpui::relative(v)).rounded_full().bg(oklab_gradient(ANGLE_RIGHT_DEG, accent, panel_fx::partner(accent)))),
                     )
                 })
-                .when(has_actions, |el| el.child(div().pt(z(ACTIONS_TOP_PX)).child(actions))),
-        )
-        .child(
-            div().absolute().top(z(DISMISS_INSET_PX)).inset_end(z(DISMISS_INSET_PX)).child(icon_button(("dismiss", id), "close", DISMISS_PX * s, palette.on_surface_variant, None, move |_, cx| {
-                cx.stop_propagation();
-                send(cx, NotificationCommand::Dismiss(id))
-            })),
-        )
+                .when(has_actions, |el| el.child(div().pt(z(ACTIONS_TOP_PX)).child(actions)))
+    };
+    if style.design == NotificationDesign::Strip {
+        let (plate, ink) = crate::components::badges::container(if critical { palette.urgent_coral } else { palette.primary }, palette.is_dark);
+        let app = if n.app_name.is_empty() { SharedString::from(t("System")) } else { n.app_name.clone().into() };
+        let strip = div()
+            .h(z(STRIP_H_PX))
+            .flex_none()
+            .pad_start(z(STRIP_PAD_PX))
+            .pad_end(z(DISMISS_INSET_PX))
+            .row()
+            .items_center()
+            .gap(z(TITLE_GAP_PX))
+            .bg(plate.hsla())
+            .text_color(ink.hsla())
+            .child(strip_icon(n, STRIP_ICON_PX * s, plate, ink))
+            .child(div().flex_1().min_w(px(0.0)).truncate().text_size(z(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).child(app))
+            .when(n.repeats > 0, |el| el.child(count(ink.with_alpha(STRIP_COUNT_ALPHA), ink)))
+            .when(!n.read, |el| el.child(div().size(z(UNREAD_DOT_PX)).flex_none().rounded_full().bg(ink.hsla())))
+            .child(div().flex_none().text_size(z(text::LABEL)).font_features(tabular_nums()).child(ago(n.timestamp)))
+            .child(dismiss(ink, DISMISS_PX));
+        return crate::style::ClipRounded::clip_rounded(base)
+            .flex()
+            .flex_col()
+            .child(strip)
+            .child(rest(div().px(z(CARD_PAD_PX)).pt(z(STRIP_TEXT_TOP_PX)).pb(z(CARD_PAD_PX)).min_w(px(0.0)).flex().flex_col().gap(z(TEXT_GAP_PX)).child(div().row().child(title()))))
+            .into_any_element();
+    }
+    base.p(z(CARD_PAD_PX))
+        .row()
+        .gap(z(CARD_GAP_PX))
+        .child(notification_icon(n, CARD_ICON_PX * s, palette))
+        .child(rest(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(z(TEXT_GAP_PX))
+                .when(style.show_app_name && !n.app_name.is_empty(), |el| {
+                    el.child(div().pad_end(z(DISMISS_CLEARANCE_PX)).truncate().text_size(z(APP_NAME_TEXT_PX)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(n.app_name.clone()))
+                })
+                .child(
+                    div()
+                        .row()
+                        .items_center()
+                        .gap(z(TITLE_GAP_PX))
+                        .pad_end(z(DISMISS_CLEARANCE_PX))
+                        .when(!n.read, |el| el.child(div().size(z(UNREAD_DOT_PX)).flex_none().rounded_full().bg(accent.hsla())))
+                        .child(title())
+                        .when(n.repeats > 0, |el| el.child(count(palette.on_surface.with_alpha(COUNT_FILL_ALPHA), palette.on_surface_variant)))
+                        .child(div().text_size(z(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(ago(n.timestamp))),
+                ),
+        ))
+        .child(div().absolute().top(z(DISMISS_INSET_PX)).inset_end(z(DISMISS_INSET_PX)).child(dismiss(palette.on_surface_variant, DISMISS_PX)))
         .into_any_element()
+}
+
+/// The picture at the head of a strip: the app's own icon, or a badge in the
+/// strip's own tones the other way round.
+fn strip_icon(n: &Notification, side: f32, plate: mandara_theme::Color, ink: mandara_theme::Color) -> AnyElement {
+    use crate::components::badges;
+    let path = n.icon.strip_prefix("file://").unwrap_or(&n.icon);
+    if let Some(p) = resolve_icon(path, &n.app_name) {
+        return img(thumbnail_source(p, side)).size(px(side)).flex_none().rounded(px(crate::style::radius(side * ICON_RADIUS_FRAC))).object_fit(ObjectFit::Cover).into_any_element();
+    }
+    let name = glyph_of(path);
+    match badges::shape(crate::style::badge_shape(), name) {
+        Some(shape) => badges::plate(shape, side, ink, icon(name, side * badges::GLYPH_SHARE, plate)).into_any_element(),
+        None => icon(name, side * STRIP_GLYPH_SHARE, ink).into_any_element(),
+    }
+}
+
+/// The Mandara icon a notification of the shell's own names, or a bell.
+fn glyph_of(path: &str) -> &'static str {
+    crate::icons::ICON_NAMES.iter().find(|n| **n == path).copied().unwrap_or("bell")
+}
+
+/// How much taller a card is in `design` than a plain one.
+pub fn strip_extra(design: NotificationDesign) -> f32 {
+    match design {
+        NotificationDesign::Classic => 0.0,
+        NotificationDesign::Strip => STRIP_H_PX + STRIP_TEXT_TOP_PX - CARD_PAD_PX,
+    }
 }
 
 /// Rough rendered height of a card (for sizing the panel to its content).
@@ -719,7 +818,8 @@ fn card_height(n: &Notification) -> f32 {
     let actions = if n.actions.iter().any(|(k, _)| k != "default") { EST_ACTIONS_H } else { 0.0 };
     let note = if n.note.is_empty() { 0.0 } else { EST_NOTE_H };
     let progress = if n.progress.is_some() { EST_PROGRESS_H } else { 0.0 };
-    (EST_PAD_H + EST_TITLE_H + body + note + progress + actions).max(EST_MIN_CARD_H)
+    let card = (EST_PAD_H + EST_TITLE_H + body + note + progress + actions).max(EST_MIN_CARD_H);
+    card + strip_extra(crate::style::notification_design())
 }
 
 fn group_header(gi: usize, app: &str, list: &[&Notification], palette: &MandaraPalette) -> impl IntoElement {
@@ -871,8 +971,13 @@ fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&Panel
         let shown = &list[..take];
         h += tokens::MD + GROUP_HEAD_H + shown.iter().map(|n| card_height(n) + GROUP_GAP_PX).sum::<f32>();
         let mut group = div().flex().flex_col().gap(px(GROUP_GAP_PX)).child(group_header(gi, app, &list, palette));
-        for n in shown {
-            let card = notification_card(n, palette, true);
+        // In a list design the cards of an app are its rows.
+        let lists = crate::style::list_design();
+        let pull = if lists == crate::components::ListDesign::Grouped { crate::components::lists::gap(lists) - GROUP_GAP_PX } else { 0.0 };
+        h += pull * (take - 1) as f32;
+        for (i, n) in shown.iter().enumerate() {
+            let card = notification_card(n, palette, true, Some((i, take)));
+            let card = if i > 0 && pull != 0.0 { div().mt(px(pull)).child(card).into_any_element() } else { card };
             group = group.child(match swipe {
                 Some(swipe) => swipe.card(n.id, card),
                 None => card,

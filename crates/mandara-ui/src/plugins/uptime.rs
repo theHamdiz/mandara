@@ -431,7 +431,7 @@ fn row_view(r: &Row, palette: &MandaraPalette) -> AnyElement {
         .h(px(ROW_H))
         .flex_none()
         .px(px(ROW_PAD_X_PX))
-        .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
+        .rounded(px(crate::components::lists::radius(crate::style::radius(ROW_RADIUS_PX))))
         .bg(wash(WASH_FAINT, palette).hsla())
         .flex()
         .flex_col()
@@ -595,6 +595,7 @@ impl View {
             let list_h = (m.rows.len() as f32).min(VISIBLE_ROWS) * (ROW_H + ROW_GAP_PX) - ROW_GAP_PX;
             h += GAP + SECTION_H_PX + SECTION_GAP_PX + list_h;
             let rows: Vec<AnyElement> = m.rows.iter().map(|r| row_view(r, palette)).collect();
+            let rows = crate::components::lists::items(palette, ROW_GAP_PX, rows);
             blocks.push(
                 div()
                     .flex()

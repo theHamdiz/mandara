@@ -336,7 +336,7 @@ fn hero(s: &Status, busy: Option<&Busy>, palette: &MandaraPalette, cx: &App) -> 
         .row()
         .items_center()
         .gap(px(tokens::MD))
-        .child(icon_chip(os_glyph(me.map(|n| n.os.as_str()).unwrap_or_default()), accent, HERO_CHIP_PX))
+        .child(icon_chip(os_glyph(me.map(|n| n.os.as_str()).unwrap_or_default()), accent, HERO_CHIP_PX, palette))
         .child(
             div()
                 .flex_1()
@@ -442,7 +442,7 @@ fn peer_row(i: usize, n: &Node, palette: &MandaraPalette, cx: &App) -> AnyElemen
     let emerald = readable(palette.success_emerald, palette);
     let tint = if n.online { readable(palette.primary, palette) } else { palette.on_surface_variant };
     let dot = if n.online { emerald } else { palette.on_surface_variant.with_alpha(CHIP_IDLE_ALPHA) };
-    let glyph = div()
+    let plate = crate::components::badges::badge(crate::style::badge_shape(), os_glyph(&n.os), os_glyph(&n.os), tint, ROW_GLYPH_PX, palette).unwrap_or_else(|| div()
         .relative()
         .size(px(ROW_GLYPH_PX))
         .flex_none()
@@ -451,7 +451,8 @@ fn peer_row(i: usize, n: &Node, palette: &MandaraPalette, cx: &App) -> AnyElemen
         .row()
         .items_center()
         .justify_center()
-        .child(icon(os_glyph(&n.os), ROW_ICON_PX, tint))
+        .child(icon(os_glyph(&n.os), ROW_ICON_PX, tint)));
+    let glyph = plate
         .child(
             div()
                 .absolute()
@@ -473,7 +474,7 @@ fn peer_row(i: usize, n: &Node, palette: &MandaraPalette, cx: &App) -> AnyElemen
         .h(px(ROW_H))
         .flex_none()
         .px(px(ROW_PAD_X_PX))
-        .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
+        .rounded(px(crate::components::lists::radius(crate::style::radius(ROW_RADIUS_PX))))
         .bg(wash(super::panel_fx::WASH_FAINT, palette).hsla())
         .row()
         .items_center()
@@ -623,6 +624,7 @@ impl View {
                         h += GAP + SECTION_H_PX + SECTION_GAP_PX + list_h;
                         let label = tf("Devices · {online} of {total} online", &[("online", &s.online_count()), ("total", &n)]);
                         let rows: Vec<AnyElement> = s.peers.iter().enumerate().map(|(i, peer)| peer_row(i, peer, palette, cx)).collect();
+                        let rows = crate::components::lists::items(palette, ROW_GAP_PX, rows);
                         blocks.push(
                             div()
                                 .flex()

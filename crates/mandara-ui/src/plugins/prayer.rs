@@ -50,6 +50,7 @@ use serde_json::json;
 use super::{adhan, model_view, plugin_lang};
 use super::settings_cache::{ConfigSettings, SettingsCache};
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use super::panel_fx::{
     Cached, HEADER_CHIP_PX, HEADER_H, PanelShape, SMALL_ICON_PX, dot_ring, glass_card, glow, icon_chip, partner,
     percent_text, readable, redraw_in, rim,
@@ -609,7 +610,7 @@ fn header(txt: &Texts, palette: &MandaraPalette, arabic: SharedString) -> impl I
         .row()
         .items_center()
         .gap(px(tokens::MD))
-        .child(icon_chip("crescent", accent, HEADER_CHIP_PX))
+        .child(icon_chip("crescent", accent, HEADER_CHIP_PX, palette))
         .child(
             div()
                 .flex_1()
@@ -707,9 +708,8 @@ fn hero(day: &Day, txt: &Texts, clock: SharedString, palette: &MandaraPalette, a
                             div()
                                 .font_family(display)
                                 .font_features(tabular_nums())
-                                .text_size(px(HERO_CLOCK_PX))
+                                .display_text(HERO_CLOCK_PX, FontWeight::MEDIUM)
                                 .line_height(px(HERO_CLOCK_LINE_PX))
-                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(palette.on_surface.hsla())
                                 .child(clock),
                         )

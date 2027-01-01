@@ -34,7 +34,7 @@ use mandara_plugins::{CommandSpec, PanelCx, PanelSpec, PluginInstance, PluginMan
 use mandara_services::privacy::{AppUse, PrivacyState};
 use mandara_theme::MandaraPalette;
 
-use super::panel_fx::{ANGLE_DIAGONAL_DEG, HEADER_H, SECTION_H_PX, empty_state, glass_card, glow, header, partner, readable, section};
+use super::panel_fx::{ANGLE_DIAGONAL_DEG, HEADER_H, SECTION_H_PX, empty_state, glow, header, partner, readable, section};
 use super::{domain_view, json};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
@@ -72,14 +72,13 @@ fn categories(st: &PrivacyState) -> [(&'static str, &'static str, &[AppUse]); 3]
 
 fn app_row(app: &AppUse, glyph: &'static str, palette: &MandaraPalette) -> AnyElement {
     let coral = readable(palette.urgent_coral, palette);
-    glass_card(palette)
+    super::panel_fx::list_card(palette, crate::style::radius(ROW_RADIUS_PX), 0.0)
         .h(px(ROW_H))
         .px(px(ROW_PAD_X_PX))
-        .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
         .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
-        .child(
+        .child(crate::components::badges::badge(crate::style::badge_shape(), glyph, glyph, coral, ROW_GLYPH_PX, palette).unwrap_or_else(|| {
             div()
                 .size(px(ROW_GLYPH_PX))
                 .flex_none()
@@ -88,8 +87,8 @@ fn app_row(app: &AppUse, glyph: &'static str, palette: &MandaraPalette) -> AnyEl
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(glyph, ROW_ICON_PX, coral)),
-        )
+                .child(icon(glyph, ROW_ICON_PX, coral))
+        }))
         .child(
             div()
                 .flex_1()
@@ -146,7 +145,7 @@ pub fn register(r: &mut PluginRegistry) {
                             continue;
                         }
                         h += tokens::MD + SECTION_H_PX + SECTION_GAP_PX + apps.len() as f32 * (ROW_H + LIST_GAP_PX);
-                        let list = div().flex().flex_col().gap(px(LIST_GAP_PX)).children(apps.iter().map(|a| app_row(a, glyph, palette)));
+                        let list = div().flex().flex_col().gap(px(LIST_GAP_PX)).children(crate::components::lists::items(palette, LIST_GAP_PX, apps.iter().map(|a| app_row(a, glyph, palette)).collect()));
                         col = col.child(reveal(&p, i + 1, div().flex().flex_col().gap(px(SECTION_GAP_PX)).child(section(label, palette, None)).child(list)));
                     }
                 }

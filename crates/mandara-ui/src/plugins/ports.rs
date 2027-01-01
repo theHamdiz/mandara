@@ -53,10 +53,11 @@ use serde_json::json;
 use super::extras::{CONTROL_H, Flash, Segment, search_box, segmented, toast};
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, glow, header, partner, readable, scroll_list,
+    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, glow, header, partner, readable, rows_list,
     redraw_in,
 };
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::{icon_button, reveal, text, tokens};
@@ -714,7 +715,7 @@ fn stat(glyph: &'static str, label: &'static str, value: String, tint: Color, ra
                 .child(icon(glyph, STAT_ICON_PX, tint))
                 .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(label)),
         )
-        .child(div().font_features(tabular_nums()).text_size(px(STAT_VALUE_PX)).line_height(px(STAT_VALUE_LINE_PX)).font_weight(FontWeight::MEDIUM).child(value))
+        .child(div().font_features(tabular_nums()).display_text(STAT_VALUE_PX, FontWeight::MEDIUM).line_height(px(STAT_VALUE_LINE_PX)).child(value))
         .into_any_element()
 }
 
@@ -745,7 +746,7 @@ impl View {
         }
         let shape = PanelShape::of(cx);
         let card_r = shape.inner(PAD);
-        let row_r = (card_r - ROW_RADIUS_INSET_PX).max(ROW_MIN_RADIUS_PX);
+        let row_r = crate::components::lists::radius((card_r - ROW_RADIUS_INSET_PX).max(ROW_MIN_RADIUS_PX));
         let query = self.field.read(cx).value.clone();
         let flash = m.borrow().flash.current(window, cx);
         let lapses = m.borrow().armed_for();
@@ -817,7 +818,7 @@ impl View {
         } else if rows.is_empty() {
             empty_state("search", tf("No port matches \u{201c}{query}\u{201d}", &[("query", &query.trim())]), t("Try a port number or a process name"), EMPTY_H, palette).into_any_element()
         } else {
-            scroll_list("ports-list", list_h, ROW_GAP, rows)
+            rows_list("ports-list", list_h, ROW_GAP, rows, palette)
         };
 
         let height = PAD * 2.0 + HEADER_H + GAP + STATS_H + GAP + CONTROL_H + GAP + list_h;

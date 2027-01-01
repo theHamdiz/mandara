@@ -49,12 +49,17 @@ pub struct Tonal {
     pub surface_highest: Color,
 }
 
+/// The container of `accent` on a dark or light theme, and its content.
+pub fn container(accent: Color, is_dark: bool) -> (Color, Color) {
+    let pick = |(dark, light): (f32, f32)| if is_dark { dark } else { light };
+    let tone = |l: f32, chroma: f32| Color::oklch(l, accent.chroma() * chroma, accent.hue()).gamut_mapped();
+    (tone(pick(CONTAINER_L), CONTAINER_CHROMA), tone(pick(ON_CONTAINER_L), ON_CONTAINER_CHROMA))
+}
+
 impl Tonal {
     /// The roles of `p`.
     pub fn of(p: &MandaraPalette) -> Tonal {
-        let pick = |(dark, light): (f32, f32)| if p.is_dark { dark } else { light };
-        let container = |c: Color| Color::oklch(pick(CONTAINER_L), c.chroma() * CONTAINER_CHROMA, c.hue()).gamut_mapped();
-        let on = |c: Color| Color::oklch(pick(ON_CONTAINER_L), c.chroma() * ON_CONTAINER_CHROMA, c.hue()).gamut_mapped();
+        let (primary, secondary, tertiary) = (container(p.primary, p.is_dark), container(p.secondary, p.is_dark), container(p.tertiary, p.is_dark));
         let step = if p.is_dark { HIGHEST_STEP } else { -HIGHEST_STEP };
         // One step up the ladder, unless that costs the text its contrast
         // (a light theme whose text is only just readable on its high one).
@@ -63,12 +68,12 @@ impl Tonal {
         let enough = 4.5_f32.min(p.on_surface.contrast_ratio(high));
         let surface_highest = if p.on_surface.contrast_ratio(stepped) >= enough { stepped } else { high };
         Tonal {
-            primary_container: container(p.primary),
-            on_primary_container: on(p.primary),
-            secondary_container: container(p.secondary),
-            on_secondary_container: on(p.secondary),
-            tertiary_container: container(p.tertiary),
-            on_tertiary_container: on(p.tertiary),
+            primary_container: primary.0,
+            on_primary_container: primary.1,
+            secondary_container: secondary.0,
+            on_secondary_container: secondary.1,
+            tertiary_container: tertiary.0,
+            on_tertiary_container: tertiary.1,
             surface_highest,
         }
     }

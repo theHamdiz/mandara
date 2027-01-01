@@ -173,7 +173,7 @@ mod tests {
                             surface,
                             shadow: 0.0,
                         };
-                        let control = crate::kit::toggle_tile("home-toggle", "wifi-4", "Wi-Fi", None, active, &palette, |_, _| {});
+                        let control = crate::kit::tile("home-toggle", "wifi-4", "Wi-Fi", None, active, &palette, |_, _| {});
                         let mut tile = toggle(control, "home-toggle", Ornament::motif(super::super::Motif::Rings, 0.0), &palette, &tc, active);
                         assert_eq!(glow.borrow().inks.len(), usize::from(patterns));
                         assert_eq!(tile.style().box_shadow.as_ref().unwrap().len(), if surface == MenuTileSurface::Flat { 0 } else { 2 });

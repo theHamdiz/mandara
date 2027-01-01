@@ -53,7 +53,7 @@ use serde_json::json;
 
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_CHIP_PX, HEADER_H, PARTNER_HUE_DEG, PanelShape, SMALL_ICON_PX, ViewSet, scroll_list,
+    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_CHIP_PX, HEADER_H, PARTNER_HUE_DEG, PanelShape, SMALL_ICON_PX, ViewSet, rows_list,
     alpha, empty_state, glass_card, glow, header, readable, redraw_in,
 };
 use crate::bidi::Bidi as _;
@@ -1325,7 +1325,7 @@ impl View {
         }
         let shape = PanelShape::of(cx);
         let card_r = shape.inner(PAD);
-        let row_r = (card_r - ROW_RADIUS_INSET_PX).max(MIN_ROW_RADIUS_PX);
+        let row_r = crate::components::lists::radius((card_r - ROW_RADIUS_INSET_PX).max(MIN_ROW_RADIUS_PX));
         let mono = crate::fonts::fonts(cx).mono;
         let query = self.field.read(cx).value.clone();
         let q = query.trim().to_string();
@@ -1446,7 +1446,7 @@ impl View {
             };
             empty_state(glyph, title, hint, list_h, palette).into_any_element()
         } else {
-            scroll_list("svc-list", list_h, ROW_GAP, rows)
+            rows_list("svc-list", list_h, ROW_GAP, rows, palette)
         };
 
         let p = &self.p;

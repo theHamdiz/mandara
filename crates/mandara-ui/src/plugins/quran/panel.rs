@@ -410,7 +410,7 @@ impl View {
             let lang = mandara_i18n::language();
             uniform_list("quran-surahs", list.len(), move |range, _, _| {
                 let _lang = mandara_i18n::scoped(Some(lang));
-                range.filter_map(|i| list.get(i).map(|n| surah_row(*n, &book, here == Some(*n), &palette, &scripture, &shared, &ui))).collect::<Vec<_>>()
+                range.filter_map(|i| list.get(i).map(|n| crate::components::lists::item(i, list.len(), &palette, surah_row(*n, &book, here == Some(*n), &palette, &scripture, &shared, &ui)))).collect::<Vec<_>>()
             })
                 .h(px(list_h))
                 .w_full()
@@ -445,7 +445,7 @@ impl View {
                         .filter_map(|i| h.ayahs.get(i).map(|g| (i, *g)))
                         .map(|(i, g)| {
                             let (shared2, ui2) = (shared.clone(), ui.clone());
-                            ayah_row(("quran-hit", i), g, &book, &palette, &scripture, None, move |cx| open_reader(&shared2, &ui2, g, cx))
+                            crate::components::lists::item(i, h.ayahs.len(), &palette, ayah_row(("quran-hit", i), g, &book, &palette, &scripture, None, move |cx| open_reader(&shared2, &ui2, g, cx)))
                         })
                         .collect::<Vec<_>>()
                 })
@@ -1044,7 +1044,7 @@ fn surah_row(n: u16, book: &Arc<Book>, here: bool, palette: &MandaraPalette, scr
         .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
-        .rounded(px(ROW_RADIUS))
+        .rounded(px(crate::components::lists::radius(ROW_RADIUS)))
         .cursor_pointer()
         .hover(move |st| st.bg(hover.hsla()))
         .row()
@@ -1077,7 +1077,7 @@ pub(super) fn ayah_row(
         .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
-        .rounded(px(ROW_RADIUS))
+        .rounded(px(crate::components::lists::radius(ROW_RADIUS)))
         .cursor_pointer()
         .hover(move |st| st.bg(hover.hsla()))
         .flex()
@@ -1108,9 +1108,7 @@ fn saved(c: &Ctx) -> AnyElement {
     if marks.is_empty() {
         return empty_state("pin", t("Nothing saved yet"), t("Tap an ayah in the reader and bookmark it to keep it here"), BODY_MIN, palette).into_any_element();
     }
-    glass_card(palette)
-        .rounded(px(c.radius))
-        .p(px(tokens::XS))
+    super::super::panel_fx::list_card(palette, c.radius, tokens::XS)
         .flex()
         .flex_col()
         .children(marks.iter().enumerate().map(|(i, g)| {
@@ -1121,7 +1119,7 @@ fn saved(c: &Ctx) -> AnyElement {
                 toggle_bookmark(&shared2, r, cx);
             })
             .into_any_element();
-            ayah_row(("quran-saved", i), g, &c.book, palette, &c.scripture, Some(remove), move |cx| open_reader(&shared, &ui, g, cx))
+            crate::components::lists::item(i, marks.len(), palette, ayah_row(("quran-saved", i), g, &c.book, palette, &c.scripture, Some(remove), move |cx| open_reader(&shared, &ui, g, cx)))
         }))
         .into_any_element()
 }

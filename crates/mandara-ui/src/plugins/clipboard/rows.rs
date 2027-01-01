@@ -652,7 +652,7 @@ pub fn entry_row(e: &ClipEntry, rcx: &RowCx, palette: &MandaraPalette, actions: 
         .h(px(row_h(e, rcx.preview_lines)))
         .px(px(ROW_PAD_X_PX))
         .when(preview, |el| el.py(px(ROW_PAD_Y_PX)))
-        .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
+        .rounded(px(crate::components::lists::radius(crate::style::radius(ROW_RADIUS_PX))))
         .row()
         .when(preview, |el| el.items_start())
         .when(!preview, |el| el.items_center())

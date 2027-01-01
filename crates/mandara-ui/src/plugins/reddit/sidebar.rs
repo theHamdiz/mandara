@@ -52,7 +52,7 @@ pub(super) fn render(p: &MandaraPalette, window: &mut Window, cx: &mut App) -> A
     let open_sub = sub.clone();
     let mut column = glass_card(p).p(px(tokens::MD)).flex().flex_col().gap(px(tokens::SM))
         .child(div().id("reddit-card-head").cursor_pointer().row().items_center().gap(px(tokens::SM))
-            .child(icon_chip("messages", accent, CHIP_PX))
+            .child(icon_chip("messages", accent, CHIP_PX, p))
             .child(div().flex_1().min_w_0().flex().flex_col()
                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(sub.to_string()))
                 .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(if limited { t("Limited mode").to_string() } else { tr_sort(settings.sort) })))
@@ -99,7 +99,7 @@ fn no_community(p: &MandaraPalette) -> AnyElement {
     let accent = readable(p.primary, p);
     glass_card(p).p(px(tokens::MD)).flex().flex_col().gap(px(tokens::SM))
         .child(div().row().items_center().gap(px(tokens::SM))
-            .child(icon_chip("messages", accent, CHIP_PX))
+            .child(icon_chip("messages", accent, CHIP_PX, p))
             .child(div().flex_1().min_w_0().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(t("Reddit"))))
         .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(t("Follow a community to see its top posts here")))
         // A tab stop: Tab reaches it, and Enter or Space clicks it once

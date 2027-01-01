@@ -75,6 +75,23 @@ pub const LINK_PAD_X_PX: f32 = 7.0;
 /// Height of the edge fade on scrollable panel lists.
 pub const LIST_FADE_PX: f32 = 28.0;
 
+/// The card a list lies on, its corners `radius` and its padding `pad`. In
+/// the designs that fill the rows themselves there is none, only its height.
+pub fn list_card(palette: &MandaraPalette, radius: f32, pad: f32) -> Div {
+    if crate::style::list_design() == crate::components::ListDesign::Classic {
+        glass_card(palette).rounded(px(radius)).p(px(pad))
+    } else {
+        div().py(px(pad))
+    }
+}
+
+/// [`scroll_list`] of rows, in the list design picked under Themes →
+/// Components; the rows round themselves with
+/// [`crate::components::lists::radius`].
+pub fn rows_list(id: impl Into<ElementId>, height: f32, gap: f32, rows: Vec<AnyElement>, palette: &MandaraPalette) -> AnyElement {
+    scroll_list(id, height, gap, crate::components::lists::items(palette, gap, rows))
+}
+
 /// A fixed-height vertical scrolling list of `children` spaced by `gap`,
 /// fading scrolled edges smoothly to transparent.
 pub fn scroll_list(
@@ -1046,8 +1063,18 @@ pub fn dot_ring(
 /// Icon chip gradient alphas `(accent, partner)`.
 const ICON_CHIP_FILL: (f32, f32) = (0.22, 0.12);
 
-/// Gradient icon chip used at the head of every dashboard panel.
-pub fn icon_chip(icon_name: &'static str, accent: Color, side: f32) -> Div {
+/// Icon chip used at the head of every dashboard panel: a soft gradient, or
+/// the badge picked under Themes → Components (`style.badge_shape`).
+pub fn icon_chip(icon_name: &'static str, accent: Color, side: f32, palette: &MandaraPalette) -> Div {
+    icon_chip_as(crate::style::badge_shape(), icon_name, accent, side, palette)
+}
+
+/// [`icon_chip`] on a plate in `design`.
+pub fn icon_chip_as(design: crate::components::BadgeShape, icon_name: &'static str, accent: Color, side: f32, palette: &MandaraPalette) -> Div {
+    use crate::components::badges;
+    if let Some(badge) = badges::badge(design, icon_name, icon_name, accent, side, palette) {
+        return badge;
+    }
     div()
         .size(px(side))
         .flex_none()
@@ -1077,7 +1104,7 @@ pub fn header(
         .row()
         .items_center()
         .gap(px(HEADER_GAP_PX))
-        .child(icon_chip(icon_name, accent, HEADER_CHIP_PX))
+        .child(icon_chip(icon_name, accent, HEADER_CHIP_PX, palette))
         .child(
             div()
                 .flex_1()
@@ -1245,7 +1272,7 @@ pub fn pill_button_as(
     } else {
         crate::components::buttons::dress(
             el,
-            id,
+            id.clone(),
             PILL_H_PX,
             false,
             crate::components::buttons::Ink {
@@ -1257,7 +1284,8 @@ pub fn pill_button_as(
             Some(palette),
         )
     };
-    el.row()
+    crate::components::ripple::feedback(el, id, crate::components::buttons::radius(design, PILL_H_PX, 0.0), tint)
+        .row()
         .items_center()
         .gap(px(CHIP_GAP_PX))
         .cursor_pointer()

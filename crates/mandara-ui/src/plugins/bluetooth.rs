@@ -225,13 +225,13 @@ fn device_row(key: &'static str, i: usize, d: &BluetoothDevice, palette: &Mandar
         .id((key, i))
         .h(px(ROW_H))
         .px(px(ROW_PAD_X_PX))
-        .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
+        .rounded(px(crate::components::lists::radius(crate::style::radius(ROW_RADIUS_PX))))
         .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
         .cursor_pointer()
         .hover(move |s| s.bg(hover.hsla()))
-        .child(
+        .child(crate::components::badges::badge(crate::style::badge_shape(), device_icon(&d.icon), device_icon(&d.icon), palette.secondary, ROW_GLYPH_PX, palette).unwrap_or_else(|| {
             div()
                 .size(px(ROW_GLYPH_PX))
                 .flex_none()
@@ -240,8 +240,8 @@ fn device_row(key: &'static str, i: usize, d: &BluetoothDevice, palette: &Mandar
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(device_icon(&d.icon), ROW_ICON_PX, palette.on_surface_variant)),
-        )
+                .child(icon(device_icon(&d.icon), ROW_ICON_PX, palette.on_surface_variant))
+        }))
         .child(
             div()
                 .flex_1()
@@ -377,7 +377,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
                         .flex_col()
                         .gap(px(SECTION_GAP_PX))
                         .child(section(label, palette, None))
-                        .child(div().flex().flex_col().children(list.iter().enumerate().map(|(i, d)| device_row(key, i, d, palette)))),
+                        .child(div().flex().flex_col().children(list.iter().enumerate().map(|(i, d)| crate::components::lists::item(i, list.len(), palette, device_row(key, i, d, palette))))),
                 ));
                 idx += 1;
             }

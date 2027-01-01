@@ -53,8 +53,9 @@ use serde_json::json;
 
 use super::extras::{Flash, toast};
 use super::model_view;
-use super::panel_fx::{HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, pill_button, readable, rim, scroll_list};
+use super::panel_fx::{HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, pill_button, readable, rim, rows_list};
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::{reveal, text, tokens};
@@ -619,9 +620,8 @@ fn hero(mb: &Model, palette: &MandaraPalette, radius: f32) -> AnyElement {
             div()
                 .flex_none()
                 .font_features(tabular_nums())
-                .text_size(px(HERO_VALUE_PX))
+                .display_text(HERO_VALUE_PX, FontWeight::SEMIBOLD)
                 .line_height(px(HERO_VALUE_LINE_PX))
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if unseen > 0 { readable(palette.urgent_coral, palette).hsla() } else { palette.on_surface.hsla() })
                 .child(mb.crashes.len().to_string()),
         )
@@ -674,7 +674,7 @@ impl View {
         let flash = m.borrow().flash.current(window, cx);
         let shape = PanelShape::of(cx);
         let card_r = shape.inner(PAD);
-        let row_r = (card_r - ROW_RADIUS_INSET_PX).max(ROW_MIN_RADIUS_PX);
+        let row_r = crate::components::lists::radius((card_r - ROW_RADIUS_INSET_PX).max(ROW_MIN_RADIUS_PX));
         let (count, unseen, source, collecting, selected) = {
             let mb = m.borrow();
             (mb.crashes.len(), mb.unseen(), mb.source.clone(), mb.collecting, mb.selected.is_some())
@@ -707,7 +707,7 @@ impl View {
             (Source::Failed(e), _) => empty_state("alert", t("Couldn't read the crash log"), e.clone(), EMPTY_H, palette).into_any_element(),
             (Source::Ready, 0) if !collecting => empty_state("bug", t("Crashes aren't being collected"), t("systemd-coredump isn't set as the kernel's core handler"), EMPTY_H, palette).into_any_element(),
             (Source::Ready, 0) => empty_state("check", t("No crashes this week"), t("Apps that crash show up here"), EMPTY_H, palette).into_any_element(),
-            (Source::Ready, _) => scroll_list("crash-list", list_h, ROW_GAP, rows),
+            (Source::Ready, _) => rows_list("crash-list", list_h, ROW_GAP, rows, palette),
         };
         let hero_h = if show_hero { HERO_H + GAP } else { 0.0 };
         let height = PAD * 2.0 + HEADER_H + GAP + hero_h + list_h;
