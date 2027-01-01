@@ -23,6 +23,7 @@
 "Hyprland has no workspace for this place" = "이 위치에 대한 Hyprland 작업 공간이 없습니다"
 "Keep the widgets and their visualizers moving while tiled or fullscreen windows cover the desktop; off saves the GPU while they can't be seen" = "타일 또는 전체 화면 창이 데스크톱을 덮고 있어도 위젯과 시각화가 계속 움직입니다. 끄면 보이지 않는 동안 GPU를 아낍니다"
 "Kept: {paths}" = "유지됨: {paths}"
+"Liquid glass decides how clear this is: Themes → Liquid glass" = "투명도는 리퀴드 글래스에서 정합니다: 테마 → 리퀴드 글래스"
 "Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed." = "변경이 승인되기 전에 Mandara가 {minutes}분 후 기다림을 멈춰서 아무것도 바뀌지 않았습니다."
 "Install ffmpeg (with SVT-AV1 or libaom) and Mandara converts it for you, or convert it yourself: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm" = "ffmpeg(SVT-AV1 또는 libaom 포함)를 설치하면 Mandara가 변환해 줍니다. 직접 변환할 수도 있습니다: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm"
 "It plays as your wallpaper now." = "이제 배경화면으로 재생됩니다."

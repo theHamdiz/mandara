@@ -20,6 +20,7 @@ pub mod bars;
 pub mod context_menu_settings;
 pub mod desktop_settings;
 pub(crate) mod desktop_widgets_settings;
+pub(crate) mod glass_settings;
 pub(crate) mod grain_settings;
 mod integration_settings;
 mod local_ai_settings;
@@ -1091,6 +1092,11 @@ pub fn drop_in_locked(
 /// place of its control), e.g. the launcher's hover edge while the dock
 /// owns the bottom edge (`ShellConfig::launcher_hover_enabled`).
 pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
+    // (What liquid glass takes over comes last: a surface that is off says so.)
+    locked_by_itself(setting, cfg).or_else(|| glass_settings::locked(setting.path, cfg))
+}
+
+fn locked_by_itself(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
     if setting.path.starts_with("/studio/") && cfg.studio.is_none() {
         return Some(tk("Choose a Studio Look in Themes → Studio first."));
     }

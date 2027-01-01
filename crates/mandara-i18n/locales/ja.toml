@@ -183,6 +183,7 @@
 "Dark appearance" = "ダークモード"
 "For what Mandara itself opens. Other apps go by “Opens files and links”." = "Mandara 自身が開くもの用です。ほかのアプリは「ファイルとリンクを開くアプリ」に従います。"
 "Kept: {paths}" = "残したもの: {paths}"
+"Liquid glass decides how clear this is: Themes → Liquid glass" = "透明度はリキッドガラスで決まります：テーマ → リキッドガラス"
 "NetworkManager gave up (reason {reason})." = "NetworkManager が接続をあきらめました (理由 {reason})。"
 "Right-clicking empty bar space does nothing" = "バーの空き部分を右クリックしても何も起こりません"
 "Something Mandara changed in another app couldn't be put back: {error}" = "Mandara がほかのアプリで変更した内容の一部を元に戻せませんでした: {error}"

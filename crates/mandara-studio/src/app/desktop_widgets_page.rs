@@ -1835,7 +1835,10 @@ impl StudioView {
         }
         rows.push(choice_row(t("Plate"), id, "plate", look.plate, &PLATES, look_set(|l, v| l.plate = v), p, cx));
         if look.plate != Plate::None {
-            if look.plate == Plate::Glass {
+            // (A turned widget keeps the simple plate.)
+            if look.plate == Plate::Glass && widget.place.rotation == 0.0 && crate::registry::glass_settings::covers(cfg, |glass| glass.panels) {
+                rows.push(locked_control(t("Plate opacity"), t(crate::registry::glass_settings::DECIDES), p));
+            } else if look.plate == Plate::Glass {
                 rows.push(row(p, t("Plate opacity"), slider(id, "plate-op", look.plate_opacity, ranges::PLATE_OPACITY, 0.05, "", look_f32(|l, v| l.plate_opacity = v), p)));
             }
             rows.push(row(p, t("Plate corners"), slider(id, "plate-r", look.plate_radius, ranges::PLATE_RADIUS_PX, 1.0, " px", look_f32(|l, v| l.plate_radius = v), p)));
