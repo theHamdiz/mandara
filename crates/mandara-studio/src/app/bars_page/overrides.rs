@@ -39,6 +39,18 @@ fn edit(cx: &mut gpui::App, id: String, change: impl FnOnce(&mut BarOverride) + 
     });
 }
 
+/// Whether `id` is placed on the main bar, another bar or a side bar.
+pub(crate) fn on_a_bar(cfg: &ShellConfig, id: &str) -> bool {
+    let holds = |ids: &[String]| ids.iter().any(|x| x.as_str() == id);
+    let bar = |b: &mandara_config::BarConfig| holds(&b.left) || holds(&b.center) || holds(&b.right);
+    let side = |s: &mandara_config::side_bars::SideBarConfig| {
+        holds(&s.top) || holds(&s.middle) || holds(&s.bottom)
+    };
+    bar(cfg.bar())
+        || cfg.bars.bars.values().any(bar)
+        || (cfg.side_bars.enabled && (side(&cfg.side_bars.left) || side(&cfg.side_bars.right)))
+}
+
 fn line() -> Div {
     div().row().flex_wrap().items_center().gap(px(SPACE_8_PX))
 }

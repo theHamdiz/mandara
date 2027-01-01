@@ -1238,7 +1238,7 @@ impl StudioView {
         }
         // A settings deep link to a plugin without settings shows its details.
         // A bar widget always has its "On the bar" controls.
-        let view = if view == ModalView::Settings && manifest.zone.is_none() && plugin_settings(&manifest).is_empty() {
+        let view = if view == ModalView::Settings && !super::bars_page::on_a_bar(&mandara_ui::state::config(cx).read(cx).snapshot(), id) && plugin_settings(&manifest).is_empty() {
             ModalView::Detail
         } else {
             view
@@ -1400,7 +1400,7 @@ impl StudioView {
             ModalView::Detail => self.plugin_detail_body(&m, full_w, cfg, p, cx),
             ModalView::Settings => {
                 let body = self.plugin_settings_body(&m, full_w, cfg, p, cx);
-                if m.zone.is_none() {
+                if !super::bars_page::on_a_bar(cfg, &m.id) {
                     body
                 } else {
                     let section = self.bar_look_section(&m.id, false, cfg, p, cx);

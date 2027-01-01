@@ -10,6 +10,8 @@ Mandara looks flat and solid now, and liquid glass is yours to switch on.
 
 ### Improved
 
+- The main menu editor now also orders the side rail's shortcuts and switches
+  Home page cards off.
 - A widget's settings now have an **On the bar** section: capsule, colour, icon
   size and font (click the widget in Studio → Bars).
 - New drawer presets: dashboard, session and utilities, with up to 3 columns.

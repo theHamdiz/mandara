@@ -2005,6 +2005,8 @@ built-in grid; Studio → Bars edits it.
 ```toml
 [main_menu]
 columns = 4                 # 3 to 5
+rail = ["audio", "network"]  # side rail shortcuts in order; leave out for all
+home_hidden = ["volume"]    # profile | media | clock | toggles | volume
 
 [[main_menu.tiles]]
 id = "launcher"             # a built-in: its English name, dashed

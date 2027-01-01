@@ -1,12 +1,14 @@
 //! Bars → Items: the main menu's tile grid (`[main_menu]`).
 
 use gpui::{
-    AnyElement, ClickEvent, Context, IntoElement, ParentElement, SharedString,
+    AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, px,
 };
 use mandara_config::ShellConfig;
+use mandara_config::main_menu::{
+    CUSTOM, GridTile, HOME_CARDS, MAX_COLUMNS, MAX_TILES, MIN_COLUMNS,
+};
 use mandara_core::ToGpui as _;
-use mandara_config::main_menu::{CUSTOM, GridTile, MAX_COLUMNS, MAX_TILES, MIN_COLUMNS};
 use mandara_i18n::{t, tr};
 use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
@@ -169,6 +171,125 @@ impl StudioView {
                 update_config(cx, |c| c.main_menu = Default::default());
             }),
         );
-        list.child(add).child(form).child(reset).into_any_element()
+        let rail = self.menu_rail_rows(cfg, p, cx);
+        let home = self.menu_home_rows(cfg, p, cx);
+        list.child(add)
+            .child(form)
+            .child(rail)
+            .child(home)
+            .child(reset)
+            .into_any_element()
+    }
+
+    /// The side rail's shortcuts: order, and on or off.
+    fn menu_rail_rows(
+        &mut self,
+        cfg: &ShellConfig,
+        p: &MandaraPalette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let builtin: Vec<&str> = menu_panels().iter().map(|s| s.1).collect();
+        let shown = cfg.main_menu.rail_ids(&builtin);
+        // The shown ones in their order, then the ones switched off.
+        let mut rows: Vec<&str> = builtin
+            .iter()
+            .copied()
+            .filter(|id| !shown.iter().any(|s| s.as_str() == *id))
+            .collect();
+        let ordered = shown
+            .iter()
+            .filter_map(|s| builtin.iter().copied().find(|id| *id == s.as_str()));
+        rows.splice(0..0, ordered);
+        let mut list = div().row().flex_col().gap(px(SPACE_8_PX)).child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(t("Side rail")),
+        );
+        let n = shown.len();
+        for (i, id) in rows.into_iter().enumerate() {
+            let Some(&(_, _, label)) = menu_panels().iter().find(|s| s.1 == id) else {
+                continue;
+            };
+            let on = i < n;
+            let mut row = div().row().items_center().gap(px(SPACE_8_PX));
+            for (suffix, icon, name, enabled, to) in [
+                ("up", "arrow-up", t("Up"), on && i > 0, i.saturating_sub(1)),
+                ("down", "arrow-down", t("Down"), i + 1 < n, i + 1),
+            ] {
+                let key = format!("menu-rail-{id}-{suffix}");
+                let mut next = shown.clone();
+                if i < next.len() && to < next.len() {
+                    next.swap(i, to);
+                }
+                row = row.child(
+                    menu_button(key, icon, name, enabled, p).on_click(cx.listener(
+                        move |_, _: &ClickEvent, _, cx| {
+                            let next = next.clone();
+                            update_config(cx, move |c| c.main_menu.rail = Some(next));
+                        },
+                    )),
+                );
+            }
+            let mut flipped = shown.clone();
+            if on {
+                flipped.retain(|s| s.as_str() != id);
+            } else {
+                flipped.push(id.to_string());
+            }
+            let key = SharedString::from(format!("menu-rail-{id}-on"));
+            row = row.child(div().flex_1().child(tr(label))).child(
+                switch(key, tr(label), on, p).on_click(cx.listener(
+                    move |_, _: &ClickEvent, _, cx| {
+                        let flipped = flipped.clone();
+                        update_config(cx, move |c| c.main_menu.rail = Some(flipped));
+                    },
+                )),
+            );
+            list = list.child(row);
+        }
+        list
+    }
+
+    /// The Home page's cards, each on or off.
+    fn menu_home_rows(
+        &mut self,
+        cfg: &ShellConfig,
+        p: &MandaraPalette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut list = div().row().flex_col().gap(px(SPACE_8_PX)).child(
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(t("Home page")),
+        );
+        for card in HOME_CARDS {
+            let label = match card {
+                "profile" => t("Profile"),
+                "media" => t("Media"),
+                "clock" => t("Clock"),
+                "toggles" => t("Quick settings"),
+                _ => t("Volume"),
+            };
+            let on = cfg.main_menu.shows_home(card);
+            let key = SharedString::from(format!("menu-home-{card}"));
+            list = list.child(
+                div()
+                    .row()
+                    .items_center()
+                    .gap(px(SPACE_8_PX))
+                    .child(div().flex_1().child(label))
+                    .child(switch(key, label, on, p).on_click(cx.listener(
+                        move |_, _: &ClickEvent, _, cx| {
+                            update_config(cx, move |c| {
+                                c.main_menu.home_hidden.retain(|h| h.as_str() != card);
+                                if on {
+                                    c.main_menu.home_hidden.push(card.to_string());
+                                }
+                            });
+                        },
+                    ))),
+            );
+        }
+        list
     }
 }

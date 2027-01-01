@@ -3732,6 +3732,7 @@ Home Assistant returned no entity list
 Home Manager
 Home cards and action tiles in the main menu wear faint geometric patterns
 Home folder
+Home page
 Homepage
 Honour your parents
 Hook ran — see recent runs
@@ -8180,6 +8181,7 @@ Side bar
 Side by side
 Side inset
 Side pill
+Side rail
 Sidebar
 Sidebar card community
 Sidebar inset

@@ -996,25 +996,31 @@ fn home(
             window.request_animation_frame();
         }
     }
+    let menu = config(cx).read(cx).get().main_menu.clone();
     // The cards at the start share the toggles' height.
-    let left = div()
-        .flex_1()
-        .min_w(px(0.0))
-        .flex()
-        .flex_col()
-        .gap(px(tokens::SM))
-        .children(media(palette, tc, window, cx).map(|m| div().flex_1().flex().flex_col().child(m)))
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .child(clock(palette, tc, cx)),
-        );
-    let toggles = div()
-        .w(px(TOGGLES_W))
-        .flex_none()
-        .child(super::quick_settings::tiles_with(
+    let song = menu
+        .shows_home("media")
+        .then(|| media(palette, tc, window, cx))
+        .flatten();
+    let time = menu.shows_home("clock").then(|| clock(palette, tc, cx));
+    let left = (song.is_some() || time.is_some()).then(|| {
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(tokens::SM))
+            .children(song.map(|m| div().flex_1().flex().flex_col().child(m)))
+            .children(time.map(|c| div().flex_1().flex().flex_col().child(c)))
+    });
+    let toggles = menu.shows_home("toggles").then(|| {
+        // Alone on the row, the toggles take its whole width.
+        let frame = if left.is_some() {
+            div().w(px(TOGGLES_W)).flex_none()
+        } else {
+            div().flex_1()
+        };
+        frame.child(super::quick_settings::tiles_with(
             palette,
             p.monitor(),
             cx,
@@ -1031,35 +1037,43 @@ fn home(
                     active,
                 )
             },
-        ));
-    let volume = home_card(
-        "menu-home-volume",
-        Ornament::motif(Motif::Waves, -24.0),
-        palette,
-        &TileCx {
-            compact: true,
-            ..*tc
-        },
-    )
-    .child(super::audio::volume_row(p.progress() > 0.0, palette, window, cx));
-    div()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .gap(px(tokens::SM))
-        .child(reveal(p, 1, profile(palette, tc, window, cx)))
-        .child(fill(
+        ))
+    });
+    let volume = menu.shows_home("volume").then(|| {
+        home_card(
+            "menu-home-volume",
+            Ornament::motif(Motif::Waves, -24.0),
+            palette,
+            &TileCx {
+                compact: true,
+                ..*tc
+            },
+        )
+        .child(super::audio::volume_row(p.progress() > 0.0, palette, window, cx))
+    });
+    let who = menu
+        .shows_home("profile")
+        .then(|| profile(palette, tc, window, cx));
+    let mut page = div().flex_1().flex().flex_col().gap(px(tokens::SM));
+    if let Some(who) = who {
+        page = page.child(reveal(p, 1, who));
+    }
+    if left.is_some() || toggles.is_some() {
+        page = page.child(fill(
             p,
             2,
             div()
                 .flex_1()
                 .row()
                 .gap(px(tokens::SM))
-                .child(left)
-                .child(toggles),
-        ))
-        .child(reveal(p, 3, volume))
-        .into_any_element()
+                .children(left)
+                .children(toggles),
+        ));
+    }
+    if let Some(volume) = volume {
+        page = page.child(reveal(p, 3, volume));
+    }
+    page.into_any_element()
 }
 
 /// Home content uses the same configurable frame as the action tiles.
@@ -1559,7 +1573,9 @@ fn render(
     };
     let panels = &config(cx).read(cx).get().panels;
     let patterns = panels.menu_patterns;
+    let shortcuts = rail_shortcuts(config(cx).read(cx).get());
     let plan = rail_plan(
+        Page::ALL.len() + shortcuts.len(),
         panels.menu_rail_height,
         compact,
         patterns,
@@ -1642,7 +1658,7 @@ fn render(
                 .child(crate::bidi::paragraph(t("Panels"))),
         )
     });
-    for (i, (glyph, id, name)) in SHORTCUTS.into_iter().enumerate() {
+    for (i, (glyph, id, name)) in shortcuts.into_iter().enumerate() {
         rail = rail.child(slot(
             rail_button(("menu-shortcut", i), glyph, name, false).on_click(move |_, _, cx| {
                 shell(cx).update(cx, |s, cx| s.set_panel(Some(id.into()), cx))
@@ -1788,15 +1804,28 @@ struct RailPlan {
 
 /// The rail's buttons, rules and caption, top to bottom, with their gaps
 /// and padding: what a hugging rail is tall.
-fn rail_content_height(compact: bool) -> f32 {
-    let buttons = RAIL_BUTTONS as f32;
+fn rail_content_height(count: usize, compact: bool) -> f32 {
+    let buttons = count as f32;
     let rule = 1.0 + RAIL_GAP * 2.0;
     let caption = if compact { 0.0 } else { RAIL_CAPTION_H };
     let children = buttons + 1.0 + if compact { 0.0 } else { 1.0 };
     buttons * RAIL_BUTTON + rule + caption + RAIL_GAP * (children - 1.0) + tokens::XS * 2.0
 }
 
-/// How many buttons the rail holds (the pages and the panel shortcuts).
+/// The rail's shortcuts as `[main_menu]` orders them.
+fn rail_shortcuts(
+    cfg: &mandara_config::ShellConfig,
+) -> Vec<(&'static str, &'static str, &'static str)> {
+    let builtin: Vec<&str> = SHORTCUTS.iter().map(|s| s.1).collect();
+    cfg.main_menu
+        .rail_ids(&builtin)
+        .iter()
+        .filter_map(|id| SHORTCUTS.into_iter().find(|s| s.1 == id.as_str()))
+        .collect()
+}
+
+/// The built-in rail's button count.
+#[cfg(test)]
 const RAIL_BUTTONS: usize = Page::ALL.len() + SHORTCUTS.len();
 
 /// The rail's layout beside a panel whose content is `available` px tall.
@@ -1805,8 +1834,14 @@ const RAIL_BUTTONS: usize = Page::ALL.len() + SHORTCUTS.len();
 /// slot of one equal height, so the buttons spread from the rail's top to
 /// its foot (the divider and caption keep their size, halfway between the
 /// groups). A panel no taller than the buttons leaves nothing to stretch.
-fn rail_plan(mode: MenuRailHeight, compact: bool, patterns: bool, available: f32) -> RailPlan {
-    let content = rail_content_height(compact);
+fn rail_plan(
+    count: usize,
+    mode: MenuRailHeight,
+    compact: bool,
+    patterns: bool,
+    available: f32,
+) -> RailPlan {
+    let content = rail_content_height(count, compact);
     let room = available.max(content);
     match mode {
         MenuRailHeight::Hug => RailPlan {
@@ -1819,7 +1854,7 @@ fn rail_plan(mode: MenuRailHeight, compact: bool, patterns: bool, available: f32
         },
         MenuRailHeight::Stretch => {
             let spare = room - content;
-            let pitch = RAIL_BUTTON + spare / RAIL_BUTTONS as f32;
+            let pitch = RAIL_BUTTON + spare / count as f32;
             let lattice = if patterns && spare >= RAIL_LATTICE_MIN {
                 spare.min(RAIL_LATTICE_MAX)
             } else {
@@ -2029,7 +2064,7 @@ mod tests {
             MenuRailHeight::Hug
         );
         for compact in [true, false] {
-            let content = rail_content_height(compact);
+            let content = rail_content_height(RAIL_BUTTONS, compact);
             assert!(
                 content > RAIL_BUTTON * 10.0,
                 "ten buttons, a rule and their gaps"
@@ -2038,7 +2073,7 @@ mod tests {
                 // A tall panel (many quick toggles, large text) and the
                 // shipped one.
                 for tall in [content + 400.0, content + 60.0] {
-                    let hug = rail_plan(MenuRailHeight::Hug, compact, patterns, tall);
+                    let hug = rail_plan(RAIL_BUTTONS, MenuRailHeight::Hug, compact, patterns, tall);
                     assert_eq!(
                         (hug.stretch, hug.height, hug.spare, hug.pitch, hug.lattice),
                         (false, content, 0.0, RAIL_BUTTON, 0.0)
@@ -2048,7 +2083,7 @@ mod tests {
                         (tall - content) / 2.0,
                         "centred beside the panel"
                     );
-                    let stretched = rail_plan(MenuRailHeight::Stretch, compact, patterns, tall);
+                    let stretched = rail_plan(RAIL_BUTTONS, MenuRailHeight::Stretch, compact, patterns, tall);
                     assert!(stretched.stretch);
                     assert_eq!(stretched.height, tall, "as tall as the panel");
                     assert_eq!(stretched.group_top, 0.0, "from the rail's top");
@@ -2079,8 +2114,8 @@ mod tests {
                 }
                 // A short panel: nothing to stretch, no sliver of pattern.
                 for short in [content - 120.0, content, content + RAIL_LATTICE_MIN - 1.0] {
-                    let stretched = rail_plan(MenuRailHeight::Stretch, compact, patterns, short);
-                    let hug = rail_plan(MenuRailHeight::Hug, compact, patterns, short);
+                    let stretched = rail_plan(RAIL_BUTTONS, MenuRailHeight::Stretch, compact, patterns, short);
+                    let hug = rail_plan(RAIL_BUTTONS, MenuRailHeight::Hug, compact, patterns, short);
                     assert_eq!(
                         stretched.height,
                         short.max(content),

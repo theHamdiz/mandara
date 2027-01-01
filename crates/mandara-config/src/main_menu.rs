@@ -11,12 +11,20 @@ pub const MAX_TILES: usize = 15;
 pub const CUSTOM: &str = "custom";
 /// The built-in tile that must stay reachable while it is on offer.
 pub const DESKTOP_MENU: &str = "desktop-menu";
+/// The Home page's cards, by the ids `home_hidden` takes.
+pub const HOME_CARDS: [&str; 5] = ["profile", "media", "clock", "toggles", "volume"];
 
 /// `[main_menu]`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MainMenu {
     pub columns: usize,
+    /// The side rail's panel shortcuts in order (absent: the built-in ones).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rail: Option<Vec<String>>,
+    /// Home page cards switched off.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub home_hidden: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tiles: Vec<GridTile>,
 }
@@ -41,6 +49,8 @@ impl Default for MainMenu {
         Self {
             columns: MIN_COLUMNS,
             tiles: Vec::new(),
+            rail: None,
+            home_hidden: Vec::new(),
         }
     }
 }
@@ -69,6 +79,18 @@ impl GridTile {
 impl MainMenu {
     pub fn columns(&self) -> usize {
         self.columns.clamp(MIN_COLUMNS, MAX_COLUMNS)
+    }
+
+    pub fn shows_home(&self, card: &str) -> bool {
+        !self.home_hidden.iter().any(|c| c.as_str() == card)
+    }
+
+    /// The rail's shortcuts in order, given the built-in ids.
+    pub fn rail_ids(&self, builtin: &[&str]) -> Vec<String> {
+        match &self.rail {
+            Some(ids) => ids.clone(),
+            None => builtin.iter().map(|id| id.to_string()).collect(),
+        }
     }
 
     /// The tiles in order, given the ids of the built-ins on offer.
