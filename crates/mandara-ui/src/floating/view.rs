@@ -18,7 +18,7 @@
 //! while idle: springs step only while they move, and a settled card's
 //! content is a cached view that redraws only when its plugin notifies.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::bidi::Bidi as _;
 
@@ -74,6 +74,8 @@ const HIDDEN_EPSILON: f32 = 0.002;
 const HANDOFF_FRAMES: u8 = 2;
 /// Frames a card opened with the keyboard gets to focus what it types into.
 const TYPING_FRAMES: u32 = 30;
+/// How long after a press what it opens may still take the keyboard.
+const PRESS_FOCUS: Duration = Duration::from_millis(600);
 /// Card fade and controls reveal.
 const APPEAR_SPRING: SpringConfig = SpringConfig::new(320.0, 30.0, 1.0);
 const HOVER_SPRING: SpringConfig = SpringConfig::SNAPPY;
@@ -152,6 +154,11 @@ pub struct FloatingView {
     drag: Option<Drag>,
     /// The keyboard bridge is typing into this surface.
     keyboard: bool,
+    /// The last press or release on a card: what it focuses (a field, or
+    /// one that appears because of it) may take the keyboard.
+    pressed: Option<Instant>,
+    /// The focus the last look at it found.
+    looked: Option<gpui::WeakFocusHandle>,
 }
 
 fn chrome(cfg: &ShellConfig) -> Chrome {
@@ -200,6 +207,8 @@ impl FloatingView {
             cards: Vec::new(),
             drag: None,
             keyboard: false,
+            pressed: None,
+            looked: None,
         }
     }
 
@@ -426,6 +435,11 @@ impl FloatingView {
         cx.notify();
     }
 
+    /// Whether `id`'s card is drawn, also while it leaves.
+    pub fn shows(&self, id: &str) -> bool {
+        self.cards.iter().any(|c| c.id == id)
+    }
+
     /// Fades `id`'s card out where it is.
     pub fn begin_close(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let typing_here = self.typing_in(id, window, cx);
@@ -461,13 +475,39 @@ impl FloatingView {
 
     // ── Keyboard ─────────────────────────────────────────────────────────
 
-    /// After a press or a forwarded key: the bridge exists exactly while
-    /// something inside a card other than the card itself (a text field, a
-    /// keyboard-driven list) is focused.
+    /// After a forwarded key: typing goes on while something inside a card
+    /// other than the card itself (a text field, a keyboard-driven list) is
+    /// focused.
     pub fn sync_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wants = window
             .focused(cx)
             .is_some_and(|f| f != self.root_focus && !self.cards.iter().any(|c| c.focus == f));
+        self.set_typing(wants, window, cx);
+    }
+
+    /// The focus moved after a press: typing starts in what takes keys (a
+    /// text field, a game), and ends with a press on anything else, so a
+    /// button in a card never takes the keyboard from your window.
+    fn sync_pressed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wants = window.focused(cx).is_some_and(|f| super::takes_keys(&f));
+        self.set_typing(wants, window, cx);
+    }
+
+    /// Looks at the focus again when it moved within [`PRESS_FOCUS`] of a
+    /// press. Every focus change draws the surface, so nothing polls.
+    fn look_at_focus(&mut self, now: Instant, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = window.focused(cx).map(|f| f.downgrade());
+        if focused == self.looked {
+            return;
+        }
+        self.looked = focused;
+        if self.pressed.is_some_and(|at| now.saturating_duration_since(at) < PRESS_FOCUS) {
+            // After this frame: a field that just appeared says so as it draws.
+            cx.defer_in(window, |this, window, cx| this.sync_pressed(window, cx));
+        }
+    }
+
+    fn set_typing(&mut self, wants: bool, window: &mut Window, cx: &mut Context<Self>) {
         // Kept as it goes: Esc takes the focus away before typing ends.
         if wants
             && let Some(focused) = window.focused(cx)
@@ -951,11 +991,31 @@ impl Render for FloatingView {
             .text_start()
             .text_size(px(BASE_TEXT_PX * cfg.typography.scale))
             .font_weight(crate::style::body_weight())
-            .text_color(palette.on_surface.hsla())
-            // After any press: did it focus something that wants keys?
-            .capture_any_mouse_down(cx.listener(|_, _: &MouseDownEvent, window, cx| {
-                cx.defer_in(window, |this, window, cx| this.sync_keyboard(window, cx));
-            }));
+            .text_color(palette.on_surface.hsla());
+        self.look_at_focus(now, window, cx);
+        // Window-wide for the same reason as the drag below. A release
+        // counts too: buttons act on it, and may open a field.
+        let pressed = cx.entity().downgrade();
+        root = root.child(
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let down = pressed.clone();
+                    window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture {
+                            let _ = down.update(cx, |this, _| this.pressed = Some(Instant::now()));
+                        }
+                    });
+                    window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                        if phase == DispatchPhase::Capture {
+                            let _ = pressed.update(cx, |this, _| this.pressed = Some(Instant::now()));
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_0(),
+        );
         if self.drag.is_some() {
             // Window-wide, not on an element: the cards occlude everything
             // beneath them, so an element's move / release listeners would
@@ -1045,7 +1105,89 @@ fn pending_dock_handoffs_from<'a>(
 
 #[cfg(test)]
 mod tests {
+    use gpui::{AnyWindowHandle, AppContext as _, InputEvent as _, WindowHandle, point};
+
     use super::*;
+    use crate::text_field::TextField;
+
+    /// A panel with a field on top and a button that can have the focus
+    /// under it.
+    struct Panel(gpui::Entity<TextField>);
+    impl Render for Panel {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.0.clone()).child(div().id("button").focusable().tab_index(0).w_full().h(px(60.0)))
+        }
+    }
+
+    fn panel(window: &mut Window, cx: &mut App, _: PanelCx) -> mandara_plugins::PluginInstance {
+        let _ = window;
+        let field = cx.new(|cx| TextField::new(String::new(), "", true, std::rc::Rc::new(|_, _, _| {}), cx));
+        let size = std::rc::Rc::new(std::cell::Cell::new(gpui::size(px(300.0), px(200.0))));
+        mandara_plugins::PluginInstance { bar: None, panel: Some(PanelSpec { view: cx.new(|_| Panel(field)).into(), size }), sidebar: None, on_click: None, on_secondary_click: None }
+    }
+
+    fn floating(cx: &App) -> WindowHandle<FloatingView> {
+        cx.windows()[0].downcast().expect("the floating surface")
+    }
+
+    /// Presses `y` px under the top of the card's content, then draws what
+    /// that changed.
+    fn press(y: f32, cx: &mut App) {
+        let window = floating(cx);
+        let at = window.update(cx, |v, _, cx| {
+            let card = v.cards[0].bounds.target();
+            point(card.center().x, card.origin.y + px(chrome(&config(cx).read(cx).snapshot()).strip + y))
+        });
+        let at = at.expect("the surface");
+        AnyWindowHandle::from(window)
+            .update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(MouseDownEvent { button: MouseButton::Left, position: at, modifiers: Default::default(), click_count: 1, first_mouse: false }.to_platform_input(), cx);
+                window.dispatch_event(MouseUpEvent { button: MouseButton::Left, position: at, modifiers: Default::default(), click_count: 1 }.to_platform_input(), cx);
+                window.draw(cx).clear(cx);
+            })
+            .expect("the surface");
+    }
+
+    fn typing(cx: &mut App) -> bool {
+        floating(cx).update(cx, |v, _, _| v.keyboard).expect("the surface")
+    }
+
+    #[test]
+    fn a_press_types_into_fields_and_never_into_buttons() {
+        crate::test_app::run(&[
+            crate::test_app::font,
+            |cx| {
+                let mut registry = mandara_plugins::PluginRegistry::default();
+                crate::plugins::register_builtin(&mut registry);
+                cx.set_global(registry);
+                let window = cx.open_window(gpui::WindowOptions::default(), |_, cx| cx.new(|cx| FloatingView::new("screen".into(), (900.0, 700.0), cx))).expect("a window");
+                window
+                    .update(cx, |v, window, cx| {
+                        let build: BuildFn = std::rc::Rc::new(panel);
+                        let from = Some((bounds_at((200.0, 200.0), (300.0, 200.0)), true));
+                        v.add_card("panel", 0, &build, Placement { from, at: Some((200.0, 200.0)), ..Default::default() }, window, cx).expect("a card");
+                        let target = v.cards[0].bounds.target();
+                        v.cards[0].bounds.snap_to(target);
+                    })
+                    .expect("the surface");
+            },
+            |cx| press(12.0, cx),
+            |cx| {
+                assert!(typing(cx), "a field that was pressed takes the keyboard");
+                press(70.0, cx);
+            },
+            |cx| {
+                assert!(!typing(cx), "a button gives it back");
+                press(12.0, cx);
+            },
+            |cx| {
+                assert!(typing(cx));
+                press(150.0, cx);
+            },
+            |cx| assert!(!typing(cx), "so does the card around them"),
+        ]);
+    }
 
     #[test]
     fn pending_dock_handoffs_ignores_active_closing_and_already_handed_cards() {
