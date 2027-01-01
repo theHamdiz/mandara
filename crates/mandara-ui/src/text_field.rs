@@ -48,7 +48,7 @@ pub fn pad_x_px() -> f32 {
 const CLASSIC_PAD_X_PX: f32 = 12.0;
 /// A single-line field's height, unless [`TextField::height`] says more.
 fn field_h_px() -> f32 {
-    crate::m3::or(32.0, 44.0)
+    crate::m3::or(32.0, 38.0)
 }
 /// A multi-line field: its line height, and the space above and below.
 pub const LINE_PX: f32 = 19.0;
@@ -58,10 +58,10 @@ const CLASSIC_RADIUS_PX: f32 = 10.0;
 /// A search field ([`TextField::search`]): its magnifier, the button that
 /// empties it, and the room after that button.
 fn search_icon_px() -> f32 {
-    crate::m3::or(14.0, 20.0)
+    crate::m3::or(14.0, 18.0)
 }
 fn search_clear_px() -> f32 {
-    crate::m3::or(24.0, 32.0)
+    crate::m3::or(24.0, 28.0)
 }
 const SEARCH_PAD_END_PX: f32 = 4.0;
 
@@ -1308,7 +1308,7 @@ impl Render for TextField {
             .when_some(self.font.clone(), |el, f| el.font_family(f))
             .when_some(self.font_px, |el, s| el.text_size(px(s)))
             .text_color(if empty {
-                palette.on_surface_variant.with_alpha(0.6).hsla()
+                crate::glass::hint(&palette, 0.6).hsla()
             } else {
                 palette.on_surface.hsla()
             })

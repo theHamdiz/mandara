@@ -38,6 +38,7 @@ use mandara_core::spring::{MotionScope, motion_profile, time_scale};
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::glass::ReadOn as _;
 use crate::glass::Bodied as _;
 use super::ring_geom::{self as geom, Arc, Hit, Nav, Ring};
 use super::{Action, Entry};
@@ -1417,7 +1418,7 @@ impl Render for RingMenu {
                 this.drag_to(&output, p, true, window, cx);
             }))
             .child(ring)
-            .into_any_element()
+            .read_on(behind.as_ref())
     }
 }
 

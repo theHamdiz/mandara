@@ -10,12 +10,13 @@ use crate::components::buttons::{self, Ink};
 use crate::components::motion::{self, Feel};
 use crate::icons::icon;
 
-/// The small button, the usual one.
-pub const BUTTON_H: f32 = 40.0;
+/// The small button, the usual one, at the density Material gives to what a
+/// pointer uses.
+pub const BUTTON_H: f32 = 36.0;
 /// Side of a button's icon and the gap beside it.
-const ICON_PX: f32 = 20.0;
-const GAP_PX: f32 = 8.0;
-/// An icon button's glyph, as a share of its side (24 in 40).
+const ICON_PX: f32 = 18.0;
+const GAP_PX: f32 = 6.0;
+/// An icon button's glyph, as a share of its side (22 in 36).
 const GLYPH_SHARE: f32 = 0.6;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -49,14 +50,14 @@ pub struct Button {
     pub kind: ButtonKind,
     pub icon: Option<&'static str>,
     pub label: SharedString,
-    /// Its height: 40, or 32 where room is short.
+    /// Its height: [`BUTTON_H`], or [`SMALL_H`] where room is short.
     pub h: f32,
     /// What its words, icon and room are drawn at.
     pub scale: f32,
 }
 
 /// The height of a [`Button::small`].
-pub const SMALL_H: f32 = 32.0;
+pub const SMALL_H: f32 = 30.0;
 
 impl Button {
     pub fn new(kind: ButtonKind, icon: Option<&'static str>, label: impl Into<SharedString>) -> Self {
@@ -119,8 +120,8 @@ pub fn icon_button(id: impl Into<ElementId>, name: &'static str, side: f32, tone
         .on_click(move |_, window, cx| on_click(window, cx))
 }
 
-const CHIP_H: f32 = 32.0;
-const CHIP_ICON_PX: f32 = 18.0;
+const CHIP_H: f32 = 30.0;
+const CHIP_ICON_PX: f32 = 16.0;
 const CHIP_GAP_PX: f32 = 6.0;
 /// A chip's padding before its icon and after its words.
 const CHIP_PAD_PX: (f32, f32) = (8.0, 12.0);
@@ -161,11 +162,11 @@ pub fn filter_chip(el: Stateful<Div>, chosen: bool, p: &MandaraPalette) -> State
 
 /// The switch: a track with an outline while off, and a thumb that grows as
 /// it turns on.
-pub const SWITCH_W: f32 = 52.0;
-pub const SWITCH_H: f32 = 32.0;
+pub const SWITCH_W: f32 = 44.0;
+pub const SWITCH_H: f32 = 26.0;
 const SWITCH_OUTLINE: f32 = 2.0;
-const SWITCH_THUMB: (f32, f32) = (16.0, 24.0);
-const SWITCH_ICON: f32 = 16.0;
+const SWITCH_THUMB: (f32, f32) = (14.0, 20.0);
+const SWITCH_ICON: f32 = 14.0;
 
 /// The thumb at `t` of the way to on: its side and its start edge.
 fn thumb(t: f32) -> (f32, f32) {
@@ -208,8 +209,8 @@ mod tests {
 
     #[test]
     fn the_thumb_grows_and_stays_in_its_track() {
-        assert_eq!(thumb(0.0), (16.0, 8.0));
-        assert_eq!(thumb(1.0), (24.0, 24.0));
+        assert_eq!(thumb(0.0), (14.0, 6.0));
+        assert_eq!(thumb(1.0), (20.0, 21.0));
         for i in -2..=12 {
             let (side, start) = thumb(i as f32 / 10.0);
             assert!(start >= SWITCH_OUTLINE && start + side <= SWITCH_W - SWITCH_OUTLINE, "{i}");

@@ -330,7 +330,7 @@ pub(super) fn tiles_with(
                     // the hardware floor: the one slider reads as two ranges.
                     let marker = zone.map(|zone| {
                         let track = crate::slider::Size::Large.track();
-                        let d = crate::slider::Size::Large.dims();
+                        let d = crate::slider::Size::Large.drawn();
                         let rtl = crate::bidi::rtl();
                         let band = palette.primary.with_alpha(SOFTWARE_BAND_ALPHA).hsla();
                         let tick = palette.primary.hsla();

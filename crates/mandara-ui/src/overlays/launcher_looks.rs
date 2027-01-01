@@ -40,6 +40,7 @@ use mandara_i18n::{t, tk};
 use mandara_theme::{Color, MandaraPalette};
 
 use super::{Item, LauncherView, Run, format_number};
+use crate::glass::ReadOn as _;
 use crate::bidi::Bidi as _;
 use crate::components::glass;
 use crate::icons::icon;
@@ -58,7 +59,7 @@ const NAME_LINE_H: f32 = 15.0;
 const NAME_LINES: usize = 2;
 const TILE_PAD_BOTTOM: f32 = 8.0;
 fn tile_radius() -> f32 {
-    crate::m3::or(16.0, 20.0)
+    crate::m3::or(16.0, 18.0)
 }
 /// Column bounds of the grid.
 pub(super) const GRID_COLUMNS_MIN: usize = 3;
@@ -70,7 +71,7 @@ const REFLOW_MAX_ROWS: f32 = 1.5;
 pub(super) const REFLOW_SPRING: SpringConfig = SpringConfig::new(420.0, 32.0, 1.0);
 /// Category chips row.
 pub(super) fn chips_h() -> f32 {
-    crate::m3::or(30.0, 32.0)
+    30.0
 }
 const CHIP_PAD: f32 = 12.0;
 fn chip_gap() -> f32 {
@@ -78,7 +79,7 @@ fn chip_gap() -> f32 {
 }
 /// Section headings of grouped results.
 pub(super) fn header_h() -> f32 {
-    crate::m3::or(28.0, 36.0)
+    crate::m3::or(28.0, 32.0)
 }
 const HEADER_PAD_X: f32 = 12.0;
 const HEADER_PAD_BOTTOM: f32 = 4.0;
@@ -555,6 +556,7 @@ impl LauncherView {
         let choreo = mandara_core::choreo::choreography();
         let (opened, origin) = self.cascade;
         let glassy = crate::style::glass_controls();
+        let on_glass = crate::glass::lies_on_glass(&palette);
         let (material, tone) = (crate::m3::on(), crate::m3::Tone::secondary_container(&palette));
         for r in range {
             let mut row = div().row().w_full().h(px(g.tile_h));
@@ -608,7 +610,7 @@ impl LauncherView {
                             .clamp_text(NAME_LINES)
                             .text_size(px(text::body_s()))
                             .line_height(px(NAME_LINE_H))
-                            .when(selected, |el| el.text_color(if material { tone.fg } else { accent }.hsla()))
+                            .when(selected, |el| el.text_color(if material { tone.fg } else { accent }.hsla()).when(on_glass, |el| el.text_color(palette.on_surface.hsla()).font_weight(FontWeight::SEMIBOLD)))
                             .child(super::result_line(title_of(&item))),
                     )
                     .on_hover(hover)
@@ -628,7 +630,7 @@ impl LauncherView {
             return div().h(px(height)).flex().items_center().justify_center().text_color(palette.on_surface_variant.hsla()).child(t("No results")).into_any_element();
         }
         let rows = self.results.len().div_ceil(g.cols);
-        let mark = glass::mark(|| "launcher-tile-mark".into(), Some(crate::style::radius(tile_radius())), || readable(palette.primary, palette).with_alpha(SELECTED_ALPHA).hsla());
+        let mark = glass::mark(|| "launcher-tile-mark".into(), Some(crate::style::radius(tile_radius())), || if crate::glass::lies_on_glass(palette) { glass::mark_fill(palette) } else { readable(palette.primary, palette).with_alpha(SELECTED_ALPHA).hsla() });
         let grid = uniform_list("launcher-grid", rows, cx.processor(move |this, range: Range<usize>, window, cx| this.grid_rows(range, g, window, cx)))
             .track_scroll(&self.grid_scroll)
             .h(px(height))
@@ -782,7 +784,7 @@ impl LauncherView {
         let fill = if beacon { readable(palette.primary, palette).with_alpha(ROW_SELECTED_ALPHA) } else { palette.on_surface.with_alpha(0.08) };
         // (As glass it is a drop that flows there itself.)
         let radius = crate::style::radius(ROW_RADIUS);
-        let mark = glass::mark(|| "launcher-row-mark".into(), Some(radius), || fill.hsla());
+        let mark = glass::mark(|| "launcher-row-mark".into(), Some(radius), || if !beacon && crate::glass::lies_on_glass(palette) { glass::mark_fill(palette) } else { fill.hsla() });
         let (glassy, (under, over)) = (mark.is_some(), mark.unzip());
         let material = crate::m3::on() && !glassy;
         if material {
@@ -1119,7 +1121,7 @@ impl LauncherView {
             .child(bar_el.occlude())
             .children(buttons)
             .children(self.app_menu_element(&palette, window, cx))
-            .into_any_element()
+            .read_on(behind.as_ref())
     }
 
     /// The keyboard hints for the Classic surface.

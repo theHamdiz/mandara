@@ -40,6 +40,7 @@ use mandara_core::{FrameClock, SpringConfig, SpringValue, SurfaceRole, ToGpui};
 use mandara_i18n::{t, tf, tk};
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::glass::ReadOn as _;
 use crate::glass::Bodied as _;
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
@@ -55,23 +56,23 @@ pub mod ring_geom;
 
 /// Main card and flyout widths.
 pub fn menu_w() -> f32 {
-    crate::m3::or(300.0, 320.0)
+    crate::m3::or(300.0, 304.0)
 }
 pub fn sub_w() -> f32 {
-    crate::m3::or(244.0, 272.0)
+    crate::m3::or(244.0, 256.0)
 }
 /// Row height, card padding, separator band and corner radii.
 fn row_h() -> f32 {
-    crate::m3::or(32.0, 44.0)
+    crate::m3::or(32.0, 38.0)
 }
 fn pad() -> f32 {
     crate::m3::or(6.0, 8.0)
 }
 fn sep_h() -> f32 {
-    crate::m3::or(9.0, 17.0)
+    crate::m3::or(9.0, 13.0)
 }
 fn radius() -> f32 {
-    crate::m3::or(14.0, 20.0)
+    crate::m3::or(14.0, 18.0)
 }
 fn row_radius() -> f32 {
     crate::m3::or(9.0, 12.0)
@@ -84,7 +85,7 @@ fn row_gap() -> f32 {
     crate::m3::or(10.0, 12.0)
 }
 fn glyph_px() -> f32 {
-    crate::m3::or(15.0, 20.0)
+    crate::m3::or(15.0, 18.0)
 }
 /// Distance from the pointer, and least distance from the screen edges.
 const POINTER_GAP: f32 = 2.0;
@@ -933,7 +934,7 @@ impl Render for DesktopMenu {
             )
             .child(main.id("desktop-menu-card").occlude().absolute().left(px(x)).top(px(y + slide)).opacity(p.clamp(0.0, 1.0)))
             .children(sub)
-            .into_any_element()
+            .read_on(behind.as_ref())
     }
 }
 

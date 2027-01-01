@@ -158,7 +158,7 @@ const READABLE: f32 = 4.5;
 /// How bright dark glass may get and how dark light glass, as grays, whatever
 /// the text: still dark glass, and still light.
 const DARK_HIGH: (f32, f32) = (0.3, 0.42);
-const LIGHT_LOW: (f32, f32) = (0.55, 0.8);
+const LIGHT_LOW: (f32, f32) = (0.62, 0.8);
 /// How sharply it bends there.
 const SHARP: f32 = 3.5;
 /// How much stronger colours are than behind it: thick glass gathers them.
@@ -166,7 +166,7 @@ const COLOUR: f32 = 1.2;
 
 /// Where the band ends over a picture that suits the glass and over one that
 /// doesn't at all.
-const PEARL: (f32, f32) = (0.55, 0.76);
+const PEARL: (f32, f32) = (0.62, 0.76);
 const SMOKE: (f32, f32) = (0.42, 0.3);
 
 /// `other`: how much of the other kind a picture is, which starts to count

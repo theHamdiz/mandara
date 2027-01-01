@@ -37,6 +37,9 @@ use crate::bidi::Bidi as _;
 
 /// Material's field corner (`CornerExtraSmall`), px before the corner scale.
 pub const FIELD_RADIUS_PX: f32 = 4.0;
+/// A little rounder among the Material language's round containers
+/// (`CornerSmall`).
+const FIELD_RADIUS_M3_PX: f32 = 8.0;
 /// A multi-line pill field's corner (it can't be a full pill).
 const PILL_MULTILINE_RADIUS_PX: f32 = 16.0;
 /// Edge thickness at rest and while focused (Material's 1 and 2 dp).
@@ -79,14 +82,15 @@ pub struct Look {
 /// How a field in a non-classic `design` looks, `focused` or not.
 pub fn look(design: InputDesign, focused: bool, palette: &MandaraPalette) -> Look {
     let edge_px = if focused { EDGE_PX.1 } else { EDGE_PX.0 };
-    let edge_ink = if focused { palette.primary } else { palette.outline.with_alpha(EDGE_ALPHA) };
+    let ring = crate::glass::focus_edge(palette);
+    let edge_ink = if focused { ring } else { palette.outline.with_alpha(EDGE_ALPHA) };
     match design {
         InputDesign::Classic => Look { fill: Some(palette.surface_container_high), edge: None },
-        InputDesign::Filled => Look { fill: Some(palette.surface_container_high.tinted(palette.on_surface, FILLED_TINT)), edge: Some((if focused { palette.primary } else { palette.on_surface_variant }, edge_px)) },
+        InputDesign::Filled => Look { fill: Some(palette.surface_container_high.tinted(palette.on_surface, FILLED_TINT)), edge: Some((if focused { ring } else { palette.on_surface_variant }, edge_px)) },
         InputDesign::Outlined => Look { fill: None, edge: Some((edge_ink, edge_px)) },
-        InputDesign::Pill => Look { fill: Some(palette.surface_container_high), edge: focused.then_some((palette.primary, RING_PX)) },
+        InputDesign::Pill => Look { fill: Some(palette.surface_container_high), edge: focused.then_some((ring, RING_PX)) },
         InputDesign::Underline => Look { fill: None, edge: Some((edge_ink, edge_px)) },
-        InputDesign::Inset => Look { fill: Some(super::surfaces::sink(palette.surface_container_high, palette, INSET_SINK)), edge: focused.then_some((palette.primary, RING_PX)) },
+        InputDesign::Inset => Look { fill: Some(super::surfaces::sink(palette.surface_container_high, palette, INSET_SINK)), edge: focused.then_some((ring, RING_PX)) },
     }
 }
 
@@ -134,7 +138,7 @@ pub fn dress_invalid<E: Styled + ParentElement + FluentBuilder>(el: E, design: I
 }
 
 fn dress_as<E: Styled + ParentElement + FluentBuilder>(el: E, design: InputDesign, l: Look, multiline: bool, label: Option<(SharedString, Color)>, palette: &MandaraPalette) -> E {
-    let r = crate::style::radius(FIELD_RADIUS_PX);
+    let r = crate::style::radius(crate::m3::or(FIELD_RADIUS_PX, FIELD_RADIUS_M3_PX));
     let el = el.when_some(l.fill, |el, c| el.bg(c.hsla()));
     match design {
         InputDesign::Classic => el,

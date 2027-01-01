@@ -199,7 +199,7 @@ const TAB_MIN_PAD_X_PX: f32 = 5.0;
 /// The least of its name the active tab keeps there.
 const TAB_MIN_LABEL_PX: f32 = 28.0;
 fn tab_icon_px() -> f32 {
-    crate::m3::or(15.0, 20.0)
+    crate::m3::or(15.0, 18.0)
 }
 const TAB_GAP_PX: f32 = 2.0;
 fn strip_pad_px() -> f32 {
@@ -230,13 +230,13 @@ const STRIP_SPRING: SpringConfig = SpringConfig::new(300.0, 30.0, 1.0);
 const LABEL_SLACK_PX: f32 = 2.0;
 // Menu.
 fn menu_pad_px() -> f32 {
-    crate::m3::or(12.0, 12.0)
+    12.0
 }
 fn menu_radius_px() -> f32 {
-    crate::m3::or(16.0, 20.0)
+    crate::m3::or(16.0, 18.0)
 }
 fn menu_item_h_px() -> f32 {
-    crate::m3::or(32.0, 44.0)
+    crate::m3::or(32.0, 38.0)
 }
 fn menu_item_pad_x_px() -> f32 {
     crate::m3::or(10.0, 12.0)
@@ -245,14 +245,14 @@ fn menu_item_radius_px() -> f32 {
     crate::m3::or(9.0, 12.0)
 }
 fn menu_icon_px() -> f32 {
-    crate::m3::or(14.0, 20.0)
+    crate::m3::or(14.0, 18.0)
 }
 const ICON_TILE_PX: f32 = 34.0;
 const ICON_TILE_GLYPH_PX: f32 = 17.0;
 const SCRIM_ALPHA: f32 = 0.18;
 // Empty tab.
 fn empty_icon_px() -> f32 {
-    crate::m3::or(28.0, 40.0)
+    crate::m3::or(28.0, 36.0)
 }
 const EMPTY_PAD_Y_PX: f32 = 28.0;
 /// The shape an empty tab's icon sits on in Material.

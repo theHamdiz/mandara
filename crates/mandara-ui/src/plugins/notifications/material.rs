@@ -14,9 +14,9 @@ use super::{BODY_LINES_COMPACT, CardStyle, EST_CHARS_PER_LINE, MAX_ACTIONS, PERC
 use crate::bidi::Bidi as _;
 use crate::m3::{self, Button, ButtonKind, Tone};
 
-const PAD: f32 = 16.0;
+const PAD: f32 = 14.0;
 const GAP: f32 = 12.0;
-const ICON: f32 = 40.0;
+const ICON: f32 = 36.0;
 /// Between the lines of text, and over the progress and the buttons.
 const LINE_GAP: f32 = 2.0;
 const BLOCK_GAP: f32 = 8.0;

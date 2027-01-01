@@ -11,11 +11,11 @@ use crate::components::surfaces::Surface as _;
 
 /// Between two segments.
 pub const LIST_GAP: f32 = 2.0;
-const PAD_X: f32 = 16.0;
+const PAD_X: f32 = 14.0;
 const ITEM_GAP: f32 = 12.0;
 /// One line of text, and two.
-const ONE_LINE_H: f32 = 56.0;
-const TWO_LINE_H: f32 = 72.0;
+const ONE_LINE_H: f32 = 46.0;
+const TWO_LINE_H: f32 = 58.0;
 
 /// How tall an item with or without supporting text is.
 pub const fn item_height(two_lines: bool) -> f32 {

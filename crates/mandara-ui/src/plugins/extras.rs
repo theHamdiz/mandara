@@ -24,7 +24,7 @@ use crate::bidi::Bidi as _;
 
 /// Height of [`segmented`] and [`search_box`].
 pub fn control_h() -> f32 {
-    crate::m3::or(34.0, 40.0)
+    crate::m3::or(34.0, 36.0)
 }
 
 /// Height of [`section_tabs`] with `count` sections.

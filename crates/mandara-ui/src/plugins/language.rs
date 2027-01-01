@@ -98,7 +98,7 @@ const INITIAL_H_PX: f32 = 560.0;
 /// Which of the panel's blocks the languages are: after its head and hero.
 const LANGUAGES_BLOCK: usize = 2;
 fn header_row_px() -> f32 {
-    crate::m3::or(24.0, 56.0)
+    crate::m3::or(24.0, 46.0)
 }
 const HERO_H_PX: f32 = 86.0;
 const OPTION_STRIDE_PX: f32 = 60.0;

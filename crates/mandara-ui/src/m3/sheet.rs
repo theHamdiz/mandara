@@ -13,14 +13,14 @@ use crate::bidi::Bidi as _;
 use crate::scrollbar::{ScrollbarState, with_scrollbar};
 
 /// How wide panels are: a compact window.
-pub const PANEL_W: f32 = 412.0;
+pub const PANEL_W: f32 = 392.0;
 const PAD: f32 = 16.0;
 /// What a sheet adds above and below its blocks.
 pub const SHEET_PAD_Y: f32 = PAD * 1.5;
-const GAP: f32 = 16.0;
-pub(crate) const TOP_BAR_H: f32 = 56.0;
-const HERO_PAD: f32 = 20.0;
-const CARD_PAD: f32 = 16.0;
+const GAP: f32 = 12.0;
+pub(crate) const TOP_BAR_H: f32 = 48.0;
+const HERO_PAD: f32 = 16.0;
+const CARD_PAD: f32 = 14.0;
 /// A height within this of the last one is the same.
 const SAME_PX: f32 = 0.5;
 

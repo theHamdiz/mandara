@@ -37,7 +37,7 @@ pub(super) const RECENT_SHOWN: usize = 3;
 const PROBLEM_LINES: usize = 2;
 /// Height of a section title line in the panel.
 pub(super) fn section_h_px() -> f32 {
-    crate::m3::or(18.0, 28.0)
+    crate::m3::or(18.0, 24.0)
 }
 /// Display chips: height and the icon buttons on recent rows.
 pub(super) const CHIP_H_PX: f32 = 26.0;

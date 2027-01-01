@@ -119,13 +119,17 @@ impl Size {
         let mut d = self.dims();
         if self == Size::Standard {
             if material {
-                (d.track_h, d.handle_h, d.gap) = (16.0, 32.0, 6.0);
+                (d.track_h, d.handle_h, d.gap) = (12.0, 26.0, 5.0);
             }
             if glass {
                 // Its knob is wide, and stays inside the slider.
                 let half = glass_size(self).0 / 2.0;
                 (d.start_inset, d.end_inset) = (half, half);
             }
+        }
+        if self == Size::Large && material {
+            // The handle stands over a slimmer track.
+            d.track_h = 32.0;
         }
         d
     }
@@ -222,6 +226,8 @@ const BUBBLE_TEXT_PX: f32 = 11.0;
 /// The thick slider's icon: inset from the start, and size.
 const ICON_INSET_PX: f32 = 12.0;
 const ICON_PX: f32 = 17.0;
+/// Centred in the round end of Material's slimmer track.
+const ICON_INSET_M3_PX: f32 = 9.5;
 /// Muted fill alphas `(start, end)`.
 const MUTED_FILL: (f32, f32) = (0.45, 0.3);
 /// Gradient angles: along the reading direction.
@@ -379,14 +385,14 @@ impl Piece {
 /// Where value `v` sits along a thick slider `width` wide: the handle's
 /// centre, as the drag model maps the pointer (`Size::track`).
 fn value_x(v: f32, width: f32) -> f32 {
-    let d = Size::Large.dims();
+    let d = Size::Large.drawn();
     d.start_inset + v * (width - d.start_inset - d.end_inset).max(0.0)
 }
 
 /// Where a gap-free fill ends: at the value, reaching the slider's end at
 /// value 1 (the Continuous design's fill).
 fn open_fill_end(v: f32, width: f32) -> f32 {
-    (value_x(v, width) + Size::Large.dims().end_inset * v).min(width)
+    (value_x(v, width) + Size::Large.drawn().end_inset * v).min(width)
 }
 
 /// A glass knob, width and height: a thick slider's, and a thin one's.
@@ -399,7 +405,7 @@ const ICON_END_PX: f32 = ICON_INSET_PX + ICON_PX;
 /// (kept clear of the icon and inside the slider's end, so it stops short
 /// of the pointer only at the very ends).
 pub fn pill_pieces(width: f32, v: f32, press: f32) -> [Piece; 3] {
-    let d = Size::Large.dims();
+    let d = Size::Large.drawn();
     let (y, h, r) = ((d.h - d.track_h) / 2.0, d.track_h, d.track_h / 2.0);
     let rest = Piece { kind: PieceKind::Rest, x: 0.0, y, w: width, h, start_r: r, end_r: r };
     let fill = Piece { kind: PieceKind::Fill { t0: 0.0, t1: 1.0 }, x: 0.0, y, w: open_fill_end(v, width), h, start_r: r, end_r: r };
@@ -450,7 +456,7 @@ fn glass_knob(window: &mut Window, origin: gpui::Point<Pixels>, x: f32, y: f32, 
 /// over it up to the value. Outer ends are fully rounded, inner corners
 /// softly.
 pub fn segment_pieces(width: f32, v: f32) -> impl Iterator<Item = Piece> {
-    let d = Size::Large.dims();
+    let d = Size::Large.drawn();
     let (y, h, outer) = ((d.h - d.track_h) / 2.0, d.track_h, d.track_h / 2.0);
     let travel = (width - d.start_inset - d.end_inset).max(0.0);
     let at = open_fill_end(v, width);
@@ -480,7 +486,7 @@ pub fn segment_pieces(width: f32, v: f32) -> impl Iterator<Item = Piece> {
 /// swells it a little; `phase` moves it along. Nothing is drawn until the
 /// fill holds a whole wavelength.
 pub fn wave_dots(width: f32, v: f32, handle: bool, press: f32, phase: f32) -> impl Iterator<Item = (f32, f32)> {
-    let d = Size::Large.dims();
+    let d = Size::Large.drawn();
     let fill_end = if handle { value_x(v, width) - (d.handle_w / 2.0 + d.gap) } else { open_fill_end(v, width) };
     let (x0, x1) = (ICON_END_PX + WAVE_ICON_GAP_PX, fill_end - WAVE_END_GAP_PX);
     let n = if x1 - x0 >= WAVE_LENGTH_PX { ((x1 - x0) / WAVE_STEP_PX) as usize + 1 } else { 0 };
@@ -499,7 +505,7 @@ pub fn wave_dots(width: f32, v: f32, handle: bool, press: f32, phase: f32) -> im
 /// `presence` of the way into the visualizer: from past its icon to its
 /// end, clear of its handle, with `phase` the Wavy design's.
 pub fn sound_field(width: f32, v: f32, design: SliderDesign, handle: bool, phase: f32, presence: f32) -> Field {
-    let d = Size::Large.dims();
+    let d = Size::Large.drawn();
     let gapped = handle && matches!(design, SliderDesign::Classic | SliderDesign::Wavy);
     let grip = handle && design == SliderDesign::Continuous;
     let ride = (design == SliderDesign::Wavy).then_some((WAVE_AMPLITUDE_PX, phase));
@@ -549,7 +555,7 @@ pub fn sound_marker(width: f32, v: f32, design: SliderDesign, handle: bool, pres
             Some(knob)
         }
         SliderDesign::Continuous if handle => {
-            let d = Size::Large.dims();
+            let d = Size::Large.drawn();
             let (w, h) = (handle_width(&d, press), d.track_h * GRIP_H);
             let r = w.min(h) / 2.0;
             Some(Piece { kind: PieceKind::Grip, x: value_x(v, width) - w / 2.0 - GRIP_BACK_PX * (1.0 - presence), y: (d.h - h) / 2.0, w, h, start_r: r, end_r: r })
@@ -853,7 +859,7 @@ pub fn slider<R: IntoWrite>(id: ElementId, value: f32, size: Size, look: Look, p
     };
     let icon = look.icon.map(|name| {
         // The fill holds the icon at every value, zero too.
-        div().absolute().top_0().inset_start(px(ICON_INSET_PX)).h_full().flex().items_center().child(crate::icons::icon(name, ICON_PX, on_fill))
+        div().absolute().top_0().inset_start(px(crate::m3::or(ICON_INSET_PX, ICON_INSET_M3_PX))).h_full().flex().items_center().child(crate::icons::icon(name, ICON_PX, on_fill))
     });
     let bead = glass.then(|| {
         canvas(|_, _, _| {}, move |bounds, _, window, _| {

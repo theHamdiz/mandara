@@ -7,38 +7,46 @@
 use super::*;
 use crate::m3::{self, Tone};
 
-const WIDTH: f32 = 816.0;
-const RAIL_W: f32 = 196.0;
-const RAIL_COMPACT_W: f32 = 56.0;
+const WIDTH: f32 = 744.0;
+const RAIL_W: f32 = 180.0;
+const RAIL_COMPACT_W: f32 = 52.0;
 /// What stays free of the screen on either side of the menu.
 const SCREEN_MARGIN: f32 = 40.0;
-const PAD: f32 = 16.0;
-const GAP: f32 = 12.0;
+const PAD: f32 = 14.0;
+const GAP: f32 = 10.0;
+/// Between the rail's edge and its buttons, around the rule in it, and the
+/// rule's own inset.
+const RAIL_PAD: f32 = 6.0;
 const RULE_GAP: f32 = 6.0;
-const ROW_H: f32 = 44.0;
-const ROW_ICON_PX: f32 = 22.0;
-const AVATAR: f32 = 64.0;
-const ACTION: f32 = 40.0;
+const RULE_INSET: f32 = 8.0;
+const ROW_H: f32 = 36.0;
+const ROW_ICON_PX: f32 = 20.0;
+const AVATAR: f32 = 52.0;
+const ACTION: f32 = 36.0;
 /// The padding and icon of an action's card where the page holds the most
 /// rows: with its two lines it still fits them.
-const TIGHT_PAD: f32 = 8.0;
-const TIGHT_ACTION: f32 = 36.0;
-pub(super) const TOGGLES_W: f32 = 320.0;
+const TIGHT_PAD: f32 = 6.0;
+const TIGHT_ACTION: f32 = 30.0;
+pub(super) const TOGGLES_W: f32 = 300.0;
 
 /// One destination of the rail: a full pill, filled while its page is open.
 fn destination(id: (&'static str, usize), glyph: &'static str, label: &'static str, on: bool, compact: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
     let tone = Tone::secondary_container(p);
     let ink = if on { tone.fg } else { p.on_surface_variant };
     let hover = if on { tone.hovered() } else { p.on_surface.with_alpha(m3::HOVER) };
-    let row = m3::set(div(), m3::LABEL_LARGE).id(id).h(px(ROW_H)).flex_none().rounded_full().row().items_center().cursor_pointer().text_color(ink.hsla()).when(on, |el| el.bg(tone.bg.hsla())).hover(move |s| s.bg(hover.hsla()));
-    let row = crate::components::ripple::feedback(row, id, ROW_H / 2.0, ink).child(icon(glyph, ROW_ICON_PX, ink));
+    let row = m3::set(div(), m3::LABEL_LARGE).id(id).h(px(ROW_H)).flex_none().rounded(m3::corner(ROW_H / 2.0)).row().items_center().cursor_pointer().text_color(ink.hsla()).when(on, |el| el.bg(tone.bg.hsla())).hover(move |s| s.bg(hover.hsla()));
+    let row = crate::components::ripple::feedback(row, id, f32::from(m3::corner(ROW_H / 2.0)), ink).child(icon(glyph, ROW_ICON_PX, ink));
     if compact {
-        return row.w(px(RAIL_COMPACT_W)).justify_center();
+        return row.w_full().justify_center();
     }
     row.w_full().px(px(PAD)).gap(px(GAP)).child(div().flex_1().min_w(px(0.0)).truncate().text_start().child(crate::bidi::paragraph(tr(label))))
 }
 
-fn rail(now: Page, page: &Rc<Cell<Page>>, compact: bool, p: &MandaraPalette, window: &Window) -> gpui::Div {
+/// The rail: a container of its own beside the page, with the menu's pages at
+/// its head and the panels it leads to at its foot. Stretched, it is as tall
+/// as the page; else as tall as its buttons, its first one level
+/// with the title.
+fn rail(now: Page, page: &Rc<Cell<Page>>, compact: bool, stretch: bool, p: &MandaraPalette, window: &Window) -> gpui::Div {
     let view = window.current_view();
     let pages = Page::ALL.into_iter().enumerate().map(|(i, pg)| {
         let page = page.clone();
@@ -51,12 +59,24 @@ fn rail(now: Page, page: &Rc<Cell<Page>>, compact: bool, p: &MandaraPalette, win
         .into_iter()
         .enumerate()
         .map(|(i, (glyph, id, name))| destination(("menu-shortcut", i), glyph, name, false, compact, p).on_click(move |_, _, cx| shell(cx).update(cx, |s, cx| s.set_panel(Some(id.into()), cx))));
-    let heading = if compact {
-        div().mx(px(GAP)).my(px(RULE_GAP)).h(px(1.0)).bg(m3::Roles::of(p).outline_variant.hsla())
+    let between = if compact {
+        div().h(px(1.0)).mx(px(RULE_INSET)).bg(m3::Roles::of(p).outline_variant.hsla())
     } else {
-        div().px(px(PAD)).pt(px(GAP)).pb(px(crate::kit::tokens::XS)).child(m3::line(t("Panels"), m3::TITLE_SMALL, p.on_surface_variant))
+        div().px(px(PAD)).child(m3::line(t("Panels"), m3::LABEL_MEDIUM, p.on_surface_variant))
     };
-    div().w(px(if compact { RAIL_COMPACT_W } else { RAIL_W })).flex_none().flex().flex_col().children(pages).child(heading).children(shortcuts)
+    div()
+        .w(px(if compact { RAIL_COMPACT_W } else { RAIL_W }))
+        .flex_none()
+        .when(stretch, |el| el.flex_1())
+        .p(px(RAIL_PAD))
+        // Round its buttons' pills, at one distance all the way.
+        .rounded(m3::corner(ROW_H / 2.0 + RAIL_PAD))
+        .bg(Tone::surface(p).bg.hsla())
+        .flex()
+        .flex_col()
+        .children(pages)
+        .child(div().flex_1().py(px(RULE_GAP)).flex().flex_col().when(compact, |el| el.justify_center()).when(!compact, |el| el.justify_end()).child(between))
+        .children(shortcuts)
 }
 
 /// You: your picture and name, and what this computer is.
@@ -94,7 +114,7 @@ pub(super) fn profile(p: &MandaraPalette) -> gpui::AnyElement {
                 .flex_col()
                 .child(m3::line(me.name, m3::HEADLINE_SMALL, tone.fg))
                 .child(m3::line(about, m3::BODY_MEDIUM, tone.fg))
-                .child(m3::line(format!("Mandara {}", mandara_services::self_update::running_version()), m3::BODY_SMALL, tone.fg)),
+                .child(m3::line(format!("Mandara {}", mandara_services::self_update::running_version()), m3::BODY_SMALL, tone.fg).font_features(crate::fonts::tabular_nums())),
         )
         .into_any_element()
 }
@@ -129,6 +149,7 @@ pub(super) fn render(
     let now = page.get();
     let panels = &config(cx).read(cx).get().panels;
     let compact = panels.menu_rail == MenuRail::Compact;
+    let stretch = panels.menu_rail_height == MenuRailHeight::Stretch;
     let tc = TileCx { view: window.current_view(), glow, cover, patterns: false, calligraphy: false, compact: false, surface: MenuTileSurface::Flat, shadow: 0.0 };
     let actions = [
         m3::icon_button("menu-studio", "sliders", ACTION, None, p, |_, cx| {
@@ -159,8 +180,8 @@ pub(super) fn render(
         .row()
         .gap(px(PAD))
         .when_some(kept, |el, h| el.h(px(h)))
-        .child(reveal(panel, 0, rail(now, page, compact, p, window)))
-        .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(GAP)).child(m3::top_bar(tr(now.title()), None, actions, p)).child(div().flex_1().min_h(px(0.0)).flex().flex_col().child(body)));
+        .child(crate::kit::reveal_box(panel, 0).flex().flex_col().child(rail(now, page, compact, stretch, p, window)))
+        .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(tokens::SM)).child(m3::top_bar(tr(now.title()), None, actions, p)).child(div().flex_1().min_h(px(0.0)).flex().flex_col().child(body)));
     sheet.draw(width, [content.into_any_element()], p)
 }
 
@@ -171,8 +192,8 @@ mod tests {
     /// The page is at least as tall as the rail beside it.
     #[test]
     fn a_full_page_of_tiles_holds_both_lines_of_each() {
-        let rail = ROW_H * (Page::ALL.len() + SHORTCUTS.len()) as f32 + 2.0 * RULE_GAP + 1.0;
-        let rows = rail - m3::TOP_BAR_H - GAP - tokens::SM * (APPS_MAX_ROWS - 1) as f32;
+        let rail = ROW_H * (Page::ALL.len() + SHORTCUTS.len()) as f32 + 2.0 * (RULE_GAP + RAIL_PAD) + 1.0;
+        let rows = rail - m3::TOP_BAR_H - tokens::SM - tokens::SM * (APPS_MAX_ROWS - 1) as f32;
         let tile = 2.0 * TIGHT_PAD + TIGHT_ACTION + m3::TITLE_SMALL.line + m3::BODY_SMALL.line;
         assert!(tile <= rows / APPS_MAX_ROWS as f32, "{tile} in {rows}");
     }

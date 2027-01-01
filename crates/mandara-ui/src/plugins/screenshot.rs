@@ -55,7 +55,7 @@ const MAX_DELAY_S: u64 = 60;
 /// a capture no longer shows it.
 const PANEL_GONE: std::time::Duration = std::time::Duration::from_millis(120);
 fn panel_w_px() -> f32 {
-    crate::m3::or(400.0, 504.0)
+    crate::m3::or(400.0, 464.0)
 }
 /// The screenshot part of the panel: padding, the title line and three rows
 /// of tiles with their gaps (the recording section adds its own height).

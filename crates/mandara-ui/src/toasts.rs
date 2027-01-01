@@ -55,7 +55,7 @@ const SHADOW_ROOM_PX: f32 = 16.0;
 /// Height reserved per toast when sizing the surface (the tallest card:
 /// title, two body lines, progress and an action row), before scaling.
 fn toast_max_h_px() -> f32 {
-    crate::m3::or(168.0, 212.0)
+    crate::m3::or(168.0, 196.0)
 }
 /// Height assumed for a toast before its first layout.
 const TOAST_GUESS_H_PX: f32 = 84.0;
@@ -70,7 +70,7 @@ const SLIDE_PX: f32 = 44.0;
 const TOAST_ENTRANCE_SCALE: f32 = 0.75;
 const TOAST_PARALLAX_PX: f32 = 10.0;
 fn toast_radius_px() -> f32 {
-    crate::m3::or(16.0, 24.0)
+    crate::m3::or(16.0, 20.0)
 }
 const SHADOW_ALPHA: f32 = 0.22;
 const SHADOW_Y_PX: f32 = 3.0;
@@ -80,7 +80,7 @@ fn progress_h_px() -> f32 {
     crate::m3::or(2.5, 4.0)
 }
 fn progress_inset_px() -> f32 {
-    crate::m3::or(14.0, 24.0)
+    crate::m3::or(14.0, 20.0)
 }
 const PROGRESS_ALPHA: f32 = 0.7;
 const ANGLE_RIGHT_DEG: f32 = 90.0;

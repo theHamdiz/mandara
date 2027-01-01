@@ -159,7 +159,7 @@ const TILE_ICON: f32 = 22.0;
 const TILES_PER_ROW: usize = 3;
 /// The Look page: its one row of tiles, then the themes, three to a row.
 fn look_tiles_h() -> f32 {
-    crate::m3::or(84.0, 108.0)
+    crate::m3::or(84.0, 96.0)
 }
 const THEMES_PER_ROW: usize = 3;
 /// Theme rows shown without scrolling.

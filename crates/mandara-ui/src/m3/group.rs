@@ -13,7 +13,7 @@ use crate::components::surfaces::Surface as _;
 use crate::icons::icon;
 
 /// A group's height where buttons stand beside it.
-pub const GROUP_H: f32 = 40.0;
+pub const GROUP_H: f32 = 36.0;
 const GAP: f32 = 2.0;
 const PAD_X: f32 = 12.0;
 const ICON: f32 = 18.0;

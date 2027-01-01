@@ -99,7 +99,7 @@ const SECOND: Duration = Duration::from_secs(1);
 // ── Layout ───────────────────────────────────────────────────────────────
 
 fn panel_w() -> f32 {
-    crate::m3::or(360.0, 440.0)
+    crate::m3::or(360.0, 412.0)
 }
 const PAD: f32 = 14.0;
 const GAP: f32 = 12.0;
