@@ -18,6 +18,8 @@ use serde::Serialize;
 #[cfg(not(target_os = "freebsd"))]
 use zbus::Connection;
 #[cfg(not(target_os = "freebsd"))]
+use zbus::proxy::MethodFlags;
+#[cfg(not(target_os = "freebsd"))]
 use zbus::zvariant::{OwnedObjectPath, Value};
 
 use crate::actor::ServiceHandle;
@@ -50,6 +52,15 @@ const NM_STATE_CONNECTING: u32 = 40;
 const NM_STATE_CONNECTED_LOCAL: u32 = 50;
 #[cfg(not(target_os = "freebsd"))]
 const NM_STATE_CONNECTED_GLOBAL: u32 = 70;
+/// `NMActiveConnectionState`: the connection is going away.
+#[cfg(not(target_os = "freebsd"))]
+const NM_ACTIVE_CONNECTION_DEACTIVATING: u32 = 3;
+/// How long a connection being made is watched, and how often it is read:
+/// an address can take NetworkManager 45 s.
+#[cfg(not(target_os = "freebsd"))]
+const OUTCOME_LIMIT: Duration = Duration::from_secs(50);
+#[cfg(not(target_os = "freebsd"))]
+const OUTCOME_POLL: Duration = Duration::from_millis(400);
 /// Signals coalesced into one re-read (a scan fires dozens at once).
 #[cfg(not(target_os = "freebsd"))]
 const DEBOUNCE: Duration = Duration::from_millis(400);
@@ -164,8 +175,19 @@ async fn run(conn: &Connection, tx: &async_channel::Sender<NetworkState>, rx: &a
         }
         match next_wake(&mut signals, rx, DEBOUNCE, FALLBACK_POLL).await {
             Wake::Command(Envelope { command, reply: r }) => {
+                let joining = match &command {
+                    NetworkCommand::Connect { ssid, .. } if r.is_some() => Some(ssid.clone()),
+                    _ => None,
+                };
                 let result = execute(conn, command).await.map_err(|e| format!("{e:#}"));
-                reply(&r, result);
+                match (joining, result) {
+                    // NetworkManager only starts here: whoever asked hears how it ended.
+                    (Some(ssid), Ok(active)) => {
+                        let conn = conn.clone();
+                        runtime::spawn("network-join", async move { reply(&r, outcome(&conn, &active, &ssid).await) });
+                    }
+                    (_, result) => reply(&r, result),
+                }
             }
             Wake::Refresh => {}
             Wake::Closed => return Ok(()),
@@ -265,8 +287,21 @@ fn pick_ap<P>(aps: Vec<Candidate<P>>, with_psk: bool) -> Option<Candidate<P>> {
     aps.into_iter().filter(|a| if with_psk { a.psk } else { a.secured == any_secured }).max_by_key(|a| a.strength)
 }
 
-/// The saved profile to activate, of those for the network (`true`:
-/// secured). A secured one always goes to NetworkManager, whatever the scan
+/// A saved profile of the network being joined.
+#[cfg(not(target_os = "freebsd"))]
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Profile<P> {
+    path: P,
+    secured: bool,
+    /// NetworkManager can use it on this device right now: made for it, and
+    /// its network in range.
+    usable: bool,
+    priority: i32,
+    /// Unix time it last connected.
+    last_used: u64,
+}
+
+/// The saved profile to activate, of those for the network. A secured one always goes to NetworkManager, whatever the scan
 /// shows: it joins only an access point with that security, so an open twin
 /// can't downgrade it, and a hidden or unscanned real one still gets its
 /// chance. An open one only when nothing for this name is saved as secured
@@ -274,19 +309,64 @@ fn pick_ap<P>(aps: Vec<Candidate<P>>, with_psk: bool) -> Option<Candidate<P>> {
 /// secured network (NetworkManager fails it before asking for a password;
 /// earlier versions saved such profiles), and never joins an open twin of a
 /// secured network.
+///
+/// A network saved more than once: one NetworkManager can use here, then
+/// the higher priority, then the one used last, as it chooses itself. An
+/// old one (another Wi-Fi card, a former password) used to be taken when it
+/// came first in the list (#644).
 #[cfg(not(target_os = "freebsd"))]
-fn saved_profile<P, A>(profiles: Vec<(P, bool)>, aps: &[Candidate<A>]) -> Option<P> {
+fn saved_profile<P, A>(profiles: Vec<Profile<P>>, aps: &[Candidate<A>]) -> Option<P> {
     let open_ok = !aps.iter().any(|a| a.secured);
-    let mut pick = None;
-    for (path, secured) in profiles {
-        if secured {
-            return Some(path);
+    profiles.into_iter().filter(|p| p.secured || open_ok).max_by_key(|p| (p.secured, p.usable, p.priority, p.last_used)).map(|p| p.path)
+}
+
+/// How joining `ssid` ended, once NetworkManager knows. `active`: the
+/// connection it started.
+#[cfg(not(target_os = "freebsd"))]
+async fn outcome(conn: &Connection, active: &str, ssid: &str) -> Result<String, String> {
+    let started = std::time::Instant::now();
+    while started.elapsed() < OUTCOME_LIMIT {
+        let state = async { proxy(conn, NM, active, "org.freedesktop.NetworkManager.Connection.Active").await?.get_property::<u32>("State").await }.await;
+        match state {
+            Ok(NM_ACTIVE_CONNECTION_ACTIVATED) => return Ok(format!("connected to {ssid}")),
+            Ok(state) if state < NM_ACTIVE_CONNECTION_DEACTIVATING => {}
+            // Ended, or gone already.
+            _ => {
+                let (ours, reason) = why_ended(conn, active).await;
+                // Another network was chosen meanwhile.
+                if !ours {
+                    return Ok(format!("left {ssid}"));
+                }
+                return Err(join_failure(reason));
+            }
         }
-        if open_ok && pick.is_none() {
-            pick = Some(path);
-        }
+        async_io::Timer::after(OUTCOME_POLL).await;
     }
-    pick
+    Ok(format!("still connecting to {ssid}"))
+}
+
+/// Whether the Wi-Fi device has moved to no other connection than `active`,
+/// and why it stopped (`NMDeviceStateReason`).
+#[cfg(not(target_os = "freebsd"))]
+async fn why_ended(conn: &Connection, active: &str) -> (bool, u32) {
+    let Ok(Some(dev)) = wifi_device(conn).await else { return (true, 0) };
+    let Ok(dev) = proxy(conn, NM, dev.as_str(), "org.freedesktop.NetworkManager.Device").await else { return (true, 0) };
+    let now: OwnedObjectPath = dev.get_property("ActiveConnection").await.unwrap_or_default();
+    let (_, reason): (u32, u32) = dev.get_property("StateReason").await.unwrap_or_default();
+    (now.as_str() == "/" || now.as_str() == active, reason)
+}
+
+/// An `NMDeviceStateReason` in words.
+#[cfg(not(target_os = "freebsd"))]
+fn join_failure(reason: u32) -> String {
+    use mandara_i18n::{t, tf};
+    match reason {
+        5 | 6 | 15..=17 => t("The network gave this computer no address.").into(),
+        7 => t("The network needs a password, and none was given.").into(),
+        8..=11 => t("The network turned this computer away. Its password may have changed.").into(),
+        53 => t("The network is out of range.").into(),
+        _ => tf("NetworkManager gave up (reason {reason}).", &[("reason", &reason)]),
+    }
 }
 
 /// What a machine with no primary connection shows: connecting only while a
@@ -364,6 +444,8 @@ async fn read_state(conn: &Connection) -> Result<NetworkState> {
     Ok(state)
 }
 
+/// What was done; for [`NetworkCommand::Connect`] the path of the connection
+/// NetworkManager started.
 #[cfg(not(target_os = "freebsd"))]
 async fn execute(conn: &Connection, command: NetworkCommand) -> Result<String> {
     let nm = proxy(conn, NM, NM_PATH, NM).await?;
@@ -391,27 +473,34 @@ async fn execute(conn: &Connection, command: NetworkCommand) -> Result<String> {
             // Reuse a saved profile for this SSID if one fits the network.
             let settings = proxy(conn, NM, "/org/freedesktop/NetworkManager/Settings", "org.freedesktop.NetworkManager.Settings").await?;
             let saved: Vec<OwnedObjectPath> = settings.call("ListConnections", &()).await?;
+            let device = proxy(conn, NM, dev.as_str(), "org.freedesktop.NetworkManager.Device").await?;
+            let usable: Vec<OwnedObjectPath> = device.get_property("AvailableConnections").await.unwrap_or_default();
             let mut profiles = Vec::new();
             for path in saved {
                 // A profile restricted to another account (or gone since the
                 // listing) can't be read: it isn't this user's, so skip it.
                 let Ok(c) = proxy(conn, NM, path.as_str(), "org.freedesktop.NetworkManager.Settings.Connection").await else { continue };
                 let Ok(cfg) = c.call::<_, _, HashMap<String, HashMap<String, zbus::zvariant::OwnedValue>>>("GetSettings", &()).await else { continue };
-                let matches = cfg
-                    .get("802-11-wireless")
-                    .and_then(|w| w.get("ssid"))
-                    .and_then(|v| Vec::<u8>::try_from(v.try_clone().ok()?).ok())
-                    .is_some_and(|bytes| ssid_from_bytes(&bytes) == ssid);
-                if matches {
-                    profiles.push((path, cfg.contains_key("802-11-wireless-security")));
+                let value = |setting: &str, key: &str| cfg.get(setting).and_then(|s| s.get(key)).and_then(|v| v.try_clone().ok());
+                let matches = value("802-11-wireless", "ssid").and_then(|v| Vec::<u8>::try_from(v).ok()).is_some_and(|bytes| ssid_from_bytes(&bytes) == ssid);
+                // A hotspot of this computer's own is not a network to join.
+                let own = value("802-11-wireless", "mode").and_then(|v| String::try_from(v).ok()).is_some_and(|mode| mode == "ap");
+                if matches && !own {
+                    profiles.push(Profile {
+                        usable: usable.contains(&path),
+                        secured: cfg.contains_key("802-11-wireless-security"),
+                        priority: value("connection", "autoconnect-priority").and_then(|v| i32::try_from(v).ok()).unwrap_or(0),
+                        last_used: value("connection", "timestamp").and_then(|v| u64::try_from(v).ok()).unwrap_or(0),
+                        path,
+                    });
                 }
             }
             if password.is_none()
                 && let Some(path) = saved_profile(profiles, &aps)
             {
                 let root = OwnedObjectPath::try_from("/")?;
-                let _: OwnedObjectPath = nm.call("ActivateConnection", &(path, dev.clone(), root)).await?;
-                return Ok(format!("activating saved profile for {ssid}"));
+                let active: Option<OwnedObjectPath> = nm.call_with_flags("ActivateConnection", MethodFlags::AllowInteractiveAuth.into(), &(path, dev.clone(), root)).await?;
+                return Ok(active.unwrap_or_default().to_string());
             }
             // New connection: NetworkManager fills in the rest (the security
             // type, then asks a secret agent for the password) from the access
@@ -430,8 +519,8 @@ async fn execute(conn: &Connection, command: NetworkCommand) -> Result<String> {
                 Some(ap) => ap.path,
                 None => OwnedObjectPath::try_from("/")?,
             };
-            let _: (OwnedObjectPath, OwnedObjectPath) = nm.call("AddAndActivateConnection", &(conn_settings, dev, specific)).await?;
-            Ok(format!("connecting to {ssid}"))
+            let added: Option<(OwnedObjectPath, OwnedObjectPath)> = nm.call_with_flags("AddAndActivateConnection", MethodFlags::AllowInteractiveAuth.into(), &(conn_settings, dev, specific)).await?;
+            Ok(added.map(|(_, active)| active.to_string()).unwrap_or_default())
         }
     }
 }
@@ -440,6 +529,9 @@ async fn execute(conn: &Connection, command: NetworkCommand) -> Result<String> {
 pub fn strength_tier(strength: u8) -> u8 {
     STRENGTH_TIERS.iter().filter(|lower| strength >= **lower).count() as u8
 }
+
+#[cfg(all(test, not(target_os = "freebsd")))]
+mod bus_tests;
 
 #[cfg(all(test, not(target_os = "freebsd")))]
 mod tests {
@@ -457,6 +549,10 @@ mod tests {
         Candidate { path, strength, secured, psk }
     }
 
+    fn saved(path: &'static str, secured: bool) -> Profile<&'static str> {
+        Profile { path, secured, ..Default::default() }
+    }
+
     /// A saved open profile (what joining a secured network without its
     /// access point left behind) is not reused for a secured network, and
     /// never wins over a profile saved as secured.
@@ -467,17 +563,33 @@ mod tests {
         let both = [wpa[0].clone(), open[0].clone()];
         let none: [Candidate<&str>; 0] = [];
         // Open twin in range, secured and open profiles saved, either order.
-        assert_eq!(saved_profile(vec![("open", false), ("wpa", true)], &open), Some("wpa"));
-        assert_eq!(saved_profile(vec![("wpa", true), ("open", false)], &open), Some("wpa"));
+        assert_eq!(saved_profile(vec![saved("open", false), saved("wpa", true)], &open), Some("wpa"));
+        assert_eq!(saved_profile(vec![saved("wpa", true), saved("open", false)], &open), Some("wpa"));
         // A secured profile goes to NetworkManager whatever the scan shows.
         for aps in [&wpa[..], &open, &both, &none] {
-            assert_eq!(saved_profile(vec![("wpa", true)], aps), Some("wpa"));
+            assert_eq!(saved_profile(vec![saved("wpa", true)], aps), Some("wpa"));
         }
-        assert_eq!(saved_profile(vec![("open", false)], &wpa), None, "open profile, WPA network");
-        assert_eq!(saved_profile(vec![("open", false)], &both), None, "open profile, secured one in range");
-        assert_eq!(saved_profile(vec![("open", false)], &open), Some("open"));
-        assert_eq!(saved_profile(vec![("open", false)], &none), Some("open"), "network out of sight");
-        assert_eq!(saved_profile(Vec::<(&str, bool)>::new(), &wpa), None);
+        assert_eq!(saved_profile(vec![saved("open", false)], &wpa), None, "open profile, WPA network");
+        assert_eq!(saved_profile(vec![saved("open", false)], &both), None, "open profile, secured one in range");
+        assert_eq!(saved_profile(vec![saved("open", false)], &open), Some("open"));
+        assert_eq!(saved_profile(vec![saved("open", false)], &none), Some("open"), "network out of sight");
+        assert_eq!(saved_profile(Vec::<Profile<&str>>::new(), &wpa), None);
+    }
+
+    /// A network saved twice: never the one this card can't use, nor the
+    /// order the list happens to have.
+    #[test]
+    fn of_two_saved_profiles_the_usable_one_is_joined() {
+        let aps = [ap("a", 60, true, true)];
+        let other_card = Profile { priority: 50, last_used: 900, ..saved("other-card", true) };
+        let old = Profile { usable: true, last_used: 100, ..saved("old", true) };
+        let now = Profile { usable: true, last_used: 200, ..saved("now", true) };
+        let first = Profile { priority: 1, ..old.clone() };
+        for (profiles, pick) in [([&other_card, &old, &now], "now"), ([&now, &old, &other_card], "now"), ([&now, &first, &other_card], "old")] {
+            assert_eq!(saved_profile(profiles.into_iter().cloned().collect(), &aps), Some(pick));
+        }
+        // None usable (hidden, or not seen yet): NetworkManager still tries.
+        assert_eq!(saved_profile(vec![other_card], &aps), Some("other-card"));
     }
 
     #[test]

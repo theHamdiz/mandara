@@ -711,6 +711,15 @@ fn saved_by(b: &dyn NmBackend, query: &str) -> Result<Saved> {
     Ok(saved.swap_remove(i))
 }
 
+/// Joins with exactly this saved network, whatever else is saved under its
+/// name. Returns its name.
+pub fn connect_saved(b: &dyn NmBackend, query: &str) -> Result<String> {
+    let s = saved_by(b, query)?;
+    let dev = b.wifi_device()?.ok_or_else(|| anyhow!(mandara_i18n::t("No Wi-Fi device")))?;
+    b.activate(&s.path, Some(&dev))?;
+    Ok(s.id())
+}
+
 /// Forgets a saved network. Returns its name.
 pub fn forget(b: &dyn NmBackend, query: &str) -> Result<String> {
     let s = saved_by(b, query)?;
@@ -1251,6 +1260,19 @@ mod tests {
         let mut sec = Settings::new();
         set(&mut sec, "802-11-wireless-security", "psk", ov(psk.to_string()));
         (s, sec)
+    }
+
+    #[test]
+    fn a_saved_network_is_joined_by_its_own_entry() {
+        let nm = MockNm::with_wifi();
+        for psk in ["first-one", "second-one"] {
+            let (s, sec) = wifi("Corniche", "Corniche", psk);
+            nm.insert(s, sec);
+        }
+        assert_eq!(connect_saved(&nm, "uuid-2").unwrap(), "Corniche");
+        assert_eq!(*nm.log.lock(), ["activate /settings/2"]);
+        assert!(connect_saved(&nm, "uuid-9").is_err());
+        assert!(connect_saved(&MockNm::default(), "uuid-1").is_err(), "no Wi-Fi card");
     }
 
     #[test]

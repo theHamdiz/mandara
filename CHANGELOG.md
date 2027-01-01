@@ -43,6 +43,10 @@ instead of a terminal, and a display's adaptive sync stays the way you set it.
   manager. A terminal app that says it can open folders is used only when nothing
   else can or when you picked it, and a file manager that runs in a terminal gets
   one. Removing skwir no longer leaves it behind as the default.
+- **Switching Wi-Fi networks.** A network saved more than once is joined with the
+  entry that works on your Wi-Fi card, by priority and last use, instead of
+  whichever came first. If joining fails, Mandara now says why. Studio → Network &
+  Bluetooth has a *Connect* button on every saved network. Thanks to @cikurman.
 - **Network rows keep Connect on the right edge.** Long network names no longer
   push the Connect control off the row; every row's control lines up on the
   same trailing edge, clear of the panel's scrollbars. Thanks to @tekwiz99.
