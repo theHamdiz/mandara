@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.85.1 — 2027-01-01
+
 The website and the README now say plainly what Mandara is for.
 
 ### Improved
