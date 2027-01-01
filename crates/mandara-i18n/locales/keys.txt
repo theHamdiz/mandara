@@ -1919,6 +1919,7 @@ Connected · Wi-Fi
 Connected · Wired
 Connecting to the engine…
 Connecting to the shell…
+Connecting to {name}…
 Connecting {name}…
 Connecting…
 Connection notifications
@@ -5514,6 +5515,7 @@ Network passwords
 Network sign-in
 Network speed
 Network, sound, power and upkeep, one click away
+NetworkManager gave up (reason {reason}).
 NetworkManager isn't reachable
 NetworkManager's OpenVPN plugin isn't installed (networkmanager-openvpn)
 Networking isn't available
@@ -7520,6 +7522,7 @@ Right-click empty bar space
 Right-click empty desktop to open it; changes apply the next time it opens.
 Right-click on empty bar space
 Right-clicking between a split bar's pieces opens the main menu; the rest of the desktop, and Main menu → Apps & tools → Desktop menu, still open the desktop's menu
+Right-clicking empty bar space does nothing
 Right-clicking empty bar space opens the desktop's menu
 Right-clicking empty bar space opens the shortcuts menu
 Rim brightness
@@ -9343,7 +9346,11 @@ The model returned no text
 The models run in mandara-agent, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.
 The name is empty
 The name is too long
+The network gave this computer no address.
+The network is out of range.
 The network name is empty
+The network needs a password, and none was given.
+The network turned this computer away. Its password may have changed.
 The neutral baseline: short chimes and clicks every desktop falls back to
 The new generation starts at the next boot
 The new release is plugin {new}, not {old}; reinstall it from the marketplace
@@ -12048,6 +12055,7 @@ your default
 {name}'s birthday
 {name}, which you used before, isn't installed any more.
 {name}: {reason}
+{network} didn't connect. Another network is in use now.
 {network} needs a password to connect.
 {n} accounts · {backend}
 {n} app theme files exported

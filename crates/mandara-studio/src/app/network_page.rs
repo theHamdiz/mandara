@@ -580,7 +580,7 @@ impl StudioView {
                     let open = editing.as_ref().is_some_and(|(u, _)| *u == w.uuid);
                     let forget_key = format!("wifi-forget-{}", w.uuid);
                     let armed = Self::net_armed(&forget_key, cx);
-                    let (u1, u2, u3, u4, u5) = (w.uuid.clone(), w.uuid.clone(), w.uuid.clone(), w.uuid.clone(), w.uuid.clone());
+                    let (u1, u2, u3, u4, u5, u6) = (w.uuid.clone(), w.uuid.clone(), w.uuid.clone(), w.uuid.clone(), w.uuid.clone(), w.uuid.clone());
                     let (name, auto, prio) = (w.name.clone(), w.autoconnect, w.priority);
                     let stepper = |id: String, glyph: &'static str, delta: i32, uuid: String, cx: &mut Context<Self>| {
                         div()
@@ -619,6 +619,12 @@ impl StudioView {
                                 .child(div().row().items_center().gap(px(SPACE_8_PX)).child(div().font_weight(FontWeight::MEDIUM).child(w.name.clone())).when(w.active, |el| el.child(badge(t("Connected"), p.success_emerald))).when(w.hidden, |el| el.child(badge(t("Hidden"), p.tertiary))))
                                 .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(if w.ssid != w.name && !w.ssid.is_empty() { format!("{} · {}", w.ssid, last_used(w.last_used)) } else { last_used(w.last_used) })),
                         )
+                        .when(!w.active, |el| {
+                            el.child(chip(SharedString::from(format!("{key}-join")), t("Connect"), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                let u = u6.clone();
+                                this.net_action(format!("wifi-{u}"), nm(move |nm| nm_admin::connect_saved(nm, &u)).map_ok_with(|name| tf("Connecting to {name}…", &[("name", &name)])), cx);
+                            })))
+                        })
                         .child(
                             div()
                                 .row()
