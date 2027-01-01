@@ -36,6 +36,8 @@ pub use list::{Item, LIST_GAP, item_height, segment_corners};
 pub use menu::{menu_fill, menu_hover, menu_text};
 pub use tabs::{BAR, tabs, tabs_h};
 pub use sheet::{PANEL_W, SHEET_PAD_Y, Sheet, card, hero, subheader, top_bar};
+#[cfg(test)]
+pub(crate) use sheet::TOP_BAR_H;
 
 /// Whether surfaces are laid out in Material 3.
 pub fn on() -> bool {

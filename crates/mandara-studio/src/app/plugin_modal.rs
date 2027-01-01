@@ -296,7 +296,7 @@ impl Access {
         match self {
             Access::Network => "globe",
             Access::Location => "crosshair",
-            Access::DBus => "bolt",
+            Access::DBus => "zap",
             Access::Compositor => "monitor",
             Access::Audio => "volume-high",
             Access::Clipboard => "clipboard",

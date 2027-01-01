@@ -491,17 +491,22 @@ pub(crate) fn plugin_tile(m: &PluginManifest, side: f32, enabled: bool, scale: f
     };
     match art {
         Some(src) => img(src).size(px(side)).flex_none().rounded(px(radius)).when(!enabled, |el| el.opacity(ALPHA_45)).into_any_element(),
-        None => div()
-            .size(px(side))
-            .flex_none()
-            .rounded(px(radius))
-            .row()
-            .items_center()
-            .justify_center()
-            .bg(if enabled { p.primary.with_alpha(ALPHA_14).hsla() } else { p.surface_container_high.hsla() })
-            .child(icon(plugin_icon(&m.id), side * PLUGIN_TILE_GLYPH, if enabled { p.primary } else { p.on_surface_variant }))
-            .into_any_element(),
+        None => symbol_tile(plugin_icon(&m.id), side, enabled, p),
     }
+}
+
+/// A tinted symbol on a tile as big as a plugin's picture.
+pub(super) fn symbol_tile(glyph: &'static str, side: f32, enabled: bool, p: &MandaraPalette) -> AnyElement {
+    div()
+        .size(px(side))
+        .flex_none()
+        .rounded(px(side * PLUGIN_TILE_RADIUS))
+        .row()
+        .items_center()
+        .justify_center()
+        .bg(if enabled { p.primary.with_alpha(ALPHA_14).hsla() } else { p.surface_container_high.hsla() })
+        .child(icon(glyph, side * PLUGIN_TILE_GLYPH, if enabled { p.primary } else { p.on_surface_variant }))
+        .into_any_element()
 }
 
 /// A cover stand-in: an OKLCH glass gradient around `tone` with a glyph.

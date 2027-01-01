@@ -234,7 +234,7 @@ impl Metrics {
                 0.0
             },
             capsule_min: if !bar.item_capsules
-                && !bar.item_capsule.is_empty()
+                && bar.single_capsules()
                 && bar.icon_shape != mandara_config::surfaces::BarIconShape::Match
             {
                 let inset = if layout.is_compact() {

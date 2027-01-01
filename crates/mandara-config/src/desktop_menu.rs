@@ -237,27 +237,33 @@ impl MenuItem {
     /// The command as one editable line, quoting what needs it (the
     /// inverse of [`split_argv`]).
     pub fn command_line(&self) -> String {
-        let mut out = String::new();
-        for (i, arg) in self.command.iter().enumerate() {
-            if i > 0 {
-                out.push(' ');
-            }
-            if !arg.is_empty() && !arg.chars().any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '\\')) {
-                out.push_str(arg);
-            } else {
-                out.push('\'');
-                for c in arg.chars() {
-                    if c == '\'' {
-                        out.push_str("'\\''");
-                    } else {
-                        out.push(c);
-                    }
-                }
-                out.push('\'');
-            }
-        }
-        out
+        join_argv(&self.command)
     }
+}
+
+/// `argv` as one editable line, quoting what needs it (the inverse of
+/// [`split_argv`]).
+pub fn join_argv(argv: &[String]) -> String {
+    let mut out = String::new();
+    for (i, arg) in argv.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        if !arg.is_empty() && !arg.chars().any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '\\')) {
+            out.push_str(arg);
+        } else {
+            out.push('\'');
+            for c in arg.chars() {
+                if c == '\'' {
+                    out.push_str("'\\''");
+                } else {
+                    out.push(c);
+                }
+            }
+            out.push('\'');
+        }
+    }
+    out
 }
 
 /// Splits a command line into arguments: spaces separate them, '…' keeps

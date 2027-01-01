@@ -109,7 +109,7 @@ impl ExtraBar {
         let room = m.height - m.chip_inset() * 2.0;
         (
             std::array::from_fn(|g| self.zones[g].iter().map(|s| content_length(s, m.vertical, room)).collect()),
-            std::array::from_fn(|g| self.zones[g].iter().map(|s| m.capsule_min > 0.0 && self.bar.item_has_capsule(&s.id)).collect()),
+            std::array::from_fn(|g| self.zones[g].iter().map(|s| m.capsule_min > 0.0 && s.capsule).collect()),
         )
     }
 
@@ -266,9 +266,9 @@ pub(super) struct ZoneLook {
     /// One capsule under the whole group / one under every item.
     pub group_capsule: bool,
     pub item_capsules: bool,
-    /// Plugin ids that wear a capsule when [`Self::item_capsules`] is off.
-    pub capsule_ids: Vec<String>,
     pub fill: Color,
+    /// What the opacity of capsule colours is multiplied by.
+    pub fill_strength: f32,
     pub edge: Option<Color>,
     pub accent: Color,
     pub hover: Color,
@@ -284,6 +284,13 @@ pub(super) struct ZoneLook {
     /// interface's).
     pub text_px: f32,
     pub weight: gpui::FontWeight,
+}
+
+impl ZoneLook {
+    /// Whether `slot` is drawn on a capsule of its own.
+    pub fn capsule(&self, slot: &Slot) -> bool {
+        slot.capsule || self.item_capsules && slot.look.capsule != ItemCapsule::None
+    }
 }
 
 impl ShellView {
@@ -510,7 +517,7 @@ impl ShellView {
             room: self.sides[s].chip,
             group_capsule: items.chips == SideBarChips::Island,
             item_capsules: items.chips == SideBarChips::Pills,
-            capsule_ids: Vec::new(),
+            fill_strength: 1.0,
             fill: accent.with_alpha(CHIP_WASH_ALPHA * sb.chip_fill()),
             edge: None,
             accent,
@@ -858,7 +865,7 @@ impl ShellView {
         let registry_ids: Vec<(String, bool)> = {
             let registry = cx.global::<PluginRegistry>();
             registry
-                .manifests()
+                .placeable()
                 .map(|m| (m.id.clone(), registry.is_enabled(&m.id, &cfg.plugins)))
                 .collect()
         };
@@ -881,20 +888,17 @@ impl ShellView {
                 .all(|s| s.generation == generation && s.vertical == vertical);
             if same {
                 // Keep the live plugins; still push a scale-only edit.
-                Self::refresh_icon_scales(
-                    extra.zones.iter_mut().flatten(),
-                    extra.bar.icon_scale(),
-                    cx,
-                );
+                Self::refresh_looks(extra.zones.iter_mut().flatten(), &extra.bar, cx);
                 continue;
             }
             let mut pool: Vec<Slot> = extra.zones.iter_mut().flat_map(std::mem::take).collect();
             for (g, ids) in wanted.iter().enumerate() {
                 extra.zones[g] = ids
                     .iter()
-                    .filter_map(|id| Self::slot_for(id, vertical, extra.bar.icon_scale(), &mut pool, &base_cx, window, cx))
+                    .filter_map(|id| Self::slot_for(id, vertical, extra.bar.item_icon_scale(id), &mut pool, &base_cx, window, cx))
                     .collect();
             }
+            Self::refresh_looks(extra.zones.iter_mut().flatten(), &extra.bar, cx);
         }
     }
 
@@ -1112,7 +1116,7 @@ impl ShellView {
             }
             let chip_w = m.chip_length_for(
                 w,
-                m.capsule_min > 0.0 && bar.bar.item_has_capsule(&slot.id),
+                m.capsule_min > 0.0 && slot.capsule,
             );
             let r = m.slot_rect(&gb, x, y, chip_w, h);
             x += chip_w + m.chip_gap;
@@ -1144,9 +1148,9 @@ impl ShellView {
                     .zones
                     .iter()
                     .flatten()
-                    .any(|slot| b.item_has_capsule(&slot.id)),
+                    .any(|slot| slot.capsule),
             item_capsules: b.item_capsules,
-            capsule_ids: b.item_capsule.clone(),
+            fill_strength: b.capsule_strength(),
             fill: capsule_fill,
             edge: if crate::style::ink_outline() > 0.0 {
                 Some(crate::plugins::panel_fx::ink(palette))

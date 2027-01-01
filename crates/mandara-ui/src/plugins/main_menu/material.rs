@@ -19,6 +19,10 @@ const ROW_H: f32 = 44.0;
 const ROW_ICON_PX: f32 = 22.0;
 const AVATAR: f32 = 64.0;
 const ACTION: f32 = 40.0;
+/// The padding and icon of an action's card where the page holds the most
+/// rows: with its two lines it still fits them.
+const TIGHT_PAD: f32 = 8.0;
+const TIGHT_ACTION: f32 = 36.0;
 pub(super) const TOGGLES_W: f32 = 320.0;
 
 /// One destination of the rail: a full pill, filled while its page is open.
@@ -95,15 +99,17 @@ pub(super) fn profile(p: &MandaraPalette) -> gpui::AnyElement {
         .into_any_element()
 }
 
-/// An action's card: its icon on a shape, its name and what it does.
-pub(super) fn action(id: (&'static str, usize), a: &Action, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+/// An action's card: its icon on a shape, its name and what it does;
+/// `tight` on a full page.
+pub(super) fn action(id: (&'static str, usize), a: &MenuTile, tight: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
     let tone = Tone::surface(p);
     let r = m3::corner(m3::CORNER_L_PLUS);
-    let plate = crate::components::badges::badge(crate::components::BadgeShape::Circle, a.icon, a.icon, p.primary, ACTION, p);
-    let card = div().id(id).relative().flex_1().min_w(px(0.0)).p(px(GAP)).rounded(r).bg(tone.bg.hsla()).hover(move |s| s.bg(tone.hovered().hsla())).cursor_pointer().flex().flex_col().justify_between();
+    let (pad, side) = if tight { (TIGHT_PAD, TIGHT_ACTION) } else { (GAP, ACTION) };
+    let plate = crate::components::badges::badge(crate::components::BadgeShape::Circle, a.key(), a.icon(), p.primary, side, p);
+    let card = div().id(id).relative().flex_1().min_w(px(0.0)).p(px(pad)).rounded(r).bg(tone.bg.hsla()).hover(move |s| s.bg(tone.hovered().hsla())).cursor_pointer().flex().flex_col().justify_between();
     crate::components::ripple::feedback(card, id, f32::from(r), tone.fg)
         .child(div().row().children(plate))
-        .child(div().flex().flex_col().child(m3::line(tr(a.label), m3::TITLE_SMALL, p.on_surface)).when(!a.hint.is_empty(), |el| el.child(m3::line(tr(a.hint), m3::BODY_SMALL, p.on_surface_variant))))
+        .child(div().flex().flex_col().child(m3::line(a.label(), m3::TITLE_SMALL, p.on_surface)).when_some(a.hint(), |el, hint| el.child(m3::line(hint, m3::BODY_SMALL, p.on_surface_variant))))
 }
 
 #[expect(clippy::too_many_arguments, reason = "everything the menu keeps, as for the other design languages")]
@@ -112,6 +118,7 @@ pub(super) fn render(
     glow: &Rc<RefCell<Glow>>,
     cover: &Rc<RefCell<crate::plugins::media::CoverSlot>>,
     themes: &Rc<RefCell<theme_card::Catalog>>,
+    apps: &Rc<RefCell<Tiles>>,
     fit: &Rc<Cell<gpui::Size<gpui::Pixels>>>,
     sheet: &m3::Sheet,
     p: &MandaraPalette,
@@ -138,7 +145,7 @@ pub(super) fn render(
     ];
     let body = match now {
         Page::Home => home(p, panel, &tc, window, cx),
-        Page::Apps => tiles(apps(config(cx).read(cx).get()), p, panel, &tc, window),
+        Page::Apps => tiles(&apps.borrow_mut().of(config(cx).read(cx).get()), p, panel, &tc, window),
         Page::Look => look(p, panel, &tc, themes, window, cx),
     };
     // Home is as tall as what it holds; the other pages keep its height and
@@ -155,4 +162,18 @@ pub(super) fn render(
         .child(reveal(panel, 0, rail(now, page, compact, p, window)))
         .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(GAP)).child(m3::top_bar(tr(now.title()), None, actions, p)).child(div().flex_1().min_h(px(0.0)).flex().flex_col().child(body)));
     sheet.draw(width, [content.into_any_element()], p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The page is at least as tall as the rail beside it.
+    #[test]
+    fn a_full_page_of_tiles_holds_both_lines_of_each() {
+        let rail = ROW_H * (Page::ALL.len() + SHORTCUTS.len()) as f32 + 2.0 * RULE_GAP + 1.0;
+        let rows = rail - m3::TOP_BAR_H - GAP - tokens::SM * (APPS_MAX_ROWS - 1) as f32;
+        let tile = 2.0 * TIGHT_PAD + TIGHT_ACTION + m3::TITLE_SMALL.line + m3::BODY_SMALL.line;
+        assert!(tile <= rows / APPS_MAX_ROWS as f32, "{tile} in {rows}");
+    }
 }
