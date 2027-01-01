@@ -17,6 +17,8 @@
 //! (shell + wallpaper), makes invisible strips 1 px thick and creates them
 //! on demand, and closes overlays when hidden.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui::{
     Bounds, DisplayId, Pixels, Size, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, point, px,
@@ -72,9 +74,23 @@ pub enum SurfaceRole {
     Stash,
 }
 
+static PANELS_ARE_DOCKS: AtomicBool = AtomicBool::new(false);
+
+/// Bars and the dock call themselves `dock` from now on. KWin knows a panel
+/// by that name alone, and hides everything else while the desktop is peeked
+/// at; it has no rules for Mandara's own names.
+pub fn name_panels_for_kwin() {
+    PANELS_ARE_DOCKS.store(true, Ordering::Relaxed);
+}
+
 impl SurfaceRole {
     pub fn namespace(self) -> &'static str {
+        self.named(PANELS_ARE_DOCKS.load(Ordering::Relaxed))
+    }
+
+    fn named(self, panels_are_docks: bool) -> &'static str {
         match self {
+            SurfaceRole::Bar | SurfaceRole::Dock | SurfaceRole::Exclusion if panels_are_docks => "dock",
             SurfaceRole::Bar => "mandara-bar",
             SurfaceRole::Wallpaper => "mandara-wallpaper",
             SurfaceRole::WallpaperBackdrop => "mandara-wallpaper-backdrop",
@@ -269,6 +285,13 @@ mod tests {
         for role in SurfaceRole::ALL {
             assert!(role.namespace().starts_with("mandara-"));
         }
+    }
+
+    #[test]
+    fn kwin_is_told_which_ones_are_panels() {
+        let docks: Vec<_> = SurfaceRole::ALL.into_iter().filter(|role| role.named(true) == "dock").collect();
+        assert_eq!(docks, [SurfaceRole::Exclusion, SurfaceRole::Bar, SurfaceRole::Dock]);
+        assert!(SurfaceRole::ALL.into_iter().filter(|role| !docks.contains(role)).all(|role| role.named(true) == role.named(false)));
     }
 
     #[test]

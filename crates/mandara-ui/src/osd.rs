@@ -712,13 +712,9 @@ pub fn init(hub: &Entity<Hub>, cx: &mut App) {
     // pill for them is off while Mandara shows the pills.
     if let Some(rx) = mandara_services::plasma_brightness::watch() {
         cx.spawn(async move |cx| {
-            while let Ok(level) = rx.recv().await {
-                // (A laptop's keys: the backlight above shows them.)
-                if backlight::primary().is_some() {
-                    continue;
-                }
+            while let Ok(change) = rx.recv().await {
+                let Some(level) = crate::plugins::displays::changed_in_plasma(change, cx).await else { continue };
                 cx.update(|cx| {
-                    crate::plugins::displays::monitors_changed(level, cx);
                     show(brightness_event(crate::soft_brightness::level(cx).unwrap_or(level), cx), cx);
                     crate::alerts::play_sound(mandara_services::sounds::SoundEvent::BrightnessChange, cx);
                 });

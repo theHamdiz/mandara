@@ -122,10 +122,22 @@ async fn set_on(conn: &zbus::Connection, screen: &Screen, raw: u16) -> zbus::Res
     display.call("SetBrightness", &(i32::from(raw.min(screen.max)), QUIET)).await
 }
 
-/// The levels (`0..=1`) external monitors get from Plasma's own brightness
-/// keys and settings, not from Mandara. Waits for a signal, never asks on
-/// its own; `None` outside Plasma.
-pub fn watch() -> Option<async_channel::Receiver<f32>> {
+/// Somebody else changed the brightness of a screen: Plasma's own brightness
+/// keys or settings. It tells which one, not the level: by the time anyone
+/// looks at it, Mandara may have set another ([`crate::ddc::changed_in_plasma`]
+/// reads the level there is).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change(String);
+
+impl Change {
+    pub(crate) fn is(&self, screen: &Screen) -> bool {
+        self.0 == screen.path
+    }
+}
+
+/// The changes Plasma tells of that Mandara didn't make. Waits for a signal,
+/// never asks on its own; `None` outside Plasma.
+pub fn watch() -> Option<async_channel::Receiver<Change>> {
     if !on_plasma() {
         return None;
     }
@@ -135,7 +147,7 @@ pub fn watch() -> Option<async_channel::Receiver<f32>> {
         while !tx.is_closed() {
             let followed = async {
                 let conn = crate::runtime::session().await?;
-                watch_on(&conn, &tx, || backoff.reset()).await
+                watch_on(&conn, conn.unique_name().map(|name| name.as_str()), &tx, || backoff.reset()).await
             };
             if let Err(error) = followed.await {
                 tracing::debug!("Plasma's brightness changes: {error}");
@@ -146,26 +158,19 @@ pub fn watch() -> Option<async_channel::Receiver<f32>> {
     Some(rx)
 }
 
-/// Sends every change somebody else made until the connection or `tx`
+/// Sends every change made by anyone but `own` until the connection or `tx`
 /// closes. The service may start later: the signals are followed by name.
-async fn watch_on(conn: &zbus::Connection, tx: &async_channel::Sender<f32>, subscribed: impl FnOnce()) -> zbus::Result<()> {
+async fn watch_on(conn: &zbus::Connection, own: Option<&str>, tx: &async_channel::Sender<Change>, subscribed: impl FnOnce()) -> zbus::Result<()> {
     let root = crate::actor::proxy(conn, DEST, PATH, DEST).await?;
     let mut changes = root.receive_signal("BrightnessChanged").await?;
     subscribed();
     while let Some(message) = changes.next().await {
         let body = message.body();
         let Ok((name, _, by, _)) = body.deserialize::<(&str, i32, &str, &str)>() else { continue };
-        if conn.unique_name().is_some_and(|own| own.as_str() == by) {
+        if own == Some(by) {
             continue;
         }
-        let path = format!("{PATH}/{name}");
-        let read = async {
-            let display = crate::actor::proxy(conn, DEST, &path, PROPERTIES).await?;
-            display.call::<_, _, HashMap<String, OwnedValue>>("GetAll", &(DISPLAY,)).await
-        };
-        // (Unplugged meanwhile: nothing to show.)
-        let Some(screen) = read.await.ok().and_then(|mut values| screen(&path, &mut values)) else { continue };
-        if tx.send(f32::from(screen.brightness) / f32::from(screen.max)).await.is_err() {
+        if tx.send(Change(format!("{PATH}/{name}"))).await.is_err() {
             break;
         }
     }
@@ -283,17 +288,14 @@ mod tests {
         assert_eq!(*level.lock().unwrap(), (8000, QUIET), "without Plasma's own popup");
     }
 
-    /// Plasma's own keys show in Mandara too: external monitors only (the
-    /// laptop's screen has its backlight's own watcher).
+    /// Plasma's own keys are told of, by the screen they changed; a change
+    /// Mandara made is not.
     #[test]
     fn changes_made_in_plasma_are_followed() {
-        let level = Arc::new(Mutex::new((3500, 0)));
         crate::runtime::block_on(async {
             let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
             let server = zbus::connection::Builder::async_io_unix_stream(server).server(zbus::Guid::generate()).unwrap().p2p();
             let server = server.serve_at(PATH, Service(Vec::new())).unwrap();
-            let server = server.serve_at(format!("{PATH}/display0"), Display { label: "Built-in Screen", internal: true, level: Arc::default() }).unwrap();
-            let server = server.serve_at(format!("{PATH}/display1"), Display { label: "Dell Inc. U2723QE", internal: false, level: level.clone() }).unwrap();
             let client = zbus::connection::Builder::async_io_unix_stream(client).p2p();
             let (client, server) = futures::join!(crate::runtime::connect(client), crate::runtime::connect(server));
             let (client, server) = (client.unwrap(), server.unwrap());
@@ -302,19 +304,17 @@ mod tests {
             let plasma = async {
                 subscribed.recv().await.unwrap();
                 let emitter = zbus::object_server::SignalEmitter::new(&server, PATH).unwrap();
-                // The laptop's own screen, one that was unplugged, then the
-                // monitor.
-                for display in ["display0", "display9", "display1"] {
-                    Service::brightness_changed(&emitter, display, 3500, "internal", "").await.unwrap();
+                for (display, by) in [("display0", ":1.7"), ("display1", "internal")] {
+                    Service::brightness_changed(&emitter, display, 3500, by, "").await.unwrap();
                 }
-                let shown = rx.recv().await.unwrap();
+                let told = rx.recv().await.unwrap();
                 rx.close();
                 Service::brightness_changed(&emitter, "display1", 3500, "internal", "").await.unwrap();
-                shown
+                told
             };
-            let (shown, watched) = futures::join!(plasma, watch_on(&client, &tx, || ready.try_send(()).unwrap()));
+            let (told, watched) = futures::join!(plasma, watch_on(&client, Some(":1.7"), &tx, || ready.try_send(()).unwrap()));
             watched.unwrap();
-            assert!((shown - 0.35).abs() < 1e-6, "{shown}");
+            assert!(told.is(&labelled("display1")) && !told.is(&labelled("display0")));
         });
     }
 }

@@ -413,12 +413,25 @@ pub fn prime_ddc_level(cx: &mut App) {
     .detach();
 }
 
-/// Somebody else set the external monitors to `level` (Plasma's keys). With
-/// a write of our own on its way, that one says what the level is.
-pub fn monitors_changed(level: f32, cx: &mut App) {
-    if let Some(asked) = begin_ddc_read(cx) {
+/// Somebody changed a monitor in Plasma (its keys or settings): reads it, and
+/// returns the level to show. `None` if there is none to show: a level of our
+/// own is newer, the keys changed the laptop's own screen (its backlight tells
+/// that), or Mandara leaves the monitors alone.
+pub async fn changed_in_plasma(change: mandara_services::plasma_brightness::Change, cx: &mut gpui::AsyncApp) -> Option<f32> {
+    let shared = mandara_services::backlight::primary().is_none();
+    let (asked, own) = cx.update(|cx| {
+        let wanted = config(cx).read(cx).get().displays.brightness.ddc;
+        wanted.then(|| (shared.then(|| begin_ddc_read(cx)).flatten(), crate::display_brightness::moment(cx)))
+    })?;
+    let (connector, level) = mandara_services::runtime::unblock(move || ddc::changed_in_plasma(&change)).await?;
+    cx.update(|cx| {
+        if let Some(connector) = connector {
+            crate::display_brightness::changed_elsewhere(&connector, level, own, cx);
+        }
+        let asked = asked.filter(|asked| read_counts(*asked, cx))?;
         end_ddc_read(asked, Some(level), cx);
-    }
+        Some(level)
+    })
 }
 
 /// What a read of the monitors' level must still find to count: the writes
@@ -445,11 +458,16 @@ fn drop_ddc_reads(cx: &mut App) {
     requests.unread = false;
 }
 
+/// Whether nothing newer than the read `asked` was set or asked for.
+fn read_counts(asked: (u64, u64), cx: &mut App) -> bool {
+    let now = cx.default_global::<DdcRequest>();
+    (now.latest, now.reads) == asked
+}
+
 /// The monitors answered the read `asked` with `level`. A level set, or
 /// another read begun, since is newer. Whether the screens are drawn again.
 fn end_ddc_read(asked: (u64, u64), level: Option<f32>, cx: &mut App) -> bool {
-    let now = cx.default_global::<DdcRequest>();
-    if (now.latest, now.reads) != asked {
+    if !read_counts(asked, cx) {
         return false;
     }
     let before = std::mem::replace(&mut cx.default_global::<DdcLevel>().0, level);
@@ -915,11 +933,15 @@ mod tests {
             drop_ddc_reads(cx);
             end_ddc_read(off, Some(0.9), cx);
             assert_eq!(ddc_level(cx), Some(0.5), "switched off meanwhile");
-            super::monitors_changed(0.7, cx);
-            assert_eq!(ddc_level(cx), Some(0.7), "Plasma's own keys");
-            begin_ddc_write(0.3, cx);
-            super::monitors_changed(0.9, cx);
-            assert_eq!(ddc_level(cx), Some(0.3), "ours is on its way");
+            // Plasma's own keys, and a level of ours that came and went while
+            // the monitor was asked for theirs.
+            let keys = begin_ddc_read(cx).unwrap();
+            assert!(super::read_counts(keys, cx));
+            let write = begin_ddc_write(0.3, cx);
+            end_ddc_write(write, 0.3, true, cx);
+            assert!(!super::read_counts(keys, cx), "nothing to show");
+            end_ddc_read(keys, Some(0.9), cx);
+            assert_eq!(ddc_level(cx), Some(0.3));
         });
     }
 

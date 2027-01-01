@@ -7,7 +7,8 @@ About → What's new shows it too.
 ## Unreleased
 
 The installer makes sure Mandara can run on your system before it changes
-anything, and monitor brightness works with HDR on Plasma.
+anything. On Plasma, monitor brightness works with HDR on, and your bars stay
+where they are when you peek at the desktop.
 
 ### Improved
 
@@ -32,6 +33,9 @@ anything, and monitor brightness works with HDR on Plasma.
 - **Plasma's brightness keys show Mandara's pill.** Changing a monitor's
   brightness with Plasma's own keys or settings showed nothing, because Mandara
   turns Plasma's pill off. Mandara now shows its own, and its slider follows.
+- **Bars and the dock stay when you peek at the desktop on Plasma.** Plasma hid
+  them with your windows, because it didn't know they were panels. Now it does.
+  Thanks to @kamikaze211 for the report.
 
 ## 0.83.0 — 2026-12-31
 

@@ -395,13 +395,26 @@ impl Reach {
 /// Each of `connectors` (all the external ones) with the screen Plasma
 /// offers for it.
 fn with_screens(connectors: Vec<(String, String)>) -> Vec<(String, String, Option<Screen>)> {
-    let screens = plasma::screens();
+    paired(connectors, plasma::screens())
+}
+
+fn paired(connectors: Vec<(String, String)>, screens: Vec<Screen>) -> Vec<(String, String, Option<Screen>)> {
     if screens.is_empty() {
         return connectors.into_iter().map(|(connector, place)| (connector, place, None)).collect();
     }
     let known: Vec<Connector> = connectors.iter().map(|(name, place)| Connector { name, model: connector_edid(&Path::new(DRM_ROOT).join(place)).and_then(|edid| edid_model(&edid)) }).collect();
     let screens = plasma::pair(&known, screens);
     connectors.into_iter().zip(screens).map(|((connector, place), screen)| (connector, place, screen)).collect()
+}
+
+/// The external monitor somebody changed in Plasma and its level (`0..=1`)
+/// now, with its connector where that is known. `None` for the laptop's own
+/// screen, and for one unplugged since. Blocks like a question to Plasma.
+pub fn changed_in_plasma(change: &plasma::Change) -> Option<(Option<String>, f32)> {
+    let screens = plasma::screens();
+    let level = screens.iter().find(|screen| change.is(screen)).map(|screen| f32::from(screen.brightness) / f32::from(screen.max))?;
+    let connector = paired(external_connectors(), screens).into_iter().find(|(_, _, screen)| screen.as_ref().is_some_and(|screen| change.is(screen)));
+    Some((connector.map(|(connector, ..)| connector), level))
 }
 
 /// The model name in an EDID base block.
