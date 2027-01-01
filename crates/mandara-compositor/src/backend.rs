@@ -94,6 +94,14 @@ pub trait CompositorBackend: Send + Sync {
         anyhow::bail!("this compositor doesn't capture windows itself")
     }
 
+    /// Window `id` with where it is on the screen right now, for compositors
+    /// whose window list leaves that out (Niri, which knows it only for some
+    /// windows). `None` when it can't say. Asks the compositor: call it off
+    /// the UI thread.
+    fn locate_window(&self, _id: u64) -> Result<Option<ClientInfo>> {
+        Ok(None)
+    }
+
     /// Closes the compositor's own overview, or moves focus inside it.
     /// Nothing on compositors without one; Niri and Umbriel override it.
     fn overview(&self, _step: OverviewStep) -> Result<()> {

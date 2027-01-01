@@ -8514,6 +8514,7 @@
 "The recording ended by itself" = "录制自行结束了"
 "The screen recorded; Focused display follows the focused window" = "要录制的屏幕；“焦点显示器”跟随焦点窗口"
 "There is no display named {name}" = "没有名为 {name} 的显示器"
+"The compositor doesn't say where this window is. Record a region or the whole screen instead." = "合成器不提供此窗口的位置。请改为录制区域或整个屏幕。"
 "This recorder can't write that format here" = "此录制器无法在此写入该格式"
 "This recording has no microphone" = "此录制没有麦克风"
 "Unmute mic" = "取消麦克风静音"

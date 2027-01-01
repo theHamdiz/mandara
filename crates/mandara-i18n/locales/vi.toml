@@ -8361,6 +8361,7 @@
 "The recording ended by itself" = "Bản ghi tự kết thúc"
 "The screen recorded; Focused display follows the focused window" = "Màn hình được ghi; Màn hình đang tiêu điểm theo cửa sổ đang tiêu điểm"
 "There is no display named {name}" = "Không có màn hình tên {name}"
+"The compositor doesn't say where this window is. Record a region or the whole screen instead." = "Compositor không cho biết cửa sổ này nằm ở đâu. Hãy quay một vùng hoặc toàn màn hình."
 "This recorder can't write that format here" = "Trình ghi này không ghi được định dạng đó ở đây"
 "This recording has no microphone" = "Bản ghi này không có mic"
 "Unmute mic" = "Bật mic"

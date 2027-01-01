@@ -11,9 +11,11 @@
 //! bar chip and panel listen to it.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
+use mandara_compositor::{ClientInfo, CompositorBackend};
 use mandara_config::recorder::{RecordSource, RecorderSettings};
 use mandara_i18n::{t, tf, tr};
 use mandara_services::AudioCommand;
@@ -160,8 +162,30 @@ fn origin(name: &str, cx: &App) -> (i32, i32) {
     crate::outputs::geometries(cx).iter().find(|g| g.name == name).map_or((0, 0), |g| (g.x, g.y))
 }
 
+/// What starting a source leads to.
+enum Goal {
+    /// Pick an area with the snipping tool first.
+    Pick,
+    /// Ask the compositor where this window is first.
+    Locate(Arc<dyn CompositorBackend>, u64),
+    Record(Target),
+}
+
+/// The area of window `c`, when its position is known.
+fn window_area(c: &ClientInfo, cx: &App) -> Option<Target> {
+    let (x, y, w, h) = c.geometry?;
+    let output = if c.monitor.is_empty() { focused_output(cx) } else { c.monitor.clone() };
+    let o = origin(&output, cx);
+    Some(Target::Region { output, origin: o, rect: (x - o.0, y - o.1, w, h) })
+}
+
+/// Why a window can't be recorded, and what to do instead.
+fn unplaced() -> String {
+    t("The compositor doesn't say where this window is. Record a region or the whole screen instead.").into()
+}
+
 /// Where a source records, without starting anything.
-fn target(source: &Source, s: &RecorderSettings, cx: &App) -> Result<Option<Target>, String> {
+fn goal(source: &Source, s: &RecorderSettings, cx: &App) -> Result<Goal, String> {
     let source = match source {
         Source::Default => match s.source {
             RecordSource::Screen => Source::Screen(None),
@@ -171,14 +195,15 @@ fn target(source: &Source, s: &RecorderSettings, cx: &App) -> Result<Option<Targ
         other => other.clone(),
     };
     match source {
-        Source::Region => Ok(None),
+        Source::Region => Ok(Goal::Pick),
         Source::Window => {
             let hub = crate::hub::hub(cx).read(cx);
             let c = hub.focused.as_ref().ok_or_else(|| t("No window has focus"))?;
-            let (x, y, w, h) = c.geometry.ok_or_else(|| t("the compositor did not report a focused window geometry"))?;
-            let output = if c.monitor.is_empty() { focused_output(cx) } else { c.monitor.clone() };
-            let o = origin(&output, cx);
-            Ok(Some(Target::Region { output, origin: o, rect: (x - o.0, y - o.1, w, h) }))
+            Ok(match (window_area(c, cx), &hub.compositor) {
+                (Some(target), _) => Goal::Record(target),
+                (None, Some(compositor)) => Goal::Locate(compositor.clone(), c.id),
+                (None, None) => return Err(unplaced()),
+            })
         }
         Source::Screen(name) => {
             let chosen = name.or_else(|| Some(s.monitor.trim().to_string()).filter(|m| !m.is_empty()));
@@ -192,7 +217,7 @@ fn target(source: &Source, s: &RecorderSettings, cx: &App) -> Result<Option<Targ
                 }
                 None => focused_output(cx),
             };
-            Ok(Some(Target::Output { name }))
+            Ok(Goal::Record(Target::Output { name }))
         }
         Source::Default => unreachable!("resolved above"),
     }
@@ -206,16 +231,36 @@ pub fn start(source: Source, lead_in: Duration, cx: &mut App) -> Result<(), Stri
         return Err(t("already recording").into());
     }
     let s = settings(cx);
-    match target(&source, &s, cx)? {
-        None => {
-            crate::snip::open_for_recording(cx);
-            Ok(())
-        }
-        Some(target) => {
-            begin(rec, target, s.countdown_secs(), lead_in, cx);
-            Ok(())
-        }
+    match goal(&source, &s, cx)? {
+        Goal::Pick => crate::snip::open_for_recording(cx),
+        Goal::Record(target) => begin(rec, target, s.countdown_secs(), lead_in, cx),
+        Goal::Locate(compositor, id) => locate(rec, compositor, id, s.countdown_secs(), lead_in, cx),
     }
+    Ok(())
+}
+
+/// Asks the compositor where window `id` is, then records it there. What
+/// keeps it from that is announced, like a recording that fails to start.
+fn locate(rec: Entity<Recorder>, compositor: Arc<dyn CompositorBackend>, id: u64, secs: u64, lead_in: Duration, cx: &mut App) {
+    rec.update(cx, |r, cx| {
+        r.busy = true;
+        cx.notify();
+    });
+    cx.spawn(async move |cx| {
+        let found = cx.background_executor().spawn(async move { compositor.locate_window(id) }).await;
+        cx.update(|cx| {
+            rec.update(cx, |r, cx| {
+                r.busy = false;
+                cx.notify();
+            });
+            match found.map(|c| c.and_then(|c| window_area(&c, cx))) {
+                Ok(Some(target)) => begin(rec, target, secs, lead_in, cx),
+                Ok(None) => report_failure(unplaced(), cx),
+                Err(err) => report_failure(format!("{err:#}"), cx),
+            }
+        });
+    })
+    .detach();
 }
 
 /// The snipping tool picked an area (or a whole output) to record.
@@ -583,7 +628,15 @@ pub fn describe(r: &Saved) -> String {
     }
 }
 
+/// Says that a recording didn't start, and why.
+pub fn report_failure(err: String, cx: &mut App) {
+    notify(Err(err), cx);
+}
+
 fn notify(result: Result<String, String>, cx: &mut App) {
+    if let Err(err) = &result {
+        tracing::error!("recording: {err}");
+    }
     let (summary, body) = match result {
         Ok(text) => (t("Recording saved").to_string(), text),
         Err(err) => (t("Recording failed").to_string(), err),

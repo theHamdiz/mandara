@@ -6,7 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-A press on the bar lands where you aimed on niri.
+On niri, a press on the bar lands where you aimed, and floating windows can be
+recorded.
 
 ### Fixed
 
@@ -15,6 +16,12 @@ A press on the bar lands where you aimed on niri.
   stood next to it moved away from under the pointer. The title now stays, and
   whatever asks for the active window, such as recording it, still finds it.
   Thanks to @fouc3.
+- **On niri, a floating or fullscreen window can be recorded.** Recording the
+  window in focus always failed there. niri doesn't say where its tiled windows
+  are, so for those Mandara now tells you to record a region or the screen
+  instead. Thanks to @fouc3.
+- **A recording that can't start says so.** It was announced as a failed
+  screenshot. Thanks to @fouc3.
 
 ## 0.88.0 — 2027-01-01
 
