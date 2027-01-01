@@ -67,6 +67,7 @@ pub struct Inks {
     pub shadow: Color,
     /// The plate behind the widget (the theme's surface).
     pub plate: Color,
+    pub ground: Color,
     /// The outline, the chrome (tape) and a directional shadow.
     pub outline: Color,
     pub chrome: Color,
@@ -85,6 +86,7 @@ impl Inks {
             InkRole::Accent => self.accent,
             InkRole::OnAccent => self.on_accent,
             InkRole::Plate => self.plate,
+            InkRole::Ground => self.ground,
             InkRole::Outline => self.outline,
             InkRole::Chrome => self.chrome,
             InkRole::Paper => paper(),
@@ -102,7 +104,7 @@ impl Inks {
 
     /// Every role in one colour (the flat shadow / glow passes).
     fn flat(color: Color, accent: Color) -> Self {
-        Inks { fg: color, accent, on_accent: color, shadow: color, plate: color, outline: color, chrome: color, drop: color, on_plate: color, light: None }
+        Inks { fg: color, accent, on_accent: color, shadow: color, plate: color, ground: color, outline: color, chrome: color, drop: color, on_plate: color, light: None }
     }
 }
 
@@ -154,7 +156,7 @@ pub fn inks(look: &Look, auto: &Ink, on_surface: Color, surface: Color) -> Inks 
     // dark of the shadow effect.
     let drop_auto = if look.shadow == ShadowKind::Hard { fg } else { Color::oklch(0.08, 0.0, 0.0) };
     let drop = pick(look.shadow_tone, &look.shadow_color, drop_auto);
-    Inks { fg, accent: acc, on_accent, shadow, plate: surface, outline, chrome, drop, on_plate: on_surface, light: Some(auto.light) }
+    Inks { fg, accent: acc, on_accent, shadow, plate: surface, ground: surface, outline, chrome, drop, on_plate: on_surface, light: Some(auto.light) }
 }
 
 /// The font family of a role (`fonts.custom` holds the widget's own).
@@ -235,6 +237,9 @@ pub struct Style<'a> {
     pub k: f32,
     /// The widget's directional shadow.
     pub drop: Option<Drop>,
+    /// What glass plates are made of, and where the plane's corner is on the
+    /// display, px. Without it they are the theme's translucent surface.
+    pub glass: Option<(&'a mandara_glass::Plate, (f32, f32))>,
 }
 
 /// Extra margin the effect needs around the marks, physical px.
@@ -298,7 +303,7 @@ pub fn paint(pm: &mut PixmapMut<'_>, text: &mut TextPainter, comp: &Composition,
         let mut glow_marks = |target: &mut PixmapMut<'_>| {
             for m in &marks {
                 // A plate casts a shadow but never glows.
-                let glowing_plate = st.effect == Effect::Glow && matches!(m.ink, InkRole::Plate | InkRole::Paper);
+                let glowing_plate = st.effect == Effect::Glow && matches!(m.ink, InkRole::Ground | InkRole::Plate | InkRole::Paper);
                 if casts(m) && !glowing_plate {
                     draw(target, text, m, (shift.0, shift.1 + drop), &flat, &st.fonts, alpha * st.opacity);
                 }
@@ -314,6 +319,14 @@ pub fn paint(pm: &mut PixmapMut<'_>, text: &mut TextPainter, comp: &Composition,
         }
     }
     for m in &marks {
+        if let (MarkKind::Plate { x, y, w, h, radius, rim, shape }, Some((glass, origin))) = (&m.kind, st.glass)
+            && *rim > 0.0
+        {
+            let (x, y) = (x + shift.0, y + shift.1);
+            let path = if shape.is_rect() { lp::rounded_rect(x, y, *w, *h, *radius) } else { shape.skia_path(x, y, *w, *h) };
+            crate::backdrop::glass_plate::paint(pm, glass, origin, &path, st.opacity);
+            continue;
+        }
         draw(pm, text, m, shift, &st.inks, &st.fonts, st.opacity);
     }
 }

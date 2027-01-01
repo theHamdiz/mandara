@@ -4747,6 +4747,7 @@ dependencies = [
  "mandara-compositor",
  "mandara-config",
  "mandara-core",
+ "mandara-glass",
  "mandara-i18n",
  "mandara-media",
  "mandara-plugins",

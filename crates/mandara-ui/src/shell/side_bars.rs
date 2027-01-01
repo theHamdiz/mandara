@@ -559,7 +559,8 @@ impl ShellView {
         scale: f32,
         frost: Option<&Arc<RenderImage>>,
         out: (f32, f32),
-        joined_glass: &mandara_core::BlurLayer,
+        joined_glass: &crate::glass::Layer,
+        clear: Option<&dyn Fn(Color) -> crate::glass::Layer>,
     ) -> Vec<AnyElement> {
         let mut els = Vec::new();
         let joined = cfg.side_bars_join_on(&self.monitor);
@@ -615,7 +616,8 @@ impl ShellView {
             }
             // Separate: glass shapes with their own fill, rim and shadow.
             let m = &bar.metrics;
-            let fill = self.side_fill(cfg, s, palette).hsla();
+            let body = self.side_fill(cfg, s, palette);
+            let fill = if clear.is_some() { gpui::transparent_black() } else { body.hsla() };
             let rim_k = sb.rim_intensity() * if crate::style::borders() { 1.0 } else { 0.0 };
             let rim = mandara_core::glass_rim_width(
                 palette
@@ -639,6 +641,10 @@ impl ShellView {
                 Vec::new()
             };
             depth.extend(rim);
+            if clear.is_some() {
+                // The sheet of glass has its own light and shadow.
+                depth.clear();
+            }
             let shapes: smallvec::SmallVec<[(Bounds<Pixels>, f32); 3]> = match sb.shape {
                 SideBarShape::Slab => smallvec::smallvec![(bar.backdrop.value(), m.frame_radius())],
                 SideBarShape::Island => {
@@ -653,9 +659,10 @@ impl ShellView {
             };
             // A frosted side bar carries its own blurred wallpaper.
             let frosted = sb.glass && frost.is_some();
-            let glass = self
-                .blur
-                .layer(cfg.bar().blur && !frosted && fill.a < OPAQUE_ALPHA);
+            let glass = match clear {
+                Some(clear) => clear(body),
+                None => crate::glass::Layer::Blur(self.blur.layer(cfg.bar().blur && !frosted && fill.a < OPAQUE_ALPHA)),
+            };
             for (shape, radius) in shapes {
                 let b = self.side_rect(s, shape);
                 glass.rounded(b, Corners::all(px(radius)));

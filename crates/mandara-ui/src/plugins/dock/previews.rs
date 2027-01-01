@@ -558,6 +558,8 @@ impl Render for PreviewPopover {
         let panel = crate::components::materials::dress(
             panel,
             &material,
+            // (The popover's surface covers the whole display.)
+            crate::glass::behind_bar(&self.target.monitor, (0.0, 0.0), &palette, scale, cx),
             ph,
             radius,
             &palette,

@@ -465,7 +465,7 @@ fn title_text(label: String, activated: bool, palette: &MandaraPalette) -> impl 
         .min_w(px(0.0))
         .truncate()
         .text_start()
-        .text_size(px(text::BODY_S))
+        .text_size(px(text::body_s()))
         .when(activated, |el| el.font_weight(FontWeight::MEDIUM))
         .text_color(palette.on_surface.hsla())
         .child(crate::bidi::paragraph(label))
@@ -503,7 +503,7 @@ fn card(w: &Toplevel, s: &TaskbarSettings, strip: &HStrip, mono: bool, palette: 
 
 fn list_row(w: &Toplevel, mono: bool, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
     let inset = (ROW_H_PX - picture_h(ROW_PICTURE_W_PX)) / 2.0;
-    let state = w.minimized.then(|| div().text_size(px(text::LABEL)).text_start().text_color(palette.on_surface_variant.hsla()).child(t("minimized")));
+    let state = w.minimized.then(|| div().text_size(px(text::label())).text_start().text_color(palette.on_surface_variant.hsla()).child(t("minimized")));
     ground(w, ROW_RADIUS_PX, None, palette)
         .w_full()
         .h(px(ROW_H_PX))

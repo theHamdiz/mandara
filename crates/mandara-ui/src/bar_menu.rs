@@ -15,13 +15,21 @@ use mandara_core::{SurfaceRole, ToGpui};
 use mandara_i18n::t;
 use mandara_theme::MandaraPalette;
 
+use crate::glass::Bodied as _;
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 
 /// Card width, logical px.
-const MENU_W: f32 = 220.0;
+fn menu_w() -> f32 {
+    crate::m3::or(220.0, 260.0)
+}
 /// One row height.
-const ROW_H: f32 = 36.0;
+fn row_h() -> f32 {
+    crate::m3::or(36.0, 44.0)
+}
+fn card_radius() -> f32 {
+    crate::m3::or(crate::kit::tokens::LG, crate::m3::CORNER_L_PLUS)
+}
 /// Card padding.
 const PAD: f32 = 8.0;
 /// Least gap from the screen edge.
@@ -308,11 +316,12 @@ impl BarMenu {
 }
 
 impl Render for BarMenu {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = mandara_core::frame_palette(_window, cx);
-        let full_h = PAD * 2.0 + ROW_H * self.rows.len() as f32;
-        let h = full_h.min((self.size.1 - EDGE * 2.0).max(ROW_H));
-        let x = (self.at.0 - MENU_W * 0.5).clamp(EDGE, (self.size.0 - MENU_W - EDGE).max(EDGE));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = crate::glass::surface_palette(window, cx);
+        let behind = crate::glass::behind_whole(&palette, window, cx);
+        let full_h = PAD * 2.0 + row_h() * self.rows.len() as f32;
+        let h = full_h.min((self.size.1 - EDGE * 2.0).max(row_h()));
+        let x = (self.at.0 - menu_w() * 0.5).clamp(EDGE, (self.size.0 - menu_w() - EDGE).max(EDGE));
         let y = card_top(self.at.1, h, self.size.1);
         let hover = self.hover;
         div()
@@ -362,7 +371,7 @@ impl Render for BarMenu {
                     ),
             )
             .child(
-                card(&self.rows, hover, h, &self.scroll, &palette, cx)
+                card(&self.rows, hover, h, &self.scroll, &palette, behind.as_ref(), cx)
                     .absolute()
                     .left(px(x))
                     .top(px(y))
@@ -377,24 +386,15 @@ fn card(
     height: f32,
     scroll: &gpui::ScrollHandle,
     p: &MandaraPalette,
+    behind: Option<&crate::glass::Behind>,
     cx: &mut Context<BarMenu>,
 ) -> gpui::Stateful<gpui::Div> {
     let mut list = div()
-        .id("bar-menu-card")
-        .w(px(MENU_W))
-        .h(px(height))
+        .id("bar-menu-rows")
+        .size_full()
         .overflow_y_scroll()
         .track_scroll(scroll)
         .p(px(PAD))
-        .rounded(px(crate::kit::tokens::LG))
-        .bg(crate::shell::frame_color(p).hsla())
-        .when(crate::style::borders(), |el| {
-            el.border_1().border_color(
-                p.specular_rim_light
-                    .with_alpha(crate::kit::alpha::SECONDARY_TEXT)
-                    .hsla(),
-            )
-        })
         .flex()
         .flex_col();
     for (i, item) in rows.iter().enumerate() {
@@ -403,9 +403,9 @@ fn card(
         list = list.child(
             div()
                 .id(SharedString::from(format!("bar-menu-{i}")))
-                .h(px(ROW_H))
+                .h(px(row_h()))
                 .px(px(PAD))
-                .rounded(px(crate::kit::tokens::SM))
+                .rounded(px(crate::m3::or(crate::kit::tokens::SM, crate::m3::CORNER_M)))
                 .row()
                 .items_center()
                 .gap(px(PAD))
@@ -438,7 +438,20 @@ fn card(
                 .child(div().text_size(px(LABEL)).child(label)),
         );
     }
-    list
+    div()
+        .id("bar-menu-card")
+        .w(px(menu_w()))
+        .h(px(height))
+        .rounded(px(card_radius()))
+        .bodied(behind, card_radius(), if crate::m3::on() { crate::m3::menu_fill(p) } else { crate::shell::frame_color(p) }.hsla())
+        .when(crate::style::borders() && behind.is_none(), |el| {
+            el.border_1().border_color(
+                p.specular_rim_light
+                    .with_alpha(crate::kit::alpha::SECONDARY_TEXT)
+                    .hsla(),
+            )
+        })
+        .child(list)
 }
 
 #[cfg(test)]

@@ -11,15 +11,11 @@
 //! Pure and allocation-free; [`Tonal::of`] is cheap enough to call per
 //! frame, and callers that keep a palette keep its roles alongside.
 
+pub use mandara_theme::palette::container;
 use mandara_theme::{Color, MandaraPalette};
 
-/// Container lightness on dark and light themes (Material's tones 30 / 90).
-const CONTAINER_L: (f32, f32) = (0.34, 0.92);
-/// Content on a container (tones 90 / 10).
-const ON_CONTAINER_L: (f32, f32) = (0.93, 0.22);
-/// Share of the accent's chroma a container keeps, and its content.
-const CONTAINER_CHROMA: f32 = 0.7;
-const ON_CONTAINER_CHROMA: f32 = 0.45;
+/// Material's hover state: how far a control goes toward its content.
+pub const HOVER: f32 = 0.08;
 /// The highest surface: this much lighter (dark) or darker (light) than
 /// the high one.
 const HIGHEST_STEP: f32 = 0.035;
@@ -47,13 +43,6 @@ pub struct Tonal {
     pub on_tertiary_container: Color,
     /// `surface_container_highest`: filled fields and chips.
     pub surface_highest: Color,
-}
-
-/// The container of `accent` on a dark or light theme, and its content.
-pub fn container(accent: Color, is_dark: bool) -> (Color, Color) {
-    let pick = |(dark, light): (f32, f32)| if is_dark { dark } else { light };
-    let tone = |l: f32, chroma: f32| Color::oklch(l, accent.chroma() * chroma, accent.hue()).gamut_mapped();
-    (tone(pick(CONTAINER_L), CONTAINER_CHROMA), tone(pick(ON_CONTAINER_L), ON_CONTAINER_CHROMA))
 }
 
 impl Tonal {

@@ -626,7 +626,7 @@ pub fn register(r: &mut PluginRegistry) {
                                     div()
                                         .min_w(px(0.0))
                                         .truncate()
-                                        .text_size(px(text::BODY_S))
+                                        .text_size(px(text::body_s()))
                                         .font_weight(if slot.focused {
                                             FontWeight::MEDIUM
                                         } else {
@@ -737,6 +737,7 @@ pub fn register(r: &mut PluginRegistry) {
                     let plate = crate::components::materials::dress(
                         row.relative().p(px(TRAY_PAD_PX)),
                         &material,
+                        None,
                         tray_h,
                         tray_r,
                         palette,

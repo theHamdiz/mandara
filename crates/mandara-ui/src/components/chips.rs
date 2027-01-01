@@ -65,7 +65,7 @@ impl Place {
 /// outer ends, small inner corners; a chosen one rounds fully.
 pub fn connected_corners(place: Place, chosen: bool, h: f32) -> Corners<Pixels> {
     let full = h / 2.0;
-    let inner = crate::style::radius(INNER_RADIUS_PX).min(full);
+    let inner = crate::style::radius(crate::m3::or(INNER_RADIUS_PX, crate::m3::CORNER_S)).min(full);
     let (l, r) = if chosen { (full, full) } else { (if place.left_end { full } else { inner }, if place.right_end { full } else { inner }) };
     Corners { top_left: px(l), bottom_left: px(l), top_right: px(r), bottom_right: px(r) }
 }

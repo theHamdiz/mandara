@@ -11,6 +11,7 @@ gpui.workspace = true
 # Font fallback chain for Arabic and other scripts (vendored patch 6).
 gpui_wgpu.workspace = true
 mandara-core.workspace = true
+mandara-glass.workspace = true
 mandara-theme.workspace = true
 mandara-config.workspace = true
 mandara-i18n.workspace = true

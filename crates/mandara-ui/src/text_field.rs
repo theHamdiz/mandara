@@ -20,6 +20,9 @@ use gpui::{
 };
 use mandara_core::ToGpui;
 
+use crate::bidi::Bidi as _;
+use crate::components::glass::Lit as _;
+
 use crate::bidi::ParagraphLayout;
 
 /// Drawn per character of a masked field.
@@ -31,7 +34,24 @@ const MIN_W_PX: f32 = 160.0;
 const SELECTION_ALPHA: f32 = 0.3;
 /// Side padding of a field drawn in a non-classic input design (the
 /// classic field's own).
-const DESIGNED_PAD_X_PX: f32 = 12.0;
+fn designed_pad_x_px() -> f32 {
+    crate::m3::or(12.0, 16.0)
+}
+/// A single-line field's height, unless [`TextField::height`] says more.
+fn field_h_px() -> f32 {
+    crate::m3::or(32.0, 44.0)
+}
+/// The classic field's corner (before the corner scale).
+const CLASSIC_RADIUS_PX: f32 = 10.0;
+/// A search field ([`TextField::search`]): its magnifier, the button that
+/// empties it, and the room after that button.
+fn search_icon_px() -> f32 {
+    crate::m3::or(14.0, 20.0)
+}
+fn search_clear_px() -> f32 {
+    crate::m3::or(24.0, 32.0)
+}
+const SEARCH_PAD_END_PX: f32 = 4.0;
 
 pub type OnCommit = Rc<dyn Fn(String, &mut Window, &mut App)>;
 /// Enter in a multi-line field that submits ([`TextField::submits_on_enter`]).
@@ -76,8 +96,14 @@ pub struct TextField {
     /// Sits inside a search box that draws the field's design around it
     /// ([`crate::components::inputs`]).
     embedded: bool,
+    in_card: bool,
     /// Draws only its text (a toolbar draws the box): [`Self::bare`].
     bare: bool,
+    /// Opens with a magnifier and ends with a button that empties it.
+    search: bool,
+    /// Set by [`Self::height`]; else the design language's own, so a field
+    /// that is there when it changes follows it.
+    height_px: Option<f32>,
     /// Draws every design whatever `style.input_design` says (Studio's
     /// previews).
     design: Option<crate::components::InputDesign>,
@@ -120,7 +146,10 @@ impl TextField {
             dirty: false,
             commit_on_click_out: true,
             embedded: false,
+            in_card: false,
             bare: false,
+            search: false,
+            height_px: None,
             design: None,
             shown_focus: false,
             max_bytes: None,
@@ -138,7 +167,7 @@ impl TextField {
     /// is focused or holds text (single-line fields with a hint): the box
     /// around an embedded field draws it.
     pub fn floating_label(&self) -> Option<gpui::SharedString> {
-        let design = self.design.unwrap_or_else(crate::style::input_design);
+        let design = self.drawn_design();
         self.label_in(design, self.shown_focus)
     }
 
@@ -160,6 +189,39 @@ impl TextField {
     pub fn bare(mut self) -> Self {
         self.bare = true;
         self
+    }
+
+    /// The field lies in a card of its own: the card is the field, so nothing
+    /// but the text is drawn in it.
+    pub fn in_card(mut self) -> Self {
+        self.in_card = true;
+        self
+    }
+
+    /// A search field that stands on its own: a magnifier before the text, a
+    /// button that empties it after, in the shape every field has.
+    pub fn search(mut self) -> Self {
+        self.search = true;
+        self
+    }
+
+    /// The height of a single-line field.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height_px = Some(height);
+        self
+    }
+
+    /// Empties a search field and says so, leaving the keyboard in it.
+    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set("");
+        self.commit(window, cx);
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Its own design, else the chosen one for fields, or for search boxes.
+    fn drawn_design(&self) -> crate::components::InputDesign {
+        self.design.unwrap_or_else(|| if self.search { crate::components::inputs::search_design() } else { crate::style::input_design() })
     }
 
     /// Draws the field in `design` instead of `style.input_design`.
@@ -968,11 +1030,11 @@ impl TextField {
     }
 }
 
-/// The hint an idle empty field draws instead of its value, in the current
-/// language. A hint without a translation, such as one a plugin already
-/// translated, stays as given.
-fn idle_hint(placeholder: &str, value: &str, focused: bool) -> Option<gpui::SharedString> {
-    (value.is_empty() && !focused).then(|| mandara_i18n::tr(placeholder).into())
+/// The hint an empty field draws, in the current language: it stays behind
+/// the caret until the first character. A hint without a translation, such
+/// as one a plugin already translated, stays as given.
+fn empty_hint(placeholder: &str, value: &str) -> Option<gpui::SharedString> {
+    (value.is_empty() && !placeholder.is_empty()).then(|| mandara_i18n::tr(placeholder).into())
 }
 
 /// Whether what the field shows hugs the right edge: Arabic does, Latin
@@ -984,7 +1046,7 @@ fn hugs_right(hint: Option<&str>, value: &str) -> bool {
 
 impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
         let focused = self.focus.is_focused(window);
         if focused != self.shown_focus {
             self.shown_focus = focused;
@@ -1027,9 +1089,14 @@ impl Render for TextField {
                 i
             }
         };
-        let hint = idle_hint(&self.placeholder, &self.value, focused);
+        // Themes → Components → Text fields: the classic box is this one;
+        // the other designs draw theirs, or none inside a search box.
+        let design = self.drawn_design();
+        let hint = empty_hint(&self.placeholder, &self.value);
         let rtl = hugs_right(hint.as_deref(), &self.value);
-        let text_el = if let Some(hint) = hint {
+        // The outlined design floats the hint into its edge while focused.
+        let hint = hint.filter(|_| !focused || design != crate::components::InputDesign::Outlined);
+        let text_el = if let Some(hint) = hint.clone().filter(|_| !focused) {
             crate::bidi::paragraph(hint)
         } else {
             let layout = self.layout.clone();
@@ -1050,6 +1117,7 @@ impl Render for TextField {
             );
             div()
                 .relative()
+                .when_some(hint, |el, hint| el.child(div().absolute().top_0().left_0().right_0().overflow_hidden().child(crate::bidi::paragraph(hint))))
                 .child(if multiline { crate::bidi::editable_paragraph(shown, &self.layout) } else { crate::bidi::editable_line(shown, &self.layout, focused.then_some(caret_d)) })
                 .child(
                     canvas(
@@ -1094,18 +1162,15 @@ impl Render for TextField {
                 )
                 .into_any_element()
         };
-        // Themes → Components → Text fields: the classic box is this one;
-        // the other designs draw theirs, or none inside a search box.
-        let design = self.design.unwrap_or_else(crate::style::input_design);
         let classic = design == crate::components::InputDesign::Classic;
-        let bare = self.bare || self.embedded;
+        let bare = self.bare || self.embedded || self.in_card;
         // An embedded field's label is its box's to draw.
         let label = if bare { None } else { self.label_in(design, focused) };
         let el = div()
             .id("text-field")
             .track_focus(&self.focus)
             .min_w(px(self.min_w_px))
-            .when(!multiline, |el| el.h(px(32.0)).flex().items_center())
+            .when(!multiline, |el| el.h(px(self.height_px.unwrap_or_else(field_h_px))).row().items_center())
             .when(multiline, |el| {
                 el.min_h(px(96.0)).py(px(8.0)).line_height(px(19.0))
             });
@@ -1113,7 +1178,7 @@ impl Render for TextField {
             el
         } else if classic {
             el.px(px(12.0))
-                .rounded(px(crate::style::radius(10.0)))
+                .rounded(px(crate::style::radius(CLASSIC_RADIUS_PX)))
                 .bg(palette.surface_container_high.hsla())
                 .border_1()
                 .border_color(if focused {
@@ -1121,9 +1186,10 @@ impl Render for TextField {
                 } else {
                     palette.surface_container_high.hsla()
                 })
+                .when(crate::style::glass_controls(), |el| el.relative().lit(px(crate::style::radius(CLASSIC_RADIUS_PX))))
         } else {
             crate::components::inputs::dress_labelled(
-                el.relative().px(px(DESIGNED_PAD_X_PX)),
+                el.relative().px(px(designed_pad_x_px())),
                 design,
                 focused,
                 multiline,
@@ -1131,7 +1197,17 @@ impl Render for TextField {
                 &palette,
             )
         };
+        let search = self.search && !bare;
+        let clear = (search && !empty).then(|| {
+            let field = cx.entity();
+            crate::kit::icon_button("text-field-clear", "close", search_clear_px(), palette.on_surface_variant, None, move |window, cx| field.update(cx, |field, cx| field.clear(window, cx)))
+        });
         el.cursor_text()
+            .when(search, |el| {
+                el.gap(px(crate::components::inputs::SEARCH_GAP_PX))
+                    .pad_end(px(SEARCH_PAD_END_PX))
+                    .child(crate::icons::icon("search", search_icon_px(), palette.on_surface_variant))
+            })
             .when_some(self.font.clone(), |el, f| el.font_family(f))
             .when_some(self.font_px, |el, s| el.text_size(px(s)))
             .text_color(if empty {
@@ -1154,6 +1230,8 @@ impl Render for TextField {
                     .when(!rtl, |el| el.text_left())
                     .child(text_el),
             )
+            // Over the field's own press, which places the caret.
+            .when_some(clear, |el, clear| el.child(div().flex_none().cursor_pointer().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(clear)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| this.press(e, window, cx)),
@@ -1347,16 +1425,16 @@ mod tests {
 
     #[test]
     fn a_hint_hugs_the_edge_its_translation_reads_from() {
-        let right = |hint, value, focused| hugs_right(idle_hint(hint, value, focused).as_deref(), value);
+        let right = |hint, value| hugs_right(empty_hint(hint, value).as_deref(), value);
         mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
-            assert!(right("Search settings", "", false), "translated");
-            assert!(right("ابحث في الملاحظات", "", false), "a plugin's own, translated already");
-            assert!(right("Niri وUmbriel", "", false), "a sentence that opens with a Latin name");
-            assert!(!right("~/Videos", "", false), "a path");
-            assert!(!right("Search settings", "~/Videos", false) && right("~/Videos", "مرحبا", true), "the text itself");
-            assert_eq!(idle_hint("Search settings", "", true), None, "being typed into");
+            assert!(right("Search settings", ""), "translated");
+            assert!(right("ابحث في الملاحظات", ""), "a plugin's own, translated already");
+            assert!(right("Niri وUmbriel", ""), "a sentence that opens with a Latin name");
+            assert!(!right("~/Videos", ""), "a path");
+            assert!(!right("Search settings", "~/Videos") && right("~/Videos", "مرحبا"), "the text itself");
+            assert_eq!(empty_hint("Search settings", "a"), None, "being typed into");
         });
-        mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || assert!(!right("Search settings", "", false)));
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || assert!(!right("Search settings", "")));
     }
 
     #[test]

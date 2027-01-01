@@ -27,6 +27,7 @@ use mandara_core::{SpringConfig, ToGpui};
 use mandara_i18n::{t, tf};
 use mandara_services::toplevels::ToplevelCommand;
 
+use crate::glass::Bodied as _;
 use super::model::{Item, Kind};
 use super::sheet::{self, Sheet};
 use crate::bidi::Bidi as _;
@@ -35,21 +36,47 @@ use crate::kit::text;
 use crate::plugins::panel_fx::{elevation, readable, rim};
 use crate::state::{config, update_config};
 
-const MENU_W: f32 = 300.0;
-const MENU_ROW_H: f32 = 32.0;
+fn menu_w() -> f32 {
+    crate::m3::or(300.0, 320.0)
+}
+fn menu_row_h() -> f32 {
+    crate::m3::or(32.0, 44.0)
+}
 /// A locked action has room for its explanation below the label.
-const UNAVAILABLE_ROW_H: f32 = MENU_ROW_H * 2.0;
-const MENU_PAD: f32 = 7.0;
-const MENU_HEADER_H: f32 = 40.0;
-const MENU_SEPARATOR_H: f32 = 9.0;
-const MENU_RADIUS: f32 = 16.0;
+fn unavailable_row_h() -> f32 {
+    menu_row_h() * 2.0
+}
+fn menu_pad() -> f32 {
+    crate::m3::or(7.0, 8.0)
+}
+fn menu_header_h() -> f32 {
+    crate::m3::or(40.0, 56.0)
+}
+fn menu_separator_h() -> f32 {
+    crate::m3::or(9.0, 17.0)
+}
+fn menu_radius() -> f32 {
+    crate::m3::or(16.0, 20.0)
+}
 const MENU_GAP: f32 = 10.0;
-const ROW_PAD: f32 = 10.0;
-const ROW_RADIUS: f32 = 9.0;
-const ROW_GAP: f32 = 10.0;
-const GLYPH_PX: f32 = 15.0;
-const HEADER_ICON_PX: f32 = 26.0;
-const HEADER_PAD: f32 = 6.0;
+fn row_pad() -> f32 {
+    crate::m3::or(10.0, 12.0)
+}
+fn row_radius() -> f32 {
+    crate::m3::or(9.0, 12.0)
+}
+fn row_gap() -> f32 {
+    crate::m3::or(10.0, 12.0)
+}
+fn glyph_px() -> f32 {
+    crate::m3::or(15.0, 20.0)
+}
+fn header_icon_px() -> f32 {
+    crate::m3::or(26.0, 32.0)
+}
+fn header_pad() -> f32 {
+    crate::m3::or(6.0, 12.0)
+}
 const DIVIDER_ALPHA: f32 = 0.08;
 const HOVER_ALPHA: f32 = 0.07;
 const DISABLED_ALPHA: f32 = 0.45;
@@ -107,7 +134,7 @@ fn row(label: impl Into<SharedString>, glyph: &'static str, action: MenuAction) 
 }
 
 fn row_height(row: &Row) -> f32 {
-    if row.unavailable.is_some() { UNAVAILABLE_ROW_H } else { MENU_ROW_H }
+    if row.unavailable.is_some() { unavailable_row_h() } else { menu_row_h() }
 }
 
 impl Row {
@@ -511,7 +538,7 @@ impl DockMenu {
         let mut list = div().flex().flex_col();
         for (i, r) in rows.into_iter().enumerate() {
             if r.sep {
-                list = list.child(div().h(px(MENU_SEPARATOR_H)).flex().items_center().child(div().w_full().h(px(1.0)).bg(palette.on_surface.with_alpha(DIVIDER_ALPHA).hsla())));
+                list = list.child(div().h(px(menu_separator_h())).flex().items_center().child(div().w_full().h(px(1.0)).bg(palette.on_surface.with_alpha(DIVIDER_ALPHA).hsla())));
             }
             let confirm = self.confirming && r.action == MenuAction::EmptyTrash;
             let label: SharedString = if confirm { tf("Empty Trash? {n} items are deleted forever — click again", &[("n", &self.facts.trash_items)]).into() } else { r.label.clone() };
@@ -523,19 +550,19 @@ impl DockMenu {
                 div()
                     .id(("dock-menu-row", i))
                     .h(px(row_height(&r)))
-                    .px(px(ROW_PAD))
-                    .rounded(px(crate::style::radius(ROW_RADIUS)))
+                    .px(px(row_pad()))
+                    .rounded(px(crate::style::radius(row_radius())))
                     .row()
                     .items_center()
-                    .gap(px(ROW_GAP))
+                    .gap(px(row_gap()))
                     .when(!disabled, |el| el.cursor_pointer().hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())))
                     .when(disabled, |el| el.opacity(DISABLED_ALPHA))
-                    .child(icon(if r.unavailable.is_some() { "lock" } else { crate::bidi::dir_icon(r.glyph) }, GLYPH_PX, tint))
+                    .child(icon(if r.unavailable.is_some() { "lock" } else { crate::bidi::dir_icon(r.glyph) }, glyph_px(), tint))
                     .child(div().flex_1().min_w(px(0.0)).text_start().flex().flex_col()
-                        .child(div().truncate().text_size(px(text::BODY_S)).when(r.danger || confirm, |el| el.text_color(palette.urgent_coral.hsla())).child(label))
-                        .when_some(r.unavailable, |el, reason| el.child(div().text_size(px(text::LABEL)).child(crate::bidi::paragraph(reason)))))
-                    .when_some(r.check, |el, on| el.child(div().size(px(GLYPH_PX)).when(on, |el| el.child(icon("check", GLYPH_PX, accent)))))
-                    .when(submenu, |el| el.child(icon(crate::bidi::dir_icon("chevron-right"), GLYPH_PX, palette.on_surface_variant)))
+                        .child(div().truncate().map(|el| if crate::m3::on() { crate::m3::menu_text(el) } else { el.text_size(px(text::body_s())) }).when(r.danger || confirm, |el| el.text_color(palette.urgent_coral.hsla())).child(label))
+                        .when_some(r.unavailable, |el, reason| el.child(div().text_size(px(text::label())).child(crate::bidi::paragraph(reason)))))
+                    .when_some(r.check, |el, on| el.child(div().size(px(glyph_px())).when(on, |el| el.child(icon("check", glyph_px(), accent)))))
+                    .when(submenu, |el| el.child(icon(crate::bidi::dir_icon("chevron-right"), glyph_px(), palette.on_surface_variant)))
                     .when(!disabled, |el| el.on_click(cx.listener(move |this, _, window, cx| this.run(action.clone(), window, cx)))),
             );
         }
@@ -545,35 +572,38 @@ impl DockMenu {
 
 impl Render for DockMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
+        let behind = crate::glass::behind_whole(&palette, window, cx);
         let f = crate::fonts::fonts(cx);
         let vp = window.viewport_size();
         let (sw, sh) = (f32::from(vp.width), f32::from(vp.height));
         let rows = self.rows(cx);
         let separators = rows.iter().filter(|r| r.sep).count() as f32;
         let header = !self.space && matches!(self.item.kind, Kind::App | Kind::Stack(_) | Kind::Trash | Kind::Minimized(_));
-        let h = MENU_PAD * 2.0 + if header { MENU_HEADER_H } else { 0.0 } + rows.iter().map(row_height).sum::<f32>() + separators * MENU_SEPARATOR_H;
+        let h = menu_pad() * 2.0 + if header { menu_header_h() } else { 0.0 } + rows.iter().map(row_height).sum::<f32>() + separators * menu_separator_h();
         let (ax, ay, aw, ah) = self.anchor;
         let (x, y) = match self.position {
-            DockPosition::Bottom => (ax + aw / 2.0 - MENU_W / 2.0, ay - MENU_GAP - h),
+            DockPosition::Bottom => (ax + aw / 2.0 - menu_w() / 2.0, ay - MENU_GAP - h),
             DockPosition::Left => (ax + aw + MENU_GAP, ay + ah / 2.0 - h / 2.0),
-            DockPosition::Right => (ax - MENU_GAP - MENU_W, ay + ah / 2.0 - h / 2.0),
+            DockPosition::Right => (ax - MENU_GAP - menu_w(), ay + ah / 2.0 - h / 2.0),
         };
-        let (x, y) = (x.clamp(MENU_GAP, (sw - MENU_W - MENU_GAP).max(MENU_GAP)), y.clamp(MENU_GAP, (sh - h - MENU_GAP).max(MENU_GAP)));
+        let (x, y) = (x.clamp(MENU_GAP, (sw - menu_w() - MENU_GAP).max(MENU_GAP)), y.clamp(MENU_GAP, (sh - h - MENU_GAP).max(MENU_GAP)));
         let p = self.sheet.step(false, window, cx).clamp(0.0, 1.0);
         let accent = readable(palette.primary, &palette);
         let list = self.render_rows(rows, &palette, cx);
         let mut shadow = elevation(&palette, p);
-        shadow.extend(rim(&palette));
+        if behind.is_none() && !crate::m3::on() {
+            shadow.extend(rim(&palette));
+        }
         let title: SharedString = match self.item.kind {
             Kind::Trash => t("Trash").into(),
             Kind::Stack(i) => config(cx).read(cx).get().dock.stacks.get(i).map(super::stacks::stack_name).unwrap_or_default().into(),
             _ => self.item.name.clone().into(),
         };
         let header_glyph: gpui::AnyElement = match self.item.kind {
-            Kind::Trash => icon("trash", HEADER_ICON_PX, palette.on_surface_variant).into_any_element(),
-            Kind::Stack(_) => icon("folder", HEADER_ICON_PX, accent).into_any_element(),
-            _ => crate::plugins::workspaces::app_icon(&self.item.icon_id, HEADER_ICON_PX, palette.on_surface, false, &palette),
+            Kind::Trash => icon("trash", header_icon_px(), palette.on_surface_variant).into_any_element(),
+            Kind::Stack(_) => icon("folder", header_icon_px(), accent).into_any_element(),
+            _ => crate::plugins::workspaces::app_icon(&self.item.icon_id, header_icon_px(), palette.on_surface, false, &palette),
         };
         let count = match self.item.kind {
             Kind::App if self.item.running() => Some(tf("{n} open", &[("n", &self.item.windows.len())])),
@@ -610,26 +640,26 @@ impl Render for DockMenu {
                     .absolute()
                     .left(px(x))
                     .top(px(y + (1.0 - p) * MENU_GAP))
-                    .w(px(MENU_W))
+                    .w(px(menu_w()))
                     .h(px(h))
                     .opacity(p)
-                    .rounded(px(crate::style::radius(MENU_RADIUS)))
-                    .bg(crate::shell::frame_color(&palette).hsla())
+                    .rounded(px(crate::style::radius(menu_radius())))
+                    .bodied(behind.as_ref(), crate::style::radius(menu_radius()), if crate::m3::on() { crate::m3::menu_fill(&palette) } else { crate::shell::frame_color(&palette) }.hsla())
                     .shadow(shadow)
-                    .p(px(MENU_PAD))
+                    .p(px(menu_pad()))
                     .flex()
                     .flex_col()
                     .when(header, |el| {
                         el.child(
                             div()
-                                .h(px(MENU_HEADER_H))
-                                .px(px(HEADER_PAD))
+                                .h(px(menu_header_h()))
+                                .px(px(header_pad()))
                                 .row()
                                 .items_center()
-                                .gap(px(ROW_GAP))
+                                .gap(px(row_gap()))
                                 .child(header_glyph)
                                 .child(div().flex_1().min_w(px(0.0)).text_start().truncate().font_weight(FontWeight::SEMIBOLD).child(title))
-                                .when_some(count, |el, c| el.child(div().text_size(px(text::LABEL)).text_color(accent.hsla()).font_features(crate::fonts::tabular_nums()).child(c))),
+                                .when_some(count, |el, c| el.child(div().text_size(px(text::label())).text_color(accent.hsla()).font_features(crate::fonts::tabular_nums()).child(c))),
                         )
                     })
                     .child(list),
@@ -735,7 +765,7 @@ mod tests {
             let menu = rows(&item(false, 1), false, &Facts { can_minimize, ..Default::default() });
             let hide = menu.iter().find(|row| row.action == MenuAction::Hide).unwrap();
             assert_eq!(hide.unavailable.is_none(), can_minimize);
-            assert_eq!(row_height(hide), if can_minimize { MENU_ROW_H } else { UNAVAILABLE_ROW_H });
+            assert_eq!(row_height(hide), if can_minimize { menu_row_h() } else { unavailable_row_h() });
         }
     }
 

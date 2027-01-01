@@ -156,7 +156,7 @@ pub fn frame(mut comp: Composition, look: &Look, k: f32, align: f32, m: &mut dyn
             _ => look.plate_opacity(),
         };
         let rim = if look.plate == Plate::Glass { px(PLATE_RIM_PX) } else { 0.0 };
-        let ink = if look.chrome == Chrome::Polaroid { InkRole::Paper } else { InkRole::Plate };
+        let ink = if look.chrome == Chrome::Polaroid { InkRole::Paper } else { InkRole::Ground };
         under.push(Mark::new(MarkKind::Plate { x: x0, y: y0, w, h, radius: look.plate_radius() * k, rim, shape }, ink).dim(opacity));
     }
     let mut over = Vec::new();

@@ -206,8 +206,12 @@ fn preview(d: &DockConfig, launcher_icon: &str, p: &MandaraPalette, window: &Win
     let thickness = base + d.padding * 2.0;
     // The shell's own material: classic or liquid glass, with its grain.
     let material = mandara_ui::components::materials::Material::dock(&d.sanitized());
-    let glass = mandara_ui::components::materials::dress(div().absolute().inset_0(), &material, thickness, d.radius.min(thickness / 2.0), p, window.scale_factor(), Some(window.window_handle()), cx);
+    // (Glass needs something to bend: the wallpaper fills the box.)
+    let behind = if mandara_ui::style::glass_bars() { mandara_ui::glass::anywhere(p, cx).map(|b| b.staged(&Default::default())) } else { None };
+    let picture = behind.as_ref().map(|b| b.picture(RADIUS_16_PX));
+    let glass = mandara_ui::components::materials::dress(div().absolute().inset_0(), &material, behind, thickness, d.radius.min(thickness / 2.0), p, window.scale_factor(), Some(window.window_handle()), cx);
     div()
+        .relative()
         .h(px(thickness + PREVIEW_HEADROOM_PX + d.margin))
         .rounded(px(RADIUS_16_PX))
         .bg(mandara_core::oklab_gradient(mandara_ui::plugins::panel_fx::ANGLE_DIAGONAL_DEG, p.primary_container.with_alpha(ALPHA_30), p.tertiary.with_alpha(ALPHA_20)))
@@ -215,6 +219,7 @@ fn preview(d: &DockConfig, launcher_icon: &str, p: &MandaraPalette, window: &Win
         .items_end()
         .justify_center()
         .pb(px(d.margin))
+        .children(picture)
         .child(
             div()
                 .relative()
@@ -254,7 +259,7 @@ fn open_picker(window: &mut Window, cx: &mut Context<StudioView>) {
                         let _ = studio.update(cx, |_, cx| cx.notify());
                     }),
                     cx,
-                )
+                ).search()
             });
             picker(cx).search = Some(f.clone());
             f
@@ -380,7 +385,7 @@ impl StudioView {
                     .row()
                     .items_center()
                     .gap(px(SPACE_12_PX))
-                    .bg(p.surface_container_high.with_alpha(ALPHA_50).hsla())
+                    .bg(p.surface_container_high.fade(ALPHA_50).hsla())
                     .cursor_grab()
                     .on_drag(drag, move |d: &PinDrag, _, _, cx| {
                         let (d, palette) = (d.clone(), palette.clone());
@@ -484,7 +489,7 @@ impl StudioView {
                 div()
                     .p(px(SPACE_12_PX))
                     .rounded(px(RADIUS_14_PX))
-                    .bg(p.surface_container_high.with_alpha(ALPHA_50).hsla())
+                    .bg(p.surface_container_high.fade(ALPHA_50).hsla())
                     .row()
                     .flex_col()
                     .gap(px(SPACE_8_PX))
@@ -601,7 +606,7 @@ impl StudioView {
                         .w(px(PICKER_W_PX))
                         .h(px(PICKER_H_PX))
                         .rounded(px(RADIUS_22_PX))
-                        .bg(p.surface_container.hsla())
+                        .bg(mandara_ui::glass::opaque(p.surface_container, p).hsla())
                         .p(px(SPACE_18_PX))
                         .row()
                         .flex_col()

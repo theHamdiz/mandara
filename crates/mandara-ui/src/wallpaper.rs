@@ -36,6 +36,8 @@ use crate::style::ClipRounded as _;
 use crate::state::{ShellState, config, shell, update_config};
 
 mod cache;
+mod glass_copy;
+pub(crate) use glass_copy::glass_copy;
 mod fan;
 mod painted;
 mod retained;
@@ -629,6 +631,7 @@ pub(crate) fn forget_failures(path: &Path, cx: &mut App) {
             cx.notify();
         });
     }
+    crate::glass::retry(cx);
 }
 
 /// [`still`] for the UI thread, which must never decode video: the image
@@ -2489,7 +2492,9 @@ const CUTOUT_EXIT_FADE: Duration = Duration::from_millis(350);
 /// glyph size and glass opacity.
 const BADGE_INSET: f32 = crate::kit::tokens::MD;
 const BADGE_H: f32 = crate::kit::tokens::XL + crate::kit::tokens::XS;
-const BADGE_ICON: f32 = text::LABEL;
+fn badge_icon() -> f32 {
+    text::label()
+}
 const BADGE_GLASS: f32 = 0.86;
 
 /// The badge marking a video wallpaper (`label`: with the word, else the
@@ -2507,10 +2512,10 @@ fn video_badge(palette: &mandara_theme::MandaraPalette, label: bool) -> gpui::Di
         .items_center()
         .justify_center()
         .gap(px(crate::kit::tokens::XS))
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(palette.on_surface.hsla())
-        .child(icon("play", BADGE_ICON, palette.on_surface))
+        .child(icon("play", badge_icon(), palette.on_surface))
         .when(label, |el| el.child(t("Video")))
 }
 
@@ -2529,10 +2534,10 @@ fn generated_badge(palette: &mandara_theme::MandaraPalette, label: bool) -> gpui
         .items_center()
         .justify_center()
         .gap(px(crate::kit::tokens::XS))
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(palette.on_surface.hsla())
-        .child(icon("brush", BADGE_ICON, palette.primary))
+        .child(icon("brush", badge_icon(), palette.primary))
         .when(label, |el| el.child(t("Generated")))
 }
 
@@ -3967,7 +3972,7 @@ impl PickerView {
                     // Not drawn yet: the ray's own outline (the output cut by
                     // the same two lines its picture is cut by), filled.
                     let outline = rays.outline(span);
-                    let fill = f.palette.surface_container_high.with_alpha(LOADING_ALPHA * alpha).hsla();
+                    let fill = f.palette.surface_container_high.fade(LOADING_ALPHA * alpha).hsla();
                     out.push(
                         gpui::canvas(
                             |_, _, _| {},
@@ -4040,8 +4045,8 @@ impl PickerView {
                 // under it, so a release here applies nothing.
                 .block_mouse_except_scroll()
                 .keep_inside()
-                .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).line_height(px(text::TITLE)).child(format!("{}", (self.selected + 1).min(total))))
-                .child(div().text_size(px(text::CAPTION)).line_height(px(text::CAPTION)).text_color(f.palette.on_surface_variant.hsla()).child(format!("/ {total}")))
+                .child(div().text_size(px(text::title())).font_weight(FontWeight::SEMIBOLD).line_height(px(text::title())).child(format!("{}", (self.selected + 1).min(total))))
+                .child(div().text_size(px(text::caption())).line_height(px(text::caption())).text_color(f.palette.on_surface_variant.hsla()).child(format!("/ {total}")))
                 .into_any_element(),
         );
         out
@@ -4092,7 +4097,7 @@ impl PickerView {
                 .w(px(pw))
                 .h(px(ph))
                 .rounded(px(crate::style::radius(ARC_PREVIEW_RADIUS)))
-                .bg(f.palette.surface_container_high.with_alpha(0.6).hsla())
+                .bg(f.palette.surface_container_high.fade(0.6).hsla())
                 .shadow(vec![BoxShadow { color: gpui::black().opacity(0.32), offset: point(px(0.0), px(crate::kit::tokens::MD)), blur_radius: px(crate::kit::tokens::XXL * 1.5), spread_radius: px(0.0), inset: false }])
                 .opacity(f.alpha)
         });
@@ -4219,7 +4224,7 @@ impl PickerView {
         }
         // Far cards first so nearer ones overlap them.
         let radius = crate::style::radius(ARC_CARD_RADIUS);
-        let caption_h = text::LABEL * ARC_CAPTION_LINE;
+        let caption_h = text::label() * ARC_CAPTION_LINE;
         let shape = fan::CardShape { radius, caption: f.names.then_some((ARC_CAPTION_GAP, ARC_CAPTION_GAP, caption_h)) };
         let loading = f.palette.surface_container_high;
         let mut order: smallvec::SmallVec<[usize; 72]> = (lo..=hi).collect();
@@ -4310,7 +4315,7 @@ impl PickerView {
                             .line_height(px(caption_h))
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(text::LABEL))
+                            .text_size(px(text::label()))
                             .font_weight(if card.focus > 0.5 { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                             .text_color(f.palette.on_surface.with_alpha(ARC_SIDE_ALPHA + (1.0 - ARC_SIDE_ALPHA) * card.focus).hsla())
                             .child(c),
@@ -4461,7 +4466,7 @@ impl Render for PickerView {
                     large_shown.add(slot);
                 }
                 let ready = big_drawn || slice_img.as_ref().is_some_and(|s| s.1);
-                let placeholder = palette.surface_container_high.with_alpha(0.7);
+                let placeholder = palette.surface_container_high.fade(0.7);
                 let (under, over) = crossfade(big_drawn, e, shown_alpha);
                 cards.push(
                     div()
@@ -4569,7 +4574,7 @@ impl Render for PickerView {
                         .rounded(px(radius))
                         .clip_rounded()
                         .opacity(alpha)
-                        .bg(palette.surface_container_high.with_alpha(0.6).hsla())
+                        .bg(palette.surface_container_high.fade(0.6).hsla())
                         .shadow(vec![BoxShadow {
                             color: gpui::black().opacity(0.22 + 0.2 * focus),
                             offset: point(px(0.0), px(8.0 + 10.0 * focus)),
@@ -4672,7 +4677,7 @@ impl Render for PickerView {
                 .items_center()
                 .gap(px(6.0))
                 .cursor_pointer()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .font_weight(FontWeight::MEDIUM)
                 .bg(if on { palette.primary.hsla() } else { gpui::transparent_black() })
                 .text_color(if on { palette.on_primary.hsla() } else { palette.on_surface.hsla() })
@@ -4707,7 +4712,7 @@ impl Render for PickerView {
                     .child(
                         div()
                             .min_w(px(90.0))
-                            .text_size(px(text::BODY_S))
+                            .text_size(px(text::body_s()))
                             .text_color(if searching { palette.on_surface.hsla() } else { palette.on_surface_variant.with_alpha(0.75).hsla() })
                             .child(if searching { format!("{}▏", self.query) } else if online { t("Search Wallhaven").to_string() } else { t("Type to filter").to_string() }),
                     ),
@@ -4718,11 +4723,11 @@ impl Render for PickerView {
                     .px(px(12.0))
                     .max_w(px(260.0))
                     .truncate()
-                    .text_size(px(text::BODY_S))
+                    .text_size(px(text::body_s()))
                     .font_weight(FontWeight::MEDIUM)
                     .child(if online { name } else if self.all.is_empty() { one_line(tf("No images in {directory}", &[("directory", &cfg.wallpaper.directory)]).into()).into_owned() } else if show_name { name } else { String::new() }),
             )
-            .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).font_features(crate::fonts::tabular_nums()).child(format!("{} / {}", (self.selected + 1).min(self.shown.len()), self.shown.len())))
+            .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).font_features(crate::fonts::tabular_nums()).child(format!("{} / {}", (self.selected + 1).min(self.shown.len()), self.shown.len())))
             .child(div().w(px(1.0)).h(px(18.0)).mx(px(6.0)).bg(palette.on_surface.with_alpha(0.12).hsla()))
             .when(cfg.wallhaven_enabled(), |el| {
                 el.child(pill_btn("wall-source", if online { "cloud" } else { "image" }, Some(if online { "Wallhaven" } else { t("Local") }.into()), online).on_click(cx.listener(|this, _, _, cx| {
@@ -5408,7 +5413,7 @@ mod tests {
                 let card_box = (card.centre.0 - card.size.0 / 2.0, card.centre.1 - card.size.1 / 2.0, card.size.0, card.size.1);
                 on_screen(card_box, &what("Arc card"));
                 assert!(card_box.1 >= CONTROLS_EDGE + CONTROLS_H - 0.01, "{sw}×{sh} {}: under the controls", what("Arc"));
-                assert!(card_box.1 + card_box.3 + ARC_CAPTION_GAP + text::LABEL * ARC_CAPTION_LINE <= sh, "{}: the caption fits", what("Arc"));
+                assert!(card_box.1 + card_box.3 + ARC_CAPTION_GAP + text::label() * ARC_CAPTION_LINE <= sh, "{}: the caption fits", what("Arc"));
                 let shape = fan::CardShape { radius: ARC_CARD_RADIUS, caption: None };
                 assert_eq!(arc.card_at(card.centre, 0.0, 0.0, 0, 6, shape), Some(0), "{}", what("Arc"));
                 if let Some(p) = preview {

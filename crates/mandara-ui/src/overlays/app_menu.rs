@@ -515,7 +515,8 @@ impl LauncherView {
                 });
             },
         );
-        let el = sheet::menu_card(&menu.rows, rect, Some(marks), palette, crate::shell::frame_color(palette), run, cx)
+        let behind = crate::glass::behind(self.output.as_deref().unwrap_or_default(), (0.0, 0.0), palette, window, cx);
+        let el = sheet::menu_card(&menu.rows, rect, Some(marks), palette, behind.as_ref(), crate::shell::frame_color(palette), run, cx)
             .role(gpui::Role::Menu)
             .opacity(shown)
             // The pointer on it is on the launcher.

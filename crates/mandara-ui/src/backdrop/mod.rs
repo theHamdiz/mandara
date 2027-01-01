@@ -51,6 +51,7 @@
 //! only while [`crate::desktop_edit`] is active, where every widget was
 //! painted ([`OutputBoxes`]), so the edit outlines match the pixels.
 
+mod glass_plate;
 pub mod overlay;
 pub mod paint;
 pub mod video;
@@ -70,7 +71,7 @@ use gpui::{App, Global};
 use image::RgbImage;
 use mandara_config::desktop::{WallpaperFill, WallpaperTransition, effective_wallpaper};
 use mandara_config::outputs::{DisplaysConfig, SurfaceKind, assignment_any};
-use mandara_config::desktop_widgets::Insets;
+use mandara_config::desktop_widgets::{Container, Insets};
 use mandara_config::WallpaperConfig;
 use mandara_core::shm_canvas::{CanvasLayer, FRAME_TIMEOUT, Frame, Host, OutputInfo, Patch, Place, Rect, View, Waker, snap};
 use mandara_theme::Color;
@@ -339,6 +340,8 @@ struct Driver {
     /// wallpaper needs to know about screens off / battery).
     watching_idle: bool,
     watching_power: bool,
+    /// Whether another copy of the wallpaper for glass redraws the desktop.
+    watching_glass: bool,
     /// Transition surfaces that failed in a row (none after
     /// [`overlay::FAILURES_BEFORE_OFF`]).
     overlay_failures: u32,
@@ -426,7 +429,7 @@ pub fn init_on(layer: CanvasLayer, fallback: impl FnOnce(&mut App) + 'static, cx
             return;
         }
     };
-    let driver = Rc::new(RefCell::new(Driver { tx, waker, outputs: Vec::new(), last: None, watching_idle: false, watching_power: false, overlay_failures: 0 }));
+    let driver = Rc::new(RefCell::new(Driver { tx, waker, outputs: Vec::new(), last: None, watching_idle: false, watching_power: false, watching_glass: false, overlay_failures: 0 }));
     cx.set_global(GlobalBackdrop(driver));
     crate::plugins::diagnostics::set_software_wallpaper(true);
 
@@ -605,6 +608,9 @@ pub(crate) fn refresh(cx: &mut App) {
     if idle {
         watch_power(&driver, battery, cx);
     }
+    if crate::style::glass_panels() && !std::mem::replace(&mut driver.borrow_mut().watching_glass, true) {
+        crate::glass::watch(refresh, cx);
+    }
     // Live scenes pause where the desktop can't be seen, like videos.
     crate::wallpaper_playback::refresh(cx);
     crate::wallpaper_convert::note_wallpaper(cx);
@@ -723,6 +729,18 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
     let dark = cfg.theme.mode.is_dark();
     let mut widgets = widget_scene(&cfg, outputs, cx);
     widgets.moving = moving.filter(|_| !widgets.items.is_empty());
+    if w.desktop_clock || !widgets.items.is_empty() {
+        let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+        widgets.glass = crate::glass::plates(outputs, &palette, cx);
+        widgets.on_surface = palette.on_surface;
+        widgets.grounds = (!widgets.glass.is_empty()).then(|| {
+            let tile = crate::glass::on_glass(palette.clone()).surface_container_high;
+            vec![widgets::Ground { plate: palette.surface_container, ink: palette.on_surface, accent: None, tile }]
+        });
+        if crate::m3::on() {
+            widgets.grounds = Some(crate::m3::desktop_grounds(&palette));
+        }
+    }
     let depth = (w.desktop_clock || widgets.any_behind()) && w.depth_effect && w.fill == WallpaperFill::Cover;
     let request = if depth { crate::depth::Request::of(w) } else { None };
     let entity = crate::depth::masks(cx);
@@ -832,7 +850,7 @@ fn dock_insets(cfg: &mandara_config::ShellConfig, outputs: &[String]) -> Vec<(St
 pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String], cx: &mut App) -> widgets::WidgetScene {
     use mandara_config::desktop_widgets::WidgetKind;
     // A widget whose plugin is switched off isn't drawn.
-    let items: Vec<_> = cfg.desktop.widgets.painted().filter(|w| crate::desktop_plugins::shows(w, cfg, cx)).map(|w| w.clone().following(&cfg.datetime)).collect();
+    let items: Vec<_> = cfg.desktop.widgets.painted().filter(|w| crate::desktop_plugins::shows(w, cfg, cx)).map(|w| w.clone().following(&cfg.datetime).in_language(cfg.style.language)).collect();
     if !items.iter().any(|w| matches!(w.kind, WidgetKind::Quran(_))) {
         crate::plugins::quran::off_the_desktop(cx);
     }
@@ -3116,6 +3134,8 @@ struct ClockFrame {
     safe: Insets,
     /// The families, the digits set in the clock's own font.
     fonts: FontNames,
+    /// What the date pill is made of, if surfaces are glass.
+    glass: Option<mandara_glass::Plate>,
 }
 
 impl ClockFrame {
@@ -3130,14 +3150,24 @@ impl ClockFrame {
         let ink = desktop::ink_for(Some(tone), scene.primary);
         let lines = desktop::clock_lines(&chrono::Local::now().naive_local(), cfg.clock_style, scene.h24, scene.depth.eastern);
         let fonts = FontNames { display: scene.depth.family.clone().unwrap_or_else(|| scene.fonts.display.clone()), ..scene.fonts.clone() };
-        let input = DecorInput { logical: (lw, lh), scale120: geom.scale120, cfg, lines: &lines, date: scene.date.as_ref(), ink, fonts: &fonts, safe };
+        let input = DecorInput { logical: (lw, lh), scale120: geom.scale120, cfg, lines: &lines, date: scene.date.as_ref(), ink, fonts: &fonts, safe, pill: paint::Pill::Own };
         let geo = DecorGeometry::new(&input, text);
-        Self { geo, ink, lines, safe, fonts }
+        let names: Vec<&str> = aliases.iter().map(String::as_str).collect();
+        let glass = geo.pill.and_then(|_| scene.widgets.plate(&names, geom.scale120));
+        Self { geo, ink, lines, safe, fonts, glass }
+    }
+
+    fn pill<'a>(&'a self, scene: &Scene) -> paint::Pill<'a> {
+        match (&self.glass, scene.widgets.grounds.as_deref()) {
+            (Some(glass), _) => paint::Pill::Glass(glass, scene.widgets.on_surface),
+            (None, Some(grounds)) => grounds.get(Container::Secondary as usize).map_or(paint::Pill::Own, |g| paint::Pill::Flat(g.plate, g.ink)),
+            (None, None) => paint::Pill::Own,
+        }
     }
 
     fn input<'a>(&'a self, scene: &'a Scene, geom: Geom) -> DecorInput<'a> {
         let logical = (geom.logical.0 as f32, geom.logical.1 as f32);
-        DecorInput { logical, scale120: geom.scale120, cfg: &scene.wallpaper, lines: &self.lines, date: scene.date.as_ref(), ink: self.ink, fonts: &self.fonts, safe: self.safe }
+        DecorInput { logical, scale120: geom.scale120, cfg: &scene.wallpaper, lines: &self.lines, date: scene.date.as_ref(), ink: self.ink, fonts: &self.fonts, safe: self.safe, pill: self.pill(scene) }
     }
 }
 
@@ -3164,7 +3194,7 @@ fn depth_clock(host: &mut Host, out: &mut Out, scene: &Scene, text: &mut TextPai
     }
     match geo.pill {
         Some(rect) => {
-            let k = key((rect, &scene.date, ink.fg.to_rgba8(), ink.light, &scene.fonts, l.k));
+            let k = key((rect, &scene.date, ink.fg.to_rgba8(), ink.light, &scene.fonts, l.k, frame.pill(scene).key()));
             if out.painted.pill != Some(k) && host.paint(id, PILL, Place::Rect(rect), None, false, true, |pm| paint::paint_pill(pm, text, geo, &input))? {
                 out.painted.pill = Some(k);
             }
@@ -3352,7 +3382,7 @@ pub fn render_preview(input: &desktop::PreviewInput) -> Result<serde_json::Value
         let tone = desktop::region_tone(&tone, (l.center.0 / lw, l.center.1 / lh), (l.size * TONE_HALF_W_EM / lw, l.block_h * TONE_HALF_H_BLOCK / lh));
         let ink = desktop::ink_for(Some(tone), input.primary);
         let date = input.date.as_ref();
-        let dinput = DecorInput { logical: (lw, lh), scale120, cfg, lines: &input.lines, date, ink, fonts: &fonts, safe: Default::default() };
+        let dinput = DecorInput { logical: (lw, lh), scale120, cfg, lines: &input.lines, date, ink, fonts: &fonts, safe: Default::default(), pill: paint::Pill::Own };
         let geo = DecorGeometry::new(&dinput, &mut text);
         let plane = |w: u32, h: u32| tiny_skia::Pixmap::new(w.max(1), h.max(1)).ok_or_else(|| "bad plane size".to_string());
         let mut halo = plane(geo.halo_buffer.0, geo.halo_buffer.1)?;

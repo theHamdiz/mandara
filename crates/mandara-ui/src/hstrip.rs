@@ -200,7 +200,7 @@ impl HStrip {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .bg(palette.surface_container_high.hsla())
+                .bg(crate::glass::opaque(palette.surface_container_high, palette).hsla())
                 .shadow(vec![crate::plugins::panel_fx::glow(palette.surface_dim.with_alpha(0.6), 8.0, 0.0, 2.0)])
                 .hover(move |s| s.bg(hover.hsla()))
                 .child(icon(glyph, CHEVRON_ICON_PX, palette.on_surface))
