@@ -25,6 +25,8 @@ pub(super) struct Frame<'a> {
     pub host: Option<&'a str>,
     pub devices: (device_picker::Controls, device_picker::Controls),
     pub rows: &'a [(Rc<apps::AppGroup>, f32)],
+    /// The devices' own ceiling: an app's ([`RowCx::limit`]) can be higher.
+    pub limit: f32,
     pub row: &'a RowCx<'a>,
 }
 
@@ -44,8 +46,8 @@ impl Frame<'_> {
             blocks.push(reveal(panel, 1, silenced(p)));
         }
         let under = self.spectrum.filter(|_| self.host.is_none()).map(|(external, bands)| spectrum(external, bands).into_any_element());
-        blocks.push(reveal(panel, 2, output(s, self.sound, outputs, self.row.limit, under, p)));
-        blocks.push(reveal(panel, 3, microphone(s, inputs, self.row.limit, p)));
+        blocks.push(reveal(panel, 2, output(s, self.sound, outputs, self.limit, under, p)));
+        blocks.push(reveal(panel, 3, microphone(s, inputs, self.limit, p)));
         let count = self.rows.len();
         let apps = self.rows.iter().enumerate().map(|(i, (group, shown))| {
             let under = self.spectrum.filter(|_| self.host == Some(group.key.as_str())).map(|(external, bands)| spectrum(external, bands));

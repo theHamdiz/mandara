@@ -156,7 +156,9 @@ const CLOCK_TEXT_MAX: f32 = 44.0;
 const TILE_ICON: f32 = 22.0;
 const TILES_PER_ROW: usize = 3;
 /// The Look page: its one row of tiles, then the themes, three to a row.
-const LOOK_TILES_H: f32 = 84.0;
+fn look_tiles_h() -> f32 {
+    crate::m3::or(84.0, 108.0)
+}
 const THEMES_PER_ROW: usize = 3;
 /// Theme rows shown without scrolling.
 const THEME_ROWS_FIT: usize = 6;
@@ -1383,7 +1385,7 @@ fn look(
         .flex()
         .flex_col()
         .gap(px(tokens::SM))
-        .child(div().h(px(LOOK_TILES_H)).flex().flex_col().child(tiles(
+        .child(div().h(px(look_tiles_h())).flex().flex_col().child(tiles(
             LOOK,
             palette,
             p,
