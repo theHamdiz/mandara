@@ -86,7 +86,7 @@ fn mini(look: Option<(u32, u32, u32, u32)>, active: bool, p: &MandaraPalette) ->
         .h(px(MINI_H_PX))
         .flex_none()
         .rounded(px(MINI_FRAME_RADIUS_PX))
-        .bg(if active { p.primary.with_alpha(ALPHA_12).hsla() } else { p.surface_dim.hsla() })
+        .bg(if active { p.primary.with_alpha(ALPHA_12).hsla() } else { mandara_ui::glass::recess(p.surface_dim, p).hsla() })
         .p(px(outer * MINI_SCALE))
         .row()
         .gap(px(inner * MINI_SCALE))

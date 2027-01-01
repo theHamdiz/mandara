@@ -1555,7 +1555,7 @@ impl UsersPage {
             div().relative().size(px(full)).flex_none().child(div().absolute().left(px(EDITOR_RING)).top(px(EDITOR_RING)).child(content)).child(ring).into_any_element()
         };
         let preview: AnyElement = match &ed.choice {
-            AvatarChoice::Photo(prep) => photo_preview(prep, ed.crop, d, p.surface_container_low, p.primary),
+            AvatarChoice::Photo(prep) => photo_preview(prep, ed.crop, d, mandara_ui::glass::opaque(p.surface_container_low, p), p.primary),
             AvatarChoice::Preset(i) => ring_only(match ed.presets.get(*i) {
                 Some(path) => img(path.clone()).size(px(d)).rounded_full().into_any_element(),
                 None => monogram(&ed.initials, *i, d),

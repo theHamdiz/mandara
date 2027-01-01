@@ -175,7 +175,7 @@ fn passes(theme: &IconTheme, style: usize, tone: usize, styles: &[Style]) -> boo
 fn strip_bg(p: &MandaraPalette, tint: Option<Color>, dark: bool) -> gpui::Background {
     // Dark variants are shown on a dark strip, light ones on a light one,
     // as they are meant to be seen.
-    let base = if dark { p.surface_dim.mix(Color::from_rgba8(0, 0, 0, u8::MAX), 0.35) } else { p.surface_container_high.tinted(Color::from_rgba8(u8::MAX, u8::MAX, u8::MAX, u8::MAX), 0.35) };
+    let base = if dark { p.surface_dim.mix(Color::from_rgba8(0, 0, 0, u8::MAX), 0.35) } else { mandara_ui::glass::opaque(p.surface_container_high, p).tinted(Color::from_rgba8(u8::MAX, u8::MAX, u8::MAX, u8::MAX), 0.35) };
     match tint {
         Some(tint) => mandara_core::oklab_gradient(DIAGONAL_DEG, base, base.mix(tint, STRIP_TINT)),
         None => base.hsla().into(),

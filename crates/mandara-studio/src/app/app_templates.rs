@@ -23,7 +23,7 @@ use mandara_core::ToGpui as _;
 use mandara_i18n::{t, tf, tk};
 use mandara_services::app_themes::{catalog::Entry, jobs, manifest::Manifest, paths::Locations};
 use mandara_theme::MandaraPalette;
-use mandara_ui::components::notice::{Level, notice};
+use mandara_ui::components::notice::{ERROR_LINES, Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::state::update_config;
 
@@ -595,23 +595,10 @@ impl StudioView {
                 )
             .render(self.stack_rows, mono, p)], false, p));
         let status = mandara_ui::state::app_theme_status(cx);
-        let automatic_error = (!status.errors.is_empty()).then(|| {
-            status
-                .errors
-                .iter()
-                .map(|(id, error)| format!("{id}: {error}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        });
-        if let Some(error) = self
-            .app_templates
-            .error
-            .as_ref()
-            .or(automatic_error.as_ref())
-        {
-            content = content.child(
-                notice(Level::Error, error.clone()).draw(p),
-            );
+        if let Some(error) = &self.app_templates.error {
+            content = content.child(notice(Level::Error, error.clone()).lines(ERROR_LINES).draw(p));
+        } else {
+            content = content.children(status.errors.iter().map(|(id, error)| notice(Level::Error, error.to_string()).title(id.to_string()).lines(ERROR_LINES).draw(p)));
         }
         match panel {
             TemplatesPanel::Catalog => {

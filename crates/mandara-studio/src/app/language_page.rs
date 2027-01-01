@@ -53,7 +53,7 @@ impl StudioView {
     /// The languages, and the settings of the one in use.
     pub(super) fn design_languages(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let display = mandara_ui::fonts::fonts(cx).display.clone();
-        let wallpaper = cfg.wallpaper.path.clone().and_then(|path| self.wallpaper_assets(&path, cx).0);
+        let wallpaper = self.wallpaper_thumb_now(cfg, cx);
         let behind = glass::anywhere(p, cx);
         let fit = grid::fit(self.page.column_w, CARDS).at_most(DesignLanguage::ALL.len());
         let cards = DesignLanguage::ALL.into_iter().zip(LANGUAGES).enumerate().map(|(i, (language, (name, line)))| {

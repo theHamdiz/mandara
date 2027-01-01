@@ -107,7 +107,7 @@ impl StudioView {
             .flex_none()
             .rounded(px(RADIUS_14_PX))
             .clip_rounded()
-            .bg(p.surface_dim.hsla());
+            .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla());
         if cfg.bar().position.is_vertical() {
             let x = if cfg.bar().position == BarPosition::Left {
                 0.0

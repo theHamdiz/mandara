@@ -132,7 +132,7 @@ fn look_mini(preset: &LauncherLookPreset, w: f32, p: &MandaraPalette) -> gpui::D
                 .row()
                 .flex_col()
                 .gap(px(SPACE_5_PX))
-                .child(div().h(px(MINI_SEARCH_H_PX)).w_full().rounded_full().bg(p.surface_dim.hsla()))
+                .child(div().h(px(MINI_SEARCH_H_PX)).w_full().rounded_full().bg(mandara_ui::glass::recess(p.surface_dim, p).hsla()))
                 .child(chips)
                 .child(grid);
             screen.child(card)
@@ -154,7 +154,7 @@ fn look_mini(preset: &LauncherLookPreset, w: f32, p: &MandaraPalette) -> gpui::D
                         .child(line(dw * (0.5 - 0.08 * r as f32), p.on_surface.with_alpha(ALPHA_40))),
                 );
             }
-            drawer = drawer.child(div().h(px(MINI_SEARCH_H_PX)).w_full().rounded_full().border_1().border_color(p.primary.with_alpha(ALPHA_60).hsla()).bg(p.surface_dim.hsla()));
+            drawer = drawer.child(div().h(px(MINI_SEARCH_H_PX)).w_full().rounded_full().border_1().border_color(p.primary.with_alpha(ALPHA_60).hsla()).bg(mandara_ui::glass::recess(p.surface_dim, p).hsla()));
             screen.child(drawer)
         }
     }

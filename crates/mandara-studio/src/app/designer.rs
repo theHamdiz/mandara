@@ -1133,7 +1133,7 @@ impl StudioView {
             let mock = div()
                 .h(px(DIM_44_PX))
                 .rounded(px(RADIUS_10_PX))
-                .bg(p.surface_base.hsla())
+                .bg(mandara_ui::glass::recess(p.surface_base, p).hsla())
                 .p(px(SPACE_6_PX))
                 .row()
                 .flex_col()

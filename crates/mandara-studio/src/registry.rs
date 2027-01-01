@@ -5471,10 +5471,17 @@ fn as_material(setting: &Setting, cfg: &ShellConfig) -> Option<Value> {
         /// of galleries asks about one style many times a frame.
         static DRAWN: RefCell<Option<(mandara_config::desktop::StyleConfig, Value)>> = const { RefCell::new(None) };
     }
-    let key = setting.path.strip_prefix("/style/").filter(|key| cfg.style.language.is_material() && !key.contains('/'))?;
+    // (Studio can have a style of its own.)
+    let (key, own) = match setting.path.strip_prefix("/studio/style/") {
+        Some(key) => (key, &cfg.studio.as_deref()?.style),
+        None => (setting.path.strip_prefix("/style/")?, &cfg.style),
+    };
+    if !own.language.is_material() || key.contains('/') {
+        return None;
+    }
     DRAWN.with_borrow_mut(|last| {
-        if last.as_ref().is_none_or(|(style, _)| *style != cfg.style) {
-            *last = Some((cfg.style.clone(), serde_json::to_value(&*cfg.style.drawn()).ok()?));
+        if last.as_ref().is_none_or(|(style, _)| style != own) {
+            *last = Some((own.clone(), serde_json::to_value(&*own.drawn()).ok()?));
         }
         let drawn = last.as_ref()?.1.get(key)?;
         (drawn != resolve(&json_of(cfg), setting)).then(|| drawn.clone())
@@ -5709,6 +5716,14 @@ mod tests {
         cfg.style.button_design = ButtonDesign::Glass;
         assert_eq!(shown(&cfg, button), serde_json::to_value(ButtonDesign::Glass).unwrap());
         assert_eq!(note(button, &cfg), None);
+
+        // Studio's own style goes by its own language.
+        let studios = by_path("/studio/style/button_design").unwrap();
+        assert_eq!(shown(&cfg, studios), get(&cfg, studios));
+        cfg.studio = Some(Default::default());
+        assert_eq!(shown(&cfg, studios), get(&cfg, studios));
+        cfg.studio.as_mut().unwrap().style.language = DesignLanguage::Material;
+        assert_eq!(shown(&cfg, studios), serde_json::to_value(ButtonDesign::Expressive).unwrap());
     }
 
     #[test]

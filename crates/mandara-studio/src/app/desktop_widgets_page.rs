@@ -661,7 +661,7 @@ impl StudioView {
                         .relative()
                         .rounded(px(RADIUS_11_PX))
                         .overflow_hidden()
-                        .bg(p.surface_dim.hsla())
+                        .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla())
                         .row()
                         .items_center()
                         .justify_center()
@@ -705,7 +705,7 @@ impl StudioView {
                             .child(mandara_ui::bidi::paragraph(if on_desktop { tf("{name} · on the desktop", &[("name", &label)]) } else { label })))
                         .when(example, |el| {
                             el.child(div().flex_none()
-                            .px(px(SPACE_4_PX)).rounded_full().bg(p.surface_dim.hsla())
+                            .px(px(SPACE_4_PX)).rounded_full().bg(mandara_ui::glass::recess(p.surface_dim, p).hsla())
                             .text_color(p.on_surface.hsla()).text_size(px(TEXT_10_PX))
                             .line_height(px(LEADING_16_PX)).child(mandara_i18n::t("Preview")))
                         }),
@@ -953,8 +953,8 @@ impl StudioView {
                             .h(px(STYLE_TILE_H_PX))
                             .rounded(px(RADIUS_10_PX))
                             .overflow_hidden()
-                            .bg(p.surface_dim.hsla())
-                            .hover(|s| s.bg(p.surface_base.hsla()))
+                            .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla())
+                            .hover(|s| s.bg(mandara_ui::glass::recess(p.surface_base, p).hsla()))
                             .border_1()
                             .border_color(if active { p.primary.hsla() } else { p.on_surface.with_alpha(ALPHA_8).hsla() })
                             .row()
@@ -1835,8 +1835,8 @@ impl StudioView {
         }
         rows.push(choice_row(t("Plate"), id, "plate", look.plate, &PLATES, look_set(|l, v| l.plate = v), p, cx));
         if look.plate != Plate::None {
-            // (A turned widget keeps the simple plate.)
-            if look.plate == Plate::Glass && widget.place.rotation == 0.0 && crate::registry::glass_settings::covers(cfg, |glass| glass.panels) {
+            // (A turned or mirrored widget keeps the simple plate.)
+            if look.plate == Plate::Glass && !widget.place.transformed() && crate::registry::glass_settings::covers(cfg, |glass| glass.panels) {
                 rows.push(locked_control(t("Plate opacity"), t(crate::registry::glass_settings::DECIDES), p));
             } else if look.plate == Plate::Glass {
                 rows.push(row(p, t("Plate opacity"), slider(id, "plate-op", look.plate_opacity, ranges::PLATE_OPACITY, 0.05, "", look_f32(|l, v| l.plate_opacity = v), p)));
