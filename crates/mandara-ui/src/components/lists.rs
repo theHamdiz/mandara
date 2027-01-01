@@ -94,8 +94,16 @@ pub fn items<I>(palette: &MandaraPalette, spacing: f32, rows: I) -> impl ExactSi
 where
     I: IntoIterator<Item: IntoElement, IntoIter: ExactSizeIterator>,
 {
-    let (design, rows) = (crate::style::list_design(), rows.into_iter());
-    let count = rows.len();
+    let rows = rows.into_iter();
+    counted(palette, spacing, rows.len(), rows)
+}
+
+/// [`items`] for `rows` that can't tell they are `count`.
+pub fn counted<I>(palette: &MandaraPalette, spacing: f32, count: usize, rows: I) -> std::iter::Map<std::iter::Enumerate<I>, impl FnMut((usize, I::Item)) -> AnyElement>
+where
+    I: Iterator<Item: IntoElement>,
+{
+    let design = crate::style::list_design();
     rows.enumerate().map(move |(i, row)| match design {
         ListDesign::Classic => row.into_any_element(),
         design => item_as(design, i, count, spacing, palette, row).into_any_element(),
