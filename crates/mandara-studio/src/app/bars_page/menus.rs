@@ -45,7 +45,7 @@ fn custom_error(e: CustomError) -> &'static str {
 }
 
 /// A bar button that keyboard users can reach.
-fn menu_button(
+pub(super) fn menu_button(
     id: impl Into<SharedString>,
     icon_name: &'static str,
     label: impl Into<SharedString>,
@@ -54,7 +54,7 @@ fn menu_button(
 ) -> gpui::Stateful<gpui::Div> {
     super::super::keyboard::key_target(button(id, icon_name, label, filled, p), p)
 }
-fn item_label(item: &BarMenuItem) -> String {
+pub(super) fn item_label(item: &BarMenuItem) -> String {
     if !item.label.trim().is_empty() {
         return item.label.trim().to_string();
     }
@@ -123,6 +123,7 @@ impl StudioView {
         let mut rows = item_rows(
             "bar-menu",
             &items,
+            false,
             self.stack_rows,
             p,
             cx,
@@ -271,6 +272,7 @@ impl StudioView {
                 let mut rows = item_rows(
                     &format!("edge-menu-{i}"),
                     &items,
+                    false,
                     self.stack_rows,
                     p,
                     cx,
@@ -327,12 +329,12 @@ fn edit_edge_menu(c: &mut ShellConfig, i: usize, edit: impl FnOnce(&mut mandara_
 }
 
 /// Whether a menu takes another program of your own.
-fn room(items: &[BarMenuItem]) -> bool {
+pub(super) fn room(items: &[BarMenuItem]) -> bool {
     items.iter().filter(|i| i.id == BarMenuItemId::Custom).count() < ranges::MAX_CUSTOM
 }
 
 /// A bare icon button, dimmed and still while it has nothing to do.
-fn small_button(id: String, glyph: &'static str, hint: &'static str, danger: bool, on: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+pub(super) fn small_button(id: String, glyph: &'static str, hint: &'static str, danger: bool, on: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
     super::super::keyboard::key_target(icon_button(id.into(), glyph, hint, danger, p), p)
         .role(gpui::Role::Button)
         .aria_label(hint)
@@ -380,9 +382,11 @@ fn item_capsules(cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<StudioV
 }
 
 /// A menu's items as rows of a group: move, remove (your own) and switch.
-fn item_rows(
+pub(super) fn item_rows(
     prefix: &str,
     items: &[BarMenuItem],
+    // Every row was added by hand, built-in ones too: it can go.
+    all_yours: bool,
     stack: bool,
     p: &MandaraPalette,
     cx: &mut Context<StudioView>,
@@ -397,7 +401,7 @@ fn item_rows(
         .map(|(i, item)| {
             let on = item.enabled;
             let label = item_label(item);
-            let own = item.id == BarMenuItemId::Custom || (item.id == BarMenuItemId::Profiles && !item.profile.is_empty());
+            let own = all_yours || item.id == BarMenuItemId::Custom || (item.id == BarMenuItemId::Profiles && !item.profile.is_empty());
             let mut row = grouped::row(Some(mandara_ui::bar_menu::glyph(item)), label.clone());
             if item.id == BarMenuItemId::Custom {
                 row = row.caption(mandara_ui::bidi::ltr_isolate(&item.command_line()));
@@ -424,7 +428,7 @@ fn item_rows(
 }
 
 /// The last row of a menu's group: a name, a program and Add.
-fn custom_form(
+pub(super) fn custom_form(
     label_id: &str,
     command_id: &str,
     add_id: &str,

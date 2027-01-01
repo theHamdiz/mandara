@@ -107,7 +107,7 @@ pub fn open_edge(output: &str, which: usize, cx: &mut App) {
 }
 
 /// Opens `rows` as a menu under the bar item just clicked in `window` (a
-/// bar), at the pointer.
+/// bar), beside that bar.
 pub(crate) fn open_from_chip(rows: Vec<BarMenuItem>, window: &Window, cx: &mut App) {
     let Some(output) = crate::outputs::output_of(window, cx).or_else(|| crate::outputs::focused_monitor(cx)) else {
         return;
@@ -115,12 +115,17 @@ pub(crate) fn open_from_chip(rows: Vec<BarMenuItem>, window: &Window, cx: &mut A
     let pointer = window.mouse_position();
     let bar = window.viewport_size();
     let cfg = crate::state::config(cx).read(cx).snapshot();
-    let at = on_output(
-        (f32::from(pointer.x), f32::from(pointer.y)),
-        (f32::from(bar.width), f32::from(bar.height)),
-        crate::plugins::dock::output_size(&output, cx),
-        cfg.bar().position,
-    );
+    let size = crate::plugins::dock::output_size(&output, cx);
+    let position = cfg.bar().position;
+    let at = on_output((f32::from(pointer.x), f32::from(pointer.y)), (f32::from(bar.width), f32::from(bar.height)), size, position);
+    let live = crate::bar::gaps::Live::on(&cfg, &output, cx);
+    let depth = crate::bar::layout::exclusive_zone;
+    let mut at = beside(at, depth(&live.main_metrics(&cfg, 1.0)), size, position);
+    for (right, edge) in [(false, mandara_config::BarPosition::Left), (true, mandara_config::BarPosition::Right)] {
+        if cfg.side_bar_on(right) {
+            at = beside(at, depth(&live.side_metrics(&cfg, right, 1.0)), size, edge);
+        }
+    }
     let vertical = cfg.bar().position.is_vertical();
     open(&output, at, vertical, rows, KeyboardInteractivity::Exclusive, cx);
 }
@@ -131,6 +136,19 @@ fn on_output(at: (f32, f32), bar: (f32, f32), output: (f32, f32), position: mand
     match position {
         mandara_config::BarPosition::Bottom => (at.0, at.1 + output.1 - bar.1),
         mandara_config::BarPosition::Right => (at.0 + output.0 - bar.0, at.1),
+        _ => at,
+    }
+}
+
+/// `at`, moved out of a bar that takes `depth` of the output's edge, so that
+/// a menu opened there covers none of it.
+fn beside(at: (f32, f32), depth: f32, output: (f32, f32), edge: mandara_config::BarPosition) -> (f32, f32) {
+    let across = depth + EDGE + menu_w() * 0.5;
+    match edge {
+        mandara_config::BarPosition::Top if at.1 < depth => (at.0, depth),
+        mandara_config::BarPosition::Bottom if at.1 > output.1 - depth => (at.0, output.1 - depth),
+        mandara_config::BarPosition::Left if at.0 < depth => (across, at.1),
+        mandara_config::BarPosition::Right if at.0 > output.0 - depth => (output.0 - across, at.1),
         _ => at,
     }
 }
@@ -269,9 +287,13 @@ fn run_item(item: &BarMenuItem, output: &str, at: (f32, f32), vertical: bool, cx
 }
 
 fn spawn(item: &BarMenuItem) {
-    let Some((program, args)) = item.argv() else {
-        return;
-    };
+    if let Some((program, args)) = item.argv() {
+        run_program(program, args);
+    }
+}
+
+/// Starts `program` from the home folder, never through a shell.
+pub(crate) fn run_program(program: &str, args: &[String]) {
     use std::os::unix::process::CommandExt as _;
     let mut c = std::process::Command::new(program);
     c.args(args).process_group(0);
@@ -279,7 +301,7 @@ fn spawn(item: &BarMenuItem) {
         c.current_dir(home);
     }
     if let Err(err) = mandara_services::reaper::spawn(&mut c) {
-        tracing::warn!("bar menu: starting {program}: {err}");
+        tracing::warn!("bar: starting {program}: {err}");
     }
 }
 
@@ -470,6 +492,20 @@ mod tests {
         assert_eq!(card_top(20.0, 200.0, 1080.0), 20.0 + EDGE);
         assert_eq!(card_top(1060.0, 200.0, 1080.0), 1060.0 - EDGE - 200.0, "above a bottom bar");
         assert_eq!(card_top(600.0, 2000.0, 1080.0), EDGE, "a long list scrolls inside the screen");
+    }
+
+    #[test]
+    fn a_menu_of_an_item_covers_none_of_its_bar() {
+        use mandara_config::BarPosition::{Bottom, Left, Right, Top};
+        let screen = (1920.0, 1080.0);
+        let half = menu_w() * 0.5;
+        assert_eq!(card_top(beside((900.0, 12.0), 30.0, screen, Top).1, 200.0, screen.1), 30.0 + EDGE);
+        assert_eq!(card_top(beside((900.0, 1070.0), 44.0, screen, Bottom).1, 200.0, screen.1), 1080.0 - 44.0 - EDGE - 200.0);
+        assert_eq!(beside((10.0, 400.0), 48.0, screen, Left).0 - half, 48.0 + EDGE);
+        assert_eq!(beside((1910.0, 400.0), 48.0, screen, Right).0 + half, 1920.0 - 48.0 - EDGE);
+        for edge in [Top, Bottom, Left, Right] {
+            assert_eq!(beside((900.0, 500.0), 48.0, screen, edge), (900.0, 500.0), "a bar elsewhere leaves it");
+        }
     }
 
     #[test]

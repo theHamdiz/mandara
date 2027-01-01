@@ -33,6 +33,11 @@ instead of a terminal, and a display's adaptive sync stays the way you set it.
   over. Text stays readable on any wallpaper. Choose how far it bends, splits
   colors, shines and frosts under the choice. Some of the looks Mandara makes
   for you now use it.
+- **Buttons of your own on the bar.** Studio → Bars → Items → *Your buttons*
+  makes a button that runs a program or opens a small menu of your programs and
+  Mandara's shortcuts. Give it a name and an icon and drag it anywhere on a bar
+  or a regular sidebar. Thanks to @lezer90, whose
+  [pull request](https://github.com/theHamdiz/mandara/pull/639) had the idea.
 
 ### Improved
 

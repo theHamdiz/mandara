@@ -36,7 +36,8 @@ use nucleo_matcher::{Config as MatcherConfig, Matcher};
 use super::designer::{DragChip, Lane, bar_capable, place};
 use super::plugin_modal::{ModalView, has_settings};
 use super::popover::{self, Anchor, Appear};
-use super::{PLUGIN_CATEGORIES, StudioView, grid, plugin_icon, plugin_tile};
+use super::bars_page::{item_icon, item_tile};
+use super::{PLUGIN_CATEGORIES, StudioView, grid};
 use crate::text_field::TextField;
 use crate::tokens::*;
 
@@ -53,6 +54,8 @@ const BAR_ESSENTIALS: &str = tk("Bar essentials");
 /// Built-ins outside every store category.
 const MORE_CATEGORY: &str = tk("More");
 const THIRD_PARTY_CATEGORY: &str = tk("Third-party");
+/// Bar buttons of your own: no plugins.
+const OWN_CATEGORY: &str = tk("Your buttons");
 
 /// The pool's category of a plugin: the store's, with faith plugins in
 /// their own group.
@@ -73,13 +76,13 @@ pub(crate) fn category_of(id: &str, third_party: bool) -> &'static str {
 }
 
 /// Categories in the order the pool lists them: the store's built-in
-/// groups, then Faith, More and Third-party.
+/// groups, then Faith, More, Third-party and your own buttons.
 pub(crate) fn category_order() -> impl Iterator<Item = &'static str> {
     PLUGIN_CATEGORIES
         .iter()
         .map(|(t, _)| *t)
         .filter(|t| *t != THIRD_PARTY_CATEGORY)
-        .chain([FAITH_CATEGORY, MORE_CATEGORY, THIRD_PARTY_CATEGORY])
+        .chain([FAITH_CATEGORY, MORE_CATEGORY, THIRD_PARTY_CATEGORY, OWN_CATEGORY])
 }
 
 // ── The searchable index ─────────────────────────────────────────────────
@@ -103,8 +106,11 @@ pub(crate) struct PoolEntry {
 impl PoolEntry {
     pub(crate) fn new(manifest: PluginManifest) -> Self {
         let name = manifest.display_name();
-        let third_party = matches!(manifest.origin, PluginOrigin::ThirdParty { .. });
-        let category = category_of(&manifest.id, third_party);
+        let category = match &manifest.origin {
+            PluginOrigin::Builtin => category_of(&manifest.id, false),
+            PluginOrigin::ThirdParty { path } if path.as_os_str().is_empty() => OWN_CATEGORY,
+            PluginOrigin::ThirdParty { .. } => category_of(&manifest.id, true),
+        };
         let hay = format!("{name} {} {}", manifest.name, manifest.id);
         let extra_lower =
             format!("{} {}", tr(category), manifest.display_description()).to_lowercase();
@@ -134,7 +140,7 @@ pub(crate) struct PoolIndex {
 fn stamp(registry: &PluginRegistry) -> u64 {
     let mut h = std::hash::DefaultHasher::new();
     mandara_i18n::language().code().hash(&mut h);
-    for m in registry.manifests() {
+    for m in registry.placeable() {
         m.id.hash(&mut h);
         m.name.hash(&mut h);
         m.version.hash(&mut h);
@@ -295,6 +301,10 @@ pub struct Designer {
     matcher: Option<Matcher>,
     pub(crate) menu: Option<Menu>,
     appear: Appear,
+    /// The bar button of your own being edited ([`super::bars_page`]).
+    pub(super) button: Option<String>,
+    /// The page goes to its editor once that is laid out.
+    pub(super) show_button: bool,
 }
 
 // ── Layout ───────────────────────────────────────────────────────────────
@@ -395,7 +405,7 @@ impl StudioView {
         let registry = cx.global::<PluginRegistry>();
         let current = stamp(registry);
         if self.designer.index.stamp != current || self.designer.index.entries.is_empty() {
-            let manifests: Vec<PluginManifest> = registry.manifests().cloned().collect();
+            let manifests: Vec<PluginManifest> = registry.placeable().cloned().collect();
             self.designer.index = PoolIndex::build(manifests, current);
         }
         let ranked = self.pool_ranked();
@@ -762,7 +772,7 @@ impl StudioView {
             id.clone(),
             from,
             name.clone().into(),
-            plugin_icon(&id),
+            item_icon(&id, cx),
             p.primary,
             p.on_primary,
         );
@@ -828,7 +838,7 @@ impl StudioView {
                 p.on_surface.with_alpha(ALPHA_6).hsla()
             })
             .hover(|s| s.border_color(p.primary.with_alpha(ALPHA_60).hsla()))
-            .child(plugin_tile(m, POOL_TILE_PX, enabled, scale, p))
+            .child(item_tile(m, POOL_TILE_PX, enabled, scale, p, cx))
             .child(
                 div()
                     .flex_1()
@@ -903,6 +913,8 @@ impl StudioView {
             Remove,
             Hide(bool),
             Open(ModalView),
+            Edit,
+            Delete,
         }
         let mut items: Vec<Option<(&'static str, String, Act, bool)>> = Vec::new();
         if let MenuFor::Zone { index, len } = menu.kind {
@@ -965,6 +977,11 @@ impl StudioView {
                 true,
             )));
         }
+        let own = cx.global::<PluginRegistry>().is_own_item(&menu.id);
+        if own {
+            items.push(Some(("pencil", t("Edit").to_string(), Act::Edit, false)));
+            items.push(Some(("trash", t("Delete").to_string(), Act::Delete, true)));
+        }
         if cx.global::<PluginRegistry>().manifest(&menu.id).is_some_and(has_settings) {
             items.push(Some((
                 "sliders",
@@ -973,12 +990,14 @@ impl StudioView {
                 false,
             )));
         }
-        items.push(Some((
-            "info",
-            t("Details").to_string(),
-            Act::Open(ModalView::Detail),
-            false,
-        )));
+        if !own {
+            items.push(Some((
+                "info",
+                t("Details").to_string(),
+                Act::Open(ModalView::Detail),
+                false,
+            )));
+        }
 
         let rows: Vec<AnyElement> = items
             .into_iter()
@@ -1041,6 +1060,8 @@ impl StudioView {
                                 Act::To(to) => place(&id, from, to, None, cx),
                                 Act::Remove => place(&id, from, Lane::Tray, None, cx),
                                 Act::Hide(hide) => super::designer::set_hidden(&id, from, hide, cx),
+                                Act::Edit => this.edit_bar_button(&id, cx),
+                                Act::Delete => this.delete_bar_button(&id, cx),
                                 Act::Open(view) => {
                                     this.close_plugin_menu(cx);
                                     this.open_plugin(&id, view, window, cx);
@@ -1068,7 +1089,7 @@ impl StudioView {
             .row()
             .items_center()
             .gap(px(SPACE_8_PX))
-            .child(icon(plugin_icon(&menu.id), ICON_14_PX, p.primary))
+            .child(icon(item_icon(&menu.id, cx), ICON_14_PX, p.primary))
             .child(
                 div()
                     .flex_1()

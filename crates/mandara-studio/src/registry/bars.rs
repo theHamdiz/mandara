@@ -143,6 +143,7 @@ impl BarsTab {
         else if path.starts_with("/edges/") || path.starts_with("/hot_corners/") || path.starts_with("/screen_corners/") || path == "/sidebar/hover_reveal" { Some(Self::Edges) }
         else if path.starts_with("/sidebar/") { Some(Self::Sidebars) }
         else if path.starts_with("/bar_menu/") { Some(Self::Behaviour) }
+        else if path.starts_with("/bar_buttons/") { Some(Self::Items) }
         else { path.strip_prefix("/bar/").map(Self::of_bar_key) }
     }
 

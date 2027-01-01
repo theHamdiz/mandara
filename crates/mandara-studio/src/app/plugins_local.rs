@@ -878,7 +878,7 @@ impl StudioView {
                     fact("timer", tf("{call} ms per call, {init} ms for init", &[("call", &call_ms), ("init", &init_ms)]), p.warning_amber),
                     fact("alert", t("A trap or a timeout stops only that plugin, until it is reloaded").into(), p.warning_amber),
                     fact("check", tf("Only with the commands permission: up to {n} Mandara commands per call", &[("n", &wasm::MAX_QUEUED_COMMANDS)]), p.success_emerald),
-                    fact("bolt", tf("Compiled once to native code, cached in {path}", &[("path", &display_dir(&cache))]), p.primary),
+                    fact("zap", tf("Compiled once to native code, cached in {path}", &[("path", &display_dir(&cache))]), p.primary),
                 ];
                 super::grid::fit(self.page.column_w - 2.0 * (CARD_PAD_PX + INNER_PAD_PX), crate::tokens::LOCAL_CARD_GRID).balanced(facts.len()).render(facts)
             });

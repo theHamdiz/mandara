@@ -858,7 +858,7 @@ impl ShellView {
         let registry_ids: Vec<(String, bool)> = {
             let registry = cx.global::<PluginRegistry>();
             registry
-                .manifests()
+                .placeable()
                 .map(|m| (m.id.clone(), registry.is_enabled(&m.id, &cfg.plugins)))
                 .collect()
         };

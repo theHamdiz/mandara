@@ -118,7 +118,7 @@ impl BarMenuItem {
 
     /// The custom command as one line, for Studio.
     pub fn command_line(&self) -> String {
-        self.command.join(" ")
+        crate::desktop_menu::join_argv(&self.command)
     }
 }
 

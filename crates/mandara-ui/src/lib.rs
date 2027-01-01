@@ -6,6 +6,7 @@ pub mod alerts;
 pub mod apps;
 pub mod backdrop;
 pub mod bar;
+pub mod bar_buttons;
 pub mod bar_menu;
 pub mod bidi;
 pub mod bt_pairing;

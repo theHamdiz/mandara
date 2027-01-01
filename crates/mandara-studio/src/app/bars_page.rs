@@ -18,8 +18,11 @@ use crate::registry::{self, Section, bars::BarsTab};
 use crate::tokens::*;
 
 mod builder;
+mod buttons;
 mod menus;
 pub(super) mod sidebars;
+
+pub(crate) use buttons::{item_icon, item_tile};
 
 impl page_tabs::PageTab for BarsTab {
     fn slug(self) -> &'static str {
@@ -155,6 +158,7 @@ impl StudioView {
             body.push(self.bar_builder(cfg, view, p, window, cx));
             body.push(self.plugin_pool(view, p, window, cx));
             body.extend(self.plugin_menu(view, p, window, cx));
+            body.push(self.bar_buttons_editor(cfg, p, cx));
         } else {
             body.extend(self.bar_chooser(cfg, p, cx));
         }

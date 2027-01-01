@@ -1456,6 +1456,38 @@ Commands: `mandara msg side-bars on|off|toggle`, `side-bars join
 on|off|toggle`, `side-bar pin left|right [on|off|toggle]`, `side-bar show
 left|right [on|off|toggle]`, `side-bars status`.
 
+## Your own bar buttons
+
+A bar can hold buttons of your own beside its plugins. Each runs a program or
+opens a small menu. Make them in Studio → Bars → Items, under *Your buttons*:
+a new one goes on the selected bar, and you drag it like any other item.
+
+```toml
+[bar_buttons.button-1]
+name = "Files"
+show_name = true                          # beside the icon; a bar on a side edge shows only the icon
+icon = "folder"                           # one of Mandara's icons; bolt when left out
+command = ["nautilus", "--new-window"]    # program and arguments, run without a shell
+
+[bar_buttons.button-2]
+name = "Work"
+icon = "book"
+
+[[bar_buttons.button-2.items]]            # with a menu, a click opens it
+label = "Editor"
+command = ["zed"]
+
+[[bar_buttons.button-2.items]]
+id = "screenshot"                         # or main-menu, studio, launcher, clipboard, wallpaper, next-wallpaper, profiles
+
+[bar]
+right = ["button-1", "button-2", "clock"] # where they stand
+```
+
+The id (`button-1`) is any name no plugin has; a plugin with the same id wins.
+There can be 24 buttons. Looks and presets never bring buttons or their
+programs with them.
+
 ## Main menu
 
 Right-clicking empty bar space opens the main menu (`bar.right_click`).

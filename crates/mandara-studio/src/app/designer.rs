@@ -25,7 +25,7 @@ use mandara_ui::state::update_config;
 
 use super::plugin_modal::{ModalView, has_settings};
 use super::plugin_pool::{Menu, MenuFor};
-use super::{StudioView, plugin_icon, plugin_tile};
+use super::StudioView;
 use crate::tokens::*;
 
 mod previews;
@@ -785,7 +785,7 @@ impl StudioView {
         let (enabled, hidden) = (registry.is_enabled(id, &cfg.plugins), lane.hides(cfg, id));
         let manifest = registry.manifest(id);
         let name = manifest.map_or_else(|| id.to_string(), |m| m.display_name());
-        let ic = plugin_icon(id);
+        let ic = super::bars_page::item_icon(id, cx);
         let drag = DragChip {
             id: id.to_string(),
             from: lane,
@@ -796,9 +796,10 @@ impl StudioView {
         };
         let (id_rm, id_drop, id_menu, name_menu) =
             (id.to_string(), id.to_string(), id.to_string(), name.clone());
-        let gear = manifest.is_some_and(has_settings).then(|| {
+        let own = registry.is_own_item(id);
+        let gear = (own || manifest.is_some_and(has_settings)).then(|| {
             let id = id.to_string();
-            let label = tf("{plugin} settings", &[("plugin", &name)]);
+            let label: SharedString = if own { t("Edit").into() } else { tf("{plugin} settings", &[("plugin", &name)]).into() };
             super::keyboard::key_target(div().id(SharedString::from(format!("zone-settings-{lane:?}-{id}"))), p)
                 .size(px(DIM_22_PX))
                 .flex_none()
@@ -813,9 +814,12 @@ impl StudioView {
                 .role(gpui::Role::Button)
                 .aria_label(label.clone())
                 .tooltip(super::compositor_page::tip(label, p))
-                .child(icon("sliders", ICON_12_PX, p.on_surface_variant))
+                .child(icon(if own { "pencil" } else { "sliders" }, ICON_12_PX, p.on_surface_variant))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();
+                    if own {
+                        return this.edit_bar_button(&id, cx);
+                    }
                     this.open_plugin(&id, ModalView::Settings, window, cx);
                 }))
         });
@@ -844,7 +848,7 @@ impl StudioView {
         });
         let shows = enabled && !hidden;
         let tile = match manifest {
-            Some(m) => plugin_tile(m, ZONE_TILE_PX, shows, scale, p),
+            Some(m) => super::bars_page::item_tile(m, ZONE_TILE_PX, shows, scale, p, cx),
             None => div()
                 .size(px(ZONE_TILE_PX))
                 .flex_none()

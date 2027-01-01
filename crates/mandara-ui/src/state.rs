@@ -984,6 +984,7 @@ pub fn init_state(config_store: ConfigStore, cx: &mut App) -> (Entity<ConfigStor
     mandara_core::material::set_flat_colors(adjustments.flat_colors || adjustments.material);
     let theme = mandara_core::init_theme(cfg.theme.source.clone(), cfg.theme.mode.is_dark(), adjustments, cx);
     theme.update(cx, |engine, _| engine.set_duration(theme_transition(&cfg)));
+    crate::bar_buttons::init(&config, cx);
     (config, shell)
 }
 

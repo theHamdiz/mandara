@@ -108,6 +108,10 @@ pub struct ShellConfig {
     /// The bar's customizable right-click menu (`[bar_menu]`).
     #[serde(default)]
     pub bar_menu: crate::bar_menu::BarMenuConfig,
+    /// Buttons of your own (`[bar_buttons.<id>]`). Also kept while there are
+    /// none, so that `mandara msg config set` finds it.
+    #[serde(default)]
+    pub bar_buttons: crate::bar_buttons::BarButtons,
     pub compositor: crate::compositor::CompositorConfig,
     /// Screen colour temperature (`crate::outputs`).
     pub night_light: crate::outputs::NightLightConfig,

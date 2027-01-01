@@ -161,6 +161,7 @@ A bar item and panel with today's time per app and the last seven days. Recorded
 A bar on a side edge always stays on screen
 A bar on a side edge is always an edge frame
 A bar on a side edge shares no edge with the launcher: it opens from the bare screen edge, beside the bar.
+A bar on a side edge shows only the icon.
 A bar on a side edge uses Width on a side edge
 A bar on a side edge, edge frame and hairline only
 A bar pill that scripts, builds and AI agents report progress to
@@ -558,6 +559,7 @@ Add to PATH as {name}
 Add to PATH by default
 Add to bar
 Add to sidebar
+Add to the menu
 Add to the slideshow playlist
 Add to {zone}
 Add user
@@ -2523,6 +2525,7 @@ Dock settings…
 Docker and Podman containers: status, live usage, logs and controls
 Doctor Brodie's Report
 Documents (PDF)
+Does nothing yet
 Doesn't match
 Doesn't parse: {error}
 Dog
@@ -2694,6 +2697,7 @@ Each one is its own small surface, created only while it shows; visualizers list
 Each place's own soft plate, or the icon alone
 Each preset sets the spring and how content enters; adjust either below
 Each repair is safe: your compositor config only ever gets one include line, with a backup.
+Each runs a program or opens a menu of yours. A new one goes on this bar; drag it wherever you like.
 Each sets the launcher's style, layout and placement together; the other tabs change any part of it.
 Each shelf's view button switches between them
 Each station remembers its own volume
@@ -8234,6 +8238,7 @@ Show the hidden bar briefly when you change workspace or tag
 Show the last app-theme export and any setup errors
 Show the meaning
 Show the minutes left next to the playing indicator
+Show the name on the bar
 Show the next slideshow wallpaper now
 Show the next wallpaper each time Mandara starts
 Show the picture faintly
@@ -10666,6 +10671,7 @@ Well done is better than well said.
 Were the diver to think on the jaws of the shark, he would never lay hands on the precious pearl.
 Western (123)
 What Mandara writes for {compositor} from these settings, in {file}
+What a click runs while the menu below is empty.
 What a middle click between and around the bar's items does
 What a new game deals; the game's New button can pick another
 What changed between two NixOS generations (packages and closure size)
@@ -10868,6 +10874,7 @@ Wired connection
 With Apply to apps: GTK's sound theme (gsettings and existing settings.ini files) and KDE's kdeglobals. Turning the plugin off puts them back.
 With a bounce
 With a picture
+With a row in the menu, a click opens it.
 With my image as the wallpaper
 With the anchor
 With your approval each time: backs up and changes the boot menu and splash files, then runs the bootloader's and initramfs tools
@@ -10995,6 +11002,7 @@ Your bookmarked ayahs, newest first
 Your bookmarked hadith, newest first
 Your boot
 Your boot entries are managed by limine-entry-tool: Mandara changes only the look options above them, and the tool keeps them.
+Your buttons
 Your choice to leave out Mandara's icons wasn't saved. Run `mandara icons skip` before you start Mandara, or it installs them by itself.
 Your clipboard collections and how many entries each holds
 Your command
