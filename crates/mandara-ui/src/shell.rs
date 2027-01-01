@@ -4762,7 +4762,7 @@ impl Render for ShellView {
                         .when(clamped, |el| el.overflow_hidden())
                         .text_size(px(look.text_px * own.map_or(1.0, |o| o.text_scale)))
                         .font_weight(match own.and_then(|o| o.weight) {
-                            Some(w) => FontWeight(f32::from(w)),
+                            Some(w) => gpui::FontWeight(f32::from(w)),
                             None => look.weight,
                         })
                         .when_some(own.and_then(|o| o.text), |el, c| el.text_color(c.hsla()))
