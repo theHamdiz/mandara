@@ -4668,6 +4668,82 @@ mod tests {
         Ok(())
     }
 
+    /// Mandara patch 41: a window too narrow for the softest copies still
+    /// shows each pane only what lies under it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn frosted_glass_in_a_narrow_window_takes_in_nothing_of_another() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let whole = solid_quad(0.0, 0.0, 8.0, 128.0, gpui::red()).bounds;
+        for blur in [3.0, 6.5, 11.0] {
+            let mut scene = Scene::default();
+            scene.insert_primitive(solid_quad(0.0, 0.0, 8.0, 64.0, gpui::blue()));
+            scene.insert_primitive(solid_quad(0.0, 64.0, 8.0, 64.0, gpui::red()));
+            for y in [0.0, 108.0] {
+                let mut lens = clear_lens((0.0, y, 8.0, 20.0), 0.0);
+                lens.optics.blur = gpui::px(blur);
+                scene.insert_primitive(gpui::LensSprite::new(&lens, ContentMask::rect(whole), 1.0, 1.0));
+            }
+            scene.finish();
+            let image = renderer.render_scene_to_image(&scene, device_size(8, 128))?;
+            for (x, y, pixel) in image.enumerate_pixels() {
+                let own = if y < 64 { BLUE } else { RED };
+                assert!(pixel.0.iter().zip(own).all(|(a, b)| a.abs_diff(b) <= 1), "blur {blur}: {pixel:?} at {x} {y}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Mandara patch 41: light glass keeps the strongest colour as bright as
+    /// its band says, and dark glass as dark.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn glass_holds_strong_colours_in_its_band() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let luminance = |rgb: [f32; 3]| {
+            let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+            0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
+        };
+        for (low, high) in [(0.76, 1.0), (0.0, 0.42)] {
+            let mut lens = clear_lens((0.0, 0.0, 96.0, 64.0), 0.0);
+            lens.optics.band = gpui::GlassBand { low, high, shoulder: 3.5, colour: 1.2 };
+            let image = draw_lenses(&mut renderer, 48.0, &[lens])?;
+            for x in [20, 76] {
+                let [r, g, b, _] = image.get_pixel(x, 32).0;
+                let shown = luminance([r, g, b].map(|c| f32::from(c) / 255.0));
+                if low > 0.0 {
+                    assert!(shown >= luminance([low; 3]) - 0.01, "{:?} is too dark", [r, g, b]);
+                } else {
+                    assert!(shown <= luminance([high; 3]) + 0.01, "{:?} is too bright", [r, g, b]);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Mandara patch 41: where two drops join, glass lies beside both; it is
+    /// drawn also where only that shows.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_fillet_shows_where_the_drops_are_cut_off() -> anyhow::Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let green = gpui::hsla(120.0 / 360.0, 1.0, 0.5, 1.0);
+        let mut lens = gpui::Lens { tint: green, ..clear_lens((0.0, 10.0, 10.0, 10.0), 5.0) };
+        lens.drop = Some((gpui::Bounds { origin: gpui::point(gpui::px(10.0), gpui::px(10.0)), size: gpui::size(gpui::px(10.0), gpui::px(10.0)) }, gpui::px(5.0)));
+        lens.optics.merge = gpui::px(12.0);
+        let mut image = |cut: f32| {
+            let mut scene = Scene::default();
+            scene.insert_primitive(solid_quad(0.0, 0.0, 96.0, 64.0, gpui::blue()));
+            scene.insert_primitive(gpui::LensSprite::new(&lens, ContentMask::rect(solid_quad(0.0, 0.0, 96.0, cut, green).bounds), 1.0, 1.0));
+            scene.finish();
+            renderer.render_scene_to_image(&scene, device_size(96, 64))
+        };
+        let (whole, cut) = (image(64.0)?, image(10.0)?);
+        assert!(whole.get_pixel(10, 9).0[1] > 20, "the fillet reaches there: {:?}", whole.get_pixel(10, 9));
+        assert_eq!(cut.get_pixel(10, 9), whole.get_pixel(10, 9));
+        Ok(())
+    }
+
     /// Mandara patch 35: glass over a see-through part of the window stays
     /// see-through but for its colour; without access to the frame the
     /// colour and light are blended instead, the same there.

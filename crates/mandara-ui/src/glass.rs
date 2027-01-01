@@ -496,7 +496,8 @@ pub fn on_glass(mut palette: MandaraPalette) -> MandaraPalette {
     }
     // (On the densest card: a dark one is lighter than the glass it lies on.)
     let gray = coat(palette.surface_base, &palette).worst();
-    let worst = if palette.is_dark { gray + VEIL[2].0 * (1.0 - gray) } else { gray }.powi(2);
+    let worst = ((if palette.is_dark { gray + VEIL[2].0 * (1.0 - gray) } else { gray }) * 255.0).round() as u8;
+    let worst = Color::from_rgba8(worst, worst, worst, u8::MAX).relative_luminance();
     let contrast = |ink: Color| { let ink = ink.relative_luminance(); (ink.max(worst) + 0.05) / (ink.min(worst) + 0.05) };
     let (faint, strong) = (palette.on_surface_variant, palette.on_surface);
     palette.on_surface_variant = (0..INK_STEPS).map(|i| faint.mix(strong, i as f32 / INK_STEPS as f32)).find(|ink| contrast(*ink) >= FAINT_READABLE).unwrap_or(strong);

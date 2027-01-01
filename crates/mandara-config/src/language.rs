@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use mandara_theme::PaletteAdjustments;
 use serde::{Deserialize, Serialize};
 
+use crate::bar_styles::BarStyle;
 use crate::components::{BadgeShape, ButtonDesign, ChipDesign, InputDesign, ListDesign, PressFeedback, ProgressDesign, TileDesign, ToggleDesign};
 use crate::desktop::{DesignLanguage, LockDesign, StyleConfig};
 use crate::dock::DockConfig;
@@ -174,6 +175,51 @@ impl BarForm {
         Self::of(&followed).give_way(bar, &own);
     }
 
+    /// What you set while the bar follows Material, whatever it is set to:
+    /// by its value alone, one of Material's own would not count as yours.
+    fn record(&mut self, before: &Self, now: &Self) {
+        fn take<T: PartialEq + Copy>(own: &mut T, before: T, now: T) {
+            if before != now {
+                *own = now;
+            }
+        }
+        take(&mut self.height, before.height, now.height);
+        take(&mut self.chip_spacing, before.chip_spacing, now.chip_spacing);
+        take(&mut self.text_scale, before.text_scale, now.text_scale);
+        take(&mut self.icon_scale, before.icon_scale, now.icon_scale);
+        take(&mut self.item_inset, before.item_inset, now.item_inset);
+        take(&mut self.item_capsules, before.item_capsules, now.item_capsules);
+        take(&mut self.item_shape, before.item_shape, now.item_shape);
+        take(&mut self.capsule_fill, before.capsule_fill, now.capsule_fill);
+    }
+
+    /// The form of a bar in this one once its style is `to` instead of `from`.
+    fn restyled(&self, from: Option<BarStyle>, to: Option<BarStyle>) -> Self {
+        let mut cfg = ShellConfig::default();
+        let bar = cfg.bar_mut();
+        self.write(bar);
+        bar.style = from;
+        match to {
+            Some(style) => style.apply_look(&mut cfg),
+            None => crate::bar_styles::clear(&mut cfg),
+        }
+        Self::of(cfg.bar())
+    }
+
+    /// Follows a change of `bar`, which was `before`, while it is in Material.
+    fn keep_up(before: &BarConfig, bar: &mut BarConfig) {
+        let now = Self::of(bar);
+        let Some(own) = &mut bar.own_form else { return };
+        if before.style != bar.style {
+            *own = own.restyled(before.style, bar.style);
+        }
+        own.record(&Self::of(before), &now);
+        // Without its style the bar is as it ships, so it follows again.
+        if before.style.is_some() && bar.style.is_none() {
+            Self::default().give_way(bar, &Self::MATERIAL);
+        }
+    }
+
     fn write(&self, bar: &mut BarConfig) {
         (bar.height, bar.chip_spacing, bar.text_scale, bar.icon_scale) = (self.height, self.chip_spacing, self.text_scale, self.icon_scale);
         (bar.item_inset, bar.item_capsules, bar.item_shape, bar.capsule_fill) = (self.item_inset, self.item_capsules, self.item_shape, self.capsule_fill);
@@ -184,32 +230,25 @@ impl ShellConfig {
     /// Brings the bars along with the design language, seen from the
     /// configuration before this change. Their form is theirs to edit, so it
     /// is written out instead of drawn over: what you never changed follows,
-    /// and comes back with it. A Look brings bars of its own.
+    /// and comes back with it. A Look brings a main bar of its own.
     pub(crate) fn language_changed(&mut self, was: &ShellConfig) {
         let (from, to) = (was.style.language.is_material(), self.style.language.is_material());
-        if !(from || to) || self.looks != was.looks {
+        if !(from || to) {
             return;
         }
-        if from && !to {
-            return self.leave_material();
-        }
-        for (id, bar) in &mut self.bars.bars {
+        let looks_bar = (self.looks != was.looks).then(|| self.bars.primary_id().map(str::to_owned)).flatten();
+        for (id, bar) in self.bars.bars.iter_mut().filter(|(id, _)| looks_bar.as_ref() != Some(*id)) {
             match was.bars.bars.get(id).filter(|_| from) {
+                _ if !to => BarForm::out_of_material(bar),
                 None => BarForm::into_material(bar),
-                // A bar style picked meanwhile is what these are now.
-                Some(before) if before.style != bar.style => {
-                    if let Some(own) = &mut bar.own_form {
-                        (own.item_capsules, own.item_shape, own.capsule_fill) = (bar.item_capsules, bar.item_shape, bar.capsule_fill);
-                    }
-                }
-                Some(_) => {}
+                Some(before) => BarForm::keep_up(before, bar),
             }
         }
     }
 
-    /// Gives every bar the form it had before Material.
-    pub(crate) fn leave_material(&mut self) {
-        self.bars.bars.values_mut().for_each(BarForm::out_of_material);
+    /// Gives the main bar the form it had before Material.
+    pub(crate) fn main_bar_out_of_material(&mut self) {
+        BarForm::out_of_material(self.bar_mut());
     }
 
     /// The dock in Material: a floating toolbar, extra round and edgeless.
@@ -383,6 +422,57 @@ mod tests {
         assert_eq!(on.looks.print, crate::user_looks::owned_print(&on));
     }
 
+    /// What a style or you set to a value that is also Material's is yours.
+    #[test]
+    fn what_was_set_in_material_stays_whatever_its_value() {
+        let mut cfg = ShellConfig::default();
+        switch(&mut cfg, DesignLanguage::Material);
+        let edit = |cfg: &mut ShellConfig, change: &dyn Fn(&mut ShellConfig)| {
+            let was = cfg.clone();
+            change(cfg);
+            cfg.language_changed(&was);
+        };
+        let mut set = cfg.clone();
+        edit(&mut set, &|c| c.bar_mut().height = 52.0);
+        edit(&mut set, &|c| c.bar_mut().height = BarForm::MATERIAL.height);
+        switch(&mut set, DesignLanguage::default());
+        assert_eq!(set.bar().height, BarForm::MATERIAL.height);
+
+        for style in BarStyle::ALL {
+            let mut styled = cfg.clone();
+            edit(&mut styled, &|c| style.apply(c));
+            let mut plain = ShellConfig::default();
+            style.apply(&mut plain);
+            let mut back = styled.clone();
+            switch(&mut back, DesignLanguage::default());
+            assert_eq!(BarForm::of(back.bar()), BarForm::of(plain.bar()), "{style:?}");
+            edit(&mut styled, &crate::bar_styles::clear);
+            assert_eq!(BarForm::of(styled.bar()), BarForm::MATERIAL, "{style:?} gone, the bar follows again");
+            switch(&mut styled, DesignLanguage::default());
+            assert_eq!(BarForm::of(styled.bar()), BarForm::default(), "{style:?}");
+        }
+    }
+
+    /// A Look sets the main bar; the others keep following the language.
+    #[test]
+    fn a_look_leaves_your_other_bars_in_material() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = crate::ConfigStore::open(dir.path().join("config.toml")).unwrap();
+        store.update(|c| {
+            c.bars.bars.insert("second".into(), BarConfig::default());
+            c.bars.order.push("second".into());
+            c.style.language = DesignLanguage::Material;
+        });
+        let second = store.get().bars.bars["second"].clone();
+        assert_eq!(BarForm::of(&second), BarForm::MATERIAL);
+        let on = crate::looks::find("pharos-ink").unwrap().apply(store.get(), Default::default());
+        store.replace(on);
+        assert_eq!(store.get().bars.bars["second"], second);
+        assert_eq!(store.get().bar().own_form, None);
+        store.update(|c| c.style.language = DesignLanguage::default());
+        assert_eq!(store.get().bars.bars["second"], BarConfig::default());
+    }
+
     /// The language written into the file by hand brings the bars along too.
     #[test]
     fn a_language_set_in_the_file_brings_the_bars() {
@@ -397,6 +487,18 @@ mod tests {
         std::fs::write(&path, file.to_string()).unwrap();
         store.reload_from_disk().unwrap();
         assert_eq!((store.get().bar().height, store.get().bar().text_scale), (44.0, 1.3));
+        // And back, with the bar edited in the same go.
+        store.flush().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut file: toml_edit::DocumentMut = text.parse().unwrap();
+        file["style"]["language"] = toml_edit::value("mandara");
+        let id = store.get().bars.primary_id().unwrap().to_owned();
+        file["bars"][id.as_str()]["opacity"] = toml_edit::value(0.5);
+        std::fs::write(&path, file.to_string()).unwrap();
+        store.reload_from_disk().unwrap();
+        let bar = store.get().bar();
+        assert_eq!((bar.height, bar.text_scale, bar.opacity), (BarForm::default().height, 1.3, 0.5));
+        assert_eq!(bar.own_form, None);
     }
 
     #[test]

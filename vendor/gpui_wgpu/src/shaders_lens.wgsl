@@ -140,9 +140,13 @@ fn coverage(p: vec2<f32>, d: f32, g: GlassVarying) -> f32 {
 
 // ── what is under it ────────────────────────────────────────────────────
 
-fn under_at(p: vec2<f32>, level: f32, g: GlassVarying) -> vec4<f32> {
-    let keep = vec2<f32>(0.5 * exp2(ceil(level)));
-    let at = clamp(p + g.shift.xy, min(g.copied.xy + keep, g.copied.zw), max(g.copied.zw - keep, g.copied.xy));
+fn under_at(p: vec2<f32>, blur: f32, g: GlassVarying) -> vec4<f32> {
+    // A copy too narrow for the texels of a smaller size is read at one whose
+    // texels fit, so none of its neighbour's get in.
+    let extent = g.copied.zw - g.copied.xy;
+    let level = min(blur, floor(log2(max(min(extent.x, extent.y), 1.0))));
+    let keep = min(vec2<f32>(0.5 * exp2(ceil(level))), 0.5 * extent);
+    let at = clamp(p + g.shift.xy, g.copied.xy + keep, g.copied.zw - keep);
     return textureSampleLevel(t_under, s_under, at / vec2<f32>(textureDimensions(t_under, 0)), level);
 }
 
