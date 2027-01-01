@@ -413,6 +413,14 @@ pub fn prime_ddc_level(cx: &mut App) {
     .detach();
 }
 
+/// Somebody else set the external monitors to `level` (Plasma's keys). With
+/// a write of our own on its way, that one says what the level is.
+pub fn monitors_changed(level: f32, cx: &mut App) {
+    if let Some(asked) = begin_ddc_read(cx) {
+        end_ddc_read(asked, Some(level), cx);
+    }
+}
+
 /// What a read of the monitors' level must still find to count: the writes
 /// and the reads asked for so far. `None` while a write hasn't ended, which
 /// tells the level itself.
@@ -907,6 +915,11 @@ mod tests {
             drop_ddc_reads(cx);
             end_ddc_read(off, Some(0.9), cx);
             assert_eq!(ddc_level(cx), Some(0.5), "switched off meanwhile");
+            super::monitors_changed(0.7, cx);
+            assert_eq!(ddc_level(cx), Some(0.7), "Plasma's own keys");
+            begin_ddc_write(0.3, cx);
+            super::monitors_changed(0.9, cx);
+            assert_eq!(ddc_level(cx), Some(0.3), "ours is on its way");
         });
     }
 

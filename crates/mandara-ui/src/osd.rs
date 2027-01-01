@@ -708,6 +708,24 @@ pub fn init(hub: &Entity<Hub>, cx: &mut App) {
         })
         .detach();
     }
+    // Plasma's brightness keys change the monitors themselves, and its own
+    // pill for them is off while Mandara shows the pills.
+    if let Some(rx) = mandara_services::plasma_brightness::watch() {
+        cx.spawn(async move |cx| {
+            while let Ok(level) = rx.recv().await {
+                // (A laptop's keys: the backlight above shows them.)
+                if backlight::primary().is_some() {
+                    continue;
+                }
+                cx.update(|cx| {
+                    crate::plugins::displays::monitors_changed(level, cx);
+                    show(brightness_event(crate::soft_brightness::level(cx).unwrap_or(level), cx), cx);
+                    crate::alerts::play_sound(mandara_services::sounds::SoundEvent::BrightnessChange, cx);
+                });
+            }
+        })
+        .detach();
+    }
 }
 
 /// What Plasma's own pills should be, and are. Changes are made one at a

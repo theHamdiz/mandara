@@ -6,6 +6,19 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Monitor brightness works with HDR on Plasma.
+
+### Fixed
+
+- **Brightness works with HDR on Plasma.** Many monitors ignore brightness
+  commands while HDR is on, so Mandara's slider and keys did nothing there. On
+  Plasma, Mandara now asks Plasma to change the brightness of your monitors,
+  which works with HDR on or off and keeps both in step. It also works without
+  adding yourself to the `i2c` group. Thanks to @kamikaze211 for the report.
+- **Plasma's brightness keys show Mandara's pill.** Changing a monitor's
+  brightness with Plasma's own keys or settings showed nothing, because Mandara
+  turns Plasma's pill off. Mandara now shows its own, and its slider follows.
+
 ## 0.83.0 — 2026-12-31
 
 Community plugins can now control anything the shell can do with a command, and
