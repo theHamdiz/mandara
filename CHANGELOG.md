@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+A press on the bar lands where you aimed on niri.
+
+### Fixed
+
+- **On niri, a click on the bar stays where you aimed.** Pressing the bar takes
+  the keyboard from your window for a moment. Its title vanished then, and what
+  stood next to it moved away from under the pointer. The title now stays, and
+  whatever asks for the active window, such as recording it, still finds it.
+  Thanks to @fouc3.
+
 ## 0.88.0 — 2027-01-01
 
 A click in the notification center opens the conversation it is about, and more
@@ -34,11 +44,6 @@ of your icon theme shows up.
   launcher of your own, for a private profile say, the bar could call every
   Firefox window by that one's name. An app's own entry now comes first
   everywhere, and where several fit equally, the choice is always the same.
-  Thanks to @fouc3.
-- **On niri, a click on the bar stays where you aimed.** Pressing the bar takes
-  the keyboard from your window for a moment. Its title vanished then, and what
-  stood next to it moved away from under the pointer. The title now stays, and
-  whatever asks for the active window, such as recording it, still finds it.
   Thanks to @fouc3.
 
 ## 0.87.0 — 2027-01-01

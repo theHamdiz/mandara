@@ -174,6 +174,8 @@ impl NiriState {
             self.workspaces = items(ws.take())?;
             nav = true;
             clients = true;
+            // The window's workspace may have another number or display now.
+            focus = true;
         } else if let Some(act) = event.get("WorkspaceActivated") {
             let id = act.get("id").and_then(Value::as_u64);
             let focused = act.get("focused").and_then(Value::as_bool).unwrap_or(false);
@@ -827,6 +829,13 @@ mod tests {
         // Its title still counts, another window's doesn't.
         assert_eq!(focused(st.apply(json!({"WindowOpenedOrChanged":{"window":window(395, 1, "~/src", false)}})).unwrap()), Some(Some((395, "~/src".into(), true))));
         assert_eq!(focused(st.apply(json!({"WindowOpenedOrChanged":{"window":window(7, 2, "mail (1)", false)}})).unwrap()), None);
+        // So does its workspace getting another number.
+        let moved = st.apply(json!({"WorkspacesChanged":{"workspaces":[
+            {"id":9,"idx":1,"output":"eDP-1"},
+            {"id":1,"idx":2,"output":"eDP-1","is_active":true,"is_focused":true,"active_window_id":395},
+            {"id":2,"idx":3,"output":"eDP-1","active_window_id":7},
+            {"id":3,"idx":4,"output":"eDP-1"}]}})).unwrap();
+        assert!(moved.iter().any(|e| matches!(e, CompositorEvent::FocusedClient(Some(c)) if c.id == 395 && c.tags == [2])), "{moved:?}");
         // Going elsewhere meanwhile is heard, to an empty workspace too.
         assert_eq!(focused(st.apply(json!({"WorkspaceActivated":{"id":2,"focused":true}})).unwrap()), Some(Some((7, "mail (1)".into(), true))));
         assert_eq!(focused(st.apply(json!({"WorkspaceActivated":{"id":3,"focused":true}})).unwrap()), Some(None));
