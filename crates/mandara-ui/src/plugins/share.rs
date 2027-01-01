@@ -367,7 +367,7 @@ fn item_card(a: &Active, palette: &MandaraPalette) -> AnyElement {
     let item = &a.share.item;
     let lead: AnyElement = match &a.thumb {
         Some(image) => img(ImageSource::Render(image.clone())).size(px(THUMB_PX)).flex_none().rounded(px(crate::style::radius(THUMB_RADIUS_PX))).object_fit(ObjectFit::Cover).into_any_element(),
-        None => icon_chip(kind_glyph(item.kind), accent, THUMB_PX).into_any_element(),
+        None => icon_chip(kind_glyph(item.kind), accent, THUMB_PX, palette).into_any_element(),
     };
     let text_item = item.kind == Kind::Text;
     glass_card(palette)
@@ -501,7 +501,7 @@ fn big_button(id: &'static str, glyph: &'static str, title: &'static str, hint: 
         .items_center()
         .justify_center()
         .gap(px(tokens::XS))
-        .child(icon_chip(glyph, accent, BIG_ICON_PX))
+        .child(icon_chip(glyph, accent, BIG_ICON_PX, palette))
         .child(div().mt(px(tokens::XS)).text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(title))
         .child(caption(hint, palette))
         .on_click(move |_, _, cx| on_click(cx))

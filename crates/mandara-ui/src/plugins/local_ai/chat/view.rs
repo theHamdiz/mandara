@@ -4,6 +4,7 @@
 
 use super::{Shared, State, WIDTH, clear, following_tail, load_catalog, model, notify, submit};
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::icons::icon;
 use crate::kit::{alpha, text, tokens};
 use crate::plugins::panel_fx::{glass_card, readable};
@@ -335,8 +336,7 @@ fn introduction(p: &MandaraPalette) -> Div {
         .gap(px(tokens::XL)).py(px(tokens::XXL))
         .child(glass_card(p).size(px(MARK_SIDE)).flex_none().flex().items_center().justify_center()
             .child(icon("sparkles", MARK_GLYPH, accent)))
-        .child(div().max_w(px(INTRO_W)).text_size(px(text::HEADLINE)).line_height(px(INTRO_LINE_H))
-            .font_weight(FontWeight::SEMIBOLD).child(crate::bidi::paragraph(t("A little room to think"))))
+        .child(div().max_w(px(INTRO_W)).display_text(text::HEADLINE, FontWeight::SEMIBOLD).line_height(px(INTRO_LINE_H)).child(crate::bidi::paragraph(t("A little room to think"))))
         .child(div().max_w(px(INTRO_W)).text_size(px(text::BODY)).line_height(px(MESSAGE_LINE_H))
             .text_color(p.on_surface_variant.hsla())
             .child(crate::bidi::paragraph(t("Ask your local model. Mandara clears this chat when you close the panel. Your server may keep its own history."))))

@@ -120,7 +120,7 @@ pub struct MotionConfig {
     pub intensity: f32,
     pub surfaces: SurfaceMotion,
     pub choreography: Choreography,
-    /// Choosing one of the six choreographed presets also sets its dock
+    /// Choosing one of the choreographed presets also sets its dock
     /// animations and wallpaper transition.
     pub preset_desktop: bool,
     /// …and its window animations (written to the compositor drop-in).
@@ -168,6 +168,7 @@ pub enum Preset {
     Magnetic,
     Mercury,
     Raindrop,
+    Expressive,
 }
 
 /// Everything a preset writes.
@@ -195,7 +196,7 @@ impl PresetValues {
 }
 
 impl Preset {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Default,
         Self::Snappy,
         Self::Smooth,
@@ -207,10 +208,11 @@ impl Preset {
         Self::Magnetic,
         Self::Mercury,
         Self::Raindrop,
+        Self::Expressive,
     ];
 
     /// The ids `mandara msg motion preset` takes, in [`Self::ALL`]'s order.
-    pub const IDS: [&'static str; 11] = ["default", "snappy", "smooth", "bouncy", "subtle", "tide", "lighthouse", "felucca", "magnetic", "mercury", "raindrop"];
+    pub const IDS: [&'static str; 12] = ["default", "snappy", "smooth", "bouncy", "subtle", "tide", "lighthouse", "felucca", "magnetic", "mercury", "raindrop", "expressive"];
 
     pub fn id(self) -> &'static str {
         Self::IDS[self as usize]
@@ -234,6 +236,7 @@ impl Preset {
             Self::Magnetic => tk("Magnetic"),
             Self::Mercury => tk("Mercury"),
             Self::Raindrop => tk("Raindrop"),
+            Self::Expressive => tk("Expressive"),
         }
     }
 
@@ -251,6 +254,7 @@ impl Preset {
             Self::Magnetic => tk("Pulled into place with one crisp tick past and back"),
             Self::Mercury => tk("Liquid metal: shapes stretch as they travel and round off at rest"),
             Self::Raindrop => tk("Drops in from above and lands with an elastic bounce"),
+            Self::Expressive => tk("Lively but sure: a small overshoot, rows arriving one after another"),
         }
     }
 
@@ -280,6 +284,9 @@ impl Preset {
             Self::Mercury => PresetValues::spring(500.0, 24.5, 1.0, 1.0).with(Entrance::Anchor, 0.15, 0.9, 0.2),
             // ζ ≈ 0.41: the drop lands past its rest and bounces back.
             Self::Raindrop => PresetValues::spring(870.0, 24.0, 1.0, 1.0).with(Entrance::Drop, 0.35, 0.4, 0.0),
+            // ζ ≈ 0.80: past its rest by a hair, and each surface out of its
+            // own place.
+            Self::Expressive => PresetValues::spring(380.0, 31.2, 1.0, 1.0).with(Entrance::Anchor, 0.4, 0.15, 0.0),
         }
     }
 
@@ -294,7 +301,7 @@ impl Preset {
             Self::Felucca => PresetValues::spring(130.0, 22.0, 1.5, 0.9).with(Entrance::Drift, 0.2, 0.0, 0.8),
             Self::Mercury => PresetValues::spring(300.0, 19.0, 1.0, 1.0).with(Entrance::Anchor, 0.15, 0.9, 0.2),
             Self::Raindrop => PresetValues::spring(340.0, 15.0, 1.0, 1.0).with(Entrance::Drop, 0.35, 0.4, 0.0),
-            Self::Snappy | Self::Subtle | Self::Lighthouse | Self::Magnetic => return None,
+            Self::Snappy | Self::Subtle | Self::Lighthouse | Self::Magnetic | Self::Expressive => return None,
         })
     }
 
@@ -323,6 +330,8 @@ impl Preset {
             Self::Mercury => Some(m(L::Pulse, A::Pulse, I::Spring, M::Pulse, It::Spring, R::Scale)),
             // A drop: it lands, bounces and splashes into the dock.
             Self::Raindrop => Some(m(L::Bounce, A::Bounce, I::Spring, M::Dip, It::Spring, R::Scale)),
+            // Rings under a launch, shapes that swell in and out.
+            Self::Expressive => Some(m(L::Ripple, A::Bounce, I::Spring, M::Pulse, It::Spring, R::Slide)),
         }
     }
 
@@ -338,6 +347,7 @@ impl Preset {
             Self::Magnetic => Some(W::Glitch),
             Self::Mercury => Some(W::Shatter),
             Self::Raindrop => Some(W::Ripple),
+            Self::Expressive => Some(W::Grow),
         }
     }
 
@@ -353,6 +363,7 @@ impl Preset {
             Self::Magnetic => Some(S::Snap),
             Self::Mercury => Some(S::Liquid),
             Self::Raindrop => Some(S::Drop),
+            Self::Expressive => Some(S::Swell),
         }
     }
 
@@ -495,7 +506,7 @@ mod tests {
         for p in [Preset::Default, Preset::Snappy, Preset::Smooth, Preset::Bouncy, Preset::Subtle] {
             assert_eq!(p.values().choreography, Choreography::CLASSIC);
         }
-        for p in [Preset::Tide, Preset::Lighthouse, Preset::Felucca, Preset::Magnetic, Preset::Mercury, Preset::Raindrop] {
+        for p in [Preset::Tide, Preset::Lighthouse, Preset::Felucca, Preset::Magnetic, Preset::Mercury, Preset::Raindrop, Preset::Expressive] {
             assert_ne!(p.values().choreography, Choreography::CLASSIC, "{p:?}");
         }
     }
@@ -505,7 +516,7 @@ mod tests {
         for p in [Preset::Default, Preset::Snappy, Preset::Smooth, Preset::Bouncy, Preset::Subtle] {
             assert_eq!(p.dock(), None, "{p:?}");
         }
-        let new = [Preset::Tide, Preset::Lighthouse, Preset::Felucca, Preset::Magnetic, Preset::Mercury, Preset::Raindrop];
+        let new = [Preset::Tide, Preset::Lighthouse, Preset::Felucca, Preset::Magnetic, Preset::Mercury, Preset::Raindrop, Preset::Expressive];
         for (i, a) in new.iter().enumerate() {
             let d = a.dock().unwrap_or_else(|| panic!("{a:?} has no dock motion"));
             assert_ne!(d, DockMotion::default(), "{a:?} only repeats the defaults");

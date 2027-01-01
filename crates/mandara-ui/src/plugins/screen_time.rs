@@ -49,6 +49,7 @@ use serde_json::json;
 use super::{follow, follow_with, model_view};
 use super::panel_fx::{ANGLE_DOWN_DEG, HEADER_H, empty_state, header, meter, partner, readable, section, wash, WASH_FAINT};
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::{reveal, text};
@@ -479,7 +480,7 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::P
             .row()
             .items_center()
             .gap(px(14.0))
-            .child(div().font_features(tabular_nums()).text_size(px(text::HEADLINE + 4.0)).font_weight(FontWeight::SEMIBOLD).child(hm(total)))
+            .child(div().font_features(tabular_nums()).display_text(text::HEADLINE + 4.0, FontWeight::SEMIBOLD).child(hm(total)))
             .child(
                 div()
                     .flex_1()

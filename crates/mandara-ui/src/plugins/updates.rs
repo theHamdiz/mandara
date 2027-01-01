@@ -66,7 +66,7 @@ use serde_json::json;
 
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, scroll_list,
+    ANGLE_DIAGONAL_DEG, ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, rows_list,
     PanelShape, SMALL_ICON_PX, TINT_FILL, TINT_HOVER, ViewSet, alpha, empty_state, glass_card,
     glow, header, partner, readable, redraw_in,
 };
@@ -1614,7 +1614,7 @@ impl View {
         }
         let shape = PanelShape::of(cx);
         let card_r = shape.inner(PAD);
-        let row_r = (card_r - ROW_RADIUS_INSET_PX).max(MIN_ROW_RADIUS_PX);
+        let row_r = crate::components::lists::radius((card_r - ROW_RADIUS_INSET_PX).max(MIN_ROW_RADIUS_PX));
         let query = self.field.read(cx).value.clone();
         let q = query.trim();
 
@@ -1891,7 +1891,7 @@ impl View {
             Some((icon_name, title, hint)) => {
                 empty_state(icon_name, title, hint, EMPTY_H, palette).into_any_element()
             }
-            None => scroll_list("upd-list", list_h, ROW_GAP, rows),
+            None => rows_list("upd-list", list_h, ROW_GAP, rows, palette),
         };
 
         let p = &self.p;

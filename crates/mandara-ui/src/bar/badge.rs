@@ -307,7 +307,7 @@ mod tests {
                     );
                     // Every shape reaches out under it: the badge is anchored
                     // to the shape, not floating beside it.
-                    for shape in Shape::ALL {
+                    for shape in Shape::ALL.into_iter().filter(|s| s.frame().is_none()) {
                         assert!(
                             in_shape(shape, square, cx * 0.85, cy * 0.85),
                             "{what}: the {shape:?} reaches the badge"

@@ -53,6 +53,7 @@ use serde_json::json;
 
 use super::domain_view;
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::hub::Domains;
 use super::panel_fx::{ANGLE_RIGHT_DEG, CARD_RADIUS_PX, HALF_TURN_DEG, SMALL_ICON_PX};
 use crate::fonts::{fonts, tabular_nums};
@@ -377,9 +378,8 @@ fn hero(id: &'static str, sky: Entity<Sky>, w: &Weather, l: &Labels, palette: &M
                         .child(
                             div()
                                 .font_family(display)
-                                .text_size(px(big))
-                                .line_height(px(big * HERO_TEMP_LINE))
-                                .font_weight(FontWeight::MEDIUM)
+                                .display_text(big, FontWeight::MEDIUM)
+                                .line_height(px(big * HERO_TEMP_LINE + crate::style::display_room(big)))
                                 .font_features(tabular_nums())
                                 .child(l.temp.clone()),
                         )

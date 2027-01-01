@@ -262,6 +262,7 @@ pub(super) fn recent(p: &PanelCx, index: usize, palette: &MandaraPalette, cx: &m
     let height = SECTION_H_PX + tokens::XS + shown.len() as f32 * metrics::ROW_H + tokens::MD;
     let mut col = div().flex().flex_col().gap(px(tokens::XS)).child(div().h(px(SECTION_H_PX)).row().items_center().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Recent recordings")));
     let mut rows = div().flex().flex_col();
+    let count = shown.len();
     for (i, r) in shown.into_iter().enumerate() {
         let (open, folder, trash) = (r.path.clone(), r.path.clone(), r.path.clone());
         let buttons = div()
@@ -277,7 +278,7 @@ pub(super) fn recent(p: &PanelCx, index: usize, palette: &MandaraPalette, cx: &m
                 recorder::trash(trash.clone(), cx);
             }))
             .into_any_element();
-        rows = rows.child(list_row(("rec-recent", i), icon("play", metrics::TILE_ICON, palette.primary), r.name(), Some(recent_detail(&r)), Some(buttons), false, palette, move |_, cx| recorder::open(&open, cx)));
+        rows = rows.child(crate::components::lists::item(i, count, palette, list_row(("rec-recent", i), icon("play", metrics::TILE_ICON, palette.primary), r.name(), Some(recent_detail(&r)), Some(buttons), false, palette, move |_, cx| recorder::open(&open, cx))));
     }
     col = col.child(rows);
     Some((reveal(p, index, col), height))

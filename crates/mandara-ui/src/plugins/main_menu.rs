@@ -65,6 +65,7 @@ use serde_json::json;
 use super::domain_view_observing;
 use crate::hub::Domains;
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::{card, icon_button, reveal, text, tokens};
@@ -146,6 +147,9 @@ const ART: f32 = 76.0;
 const TRANSPORT: f32 = 30.0;
 /// Clock card text.
 const CLOCK_TEXT: f32 = 40.0;
+/// The most it grows to at a larger display size: the date beside it needs
+/// the rest of the card.
+const CLOCK_TEXT_MAX: f32 = 44.0;
 /// Action tiles (Apps, Look, Session), three to a row, and the theme
 /// swatches.
 const TILE_ICON: f32 = 22.0;
@@ -829,8 +833,8 @@ fn clock(palette: &MandaraPalette, tc: &TileCx, cx: &App) -> gpui::AnyElement {
         div()
             .font_family(fonts(cx).display)
             .font_features(tabular_nums())
-            .text_size(px(CLOCK_TEXT))
-            .font_weight(FontWeight::SEMIBOLD)
+            .display_text(CLOCK_TEXT, FontWeight::SEMIBOLD)
+            .text_size(px(crate::style::display_px(CLOCK_TEXT).min(CLOCK_TEXT_MAX)))
             .text_color(palette.primary.hsla())
             .child(time),
     )

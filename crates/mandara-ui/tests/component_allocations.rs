@@ -101,6 +101,31 @@ fn every_component_design_draws_its_frames_without_allocating() {
     eprintln!("component designs: 0 allocations over {FRAMES} frames each; collecting control {control:?}");
 }
 
+/// The plates behind icons and the rows of a list: shape, tones and corners
+/// are looked up and worked out in place, every frame.
+#[test]
+fn badges_and_list_rows_pick_their_shapes_without_allocating() {
+    use mandara_ui::components::{BadgeShape, ListDesign, badges, lists};
+    let palette = mandara_theme::catalog::all()[0].palette(true);
+    let icons = ["wifi-4", "bluetooth", "volume-high", "bell", "battery", "calendar"];
+    let frame = || {
+        for design in BadgeShape::ALL {
+            for icon in icons {
+                black_box((badges::shape(design, icon), badges::ink(design, icon, palette.primary, &palette)));
+            }
+        }
+        for design in ListDesign::ALL {
+            for i in 0..8 {
+                black_box(lists::corners(design, i, 8, 1.0));
+            }
+        }
+    };
+    // The first frame works the tones out; they are kept after that.
+    frame();
+    let counted = allocations(|| (0..FRAMES).for_each(|_| frame()));
+    assert_eq!(counted, (0, 0), "no allocation per frame");
+}
+
 /// The session menu's cards: their layout, every card's place, the touch
 /// hit test and the arrow keys are plain arithmetic, every frame.
 #[test]

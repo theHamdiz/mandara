@@ -6,9 +6,40 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Uninstalling Mandara gives you your old login screen back. On Plasma, monitor
-brightness works with HDR on, and your bars stay where they are when you peek at
-the desktop.
+Your desktop can look bolder now. Lists, tiles, icon badges, notifications and
+on-screen displays each have new designs to pick in Studio, and the look maker
+knows how to put them together. Nothing changes until you pick one. Uninstalling
+Mandara gives you your old login screen back. On Plasma, monitor brightness works
+with HDR on, and your bars stay where they are when you peek at the desktop.
+
+### New
+
+- **Lists that read as one block.** Studio → Themes → Components → Lists joins the
+  rows of the lists in panels into one rounded block, or gives each row a plate
+  of its own.
+- **Shapes behind icons.** *Icon badges* puts the icons in panels, rows, tiles and
+  notifications on a circle, cookie, flower, sun, arch and more. *Mixed* gives
+  every icon a shape and a color it always keeps.
+- **Tiles that change shape.** Quick settings tiles can be pills while off and
+  square off as they go on.
+- **An on-screen display that fills up.** With the *Filled* design the card itself
+  is the level, with a large number on it. Its edge is a wave when your progress
+  bars are wavy.
+- **Notifications with a header strip.** The app and the time sit on a colored
+  strip above the text, and urgent ones stand out at once.
+- **Ripples.** Buttons, tiles and rows can answer a press with a wave that spreads
+  from your pointer.
+- **Large titles and numbers your way.** Typography has a weight and a size just
+  for them.
+- **A bold tonal art style** in the look maker brings all of this together, and
+  other styles now and then borrow a piece. The *Tonal* components preset sets
+  the same shapes in one click, and *Expressive* is a new motion preset.
+
+### Improved
+
+- **Three levels of contrast.** Contrast is now standard, medium or high. If you
+  had high contrast on, it stays on.
+- **Three more ways to color from your wallpaper:** Neutral, Content and Rainbow.
 
 ### Fixed
 

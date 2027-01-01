@@ -17,6 +17,7 @@ anything, click it to use it.
 | **Magnetic** | Pulled into place with one crisp tick past and back | A very stiff, lightly damped spring: a fast pull and one short overshoot, with a little stretch |
 | **Mercury** | Liquid metal: shapes stretch as they travel and round off at rest | A lively spring with strong liquid stretch, a light cascade and parallax |
 | **Raindrop** | Drops in from above and lands with an elastic bounce | The bounciest spring; content drops in from above and lands past its rest, with a cascade and some stretch |
+| **Expressive** | Lively but sure: a small overshoot, rows arriving one after another | A stiff spring with a small overshoot; rows follow in a cascade |
 
 A preset writes its values (stiffness, damping, mass, animation speed and the
 choreography below) and nothing else: reduce motion, follow system
@@ -42,12 +43,12 @@ The six choreographed presets reach further when you let them. Under
 each one's [dock animations](#dock) and wallpaper transition: Corniche tide →
 Tide, Lighthouse sweep → Wipe, Felucca drift → Dissolve, Magnetic → Glitch,
 Mercury → Shatter, Raindrop → Ripple. *Presets style windows too* (off by
-default) also sets the matching [window animations](#windows). The five
-classic presets change only `[motion]`. The two switches are
+default) also sets the matching [window animations](#windows). The other
+six presets change only `[motion]`. The two switches are
 `[motion] preset_desktop` and `preset_windows`. From the command line, `mandara msg motion presets`
 lists them (with the one in use) and `mandara msg motion preset tide` applies
 one by its id: `default`, `snappy`, `smooth`, `bouncy`, `subtle`, `tide`,
-`lighthouse`, `felucca`, `magnetic`, `mercury` or `raindrop`.
+`lighthouse`, `felucca`, `magnetic`, `mercury`, `raindrop` or `expressive`.
 The presets and these commands belong to the Motion plugin (on by
 default). Switched off, the motion you chose keeps applying, the preset
 commands are refused, and Studio → Motion shows the plugin's offer above

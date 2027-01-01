@@ -181,7 +181,7 @@ pub(super) fn panel(panel_cx: &PanelCx, window: &mut gpui::Window, cx: &mut App)
                 .flex_col()
                 .gap(px(tokens::SM))
                 .child(reveal(&p, 0, div().h(px(TITLE_H_PX)).child(title(t("Keyboard layout"), palette))))
-                .child(reveal(&p, 1, panel_fx::scroll_list("keyboard-layouts", height, ROW_GAP_PX, rows)))
+                .child(reveal(&p, 1, panel_fx::rows_list("keyboard-layouts", height, ROW_GAP_PX, rows, palette)))
                 .into_any_element()
         },
         window,

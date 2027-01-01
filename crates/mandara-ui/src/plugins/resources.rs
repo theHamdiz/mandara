@@ -65,6 +65,7 @@ use super::panel_fx::{
     glass_card, header, meter, partner, percent_text, readable, section, sparkline,
 };
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::{card, reveal, text, tokens};
@@ -1114,7 +1115,7 @@ fn tile(
                         .gap(px(UNIT_GAP_PX))
                         .font_family(display)
                         .font_features(tabular_nums())
-                        .child(div().text_size(px(TILE_VALUE_PX)).line_height(px(TILE_VALUE_LINE_PX)).font_weight(FontWeight::MEDIUM).child(percent_number(value)))
+                        .child(div().display_text(TILE_VALUE_PX, FontWeight::MEDIUM).line_height(px(TILE_VALUE_LINE_PX)).child(percent_number(value)))
                         .child(div().pb(px(TILE_UNIT_NUDGE_PX)).text_size(px(TILE_UNIT_PX)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child("%")),
                 )
                 // Beside the number, where a wide font or a long language

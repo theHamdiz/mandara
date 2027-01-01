@@ -608,7 +608,7 @@ fn continue_card(c: &Ctx) -> Option<AnyElement> {
                     .gap(px(tokens::MD))
                     .cursor_pointer()
                     .hover(move |st| st.bg(hover.hsla()))
-                    .child(super::super::panel_fx::icon_chip("bookmark", g, NUMBER_BADGE))
+                    .child(super::super::panel_fx::icon_chip("bookmark", g, NUMBER_BADGE, palette))
                     .child(
                         div()
                             .flex_1()
@@ -837,8 +837,8 @@ fn collection_page(c: &Ctx, col: Collection, cx: &mut App) -> AnyElement {
     let list = uniform_list("hadith-books", rows.len(), move |range, _, _| {
         let _lang = mandara_i18n::scoped(Some(lang));
         range
-            .filter_map(|i| rows.get(i).copied())
-            .map(|b| book_row(&lib, col, b, &palette_c, &shared, &ui))
+            .filter_map(|i| rows.get(i).map(|b| (i, *b)))
+            .map(|(i, b)| crate::components::lists::item(i, rows.len(), &palette_c, book_row(&lib, col, b, &palette_c, &shared, &ui)))
             .collect::<Vec<_>>()
     })
     .h(px(LIST_H - BOOK_ROW_H * 2.0))
@@ -861,7 +861,7 @@ fn book_row(lib: &Arc<Library>, col: Collection, b: u32, palette: &MandaraPalett
         .w_full()
         .h(px(BOOK_ROW_H))
         .px(px(ROW_PAD_X))
-        .rounded(px(ROW_RADIUS))
+        .rounded(px(crate::components::lists::radius(ROW_RADIUS)))
         .cursor_pointer()
         .hover(move |st| st.bg(hover.hsla()))
         .row()
@@ -925,7 +925,7 @@ fn hadith_list(c: &Ctx, id: &'static str, items: Rc<[(Collection, u32)]>, height
             .map(|(i, (col, index))| {
                 let Some((_, loaded)) = libs.iter().find(|(x, _)| *x == col) else { return div().h(px(ROW_H)).into_any_element() };
                 let read = m.state.is_read(col, index);
-                hadith_row((id, i), loaded, index, read, show_meaning, &palette, &font, &shared, &ui, walk.as_ref(), i)
+                crate::components::lists::item(i, items.len(), &palette, hadith_row((id, i), loaded, index, read, show_meaning, &palette, &font, &shared, &ui, walk.as_ref(), i))
             })
             .collect::<Vec<_>>()
     })
@@ -973,7 +973,7 @@ fn hadith_row(
         .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
-        .rounded(px(ROW_RADIUS))
+        .rounded(px(crate::components::lists::radius(ROW_RADIUS)))
         .cursor_pointer()
         .hover(move |st| st.bg(hover.hsla()))
         .flex()

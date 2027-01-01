@@ -841,7 +841,7 @@ fn drive_card(d: &Drive, m: &Shared, palette: &MandaraPalette, radius: f32, show
         .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
-        .child(icon_chip(if removable { "usb" } else { "disk" }, accent, TILE))
+        .child(icon_chip(if removable { "usb" } else { "disk" }, accent, TILE, palette))
         .child(
             div()
                 .flex_1()
@@ -948,7 +948,7 @@ fn unlock_card(sheet: &UnlockSheet, field: &Entity<PassField>, m: &Shared, palet
                 .row()
                 .items_center()
                 .gap(px(tokens::MD))
-                .child(icon_chip("lock", tertiary, TILE))
+                .child(icon_chip("lock", tertiary, TILE, palette))
                 .child(
                     div()
                         .flex_1()

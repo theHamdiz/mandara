@@ -423,7 +423,7 @@ fn vpn_row(i: usize, vpn: &VpnInfo, vpns: &Rc<RefCell<Vpns>>, view: gpui::Entity
         .id(("vpn", i))
         .h(px(ROW_H))
         .px(px(ROW_PAD_X_PX))
-        .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
+        .rounded(px(crate::components::lists::radius(crate::style::radius(ROW_RADIUS_PX))))
         .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
@@ -572,7 +572,7 @@ fn ap_row(i: usize, ap: &AccessPoint, palette: &MandaraPalette) -> gpui::Statefu
         .id(("ap", i))
         .h(px(ROW_H))
         .px(px(ROW_PAD_X_PX))
-        .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
+        .rounded(px(crate::components::lists::radius(crate::style::radius(ROW_RADIUS_PX))))
         .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
@@ -682,7 +682,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
         let mut body = div().w_full().flex().flex_col();
         if vpn_rows > 0 {
             let view = window.current_view();
-            let rows: Vec<AnyElement> = vpns.borrow().list.iter().take(vpn_rows).enumerate().map(|(i, v)| vpn_row(i, v, &vpns, view, palette)).collect();
+            let rows: Vec<AnyElement> = vpns.borrow().list.iter().take(vpn_rows).enumerate().map(|(i, v)| crate::components::lists::item(i, vpn_rows, palette, vpn_row(i, v, &vpns, view, palette))).collect();
             body = body.child(div().flex_none().h(px(GAP))).child(div().flex_none().child(reveal(
                 &p,
                 2,
@@ -710,7 +710,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
                             .filter(|a| !a.active)
                             .enumerate()
                             .filter(|(i, _)| range.contains(i))
-                            .map(|(i, ap)| ap_row(i, ap, &row_palette).into_any_element())
+                            .map(|(i, ap)| crate::components::lists::item(i, count, &row_palette, ap_row(i, ap, &row_palette)))
                             .collect()
                     },
                     &list_scroll,

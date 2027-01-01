@@ -46,6 +46,8 @@ pub mod alpha {
 pub mod metrics {
     /// Quick-toggle tile height.
     pub const TILE_H: f32 = 56.0;
+    /// Side of the plate behind a tile's icon, where it has one.
+    pub const TILE_BADGE: f32 = 34.0;
     /// Quick-toggle tile icon size.
     pub const TILE_ICON: f32 = 18.0;
     /// Icon glyph size as a fraction of its round button.
@@ -123,7 +125,48 @@ pub fn block_reveal(panel: &PanelCx, index: usize, choreo: &mandara_core::choreo
 
 /// A rounded quick-toggle tile (icon + label + optional detail).
 pub fn toggle_tile(
-    id: impl Into<ElementId>,
+    id: &'static str,
+    icon_name: &'static str,
+    label: impl Into<gpui::SharedString>,
+    detail: Option<String>,
+    active: bool,
+    palette: &MandaraPalette,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> AnyElement {
+    tile_shape(tile(id, icon_name, label, detail, active, palette, on_click), id, active)
+}
+
+/// Corner radius of a tile, `on` of the way from off to on (a little past
+/// either while it springs): a pill, squaring off as it goes on.
+pub fn tile_radius(on: f32, scale: f32) -> f32 {
+    let pill = metrics::TILE_H / 2.0;
+    let square = (tokens::LG * scale.max(0.0)).min(pill);
+    (pill + (square - pill) * on).clamp(0.0, pill)
+}
+
+/// Shapes a [`tile`] in the tile design picked under Themes → Components
+/// (`style.tile_design`), once everything else is on it. *Morph* springs
+/// its corners only when `active` changes, and what is inside (a press's
+/// wave) is clipped to them as they move.
+pub fn tile_shape(tile: gpui::Stateful<Div>, id: &'static str, active: bool) -> AnyElement {
+    tile_shape_as(crate::style::tile_design(), tile, id, active)
+}
+
+/// [`tile_shape`] in `design`.
+pub fn tile_shape_as(design: crate::components::TileDesign, tile: gpui::Stateful<Div>, id: &'static str, active: bool) -> AnyElement {
+    use crate::components::motion::{Feel, spring};
+    if design == crate::components::TileDesign::Classic {
+        return tile.into_any_element();
+    }
+    let scale = crate::style::radius_scale();
+    let tile = crate::style::ClipRounded::clip_rounded(tile);
+    spring(tile, ElementId::NamedChild(std::sync::Arc::new(id.into()), "morph".into()), if active { 1.0 } else { 0.0 }, Feel::DefaultSpatial, move |el, on| el.rounded(px(tile_radius(on, scale)))).into_any_element()
+}
+
+/// The tile itself, for a surface that decorates it before it is shaped
+/// ([`tile_shape`]).
+pub fn tile(
+    id: &'static str,
     icon_name: &'static str,
     label: impl Into<gpui::SharedString>,
     detail: Option<String>,
@@ -131,29 +174,60 @@ pub fn toggle_tile(
     palette: &MandaraPalette,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<Div> {
+    tile_as(crate::style::badge_shape(), id, icon_name, label, detail, active, palette, on_click)
+}
+
+/// [`tile`] with its icon on a `badge`.
+pub fn tile_as(
+    badge: crate::components::BadgeShape,
+    id: &'static str,
+    icon_name: &'static str,
+    label: impl Into<gpui::SharedString>,
+    detail: Option<String>,
+    active: bool,
+    palette: &MandaraPalette,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> gpui::Stateful<Div> {
+    use crate::components::badges;
     let (bg, fg) = if active {
         (palette.primary, palette.on_primary)
     } else {
         (palette.surface_container_high, palette.on_surface)
     };
-    div()
+    let radius = crate::style::radius(tokens::LG);
+    // A lit tile's plate is a shade of its own ink; another one is tonal.
+    let key = id.strip_prefix(QUICK_SETTING).unwrap_or(id);
+    let badge = badges::shape(badge, key).map(|shape| {
+        let ink = if active {
+            badges::Ink { plate: bg.mix(fg, TILE_PLATE_MIX), glyph: fg }
+        } else {
+            badges::ink(badge, key, palette.secondary, palette)
+        };
+        badges::plate(shape, metrics::TILE_BADGE, ink.plate, icon(icon_name, metrics::TILE_BADGE * badges::GLYPH_SHARE, ink.glyph))
+    });
+    let el = div()
         .id(id)
         .flex_1()
         .min_w(px(0.0))
         .h(px(metrics::TILE_H))
         // Less room past the text than before the icon: the detail line
         // (a network or device name) keeps as much width as it can.
-        .pad_start(px(tokens::MD))
+        .pad_start(px(if badge.is_some() { tokens::MD - metrics::NUDGE } else { tokens::MD }))
         .pad_end(px(tokens::SM))
-        .rounded(px(crate::style::radius(tokens::LG)))
+        .rounded(px(radius))
         .bg(bg.hsla())
         .hover(move |s| s.bg(bg.mix(fg, alpha::HOVER_FILLED).hsla()))
         .cursor_pointer()
         // Icon then label in reading order (mirrored right to left).
         .row()
         .items_center()
-        .gap(px(tokens::SM + metrics::NUDGE))
-        .child(icon(icon_name, metrics::TILE_ICON, fg))
+        .gap(px(tokens::SM + metrics::NUDGE));
+    // A tile that morphs clips the wave further, to its own moving corners.
+    crate::components::ripple::feedback(el, id, radius, fg)
+        .map(|el| match badge {
+            Some(badge) => el.child(badge),
+            None => el.child(icon(icon_name, metrics::TILE_ICON, fg)),
+        })
         .child(
             div()
                 .flex_1()
@@ -167,6 +241,11 @@ pub fn toggle_tile(
         )
         .on_click(move |_, window, cx| on_click(window, cx))
 }
+
+/// What the ids of quick settings tiles begin with; the rest says which.
+const QUICK_SETTING: &str = "qs-";
+/// How far a lit tile's icon plate goes from its fill toward its ink.
+const TILE_PLATE_MIX: f32 = 0.16;
 
 /// A soft round icon button, shaped in the button design picked under
 /// Themes → Components (`style.button_design`).
@@ -188,9 +267,10 @@ pub fn icon_button(
     let el = if design == crate::components::ButtonDesign::Classic {
         el.rounded_full().when_some(bg, |el, bg| el.bg(bg.hsla())).hover(move |s| s.bg(hover_bg.hsla()))
     } else {
-        crate::components::buttons::dress(el, id, size, true, crate::components::buttons::Ink { bg, hover: hover_bg, outline: None }, design, None)
+        crate::components::buttons::dress(el, id.clone(), size, true, crate::components::buttons::Ink { bg, hover: hover_bg, outline: None }, design, None)
     };
-    el.flex()
+    crate::components::ripple::feedback(el, id, crate::components::buttons::clip_radius(design, size, true), fg)
+        .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
@@ -229,7 +309,8 @@ pub fn slider_with_label<R: crate::slider_model::IntoWrite>(
     crate::slider::slider(id.into(), value, crate::slider::Size::Standard, look, palette, on_change)
 }
 
-/// A list row with leading icon, title/subtitle and trailing content.
+/// A list row with leading icon, title/subtitle and trailing content. The
+/// list passes it through [`crate::components::lists::item`].
 pub fn list_row(
     id: impl Into<ElementId>,
     leading: impl IntoElement,
@@ -242,11 +323,12 @@ pub fn list_row(
 ) -> gpui::Stateful<gpui::Div> {
     let bg = if highlighted { palette.primary.with_alpha(alpha::SELECTED) } else { palette.on_surface.with_alpha(0.0) };
     let hover = palette.on_surface.with_alpha(alpha::HOVER);
-    div()
-        .id(id)
+    let id: ElementId = id.into();
+    let radius = crate::components::lists::radius(crate::style::radius(tokens::MD + metrics::NUDGE));
+    crate::components::ripple::feedback(div().id(id.clone()), id, radius, palette.on_surface)
         .h(px(metrics::ROW_H))
         .px(px(tokens::MD))
-        .rounded(px(crate::style::radius(tokens::MD + metrics::NUDGE)))
+        .rounded(px(radius))
         .bg(bg.hsla())
         .hover(move |s| if highlighted { s } else { s.bg(hover.hsla()) })
         .cursor_pointer()

@@ -58,6 +58,7 @@ use super::panel_fx::{
     readable, redraw_in, section, sparkline, wash,
 };
 use crate::bidi::Bidi as _;
+use crate::style::DisplayText as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::{reveal, text, tokens};
@@ -611,7 +612,7 @@ fn tile(
                 .gap(px(tokens::XS))
                 .font_family(display)
                 .font_features(tabular_nums())
-                .child(div().text_size(px(TILE_VALUE_PX)).line_height(px(TILE_VALUE_LINE_PX)).font_weight(FontWeight::MEDIUM).child(v))
+                .child(div().display_text(TILE_VALUE_PX, FontWeight::MEDIUM).line_height(px(TILE_VALUE_LINE_PX)).child(v))
                 .child(div().pb(px(TILE_UNIT_PAD_PX)).text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(u)),
         )
         .child(div().flex_1())

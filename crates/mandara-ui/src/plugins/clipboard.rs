@@ -1296,7 +1296,7 @@ impl View {
             let u = ui.borrow();
             let mut col = div().flex().flex_col().gap(px(LIST_GAP));
             if !listing.pinned.is_empty() {
-                col = col.child(section_label(t("PINNED").into(), palette, None)).child(div().flex().flex_col().children(listing.pinned.iter().enumerate().map(|(i, e)| row_with_picker(e, i, &u))));
+                col = col.child(section_label(t("PINNED").into(), palette, None)).child(div().flex().flex_col().children(listing.pinned.iter().enumerate().map(|(i, e)| crate::components::lists::item(i, listing.pinned.len(), palette, row_with_picker(e, i, &u)))));
             }
             if !page_rows.is_empty() {
                 let at = listing.pinned.len();
@@ -1314,7 +1314,7 @@ impl View {
                 col = col
                     .when(!listing.pinned.is_empty(), |el| el.child(div().h(px(GAP - LIST_GAP))))
                     .child(section_label(label, palette, trailing))
-                    .child(div().flex().flex_col().children(page_rows.iter().enumerate().map(|(i, e)| row_with_picker(e, at + i, &u))));
+                    .child(div().flex().flex_col().children(page_rows.iter().enumerate().map(|(i, e)| crate::components::lists::item(i, page_rows.len(), palette, row_with_picker(e, at + i, &u)))));
             }
             col.into_any_element()
         };

@@ -50,7 +50,7 @@ use serde_json::{Value, json};
 
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, History, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, scroll_list,
+    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, History, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, rows_list,
     glow, header, meter, partner, readable, redraw_in, sparkline,
 };
 use crate::bidi::Bidi as _;
@@ -1557,7 +1557,7 @@ impl View {
         let snap = sh.snapshot();
         let shape = PanelShape::of(cx);
         let card_r = shape.inner(PAD);
-        let row_r = (card_r - ROW_RADIUS_INSET_PX).max(MIN_ROW_RADIUS_PX);
+        let row_r = crate::components::lists::radius((card_r - ROW_RADIUS_INSET_PX).max(MIN_ROW_RADIUS_PX));
         let now = chrono::Utc::now().timestamp();
         let accent = readable(palette.primary, palette);
         let stopped_too = show_stopped(cx);
@@ -1803,7 +1803,7 @@ impl View {
                 empty_state("pause", t("Nothing is running"), tf("{count} stopped containers — show All to start one", &[("count", &snap.containers.len())]), EMPTY_H, palette).into_any_element()
             }
         } else {
-            scroll_list("ctr-list", list_h, ROW_GAP, rows)
+            rows_list("ctr-list", list_h, ROW_GAP, rows, palette)
         };
 
         div()

@@ -388,7 +388,7 @@ fn account_row(index: usize, a: &Account, code: SharedString, now: Duration, cop
         .group("auth-row")
         .h(px(ROW_H))
         .px(px(ROW_PAD_X_PX))
-        .rounded(px(crate::style::concentric(radius, ROW_RADIUS_INSET_PX)))
+        .rounded(px(crate::components::lists::radius(crate::style::concentric(radius, ROW_RADIUS_INSET_PX))))
         .row()
         .items_center()
         .gap(px(ROW_GAP_X_PX))
@@ -610,7 +610,7 @@ impl View {
                 })
                 .collect();
             let list_h = accounts.len().min(visible) as f32 * (ROW_H + ROW_GAP);
-            glass_card(palette).rounded(px(radius)).p(px(LIST_PAD_PX)).child(div().id("auth-list").h(px(list_h)).overflow_y_scroll().flex().flex_col().gap(px(ROW_GAP)).children(rows)).into_any_element()
+            super::panel_fx::list_card(palette, radius, LIST_PAD_PX).child(div().id("auth-list").h(px(list_h)).overflow_y_scroll().flex().flex_col().gap(px(ROW_GAP)).children(crate::components::lists::items(palette, ROW_GAP, rows))).into_any_element()
         };
         let clear = clear_after(cx);
         let footer = caption(

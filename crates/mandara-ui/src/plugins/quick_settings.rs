@@ -39,7 +39,7 @@ use crate::bidi::Bidi as _;
 use crate::display_brightness::Own;
 use crate::hub::{Domains, hub};
 use crate::fonts::tabular_nums;
-use crate::kit::{text, toggle_tile, tokens};
+use crate::kit::{text, tile, tile_shape, tokens};
 use crate::state::{config, update_config};
 
 pub const ID: &str = "quick-settings";
@@ -114,8 +114,8 @@ fn decorated_toggle(
     active: bool,
     palette: &MandaraPalette,
     on_click: impl Fn(&mut gpui::Window, &mut App) + 'static,
-) -> gpui::Stateful<gpui::Div> {
-    decorate(toggle_tile(id, icon, label, detail, active, palette, on_click), id, active)
+) -> gpui::AnyElement {
+    tile_shape(decorate(tile(id, icon, label, detail, active, palette, on_click), id, active), id, active)
 }
 
 /// What the tiles show besides the settings. Not all of it tells its own

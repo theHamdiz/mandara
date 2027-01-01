@@ -290,6 +290,7 @@ pub const SIDE_EFFECTS: &[(&str, &str)] = &[
     ("/launcher/look/remember_query", "keeps what you typed in the launcher"),
     ("/launcher/look/type_in_overview", "sends your typing in the overview to the launcher"),
     ("/launcher/look/ignore_mouse", "changes how the pointer reaches the launcher"),
+    ("/theme/adjustments/contrast", "an accessibility choice"),
     ("/theme/adjustments/high_contrast", "an accessibility choice"),
     ("/motion/reduce_motion", "an accessibility choice"),
     ("/motion/follow_system", "an accessibility choice (follows the system's reduced motion)"),
@@ -1111,7 +1112,7 @@ mod tests {
         }
         // Known ones, pinned: a model download, network, sound and window
         // capture, a hidden sender, and accessibility choices.
-        for pointer in ["/wallpaper/depth/mode", "/wallpaper/show_weather", "/wallpaper/audio_ring", "/switcher/previews", "/visualizers/fps", "/notifications/show_app_name", "/launcher/look/origin_badges", "/motion/reduce_motion", "/theme/adjustments/high_contrast"] {
+        for pointer in ["/wallpaper/depth/mode", "/wallpaper/show_weather", "/wallpaper/audio_ring", "/switcher/previews", "/visualizers/fps", "/notifications/show_app_name", "/launcher/look/origin_badges", "/motion/reduce_motion", "/theme/adjustments/contrast", "/theme/adjustments/high_contrast"] {
             assert!(unreachable(pointer).is_some(), "{pointer}");
         }
         let mut cfg = ShellConfig::default();

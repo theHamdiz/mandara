@@ -189,6 +189,86 @@ impl CardStyle {
     pub const ALL: [CardStyle; 4] = [CardStyle::Tonal, CardStyle::Raised, CardStyle::Outlined, CardStyle::Inset];
 }
 
+/// How rows of panels and lists sit together (`style.list_design`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ListDesign {
+    /// Plain rows on their panel, tinted while the pointer is over them.
+    #[default]
+    Classic,
+    /// One block of tonal rows a hair apart: large corners at the block's
+    /// ends, small ones between rows.
+    Grouped,
+    /// Every row a rounded tonal bar of its own.
+    Separated,
+}
+
+impl ListDesign {
+    pub const ALL: [ListDesign; 3] = [ListDesign::Classic, ListDesign::Grouped, ListDesign::Separated];
+}
+
+/// The tiles of quick settings (`style.tile_design`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TileDesign {
+    /// The same rounded corners whether a tile is on or off.
+    #[default]
+    Classic,
+    /// A pill while off, a rounded square while on, springing between the
+    /// two when it switches.
+    Morph,
+}
+
+impl TileDesign {
+    pub const ALL: [TileDesign; 2] = [TileDesign::Classic, TileDesign::Morph];
+}
+
+/// The plate behind an icon (`style.badge_shape`): panel headers, rows,
+/// quick settings, notifications and on-screen displays.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BadgeShape {
+    /// Each surface's own: a soft rounded square in panels, a circle in
+    /// on-screen displays, a bare icon in rows.
+    #[default]
+    Classic,
+    Circle,
+    Squircle,
+    /// A round cookie with a scalloped edge.
+    Cookie,
+    /// Broad round petals.
+    Flower,
+    /// A sun: many small rays round the edge.
+    Sunny,
+    /// A doorway: round on top, square at its foot.
+    Arch,
+    /// A pill lying on its side.
+    Pill,
+    /// A shape and tone of its own for every item, always the same for the
+    /// same one.
+    Mixed,
+}
+
+impl BadgeShape {
+    pub const ALL: [BadgeShape; 9] =
+        [BadgeShape::Classic, BadgeShape::Circle, BadgeShape::Squircle, BadgeShape::Cookie, BadgeShape::Flower, BadgeShape::Sunny, BadgeShape::Arch, BadgeShape::Pill, BadgeShape::Mixed];
+}
+
+/// What answers a press on a row, tile or button (`style.press_feedback`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PressFeedback {
+    /// The tint and shape change of each control's own design.
+    #[default]
+    Classic,
+    /// A ring of light that spreads from under the pointer as well.
+    Ripple,
+}
+
+impl PressFeedback {
+    pub const ALL: [PressFeedback; 2] = [PressFeedback::Classic, PressFeedback::Ripple];
+}
+
 /// A one-click set of component designs (Studio → Themes → Components).
 /// Presets set only the design settings: corner size, shadows, panel edges
 /// and the slider handle stay yours.
@@ -209,6 +289,9 @@ pub enum ComponentPreset {
     Playful,
     /// Tiles and steps: square buttons and switches, crisp corners.
     Blocks,
+    /// Bold tonal blocks: grouped lists, tiles that change shape, icons on
+    /// badges of every shape and presses that ripple.
+    Tonal,
 }
 
 /// The design settings a preset writes.
@@ -222,10 +305,32 @@ pub struct ComponentDesigns {
     pub progress: ProgressDesign,
     pub corners: SurfaceCorners,
     pub card: CardStyle,
+    pub list: ListDesign,
+    pub tile: TileDesign,
+    pub badge: BadgeShape,
+    pub press: PressFeedback,
+}
+
+impl ComponentDesigns {
+    /// Every design as Mandara shipped before designs existed.
+    pub const CLASSIC: Self = Self {
+        slider: SliderDesign::Classic,
+        button: ButtonDesign::Classic,
+        toggle: ToggleDesign::Classic,
+        input: InputDesign::Classic,
+        chip: ChipDesign::Classic,
+        progress: ProgressDesign::Classic,
+        corners: SurfaceCorners::Rounded,
+        card: CardStyle::Tonal,
+        list: ListDesign::Classic,
+        tile: TileDesign::Classic,
+        badge: BadgeShape::Classic,
+        press: PressFeedback::Classic,
+    };
 }
 
 impl ComponentPreset {
-    pub const ALL: [ComponentPreset; 10] = [
+    pub const ALL: [ComponentPreset; 11] = [
         ComponentPreset::Classic,
         ComponentPreset::MaterialYou,
         ComponentPreset::Expressive,
@@ -236,22 +341,14 @@ impl ComponentPreset {
         ComponentPreset::SoftTouch,
         ComponentPreset::Playful,
         ComponentPreset::Blocks,
+        ComponentPreset::Tonal,
     ];
 
     /// The designs this preset picks.
     pub const fn designs(self) -> ComponentDesigns {
         use ComponentPreset as P;
         match self {
-            P::Classic => ComponentDesigns {
-                slider: SliderDesign::Classic,
-                button: ButtonDesign::Classic,
-                toggle: ToggleDesign::Classic,
-                input: InputDesign::Classic,
-                chip: ChipDesign::Classic,
-                progress: ProgressDesign::Classic,
-                corners: SurfaceCorners::Rounded,
-                card: CardStyle::Tonal,
-            },
+            P::Classic => ComponentDesigns::CLASSIC,
             P::MaterialYou => ComponentDesigns {
                 slider: SliderDesign::Continuous,
                 button: ButtonDesign::Classic,
@@ -261,6 +358,7 @@ impl ComponentPreset {
                 progress: ProgressDesign::Material,
                 corners: SurfaceCorners::Rounded,
                 card: CardStyle::Tonal,
+                ..ComponentDesigns::CLASSIC
             },
             P::Expressive => ComponentDesigns {
                 slider: SliderDesign::Wavy,
@@ -271,6 +369,7 @@ impl ComponentPreset {
                 progress: ProgressDesign::Wavy,
                 corners: SurfaceCorners::Asymmetric,
                 card: CardStyle::Raised,
+                ..ComponentDesigns::CLASSIC
             },
             P::Minimal => ComponentDesigns {
                 slider: SliderDesign::Continuous,
@@ -281,6 +380,7 @@ impl ComponentPreset {
                 progress: ProgressDesign::Material,
                 corners: SurfaceCorners::Squircle,
                 card: CardStyle::Outlined,
+                ..ComponentDesigns::CLASSIC
             },
             P::BrutalistSoft => ComponentDesigns {
                 slider: SliderDesign::Segmented,
@@ -291,6 +391,7 @@ impl ComponentPreset {
                 progress: ProgressDesign::Segmented,
                 corners: SurfaceCorners::Cut,
                 card: CardStyle::Outlined,
+                ..ComponentDesigns::CLASSIC
             },
             P::Glass => ComponentDesigns {
                 slider: SliderDesign::Pill,
@@ -301,6 +402,7 @@ impl ComponentPreset {
                 progress: ProgressDesign::Rail,
                 corners: SurfaceCorners::Squircle,
                 card: CardStyle::Raised,
+                ..ComponentDesigns::CLASSIC
             },
             P::Hairline => ComponentDesigns {
                 slider: SliderDesign::Continuous,
@@ -311,6 +413,7 @@ impl ComponentPreset {
                 progress: ProgressDesign::Rail,
                 corners: SurfaceCorners::Rounded,
                 card: CardStyle::Outlined,
+                ..ComponentDesigns::CLASSIC
             },
             P::SoftTouch => ComponentDesigns {
                 slider: SliderDesign::Classic,
@@ -321,6 +424,7 @@ impl ComponentPreset {
                 progress: ProgressDesign::Classic,
                 corners: SurfaceCorners::Rounded,
                 card: CardStyle::Inset,
+                ..ComponentDesigns::CLASSIC
             },
             P::Playful => ComponentDesigns {
                 slider: SliderDesign::Pill,
@@ -331,6 +435,7 @@ impl ComponentPreset {
                 progress: ProgressDesign::Dots,
                 corners: SurfaceCorners::Asymmetric,
                 card: CardStyle::Tonal,
+                ..ComponentDesigns::CLASSIC
             },
             P::Blocks => ComponentDesigns {
                 slider: SliderDesign::Segmented,
@@ -341,6 +446,21 @@ impl ComponentPreset {
                 progress: ProgressDesign::Segmented,
                 corners: SurfaceCorners::Square,
                 card: CardStyle::Outlined,
+                ..ComponentDesigns::CLASSIC
+            },
+            P::Tonal => ComponentDesigns {
+                slider: SliderDesign::Continuous,
+                button: ButtonDesign::Expressive,
+                toggle: ToggleDesign::Material,
+                input: InputDesign::Filled,
+                chip: ChipDesign::Connected,
+                progress: ProgressDesign::Wavy,
+                corners: SurfaceCorners::Rounded,
+                card: CardStyle::Tonal,
+                list: ListDesign::Grouped,
+                tile: TileDesign::Morph,
+                badge: BadgeShape::Mixed,
+                press: PressFeedback::Ripple,
             },
         }
     }
@@ -356,6 +476,10 @@ impl ComponentPreset {
         style.progress_design = d.progress;
         style.surface_corners = d.corners;
         style.card_style = d.card;
+        style.list_design = d.list;
+        style.tile_design = d.tile;
+        style.badge_shape = d.badge;
+        style.press_feedback = d.press;
     }
 
     /// The preset `style` matches exactly, if any.
@@ -376,6 +500,10 @@ impl ComponentDesigns {
             progress: style.progress_design,
             corners: style.surface_corners,
             card: style.card_style,
+            list: style.list_design,
+            tile: style.tile_design,
+            badge: style.badge_shape,
+            press: style.press_feedback,
         }
     }
 }
@@ -396,6 +524,7 @@ mod tests {
         assert_eq!((old.style.radius_scale, old.style.shadows, old.style.slider_design), (0.8, false, SliderDesign::Wavy));
         let d = ComponentDesigns::of(&old.style);
         assert_eq!((d.button, d.toggle, d.input, d.chip, d.progress, d.corners, d.card), (ButtonDesign::Classic, ToggleDesign::Classic, InputDesign::Classic, ChipDesign::Classic, ProgressDesign::Classic, SurfaceCorners::Rounded, CardStyle::Tonal));
+        assert_eq!((d.list, d.tile, d.badge, d.press), (ListDesign::Classic, TileDesign::Classic, BadgeShape::Classic, PressFeedback::Classic));
         assert_eq!(ComponentPreset::current(&old.style), None, "a lone wavy slider is no preset");
         let saved = toml::to_string(&old.style).unwrap();
         let back: StyleConfig = toml::from_str(&saved).unwrap();
@@ -421,24 +550,29 @@ mod tests {
         check(&ProgressDesign::ALL, &["classic", "material", "wavy", "segmented", "dots", "rail"]);
         check(&SurfaceCorners::ALL, &["rounded", "asymmetric", "square", "squircle", "cut"]);
         check(&CardStyle::ALL, &["tonal", "raised", "outlined", "inset"]);
+        check(&ListDesign::ALL, &["classic", "grouped", "separated"]);
+        check(&TileDesign::ALL, &["classic", "morph"]);
+        check(&BadgeShape::ALL, &["classic", "circle", "squircle", "cookie", "flower", "sunny", "arch", "pill", "mixed"]);
+        check(&PressFeedback::ALL, &["classic", "ripple"]);
         // Each design's default is its first, classic one.
+        assert_eq!((ListDesign::default(), TileDesign::default(), BadgeShape::default(), PressFeedback::default()), (ListDesign::ALL[0], TileDesign::ALL[0], BadgeShape::ALL[0], PressFeedback::ALL[0]));
         assert_eq!((ButtonDesign::default(), ToggleDesign::default(), InputDesign::default()), (ButtonDesign::ALL[0], ToggleDesign::ALL[0], InputDesign::ALL[0]));
         assert_eq!((ChipDesign::default(), ProgressDesign::default(), SurfaceCorners::default(), CardStyle::default()), (ChipDesign::ALL[0], ProgressDesign::ALL[0], SurfaceCorners::ALL[0], CardStyle::ALL[0]));
     }
 
-    /// How many of the eight designs two sets of designs pick differently.
+    /// How many of the designs two sets of designs pick differently.
     fn differences(a: ComponentDesigns, b: ComponentDesigns) -> usize {
-        [a.slider != b.slider, a.button != b.button, a.toggle != b.toggle, a.input != b.input, a.chip != b.chip, a.progress != b.progress, a.corners != b.corners, a.card != b.card].into_iter().filter(|d| *d).count()
+        [a.slider != b.slider, a.button != b.button, a.toggle != b.toggle, a.input != b.input, a.chip != b.chip, a.progress != b.progress, a.corners != b.corners, a.card != b.card, a.list != b.list, a.tile != b.tile, a.badge != b.badge, a.press != b.press].into_iter().filter(|d| *d).count()
     }
 
     /// Every two presets read as different personalities, not one design
-    /// swapped. A preset differs from every other in at least three of the
-    /// eight designs: more than a third of the controls change, so at least
+    /// swapped. A preset differs from every other in at least three
+    /// designs, so at least
     /// two components besides any one atom look different, while leaving
     /// room for presets that share a family trait (two kinds of pill, two
     /// kinds of outline). And Studio's preset tile pictures a preset by its
-    /// button, switch and meter, so at a glance two tiles differ in at least
-    /// two of those three.
+    /// button, switch and meter, and by a badge where it has one, so at a
+    /// glance two tiles differ in at least two of those.
     #[test]
     fn every_two_presets_differ_at_a_glance() {
         const LEAST_DIFFERENCES: usize = 3;
@@ -446,7 +580,7 @@ mod tests {
             for b in &ComponentPreset::ALL[i + 1..] {
                 let (da, db) = (a.designs(), b.designs());
                 assert!(differences(da, db) >= LEAST_DIFFERENCES, "{a:?} and {b:?} differ in only {} designs", differences(da, db));
-                let pictured = [da.button != db.button, da.toggle != db.toggle, da.progress != db.progress].into_iter().filter(|d| *d).count();
+                let pictured = [da.button != db.button, da.toggle != db.toggle, da.progress != db.progress, da.badge != db.badge].into_iter().filter(|d| *d).count();
                 assert!(pictured >= 2, "{a:?} and {b:?}: their preset tiles look alike");
             }
         }
@@ -461,7 +595,8 @@ mod tests {
         assert!(ProgressDesign::ALL.iter().all(|d| all.iter().any(|p| p.progress == *d)));
         assert!(CardStyle::ALL.iter().all(|d| all.iter().any(|p| p.card == *d)));
         assert!(SliderDesign::ALL.iter().all(|d| all.iter().any(|p| p.slider == *d)));
-        assert_eq!(ComponentPreset::ALL.len(), 10);
+        assert!(all.iter().any(|p| (p.list, p.tile, p.press) != (ListDesign::Classic, TileDesign::Classic, PressFeedback::Classic)));
+        assert_eq!(ComponentPreset::ALL.len(), 11);
         assert_eq!(ComponentPreset::ALL[0], ComponentPreset::Classic, "Classic first: the default");
     }
 

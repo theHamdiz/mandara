@@ -1056,7 +1056,7 @@ impl ShelfWindow {
         let p = p.clone();
         let this = cx.entity().downgrade();
         uniform_list("stash-list", count, move |range, window, cx| {
-            ShelfWindow::tiles(id, range, edge, true, cx).into_iter().map(|t| list_row(id, t, &p, this.clone(), window)).collect::<Vec<_>>()
+            ShelfWindow::tiles(id, range, edge, true, cx).into_iter().map(|t| crate::components::lists::item(t.index, count, &p, list_row(id, t, &p, this.clone(), window))).collect::<Vec<_>>()
         })
         .track_scroll(&self.scroll)
         .px(px(BODY_PAD / 2.0))
@@ -1243,7 +1243,7 @@ fn list_row(shelf: u64, t: TileData, p: &MandaraPalette, this: gpui::WeakEntity<
         .left(px(dx))
         .opacity(alpha)
         .px(px(tokens::SM))
-        .rounded(px(crate::style::radius(10.0)))
+        .rounded(px(crate::components::lists::radius(crate::style::radius(10.0))))
         .row()
         .items_center()
         .gap(px(tokens::SM))

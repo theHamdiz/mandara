@@ -698,3 +698,96 @@ fn a_saved_look_leaves_command_corners_out() {
     save_new_in(dir.path(), &mut look).unwrap();
     assert_eq!(list_in(dir.path()).len(), 1);
 }
+
+/// The newer designs are saved with a Look and come back with it; only a Look
+/// that has one needs a version that knows them.
+#[test]
+fn newer_designs_are_saved_and_only_they_need_a_newer_version() {
+    use crate::components::{BadgeShape, ComponentPreset, ListDesign};
+    let plain = corniche().apply(&ShellConfig::default(), LookOptions::default());
+    let saved = |edit: fn(&mut ShellConfig)| {
+        let mut c = plain.clone();
+        edit(&mut c);
+        let Customized::Changed { parent, delta } = customized(&c, None) else { panic!("nothing changed") };
+        let text = UserLook::child(parent, delta, &[], "").to_text().unwrap();
+        let look = parse(&text).unwrap_or_else(|e| panic!("{e:#}\n{text}"));
+        // On a setup with choices of its own, and off it again.
+        let mut mine = ShellConfig::default();
+        (mine.typography.display_scale, mine.style.badge_shape) = (1.4, BadgeShape::Flower);
+        let on = look.apply(&mine, LookOptions::default()).unwrap();
+        let off = corniche().apply(&on, LookOptions::default());
+        assert_eq!(off.typography.display_scale, 1.4, "yours is back");
+        (look.format, text, c, on)
+    };
+    let (format, _, _, on) = saved(|c| c.style.radius_scale = 1.3);
+    assert_eq!((format, on.style.badge_shape), (1, BadgeShape::Classic));
+    let (format, _, c, on) = saved(|c| ComponentPreset::Tonal.apply(&mut c.style));
+    assert_eq!((format, on.style), (FORMAT, c.style));
+    let (format, _, _, on) = saved(|c| c.style.list_design = ListDesign::Separated);
+    assert_eq!((format, on.style.list_design), (FORMAT, ListDesign::Separated));
+    let (format, _, _, on) = saved(|c| (c.typography.display_weight, c.typography.display_scale) = (700, 1.2));
+    assert_eq!((format, on.typography.display_weight, on.typography.display_scale), (FORMAT, 700, 1.2));
+    let (format, _, _, _) = saved(|c| c.theme.source = mandara_theme::ThemeSource::Seed { color: mandara_theme::Color::oklch(0.6, 0.1, 30.0), variant: mandara_theme::SchemeVariant::Rainbow });
+    assert_eq!(format, FORMAT);
+}
+
+/// Large text put back to normal on a Look that had made it larger is part of
+/// that Look, not a gap that takes whatever size you have elsewhere.
+#[test]
+fn large_text_put_back_to_normal_stays_in_the_look() {
+    let changed = |c: &ShellConfig, active: Option<&UserLook>| {
+        let Customized::Changed { parent, delta } = customized(c, active) else { panic!("nothing changed") };
+        (parent, delta)
+    };
+    let mut c = corniche().apply(&ShellConfig::default(), LookOptions::default());
+    (c.typography.display_weight, c.typography.display_scale) = (700, 1.2);
+    let (parent, delta) = changed(&c, None);
+    let mut look = UserLook::child(parent, delta, &[], "");
+    let mut on = look.apply(&ShellConfig::default(), LookOptions::default()).unwrap();
+    let plain = crate::TypographyConfig::default();
+    (on.typography.display_weight, on.typography.display_scale) = (plain.display_weight, plain.display_scale);
+    look.take(changed(&on, Some(&look)).1, &on);
+    let look = parse(&look.to_text().unwrap()).unwrap();
+    let mut other = ShellConfig::default();
+    (other.typography.display_weight, other.typography.display_scale) = (600, 1.4);
+    let applied = look.apply(&other, LookOptions::default()).unwrap();
+    assert_eq!((applied.typography.display_weight, applied.typography.display_scale), (plain.display_weight, plain.display_scale));
+    // Saved again it goes on saying so, and settles.
+    assert!(!matches!(customized(&applied, Some(&look)), Customized::Changed { .. }));
+}
+
+/// High contrast is saved as the switch every version reads, and such a file
+/// from before the levels means high contrast.
+#[test]
+fn contrast_survives_in_both_directions() {
+    use mandara_theme::Contrast;
+    let look = |contrast| {
+        let mut c = corniche().apply(&ShellConfig::default(), LookOptions::default());
+        c.theme.adjustments.contrast = contrast;
+        let Customized::Changed { parent, delta } = customized(&c, None) else { panic!() };
+        UserLook::child(parent, delta, &[], "")
+    };
+    let level = |text: &str| parse(text).unwrap().apply(&ShellConfig::default(), LookOptions::default()).unwrap().theme.adjustments.contrast;
+    let high = look(Contrast::High);
+    let text = high.to_text().unwrap();
+    assert!(high.format == 1 && text.contains("high_contrast = true") && !text.contains("\ncontrast"), "{text}");
+    assert_eq!(level(&text), Contrast::High);
+    let medium = look(Contrast::Medium);
+    assert_eq!((medium.format, level(&medium.to_text().unwrap())), (FORMAT, Contrast::Medium));
+    assert_eq!(level(&file("[settings.theme.adjustments]\nhigh_contrast = true\n")), Contrast::High);
+    assert_eq!(level(&file("")), Contrast::Standard);
+}
+
+/// A whole desktop from before a surface's newer design says nothing of it:
+/// it has the one it was made with, whatever yours is.
+#[test]
+fn an_older_whole_desktop_keeps_the_designs_it_was_made_with() {
+    let mut mine = ShellConfig::default();
+    mine.osd.design = crate::alerts::OsdDesign::Filled;
+    mine.notifications.design = crate::alerts::NotificationDesign::Strip;
+    let look = parse(&file("whole_desktop = true\n").replace("format = 1", "format = 4")).unwrap();
+    let on = look.apply(&mine, LookOptions::default()).unwrap();
+    assert_eq!((on.osd.design, on.notifications.design), Default::default());
+    let off = corniche().apply(&on, LookOptions::default());
+    assert_eq!((off.osd.design, off.notifications.design), (mine.osd.design, mine.notifications.design));
+}

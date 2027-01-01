@@ -11,6 +11,9 @@
 //! colour (the bar composites its item colour over its own fill first and
 //! falls back to a plain circle over a see-through bar).
 //!
+//! Three more are a single rounded rectangle ([`Shape::frame`]): the
+//! squircle, the arch and the pill, one quad each.
+//!
 //! A shape's unit discs are worked out once per shape and kept
 //! ([`unit`]); a frame only scales them into place ([`discs`]).
 
@@ -32,10 +35,51 @@ pub enum Shape {
     Flower,
     /// Twelve small scallops.
     Burst,
+    /// A disc with eight short round rays.
+    Sunny,
+    /// A square with wide soft corners.
+    Squircle,
+    /// Round on top, standing on a flat foot.
+    Arch,
+    /// A lying capsule.
+    Pill,
 }
 
+/// A shape drawn as one rounded rectangle, in shares of the side of its
+/// square: its size and the radii of its top and bottom corners.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Frame {
+    pub w: f32,
+    pub h: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+
+/// A plate's outline is its identity: an icon keeps its shape at every size
+/// and in every look, so neither the corner scale nor a setting moves these
+/// shares. Each leaves room for a glyph of half its side.
+///
+/// A little short of the square, so it looks as large as the circle beside
+/// it, and round enough to never pass for a card.
+const SQUIRCLE: Frame = Frame { w: 0.94, h: 0.94, top: 0.32, bottom: 0.32 };
+/// Half its width on top, a full arc; the foot is only softened, so it reads
+/// as standing.
+const ARCH: Frame = Frame { w: 0.9, h: 0.96, top: 0.45, bottom: 0.18 };
+/// As wide as the square, its ends half its height: a full capsule.
+const PILL: Frame = Frame { w: 1.0, h: 0.74, top: 0.37, bottom: 0.37 };
+
 impl Shape {
-    pub const ALL: [Shape; 5] = [Shape::Circle, Shape::Cookie, Shape::Clover, Shape::Flower, Shape::Burst];
+    pub const ALL: [Shape; 9] = [Shape::Circle, Shape::Cookie, Shape::Clover, Shape::Flower, Shape::Burst, Shape::Sunny, Shape::Squircle, Shape::Arch, Shape::Pill];
+
+    /// The one rounded rectangle it is, if it is not made of discs.
+    pub const fn frame(self) -> Option<Frame> {
+        match self {
+            Shape::Squircle => Some(SQUIRCLE),
+            Shape::Arch => Some(ARCH),
+            Shape::Pill => Some(PILL),
+            _ => None,
+        }
+    }
 
     fn index(self) -> usize {
         match self {
@@ -44,6 +88,10 @@ impl Shape {
             Shape::Clover => 2,
             Shape::Flower => 3,
             Shape::Burst => 4,
+            Shape::Sunny => 5,
+            Shape::Squircle => 6,
+            Shape::Arch => 7,
+            Shape::Pill => 8,
         }
     }
 
@@ -57,6 +105,8 @@ impl Shape {
             Shape::Clover => Spec { lobes: 4, lobe: 0.5, body: 0.66, phase: std::f32::consts::FRAC_PI_4 },
             Shape::Flower => Spec { lobes: 8, lobe: 0.32, body: 0.78, phase: 0.0 },
             Shape::Burst => Spec { lobes: 12, lobe: 0.24, body: 0.84, phase: 0.0 },
+            Shape::Sunny => Spec { lobes: 10, lobe: 0.17, body: 0.8, phase: 0.0 },
+            Shape::Squircle | Shape::Arch | Shape::Pill => Spec { lobes: 0, lobe: 0.0, body: 0.0, phase: 0.0 },
         }
     }
 }
@@ -84,11 +134,14 @@ pub struct Disc {
 /// A shape's discs in unit space and how many there are.
 type UnitDiscs = ([Disc; MAX_DISCS], usize);
 
-static UNITS: [OnceLock<UnitDiscs>; 5] = [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()];
+static UNITS: [OnceLock<UnitDiscs>; Shape::ALL.len()] = [const { OnceLock::new() }; Shape::ALL.len()];
 
 fn build(shape: Shape) -> UnitDiscs {
     let s = shape.spec();
     let mut out = [Disc::default(); MAX_DISCS];
+    if shape.frame().is_some() {
+        return (out, 0);
+    }
     out[0] = Disc { x: 0.0, y: 0.0, r: s.body };
     let ring = 1.0 - s.lobe;
     for i in 0..s.lobes as usize {
@@ -98,7 +151,8 @@ fn build(shape: Shape) -> UnitDiscs {
     (out, 1 + s.lobes as usize)
 }
 
-/// `shape`'s discs in unit space, worked out on first use and kept.
+/// `shape`'s discs in unit space, worked out on first use and kept (none
+/// for a shape that is a [`Frame`]).
 pub fn unit(shape: Shape) -> &'static [Disc] {
     let (discs, n) = UNITS[shape.index()].get_or_init(|| build(shape));
     &discs[..*n]
@@ -121,6 +175,12 @@ pub fn paint(window: &mut Window, bounds: Bounds<Pixels>, shape: Shape, color: C
     }
     let (x, y) = (f32::from(bounds.origin.x) + (w - d) / 2.0, f32::from(bounds.origin.y) + (h - d) / 2.0);
     let fill = color.hsla();
+    if let Some(f) = shape.frame() {
+        let b = Bounds::new(point(px(x + d * (1.0 - f.w) / 2.0), px(y + d * (1.0 - f.h) / 2.0)), size(px(d * f.w), px(d * f.h)));
+        let (top, bottom) = (px(d * f.top), px(d * f.bottom));
+        window.paint_subpixel_quad(gpui::fill(b, fill).corner_radii(gpui::Corners { top_left: top, top_right: top, bottom_left: bottom, bottom_right: bottom }));
+        return;
+    }
     for disc in discs(shape, x, y, d) {
         let b = Bounds::new(point(px(disc.x - disc.r), px(disc.y - disc.r)), size(px(disc.r * 2.0), px(disc.r * 2.0)));
         window.paint_subpixel_quad(gpui::fill(b, fill).corner_radii(px(disc.r)));
@@ -138,7 +198,7 @@ mod tests {
 
     #[test]
     fn every_shape_fills_its_circle_and_no_more() {
-        for shape in Shape::ALL {
+        for shape in Shape::ALL.into_iter().filter(|s| s.frame().is_none()) {
             let discs = unit(shape);
             assert!(!discs.is_empty() && discs.len() <= MAX_DISCS);
             for d in discs {
@@ -150,6 +210,17 @@ mod tests {
             let tip = if shape == Shape::Clover { (std::f32::consts::FRAC_1_SQRT_2 * 0.98, -std::f32::consts::FRAC_1_SQRT_2 * 0.98) } else { (0.0, -0.98) };
             assert!(inside(shape, tip.0, tip.1), "{shape:?}: its first lobe");
         }
+        // A framed shape is one rectangle inside its square, as round as it
+        // can be drawn.
+        for f in Shape::ALL.into_iter().filter_map(Shape::frame) {
+            assert!(f.w <= 1.0 && f.h <= 1.0 && f.top * 2.0 <= f.w && f.top + f.bottom <= f.h, "{f:?}");
+        }
+        assert!(unit(Shape::Arch).is_empty());
+        // The sun's rays stand apart, each rooted in its disc.
+        let s = Shape::Sunny.spec();
+        let between = std::f32::consts::PI / s.lobes as f32;
+        assert!((1.0 - s.lobe) * between.sin() > s.lobe && 1.0 - s.lobe * 2.0 < s.body);
+        assert!(!inside(Shape::Sunny, 0.93 * between.sin(), -0.93 * between.cos()));
         // A circle is one disc.
         assert_eq!(unit(Shape::Circle), &[Disc { x: 0.0, y: 0.0, r: 1.0 }]);
     }

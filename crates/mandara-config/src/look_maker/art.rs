@@ -13,7 +13,8 @@
 
 use super::{Arranged, Bar, Corners, Desk, Dice, Mood, Placed, Wishes};
 use crate::bar_styles::BarStyle as S;
-use crate::components::ComponentPreset as P;
+use crate::alerts::{NotificationDesign, OsdDesign};
+use crate::components::{BadgeShape, ComponentPreset as P, ListDesign, PressFeedback, TileDesign};
 use crate::desktop::{InkStyle, LockAvatarShape, LockClockColor, LockClockStyle, LockFieldStyle, SurfaceTexture};
 use crate::desktop_cards as cards;
 use crate::desktop_widgets::{
@@ -58,6 +59,7 @@ pub enum Art {
     CutPaper,
     Porcelain,
     Desert,
+    Tonal,
 }
 
 /// How painted widgets are dressed.
@@ -162,7 +164,7 @@ const POSTER: (&str, &str) = ("Inter", "Bangers");
 const CODE: (&str, &str) = ("JetBrains Mono", "JetBrains Mono");
 const LABEL: (&str, &str) = ("Inter", "JetBrains Mono");
 
-const DIRECTIONS: [Direction; 24] = [
+const DIRECTIONS: [Direction; 25] = [
     Direction {
         art: Art::LiquidGlass,
         moods: &[Mood::Calm, Mood::Elegant, Mood::Lively],
@@ -571,10 +573,34 @@ const DIRECTIONS: [Direction; 24] = [
         matter: Matter::Frost,
         grain: GrainStyle::Paper,
     },
+    // Big opaque blocks in tones of one colour; what sets it apart from the
+    // rest is in [`Elements`].
+    Direction {
+        art: Art::Tonal,
+        moods: &[Mood::Lively, Mood::Playful, Mood::Calm],
+        dark: None,
+        hues: &[],
+        chroma: (0.08, 0.17),
+        variants: &[V::TonalSpot, V::Vibrant],
+        bars: &[style(S::Expressive), plain(L::FloatingPills), plain(L::ContiguousIsland), plain(L::MinimalEdge)],
+        fonts: &[ROUNDED, SANS],
+        clocks: &[F::Shape, F::Stack, F::Stacked, F::DayBlock, F::Boxes, F::Analog],
+        corners: Corners::Round,
+        components: &[P::Tonal],
+        skins: &[Skin::SolidShape(PlateShape::Cookie), Skin::SolidShape(PlateShape::Squircle), Skin::SolidShape(PlateShape::Flower), Skin::Solid, Skin::Bare],
+        scenes: &[Corner(D::Disc, (1, 1), (360.0, 360.0)), Ground(D::Hills, (3, 6), 240.0), Halo(D::Seeds, (8, 14), 4.0), Beside(D::Confetti, (8, 14), (380.0, 760.0))],
+        matter: Matter::Matt,
+        grain: GrainStyle::None,
+    },
 ];
 
+/// The directions a seed picks from first. One added since has a chance of
+/// its own beside them ([`Art::draw`]), so the rest of the seeds keep the
+/// direction, and the Look, they always had.
+const FIRST: usize = 24;
+
 impl Art {
-    pub const ALL: [Art; 24] = {
+    pub const ALL: [Art; 25] = {
         let mut all = [Art::LiquidGlass; DIRECTIONS.len()];
         let mut i = 0;
         while i < DIRECTIONS.len() {
@@ -591,7 +617,17 @@ impl Art {
     /// The direction `seed` takes: one that suits the mood, or any.
     pub(super) fn draw(seed: u64, w: &Wishes) -> Self {
         w.own.art.unwrap_or_else(|| {
-            let from: Vec<Art> = DIRECTIONS.iter().filter(|d| w.mood.is_none_or(|m| d.moods.contains(&m))).map(|d| d.art).collect();
+            let (first, since) = DIRECTIONS.split_at(FIRST);
+            let suits = |d: &&Direction| w.mood.is_none_or(|m| d.moods.contains(&m));
+            let from: Vec<Art> = first.iter().filter(suits).map(|d| d.art).collect();
+            // Each as likely as any other.
+            let mut share = from.len();
+            for (d, part) in since.iter().filter(suits).zip(["art 2"]) {
+                share += 1;
+                if Dice::new(seed, part).chance(1.0 / share as f32) {
+                    return d.art;
+                }
+            }
             Dice::new(seed, "art").pick(&from)
         })
     }
@@ -914,7 +950,7 @@ const REFERENCE: f32 = crate::desktop_widgets::ranges::REFERENCE_HEIGHT_PX;
 fn date_layout(art: Art, dice: &mut Dice) -> DateLayout {
     use DateLayout as T;
     dice.pick(match art {
-        Art::Comic | Art::Bauhaus | Art::CutPaper | Art::Monolith | Art::Swiss => &[T::Tile, T::Month][..],
+        Art::Comic | Art::Bauhaus | Art::CutPaper | Art::Monolith | Art::Swiss | Art::Tonal => &[T::Tile, T::Month][..],
         Art::Scrapbook | Art::Paper | Art::Editorial => &[T::Ticket, T::Tile, T::Month],
         Art::Deco | Art::Skyline | Art::Windows | Art::Terminal => &[T::Perpetual, T::Month, T::Week],
         Art::Observatory | Art::Mashrabiya | Art::Desert | Art::Zen => &[T::MoonCalendar, T::Month],
@@ -1107,6 +1143,86 @@ pub(super) fn ink(art: Art, seed: u64) -> Option<InkStyle> {
         }
         _ if matches!(art, Art::Editorial | Art::Paper) => Some(InkStyle { outline: 0.0, shadow: 0.0, texture: dice.pick(&[SurfaceTexture::Hatch, SurfaceTexture::None]), bubbles: false }),
         _ => None,
+    }
+}
+
+/// Single elements a Look may have whatever else it is made of; `None` leaves
+/// one as the Look's component designs, or the defaults, have it.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct Elements {
+    pub list: Option<ListDesign>,
+    pub tile: Option<TileDesign>,
+    pub badge: Option<BadgeShape>,
+    pub press: Option<PressFeedback>,
+    pub osd: OsdDesign,
+    pub notifications: NotificationDesign,
+    /// Weight and size of large titles and numbers.
+    pub display: Option<(u16, f32)>,
+}
+
+/// How often a direction an element suits takes it.
+const ELEMENT_CHANCE: f32 = 0.08;
+
+impl Elements {
+    /// Each from a draw of its own. [`Art::Tonal`] is made of them; any other
+    /// direction has one now and then, where it suits its shapes and matter.
+    pub(super) fn draw(seed: u64, art: Art, w: &Wishes) -> Self {
+        use BadgeShape as B;
+        let d = art.direction();
+        let tonal = art == Art::Tonal;
+        let filled = matches!(d.matter, Matter::Matt | Matter::Frost);
+        let round = d.corners == Corners::Round;
+        // `share`: how often the tonal direction has it.
+        let has = |part: &str, share: f32, suits: bool| Dice::new(seed, part).chance(if tonal { share } else if suits { ELEMENT_CHANCE } else { 0.0 });
+        let mut e = Self::default();
+        if has("list", 1.0, filled && d.corners != Corners::Sharp) {
+            e.list = Some(if Dice::new(seed, "list design").chance(0.7) { ListDesign::Grouped } else { ListDesign::Separated });
+        }
+        if has("tile", 0.0, round) {
+            e.tile = Some(TileDesign::Morph);
+        }
+        if has("badge", 1.0, d.matter != Matter::Line) {
+            e.badge = Some(Dice::new(seed, "badge shape").pick(match (tonal, d.corners) {
+                (true, _) => &[B::Mixed, B::Mixed, B::Mixed, B::Cookie, B::Flower, B::Sunny][..],
+                (_, Corners::Round) => &[B::Circle, B::Cookie, B::Flower, B::Sunny],
+                (_, Corners::Soft) => &[B::Squircle, B::Circle, B::Arch],
+                (_, Corners::Sharp) => &[B::Arch, B::Circle],
+            }));
+        }
+        if has("press", 0.0, round) {
+            e.press = Some(PressFeedback::Ripple);
+        }
+        if has("osd", 1.0, filled) {
+            e.osd = OsdDesign::Filled;
+        }
+        if has("strip", 0.85, filled || d.matter == Matter::Ink) {
+            e.notifications = NotificationDesign::Strip;
+        }
+        if has("display", 0.8, matches!(art, Art::Swiss | Art::Bauhaus | Art::Monolith | Art::CutPaper)) {
+            let mut dice = Dice::new(seed, "display type");
+            e.display = Some((dice.pick(&[600, 700, 800]), dice.pick(&[1.1, 1.2, 1.3])));
+        }
+        // Component designs you set yourself are the ones it has.
+        if w.own.components.is_some() {
+            (e.list, e.tile, e.badge, e.press) = (None, None, None, None);
+        }
+        e
+    }
+
+    /// Dresses `c` in them (`c.looks.keep_components`: your own component
+    /// designs stay).
+    pub(super) fn dress(self, c: &mut ShellConfig) {
+        if !c.looks.keep_components {
+            let style = &mut c.style;
+            style.list_design = self.list.unwrap_or(style.list_design);
+            style.tile_design = self.tile.unwrap_or(style.tile_design);
+            style.badge_shape = self.badge.unwrap_or(style.badge_shape);
+            style.press_feedback = self.press.unwrap_or(style.press_feedback);
+        }
+        (c.osd.design, c.notifications.design) = (self.osd, self.notifications);
+        if let Some((weight, scale)) = self.display {
+            (c.typography.display_weight, c.typography.display_scale) = (weight, scale);
+        }
     }
 }
 

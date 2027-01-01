@@ -180,6 +180,7 @@ A cat, a dog, a rabbit or a fox, soap bubbles, a photo frame and stickers on the
 A cel-shaded comic desktop: thick ink outlines, hard shadows, halftone shading, bold colour and bouncy motion.
 A centred glass search bar in the style of macOS Spotlight; grouped results open under it as you type
 A charger's saddle is an exalted throne, the best companions are books alone.
+A circle with gently squared sides
 A clean blue gradient with rounded selection and coloured OS icons
 A clear night. Look up, the stars are out.
 A clear sky. A good day to be outside.
@@ -264,6 +265,7 @@ A lantern of scalloped accent buttons and tonal tiles hanging from the top edge
 A launch counts half as much after this many days
 A library of the hadith collections, downloaded on demand, with a hadith of the day, a reader, search and bookmarks (opt-in)
 A light drizzle. A hood will do.
+A light tint under the pointer
 A line around the dock; 0 draws none
 A line under the greeting (optional)
 A list needs a name
@@ -314,7 +316,9 @@ A piece glides the last bit into place (it jumps with reduced motion)
 A pilgrimage done well and sincerely has a reward beyond measure.
 A pill per group
 A pill per item
+A pill that squares off as it goes on
 A pill with a label that sends its action
+A pill with a slim level bar
 A plain header, boxed settings and restrained controls.
 A plugin is a folder with a manifest and a WebAssembly component. This example contains every field and every setting type.
 A plugin you installed asked for this. Mandara asks every time, and nothing happens unless you allow it.
@@ -340,6 +344,7 @@ A regular sidebar holds this edge now; choose Widget sidebar for an edge under B
 A regular sidebar runs along this edge
 A ring of icons around the pointer, or the classic list
 A round knob on the end of the fill that stretches into a pill while you hold it
+A round tonal plate
 A rounded field with an accent edge while you type
 A rounded slab floating clear of every edge, its items on fine outlined chips
 A rounded surface around its children
@@ -352,6 +357,7 @@ A saved profile
 A saying that changes every day, or your own
 A second, stronger warning
 A sense of humour is a sense of proportion.
+A shape and a tone for every icon, always the same ones
 A shortcut has too many arguments or an oversized value.
 A shortcut sequence can contain at most four keys.
 A shortcut value cannot contain a null character.
@@ -366,6 +372,7 @@ A slim rail under a large raised knob that takes the accent when on
 A small pill, or the dock's own glass and grain
 A smoothed spectrum along the screen edge, with a soft glow; only while music plays
 A soft halo under the lines
+A soft scalloped edge
 A soft shadow under separate regular sidebars
 A soft shadow under the bar
 A soft tick as the brightness moves
@@ -395,6 +402,7 @@ A view is a list of nodes; nodes[root] is the top one and children are indices. 
 A volume this full turns its ring amber
 A wallpaper is already being generated
 A warm header bar, soft surfaces and orange accents.
+A wave that spreads from where you press
 A website or feed address
 A wide rail of flower buttons and tiles inside a screen frame
 A work desk along the bottom: focus timer in the middle, tasks, notes and system load in zones of their own
@@ -910,6 +918,7 @@ Arc
 Arc gauges for the temperatures and the fan
 Arc height
 Arcade
+Arch
 Arch Linux news
 Arch Linux news · {date}
 Arch and today's step
@@ -1214,6 +1223,7 @@ Bokeh
 Bold
 Bold ink, paper panels and playful rounded controls.
 Bold palace red: a framed spectrum box, a large clock and calligraphy.
+Bold tonal
 Bold, italic and links in notification text
 Book {book}, hadith {n}
 Book {n}
@@ -1429,6 +1439,7 @@ Capture: region/pick-window open the snipping tool; window/screen capture immedi
 Captures screens, windows and regions
 Capturing…
 Card corners
+Card design
 Card folder
 Card grain
 Card layout
@@ -2669,6 +2680,7 @@ Each morning
 Each new one replaces the current wallpaper
 Each note is a Markdown file, each topic a folder in here — point it at a synced folder or an Obsidian vault (empty: Mandara's data folder)
 Each one is its own small surface, created only while it shows; visualizers listen only while music plays and stop after a moment of silence.
+Each place's own soft plate, or the icon alone
 Each preset sets the spring and how content enters; adjust either below
 Each repair is safe: your compositor config only ever gets one include line, with a backup.
 Each sets the launcher's style, layout and placement together; the other tabs change any part of it.
@@ -2881,6 +2893,7 @@ Every output and app is silent; your own mutes are kept
 Every page of Studio, by group
 Every prayer time today, the next one lit
 Every preset: built-in ones, Custom and yours, with their gains
+Every row on a rounded plate of its own
 Every screen refresh
 Every shortcut: chord, keys, action, description, group and source file (JSON)
 Every step you take toward learning is a step on an easy road.
@@ -3584,6 +3597,8 @@ Group capsules
 Group results
 Group tab bar
 Group tab height
+Grouped
+Grouped rows, morphing tiles, mixed badges and ripples
 Grow
 Gruvbox
 Guard what you say and keep your desires within what is lawful.
@@ -3643,6 +3658,7 @@ Header
 Header bar
 Header position
 Header size
+Header strip
 Heading above the password field; {user} inserts your name (empty uses your display name)
 Headline
 Headlines
@@ -3702,7 +3718,6 @@ Hide {name}
 Hides the cursor while you use a touchscreen (Hyprland)
 High
 High / low in the bar
-High contrast
 Higher is sharper and larger
 Higher is snappier
 Higher makes strong specks stand out from faint ones
@@ -3791,6 +3806,7 @@ Hover menus
 Hovering never moves the selection
 How Mandara starts apps from the launcher, dock and bar: a prefix such as uwsm app --, a systemd scope per app, and the terminal for terminal apps.
 How a community opens; change it any time in the panel
+How a level, a switch or a message is shown
 How a new wallpaper replaces the old one
 How a new wallpaper replaces the old one (also on the Wallpaper page)
 How a plugin goes from source code to the bar, and what it may do there.
@@ -3801,12 +3817,14 @@ How app icons are drawn
 How apps, files and commands are found
 How big the hot spot in each corner is
 How blurred your wallpaper is behind the glass menu and regular glass sidebars
+How buttons, tiles and rows answer a press; with reduced motion they keep the classic one
 How cards stand off their panel: tonal, raised on a shadow, outlined or sunk into it
 How cards stand off their panel; panels and popups keep Shadows and Panel borders
 How chips and choices between options look
 How dark the bar's shadow is
 How far a history card travels before it is dismissed
 How far back the clock sits in the picture: low lets everything but the far background pass in front, high only the nearest things
+How far text and surfaces stand apart. High reaches WCAG AAA (7:1)
 How far the icon under the pointer rises with the Lift hover
 How far you have read through a hadith collection
 How fast a long title scrolls in the bar (it stays still with reduced motion)
@@ -3850,6 +3868,7 @@ How many, evenly apart from the first to the last
 How meters and progress bars are drawn
 How much of it has passed
 How much of the screen edge the notch spans
+How notifications look, popping up and in the history
 How often CPU, memory, temperatures and the busiest apps are sampled (the bar rings too)
 How often drive usage is read again while the panel is open
 How often every check runs in the background
@@ -3867,6 +3886,7 @@ How often to look for updates while the chip is in the bar
 How often to re-render, in milliseconds (0 = only after events).
 How often transfer rates are measured
 How panels appear
+How rows look in the lists of panels: networks, devices, the agenda, updates and more
 How see-through the main menu's glass is
 How should things move?
 How should your desktop feel?
@@ -3935,6 +3955,7 @@ Ibn Sina
 Ice
 Icon
 Icon and count
+Icon badges
 Icon colour
 Icon name or image path
 Icon shape
@@ -4475,6 +4496,8 @@ Large clocks and headings
 Large icon set in the Gruvbox palette, with dark and light variants
 Large icons, or rows with each app's description
 Large leading top and trailing bottom corners, small ones between
+Large text size
+Large text weight
 Larger screens are scaled down to fit; smaller ones keep their size
 Largest
 Largest image
@@ -4658,6 +4681,7 @@ Liquid: a springy zoom
 List
 List Studio's independent window designs
 List a hidden app again
+List design
 List desktop actions such as New Private Window
 List every bar, its edge, whether it is on and the plugins placed on it
 List exited and created containers below the running ones
@@ -4675,6 +4699,7 @@ List, add to, remove from or clear the slideshow playlist
 Listen
 Listening TCP ports and unconnected UDP sockets with their process, scope and address
 Listening ports
+Lists
 Lists and joins networks through NetworkManager
 Lists fifty popular open-source icon themes and downloads the ones you pick from their projects' GitHub releases, checked against a pinned checksum
 Lists in order, with open / done counts
@@ -4704,6 +4729,7 @@ Live wallpapers need the running shell.
 Live window previews or app icons
 Live — what's playing now
 Lively
+Lively but sure: a small overshoot, rows arriving one after another
 Living to Tell the Tale
 Lo-fi & chill
 Load
@@ -4871,6 +4897,7 @@ Lower values soften bounce; zero makes transitions instant
 Lower volume
 Lowers the level by the largest boost, so boosts never clip
 Lowest
+Lunch
 Lyrics
 Lyrics rows
 MAC
@@ -5231,6 +5258,7 @@ Mix matching emoji into every search
 Mix matching files into every search
 Mix matching wallpapers into every search
 Mix matching windows into every search
+Mixed
 Mixes each regular sidebar's accent into its background
 Mixes the theme accent into the bar's background
 Mixes the theme accent into the glass
@@ -5298,6 +5326,7 @@ More windows wrap onto further rows
 Morning
 Morning greeting
 Morph from the bar
+Morphing
 Most apps
 Most entries kept in collections; they survive clears like pinned ones
 Most grid columns
@@ -6169,6 +6198,7 @@ One
 One I choose
 One above another
 One app's screen time over the last seven days
+One block: large corners around it, small ones between its rows
 One button per app
 One centered island that morphs
 One click swaps the desktop's clocks, monitors and cards for its own and sets the bar, colors, fonts and roundness together; your bar items and other widgets stay. Change anything and it is kept as a look of your own. Your setup is saved first, so you can always go back. Looks never change your wallpaper.
@@ -6673,6 +6703,7 @@ Placeholders: {HH} {mm} {ss} {ampm} {time} {weekday} {wd} {day} {month} {mon} {M
 Placement
 Plain
 Plain labels over a hairline; the chosen one gets an accent bar
+Plain rows on the panel, lit under the pointer
 Plasma only
 Plasma's own volume and brightness pills could not be turned back on ({error}). Mandara is still installed: run the uninstall again.
 Plasma's secure locker controls this screen. Custom lock widgets are available with Mandara's native locker on supported compositors.
@@ -6832,6 +6863,8 @@ Presets style windows too
 Press Check now to look for updates
 Press Enter to close
 Press Enter to scan again
+Press feedback
+Press here
 Press keys…
 Press play for your usual station
 Press play to listen
@@ -6933,7 +6966,6 @@ Pulse the battery while charging
 Purge agent from RAM now
 Purple
 Push
-Pushes text and surfaces apart to WCAG AAA (7:1)
 Put a device in pairing mode, then search
 Put a jigsaw of your own picture together right on the desktop
 Put a plugin's card on a tab (turns the plugin on)
@@ -7017,6 +7049,7 @@ Rail
 Rail height
 Rain
 Rain today. Don't forget an umbrella.
+Rainbow
 Raindrop
 Rainy study
 Raise the screen brightness (percent step, default 5)
@@ -7528,10 +7561,12 @@ Rosé Pine
 Rotates every hue of the palette
 Rotation
 Round
+Round above, nearly square below
 Round at rest; the corners square off while you press and spring back
 Round buttons, tonal tiles and a scalloped rail inside a frame round the screen
 Round flat app icons with long shadows; no longer maintained
 Round flat app icons with soft colors; no longer maintained
+Round petals around the icon
 Rounded
 Rounded app icons that blend a Big Sur look with Adwaita
 Rounded screen corners
@@ -7712,6 +7747,7 @@ Say what to change: --title, --date, --time, --minutes, --days or --repeat
 Scale
 Scale and position per monitor. Only what you add here is written; other outputs keep your config.
 Scales every tile
+Scales large titles and numbers in panels and on-screen displays
 Scales popup text, icons and spacing
 Scales text in the bar, the launcher and the wallpaper picker
 Scales the chroma of every accent
@@ -7947,6 +7983,7 @@ Separate bars, or one smooth wave
 Separate buttons close together; the chosen one fills and rounds fully
 Separate regular sidebars: a glass pill per group, one island, or a slab along the whole edge
 Separate up to 24 entity ids with spaces; empty shows the first available entities
+Separated
 Separator style
 Separators
 Serif
@@ -8316,6 +8353,7 @@ Slowest build
 Small
 Small good deeds, done sincerely and kept up, are the most beloved.
 Small, crisp corners
+Small, even points like a sun's
 Smallest
 Smallest download
 Smallest exact file
@@ -8630,6 +8668,7 @@ Sundanese
 Sunday
 Sunflower
 Sunk into the panel, with a soft shade along the top
+Sunny
 Sunrise
 Sunrise in {time}
 Sunset
@@ -9000,12 +9039,14 @@ The adhan isn't downloaded: turn it on in Studio, or run `prayer adhan download`
 The adhan: whether it is on, downloaded or playing, and where it comes from
 The administrator action took too long and was stopped
 The ancient lighthouse: a luminous beam across deep night navy and harbour lights.
+The app and time in a filled strip on top, in the alert color when urgent
 The app and tool tiles wear a Kufic word instead of their geometric pattern
 The app each kind of file or link opens in, for every app that asks the system (mimeapps.list).
 The app override moved. Refresh before saving.
 The app override moved. Refresh before using Undo.
 The app permissions changed. Refresh before saving.
 The app's icon answers when one of its windows minimizes
+The app's icon beside the title and the text
 The app's name, the window's title, or both
 The apps that come along with Mandara, each made by its own project. A newer version shows up here after you press Check for updates.
 The archive contains unsafe paths
@@ -9060,6 +9101,7 @@ The built-in encoder scales recordings down to at most this width
 The built-in encoder writes WebM only
 The cache location overlaps personal data. Cleanup is unavailable for this location.
 The calendar isn't running
+The card itself fills up, under a badge and a large number
 The cards always open in the middle of the screen
 The carousel opened from the bar, the main menu or `mandara msg wallpaper picker toggle`
 The centre
@@ -9335,6 +9377,7 @@ The picture redirected without an address
 The pieces every Mandara bar is built from
 The place name next to the temperature
 The plan with administrator rights
+The plate behind icons at the head of panels, in rows and tiles, on notifications and on-screen displays
 The playlist is used instead of a folder
 The plugin archive contains unsafe paths
 The plugin archive has no plugin.toml
@@ -9402,6 +9445,7 @@ The running shell predates the Window switcher plugin
 The sages were not ashamed to find themselves convinced; for they knew, being wise, that their knowledge was not infinite.
 The same as a grid of tiles
 The same message from the same app replaces the earlier one with a ×2 badge
+The same rounded corners, off and on
 The same six designs as the login screen, with an independent selection
 The sandbox
 The saved API key is not text
@@ -9433,6 +9477,7 @@ The service is not running
 The session menu's entries in order, with labels and icons (JSON)
 The shape and motion of buttons in panels, the sidebar, the main menu and Studio
 The shape of icon-sized pill items; the bar's own shape, or a round Material 3 Expressive shape
+The shape of the quick settings tiles, off and on
 The share expired
 The shared location used by weather and prayer times
 The shell couldn't re-read its settings. Try again.
@@ -9776,12 +9821,14 @@ Ticks
 Tide: a wave rises from the bottom and washes the new image in
 Tifinagh
 Tile
+Tile design
 Tile dock
 Tile patterns
 Tile shadow
 Tile shape
 Tile size
 Tile surface
+Tiles
 Tiles and steps: square buttons and switches, crisp corners
 Tiles per row in the grid style
 Tiles per side for a new game (a game in play keeps its size)
@@ -10579,6 +10626,7 @@ Weeks
 Weight
 Weight of bar text; items keep their own emphasis
 Weight of body text across the shell
+Weight of large titles and numbers, such as the temperature or a panel's clock. Automatic keeps the one each was designed with
 Well done is better than well said.
 Were the diver to think on the jaws of the shark, he would never lay hands on the precious pearl.
 Western (123)
@@ -10712,6 +10760,7 @@ Wi-Fi password
 Wi-Fi, Bluetooth, do not disturb and more; shapes that change when on
 Wi-Fi, VPN, hotspot and Bluetooth devices
 Wi-Fi, network and VPN
+Wider than it is tall, fully rounded
 Widest name
 Widget kinds come from plugins: switch them on or off in Studio → Plugins (Desktop widgets).
 Widget sidebar

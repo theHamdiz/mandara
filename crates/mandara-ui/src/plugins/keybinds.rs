@@ -372,7 +372,7 @@ fn bind_row(e: &Entry, palette: &MandaraPalette) -> AnyElement {
     div()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X_PX))
-        .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
+        .rounded(px(crate::components::lists::radius(crate::style::radius(ROW_RADIUS_PX))))
         .hover(|s| s.bg(palette.on_surface.with_alpha(ROW_HOVER_ALPHA).hsla()))
         .row()
         .items_center()
@@ -510,7 +510,13 @@ impl Render for SheetView {
                 .children(cols.iter().map(|col| {
                     div().flex_1().min_w(px(0.0)).flex().flex_col().children(col.iter().enumerate().map(|(i, slot)| match slot {
                         Slot::Head { group, count, continued } => group_head(*group, *count, *continued, i == 0, tags, &palette),
-                        Slot::Bind(ix) => bind_row(&entries[*ix], &palette),
+                        Slot::Bind(ix) => {
+                            // The rows under one head are one list.
+                            let head = |slot: &Slot| matches!(slot, Slot::Head { .. });
+                            let from = col[..i].iter().rposition(head).map_or(0, |at| at + 1);
+                            let to = col[i..].iter().position(head).map_or(col.len(), |at| i + at);
+                            crate::components::lists::item(i - from, to - from, &palette, bind_row(&entries[*ix], &palette))
+                        }
                     }))
                 }))
                 // Fewer columns than the layout holds keep their width.

@@ -1106,7 +1106,7 @@ mod tests {
         for (app, body) in every_format(&tuned) {
             assert!(mentions(&body, tuned.primary), "{app} misses the hue-shifted primary");
         }
-        let hc = base.adjusted(&crate::palette::PaletteAdjustments { high_contrast: true, ..Default::default() });
+        let hc = base.adjusted(&crate::palette::PaletteAdjustments { contrast: crate::palette::Contrast::High, ..Default::default() });
         assert!(ghostty(&hc).contains(&format!("foreground = {}", hc.on_surface.to_hex_rgb_bare())) || mentions(&ghostty(&hc), hc.on_surface));
     }
 

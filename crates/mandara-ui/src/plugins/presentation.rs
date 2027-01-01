@@ -428,7 +428,7 @@ fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &m
         change_row("eye-off", t("Hide desktop widgets"), if sw.widgets_hidden { t("Hidden").into() } else { t("Shown").into() }, sw.widgets_hidden, palette),
         change_row("monitor", t("Start when sharing the screen"), if auto { t("Auto").into() } else { t("Off").into() }, auto, palette),
     ];
-    let list = glass_card(palette).p(px(LIST_PAD_PX)).flex().flex_col().gap(px(ROW_GAP)).children(rows);
+    let list = super::panel_fx::list_card(palette, crate::style::card_radius(), LIST_PAD_PX).flex().flex_col().gap(px(ROW_GAP)).children(crate::components::lists::items(palette, ROW_GAP, rows));
     div()
         .size_full()
         .p(px(PAD))
