@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.85.0 — 2027-01-01
+
 Your desktop can look bolder now. Lists, tiles, icon badges, notifications and
 on-screen displays each have new designs to pick in Studio, and the look maker
 knows how to put them together. Nothing changes until you pick one. Uninstalling
