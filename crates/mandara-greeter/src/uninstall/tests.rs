@@ -17,7 +17,10 @@ impl System {
     fn new() -> System {
         let s = System { dir: tempfile::tempdir().unwrap() };
         s.bins(&["greetd", "cage", "niri", "mandara"]).units(&["greetd.service", TMPFILES_UNIT]);
-        s.file("/etc/passwd", "greeter:x:973:973::/var/lib/greetd:/sbin/nologin\n");
+        // Ours, so that its folders can be handed to it.
+        use std::os::unix::fs::MetadataExt as _;
+        let me = std::fs::metadata(s.dir.path()).unwrap();
+        s.file("/etc/passwd", &format!("greeter:x:{}:{}::/var/lib/greetd:/sbin/nologin\n", me.uid(), me.gid()));
         s.file(&format!("/etc/systemd/system/getty.target.wants/{GETTY}"), "");
         s
     }
