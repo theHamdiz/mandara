@@ -115,6 +115,18 @@ impl Installer<'_> {
         true
     }
 
+    /// Notes what the next boot's image brings already, where the tool can
+    /// say so.
+    pub(super) fn image_pending(&mut self, image: ImageSystem) {
+        if image == ImageSystem::RpmOstree
+            && let Some(out) = self.run(Cmd::from_argv(OstreeStatus::argv()).env("LC_ALL", "C").io(Io::Capture))
+            && let Some(status) = OstreeStatus::parse(&out.stdout)
+        {
+            self.layer.reboot_pending = status.reboot_pending;
+            self.layer.pending = status.requested;
+        }
+    }
+
     /// The system-packages step on an image-based system: finds what is
     /// missing and collects it for [`Self::image_packages`]; nothing is
     /// installed yet.
@@ -140,13 +152,7 @@ impl Installer<'_> {
                 return Err(tf("Building Mandara needs build tools this system's image doesn't have ({packages}). Build inside a toolbox or distrobox container, or install a release instead.", &[("packages", &missing.join(" "))]));
             }
         }
-        if image == ImageSystem::RpmOstree
-            && let Some(out) = self.run(Cmd::from_argv(OstreeStatus::argv()).env("LC_ALL", "C").io(Io::Capture))
-            && let Some(status) = OstreeStatus::parse(&out.stdout)
-        {
-            self.layer.reboot_pending = status.reboot_pending;
-            self.layer.pending = status.requested;
-        }
+        self.image_pending(image);
         let portals = packages::portal_packages(family, |p| self.has(p));
         let optional: Vec<&str> = set.opt.iter().chain(set.svc).chain(portals.iter()).copied().collect();
         let required = self.image_missing(image, set.run);
@@ -185,11 +191,14 @@ impl Installer<'_> {
     }
 
     /// Collects a compositor picked by the installer (and its portal).
-    pub(super) fn image_compositor(&mut self, image: ImageSystem, c: &Compositor, package: &str) {
+    pub(super) fn image_compositor(&mut self, image: ImageSystem, c: &Compositor, package: &str) -> bool {
         if !self.image_can_add(image, &[package]) {
-            let command = format!("mandara setup --compositor {}", c.id);
-            self.say(Level::Info, tf("Install {compositor} yourself, then run: {command}", &[("compositor", &c.label), ("command", &command)]));
-            return;
+            // Without Mandara there is no `mandara setup` yet: it stops.
+            if self.paths.binary().exists() {
+                let command = format!("mandara setup --compositor {}", c.id);
+                self.say(Level::Info, tf("Install {compositor} yourself, then run: {command}", &[("compositor", &c.label), ("command", &command)]));
+            }
+            return false;
         }
         if !self.layer.has(package) {
             self.layer.login.push(package.to_string());
@@ -201,6 +210,7 @@ impl Installer<'_> {
         }
         self.args.compositor = Some(c.id.to_string());
         self.say(Level::Detail, tf("{compositor} ({package}) arrives with the next boot; pick it on your login screen then.", &[("compositor", &c.label), ("package", &package)]));
+        true
     }
 
     /// Mandara Login on an image-based system whose image lacks greetd or

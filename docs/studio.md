@@ -510,7 +510,10 @@ and verifies models, and provides a dry-run test bench. See
   set, the row follows **On-Screen Displays**. **Sidebar on hover** picks the
   displays whose edge opens the sidebar when the pointer rests on it; its
   button and shortcut open it on every display. External monitor brightness
-  works over DDC/CI (pure Rust, `/dev/i2c-*`, needs the `i2c` group).
+  works over DDC/CI (pure Rust, `/dev/i2c-*`, needs the `i2c` group). On
+  Plasma it goes through Plasma's own brightness service instead, which also
+  works with HDR on and needs no group; two identical monitors, which that
+  service can't tell apart, stay on DDC/CI.
 - **Night light** (Displays → Night light): warm screens from sunset to sunrise (your location),
   fixed times or always, with eased transitions, gamma and night dimming,
   and pauses for fullscreen windows or chosen apps. Pure-Rust

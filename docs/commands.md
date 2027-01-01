@@ -306,7 +306,7 @@ mandara msg radio stations jazz                 # list (a shelf); favourite <sta
 mandara msg display list               # set <output> mode|scale|transform|position|vrr|enabled <value>, confirm, revert
 mandara msg display profile save Desk  # profile list|apply|delete <name>; persist / unpersist to the compositor drop-in
 mandara msg display test '{"before":null,"outputs":[{"name":"DP-1","scale":1.5}]}' # test JSON; confirm or revert
-mandara msg display brightness all 60  # DDC/CI external monitors; display brightness status
+mandara msg display brightness all 60  # external monitors (DDC/CI, or Plasma); display brightness status
 mandara msg brightness up 10           # down, set, status (laptop backlight through logind)
 mandara msg nightlight toggle          # on|off|auto, status, temperature <K>, schedule sun|fixed|always, preview <K> [s]
 ```

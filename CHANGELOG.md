@@ -8,7 +8,9 @@ About → What's new shows it too.
 
 Your desktop can look bolder now. Lists, tiles, icon badges, notifications and
 on-screen displays each have new designs to pick in Studio, and the look maker
-knows how to put them together. Nothing changes until you pick one.
+knows how to put them together. Nothing changes until you pick one. On Plasma,
+monitor brightness works with HDR on, and your bars stay where they are when you
+peek at the desktop.
 
 ### New
 
@@ -38,6 +40,38 @@ knows how to put them together. Nothing changes until you pick one.
 - **Three levels of contrast.** Contrast is now standard, medium or high. If you
   had high contrast on, it stays on.
 - **Three more ways to color from your wallpaper:** Neutral, Content and Rainbow.
+
+### Fixed
+
+- **Brightness works with HDR on Plasma.** Many monitors ignore brightness
+  commands while HDR is on, so Mandara's slider and keys did nothing there. On
+  Plasma, Mandara now asks Plasma to change the brightness of your monitors,
+  which works with HDR on or off and keeps both in step. It also works without
+  adding yourself to the `i2c` group. Thanks to @kamikaze211 for the report.
+- **Plasma's brightness keys show Mandara's pill.** Changing a monitor's
+  brightness with Plasma's own keys or settings showed nothing, because Mandara
+  turns Plasma's pill off. Mandara now shows its own, and its slider follows.
+- **Bars and the dock stay when you peek at the desktop on Plasma.** Plasma hid
+  them with your windows, because it didn't know they were panels. Now it does.
+  Thanks to @kamikaze211 for the report.
+
+## 0.84.0 — 2027-01-01
+
+The installer now makes sure Mandara can run on your system before it changes
+anything.
+
+### Improved
+
+- **The installer checks for a compositor first.** Mandara needs a Wayland
+  compositor it supports. If you have none, the installer now tells you before
+  touching your system and offers to install one from your distribution. If
+  you'd rather do that yourself, it stops with nothing changed and shows the
+  command to run. It also notices a compositor that can't work, such as River
+  0.4 or KWin without Plasma's login session. To install Mandara first and add a
+  compositor later, use `--without-compositor`.
+- **It tells you where to go next.** Installing from GNOME, Cinnamon or another
+  desktop Mandara can't run on? The last line now says which session to choose on
+  your login screen, instead of a command that wouldn't work there.
 
 ## 0.83.0 — 2026-12-31
 

@@ -233,8 +233,9 @@ sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https
 
 The download shows size and progress, verifies the signature and checksum, and opens
 an arrow-key setup menu. The installer adds the packages your distribution
-needs and connects Mandara to your compositor. It can help install a
-compositor, too.
+needs and connects Mandara to your compositor. No supported compositor yet? It
+says so before changing anything and offers to
+[install one](docs/install.md#no-compositor-yet).
 
 Works on **Arch, Debian/Ubuntu, Fedora, openSUSE, Void, Alpine, Gentoo and
 Solus**. Pass installer options after the final `sh`, for example
