@@ -560,7 +560,7 @@ impl ShellView {
         frost: Option<&Arc<RenderImage>>,
         out: (f32, f32),
         joined_glass: &crate::glass::Layer,
-        clear: Option<&dyn Fn(Color) -> crate::glass::Layer>,
+        clear: Option<&dyn Fn(Color, f32) -> crate::glass::Layer>,
     ) -> Vec<AnyElement> {
         let mut els = Vec::new();
         let joined = cfg.side_bars_join_on(&self.monitor);
@@ -660,7 +660,7 @@ impl ShellView {
             // A frosted side bar carries its own blurred wallpaper.
             let frosted = sb.glass && frost.is_some();
             let glass = match clear {
-                Some(clear) => clear(body),
+                Some(clear) => clear(body, crate::glass::cast(sb.shadow, cfg.bar().shadow_strength)),
                 None => crate::glass::Layer::Blur(self.blur.layer(cfg.bar().blur && !frosted && fill.a < OPAQUE_ALPHA)),
             };
             for (shape, radius) in shapes {

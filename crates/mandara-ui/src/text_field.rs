@@ -72,6 +72,8 @@ pub struct TextField {
     /// A drag selection is in progress.
     dragging: bool,
     placeholder: String,
+    /// The hint as shown, and the language it is in.
+    hint: Option<(mandara_i18n::Lang, gpui::SharedString)>,
     focus: FocusHandle,
     on_commit: OnCommit,
     /// Commit on every keystroke (search boxes) instead of Enter/blur.
@@ -132,6 +134,7 @@ impl TextField {
             // Keep the English key so the placeholder follows live
             // language switches (callers usually pass `t("…")`).
             placeholder: mandara_i18n::untranslate(&placeholder.into()),
+            hint: None,
             focus: cx.focus_handle(),
             on_commit,
             live,
@@ -314,6 +317,7 @@ impl TextField {
         if self.placeholder != placeholder {
             self.placeholder.clear();
             self.placeholder.push_str(placeholder);
+            self.hint = None;
         }
     }
 
@@ -1033,8 +1037,17 @@ impl TextField {
 /// The hint an empty field draws, in the current language: it stays behind
 /// the caret until the first character. A hint without a translation, such
 /// as one a plugin already translated, stays as given.
-fn empty_hint(placeholder: &str, value: &str) -> Option<gpui::SharedString> {
-    (value.is_empty() && !placeholder.is_empty()).then(|| mandara_i18n::tr(placeholder).into())
+///
+/// Looked up once per language: a caret that blinks redraws the field.
+fn empty_hint(kept: &mut Option<(mandara_i18n::Lang, gpui::SharedString)>, placeholder: &str, value: &str) -> Option<gpui::SharedString> {
+    if !value.is_empty() || placeholder.is_empty() {
+        return None;
+    }
+    let language = mandara_i18n::language();
+    if kept.as_ref().is_none_or(|(known, _)| *known != language) {
+        *kept = Some((language, mandara_i18n::tr(placeholder).into()));
+    }
+    kept.as_ref().map(|(_, hint)| hint.clone())
 }
 
 /// Whether what the field shows hugs the right edge: Arabic does, Latin
@@ -1092,7 +1105,7 @@ impl Render for TextField {
         // Themes → Components → Text fields: the classic box is this one;
         // the other designs draw theirs, or none inside a search box.
         let design = self.drawn_design();
-        let hint = empty_hint(&self.placeholder, &self.value);
+        let hint = empty_hint(&mut self.hint, &self.placeholder, &self.value);
         let rtl = hugs_right(hint.as_deref(), &self.value);
         // The outlined design floats the hint into its edge while focused.
         let hint = hint.filter(|_| !focused || design != crate::components::InputDesign::Outlined);
@@ -1424,15 +1437,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_kept_hint_follows_the_language() {
+        let mut kept = None;
+        let mut hint = |lang| mandara_i18n::with_language(Some(lang), || empty_hint(&mut kept, "Search settings", "").unwrap());
+        let english = hint(mandara_i18n::Lang::En);
+        assert_eq!(english, "Search settings");
+        assert_ne!(hint(mandara_i18n::Lang::Ar), english);
+        assert_eq!(hint(mandara_i18n::Lang::En), english);
+    }
+
+    #[test]
     fn a_hint_hugs_the_edge_its_translation_reads_from() {
-        let right = |hint, value| hugs_right(empty_hint(hint, value).as_deref(), value);
+        let right = |hint, value| hugs_right(empty_hint(&mut None, hint, value).as_deref(), value);
         mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
             assert!(right("Search settings", ""), "translated");
             assert!(right("ابحث في الملاحظات", ""), "a plugin's own, translated already");
             assert!(right("Niri وUmbriel", ""), "a sentence that opens with a Latin name");
             assert!(!right("~/Videos", ""), "a path");
             assert!(!right("Search settings", "~/Videos") && right("~/Videos", "مرحبا"), "the text itself");
-            assert_eq!(empty_hint("Search settings", "a"), None, "being typed into");
+            assert_eq!(empty_hint(&mut None, "Search settings", "a"), None, "being typed into");
         });
         mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || assert!(!right("Search settings", "")));
     }

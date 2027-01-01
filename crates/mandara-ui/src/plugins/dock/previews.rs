@@ -553,8 +553,7 @@ impl Render for PreviewPopover {
                 } else {
                     schedule_close(cx);
                 }
-            })
-            .child(body);
+            });
         let panel = crate::components::materials::dress(
             panel,
             &material,
@@ -566,7 +565,8 @@ impl Render for PreviewPopover {
             scale,
             Some(window.window_handle()),
             cx,
-        );
+        )
+        .child(body);
 
         div()
             .id("dock-preview-backdrop")

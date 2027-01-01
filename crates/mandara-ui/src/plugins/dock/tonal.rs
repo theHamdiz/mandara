@@ -15,7 +15,6 @@ use crate::icons::any_icon;
 use crate::m3::{self, Tone};
 
 /// The toolbar's corner.
-pub(super) const CORNER: f32 = m3::CORNER_XL;
 /// A button's glyph, as a share of its shape.
 const GLYPH: f32 = 0.56;
 /// The mark under the focused app: its length and height.
