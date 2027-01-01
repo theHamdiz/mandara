@@ -8,6 +8,13 @@ About → What's new shows it too.
 
 The website and the README now say plainly what Mandara is for.
 
+### New
+
+- **Hover panels:** rest the pointer on a screen edge or corner to slide out a
+  volume drawer, a control centre, a clock, a dashboard, a session drawer or
+  utilities, with up to 3 columns. Add one with
+  `mandara msg hoverpanels add volume`, or set them up in Studio → Bars → Edges.
+
 ### Improved
 
 - **The last shell you'll ever need.** The homepage and the README start with six

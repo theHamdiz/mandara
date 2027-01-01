@@ -494,6 +494,7 @@ Add a font index by its https address; Mandara doesn't vouch for it
 Add a header to use text settings with this layout.
 Add a hook
 Add a hover menu
+Add a hover panel from a preset: volume, controls, clock, dashboard, session or utilities
 Add a layout to manage them here; the first one is the default.
 Add a layout: search “arabic”, “german”, “dvorak”…
 Add a line
@@ -1727,6 +1728,7 @@ Click a plugin to place it, or drag it onto the bar. Drop one here to take it of
 Click a running app
 Click a window to match its app; “App + title” matches that exact title too.
 Click a window to pick it, again to capture · {enter}
+Click again to confirm
 Click again to delete
 Click again to delete the file
 Click again to delete this VPN
@@ -1744,6 +1746,7 @@ Click the game on the desktop to play it with the keyboard; click anywhere else 
 Click through empty space
 Click to end and put everything back
 Click to pick · arrows nudge a pixel · scroll zooms · Esc cancels
+Click to pin
 Click to write one.
 Click windows to select or deselect · {enter}
 Clicking a number with all its flags set opens the cells around it
@@ -1761,6 +1764,7 @@ Clock
 Clock color
 Clock depth
 Clock formats, calendars, location and weather
+Clock overlay
 Clock size
 Clock style
 Clocks & time
@@ -1946,6 +1950,7 @@ Contour lines
 Contours
 Contrast
 Contributors
+Control centre
 Control desk
 Control external monitors
 Control the focus timer
@@ -2230,6 +2235,7 @@ Darkens the desktop while a panel or the sidebar is open
 Darkens the picture at night beyond the backlight's lowest step (1 = unchanged)
 Darkens the screen corners to draw focus toward the center
 Darkness around the selection
+Dashboard
 Dashed path
 Database password
 Date
@@ -2619,6 +2625,7 @@ Drag to select · A arrow · B box · C circle · Ctrl+C copy · Ctrl+S save · 
 Draw no drop shadow
 Draw the wallpaper
 Draw the wallpaper's foreground subject over the clock (with the Fill mode)
+Drawer
 Drawing
 Drawing order
 Drawing vs filling
@@ -3803,6 +3810,7 @@ Hover
 Hover highlight
 Hover lift
 Hover menus
+Hover panels
 Hovering never moves the selection
 How Mandara starts apps from the launcher, dock and bar: a prefix such as uwsm app --, a systemd scope per app, and the terminal for terminal apps.
 How a community opens; change it any time in the panel
@@ -4393,6 +4401,7 @@ Keep low-urgency ones
 Keep my component designs when changing looks
 Keep old articles for
 Keep only one bar at the bottom first
+Keep open
 Keep passive (idle) tray icons in the bar; they're always listed in the tray panel
 Keep playing
 Keep split direction
@@ -6291,6 +6300,7 @@ Open around a number
 Open articles in
 Open as a floating window
 Open at Login
+Open delay
 Open folder
 Open in Files
 Open in Jannah
@@ -6496,6 +6506,7 @@ Panel image copied
 Panel radius
 Panels
 Panels & plugins
+Panels that slide out when the pointer rests on a screen edge or corner.
 Panels wider or narrower than their natural width
 Panels you popped out of the bar come back where they were after a restart
 Panic inside a command (debug builds; tests fault isolation)
@@ -7993,6 +8004,7 @@ Service accounts belong to your distribution and are shown read-only.
 Service commands (nothing is started or stopped):
 Services
 Session
+Session drawer
 Session menu
 Sessions before a long break
 Set
@@ -9392,6 +9404,7 @@ The prayer times of another day (days after today, or before it when negative)
 The preamp is {low} to {high} dB
 The preset has {count} bands; Mandara's equalizer has 10
 The preset's band frequencies aren't Mandara's ten bands
+The presets are: volume, controls, clock, dashboard, session, utilities
 The preview couldn't be loaded
 The previous arrangement couldn't be restored
 The private compositor shortcut checker could not start.
@@ -9625,6 +9638,7 @@ There is no display named {name}
 There is no puzzle yet. Start one with `picture-puzzle new`.
 There is no record of the login screen you used before.
 There is no reminder at {time}
+There is no room for another hover panel
 There is no rule {n}
 There is no text to send
 There is no text to share
@@ -10415,6 +10429,7 @@ Usual station
 Usually 6500 K (untinted)
 Usually silent
 Utilities
+Utilities drawer
 VPN
 VPN / tunnel
 VPN name or UUID
@@ -10497,6 +10512,7 @@ Volume and microphone
 Volume changes
 Volume control floats
 Volume down
+Volume drawer
 Volume in the bar
 Volume keys, the bar's scroll and `audio volume up / down`
 Volume per station
@@ -11724,6 +11740,7 @@ which display
 which extracted color leads, 0-3 (see `theme seeds`)
 which kind of file or link
 which option
+which preset
 which prompt
 which recognizer(s)
 which regular sidebar

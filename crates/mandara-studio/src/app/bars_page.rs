@@ -18,6 +18,7 @@ use crate::registry::{self, Section, bars::BarsTab};
 use crate::tokens::*;
 
 mod builder;
+mod hover_panels;
 mod menus;
 pub(super) mod sidebars;
 
@@ -118,6 +119,7 @@ impl StudioView {
                     .children(displays)
                     .child(corners)
                     .child(self.edge_menu_editor(cfg, p, cx))
+                    .child(self.hover_panel_editor(cfg, p, cx))
                     .into_any_element()
             }
             _ => self.rows(

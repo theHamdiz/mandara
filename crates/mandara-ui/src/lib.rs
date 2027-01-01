@@ -39,6 +39,7 @@ mod default_icons;
 pub mod font_sync;
 pub mod games;
 pub mod hstrip;
+pub mod hover_panels;
 pub mod hub;
 pub mod icon_theme;
 pub mod icons;
