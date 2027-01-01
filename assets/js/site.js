@@ -91,13 +91,25 @@
       const from = word.matches(".d-accent") ? 500 : 200;
       word.setAttribute("aria-label", text);
       word.textContent = "";
+      // Lines break at the spaces alone: the letters of a word stay together.
+      let run = null;
       [...text].forEach((letter, index) => {
+        if (/\s/.test(letter)) {
+          word.append(letter);
+          run = null;
+          return;
+        }
+        if (!run) {
+          run = document.createElement("span");
+          run.className = "run";
+          run.setAttribute("aria-hidden", "true");
+          word.append(run);
+        }
         const span = document.createElement("span");
         span.className = "ch";
-        span.setAttribute("aria-hidden", "true");
         span.style.setProperty("--i", String(index));
         span.textContent = letter;
-        word.append(span);
+        run.append(span);
       });
       word.style.setProperty("--from", String(from));
       word.classList.add("wave-ready");

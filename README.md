@@ -68,7 +68,7 @@ further. **Mandara Shell** is built so you don't have to start over again.
 |---|---|
 | **Change anything** | Twenty Looks, 20 bar presets and 34 pages of live settings, down to the shape of a switch and the bounce of a panel. The look maker and plugins take you further. [Studio](docs/studio.md) |
 | **Tuned to the frame** | Historical release samples built frames in about 0.1 ms. Hidden panels rest, plugins load when needed, and tests count memory allocations to catch slower frames. [Measurements and limits](docs/performance.md) |
-| **Runs where you do** | Sixteen compositors on Linux and FreeBSD, on Intel, AMD and ARM. Change compositor and your desktop comes along. [Find yours](docs/install.md#compositors) |
+| **Runs where you do** | Sixteen compositors on Linux, for Intel, AMD and ARM, and on FreeBSD for Intel and AMD. Change compositor and your desktop comes along. [Find yours](docs/install.md#compositors) |
 | **Respects your config** | At most one include line in your compositor's config, checked by its own validator and rolled back on error. Updates keep your settings. [Configuration](docs/configuration.md) |
 | **Agents first** | Nearly everything you can click is a command with JSON replies, so scripts and AI agents can read the desktop and run it. [Automation](docs/agent-ready.md) |
 | **Tested and reviewed** | More than 8,000 automated tests, code review on pull requests, and signed releases that won't install if the signature is wrong. [How releases work](docs/releasing.md) |

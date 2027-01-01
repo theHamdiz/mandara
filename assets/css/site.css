@@ -148,6 +148,7 @@ h1, h2, h3 { text-wrap: balance; }
 
 /* Letters that breathe: site.js splits a .wave word into letters and each
    swells from hairline to black in turn. */
+.wave .run { white-space: nowrap; }
 .wave .ch { display: inline-block; font-weight: inherit; }
 .wave-ready .ch { font-weight: var(--from, 200); }
 
