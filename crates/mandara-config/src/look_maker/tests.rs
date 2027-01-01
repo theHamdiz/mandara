@@ -510,6 +510,7 @@ fn your_corners_and_notifications_stay() {
             // Every surface is as it was drawn, notifications too.
             let mut drawn = made.def.apply(&ShellConfig::default(), LookOptions::default());
             art::finish(&mut drawn, &made.def, made.art, made.seed);
+            made.elements.dress(&mut drawn);
             drawn.dock.share_bar_edge = on.dock.share_bar_edge;
             styled += usize::from(on.notifications.opacity != mine.notifications.opacity || on.notifications.compact != mine.notifications.compact);
             for ((path, on), drawn) in looks::WHOLE_PATHS.iter().zip(dressed(&on)).zip(dressed(&drawn)) {
@@ -548,6 +549,68 @@ fn a_full_desktop_leaves_room_for_the_next_looks_widgets() {
     assert_eq!(ids(&back.items), ids(&mine.desktop.widgets.items));
     let new = on.desktop.widgets.items.last().unwrap().id.clone();
     assert_eq!(back.aside.iter().flat_map(|a| ids(&a.widgets)).collect::<Vec<_>>(), [new]);
+}
+
+/// The bold tonal direction has the full character: opaque blocks, grouped
+/// lists, badges, a filled display and strips.
+#[test]
+fn a_tonal_look_is_made_of_bold_blocks() {
+    let of = |own: Own| Wishes { own: Own { art: Some(Art::Tonal), ..own }, ..Wishes::default() };
+    let (mut strips, mut mixed) = (0, 0);
+    for seed in seeds(80) {
+        let made = make(seed, &of(Own::default()));
+        let look = ul::parse(&look_text(&made.look("Bold", false, ""))).unwrap();
+        // Over a setup that has other ones.
+        let mut mine = ShellConfig::default();
+        (mine.typography.display_weight, mine.typography.display_scale) = (300, 0.9);
+        let c = look.apply(&mine, LookOptions::default()).unwrap();
+        assert_eq!((c.style.tile_design, c.style.press_feedback), (crate::components::TileDesign::Morph, crate::components::PressFeedback::Ripple));
+        assert_ne!(c.style.list_design, crate::components::ListDesign::Classic);
+        assert_ne!(c.style.badge_shape, crate::components::BadgeShape::Classic);
+        assert_eq!((c.osd.design, c.panels.opacity, c.motion.preset()), (crate::alerts::OsdDesign::Filled, 1.0, Some(Motion::Expressive)));
+        let type_of = |t: &crate::TypographyConfig| (t.display_weight, t.display_scale);
+        assert_eq!(type_of(&c.typography), made.elements.display.unwrap_or((0, 1.0)), "never yours");
+        strips += usize::from(c.notifications.design == crate::alerts::NotificationDesign::Strip);
+        mixed += usize::from(c.style.badge_shape == crate::components::BadgeShape::Mixed);
+        // And the next Look gives yours back.
+        let next = looks::LOOKS[0].apply(&c, LookOptions::default());
+        assert_eq!((type_of(&next.typography), next.osd.design, next.notifications.design), (type_of(&mine.typography), mine.osd.design, mine.notifications.design));
+        assert_eq!(next.style.list_design, crate::components::ListDesign::Classic);
+        // Designs you chose yourself stay.
+        let own = make(seed, &of(Own { components: Some(ComponentPreset::Minimal), ..Own::default() })).look("Own", false, "").apply(&mine, LookOptions::default()).unwrap();
+        assert_eq!(ComponentPreset::current(&own.style), Some(ComponentPreset::Minimal));
+    }
+    assert!(strips > 50 && strips < 80 && mixed > 20, "{strips} {mixed}");
+}
+
+/// The other directions have one of them now and then, never against their
+/// character, and a seed they leave alone makes a file older versions read.
+#[test]
+fn other_directions_have_single_elements_now_and_then() {
+    let mut met = [0; 7];
+    let (mut plain, mut all) = (0, 0);
+    for seed in seeds(1500) {
+        let made = make(seed, &Wishes::default());
+        if made.art == Art::Tonal {
+            continue;
+        }
+        all += 1;
+        let e = made.elements;
+        let has = [e.list.is_some(), e.tile.is_some(), e.badge.is_some(), e.press.is_some(), e.osd != Default::default(), e.notifications != Default::default(), e.display.is_some()];
+        for (n, has) in met.iter_mut().zip(has) {
+            *n += usize::from(has);
+        }
+        let none = !has.contains(&true);
+        plain += usize::from(none);
+        if matches!(made.art, Art::Terminal | Art::Blueprint) {
+            assert!(none, "fine lines hold no blocks: {made:?}");
+        }
+        if seed % 8 == 0 {
+            assert_eq!(made.look("Mine", false, "").format, if none { 4 } else { ul::FORMAT }, "{made:?}");
+        }
+    }
+    assert!(met.iter().all(|n| *n > 8 && *n * 6 < all), "{met:?} of {all}");
+    assert!(plain * 2 > all, "{plain} of {all}");
 }
 
 /// Every direction is reached, stays itself and keeps to what it may hold.
