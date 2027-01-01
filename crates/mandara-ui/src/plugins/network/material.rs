@@ -121,7 +121,7 @@ fn network_item(i: usize, count: usize, ap: &AccessPoint, p: &MandaraPalette) ->
         .supporting(format!("{} · {}", if ap.secured { t("Secured") } else { t("Open network") }, band(ap)))
         .leading(m3::badge(Shape::Circle, ITEM_BADGE_PX, Tone::secondary_container(p), signal))
         .trailing(div().when(ap.secured, |el| el.child(icon("lock", 20.0, p.on_surface_variant))))
-        .at(i, count, p, move |_, cx| send(cx, NetworkCommand::Connect { ssid: ssid.clone(), password: None }));
+        .at(i, count, p, move |_, cx| join(ssid.clone(), cx));
     // Every row of a uniform list is as tall as the first: the gap is part of it.
     div().w_full().pb(px(m3::LIST_GAP)).child(row).into_any_element()
 }

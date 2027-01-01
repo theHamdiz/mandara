@@ -42,7 +42,7 @@ use super::panel_fx::ANGLE_DIAGONAL_DEG;
 use crate::fonts::fonts;
 use crate::hub::hub;
 use crate::icons::icon;
-use crate::kit::{reveal, text, tokens};
+use crate::kit::{reveal_box, text, tokens};
 use crate::state::{config, update_config};
 
 pub const ID: &str = "language";
@@ -95,6 +95,8 @@ const PANEL_W_PX: f32 = 400.0;
 /// The room a panel leaves free above and below it.
 const SCREEN_MARGIN_PX: f32 = 96.0;
 const INITIAL_H_PX: f32 = 560.0;
+/// Which of the panel's blocks the languages are: after its head and hero.
+const LANGUAGES_BLOCK: usize = 2;
 fn header_row_px() -> f32 {
     crate::m3::or(24.0, 56.0)
 }
@@ -376,7 +378,11 @@ pub fn register(r: &mut PluginRegistry) {
                         .flex()
                         .flex_col()
                         .gap(px(tokens::MD))
-                        .children(blocks.into_iter().enumerate().map(|(i, b)| reveal(&p, i, b)))
+                        .children(blocks.into_iter().enumerate().map(|(i, b)| {
+                            // The languages give way and scroll.
+                            let block = reveal_box(&p, i);
+                            if i == LANGUAGES_BLOCK { block.flex_1().min_h_0().flex().flex_col() } else { block.flex_none() }.child(b)
+                        }))
                         .into_any_element()
                 },
                 window,

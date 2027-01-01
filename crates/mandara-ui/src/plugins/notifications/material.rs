@@ -144,5 +144,6 @@ pub(super) fn card_height(n: &Notification) -> f32 {
     if has_actions(n) {
         h += LINE_GAP + BLOCK_GAP + m3::SMALL_H;
     }
-    h
+    // (Never lower than its icon.)
+    h.max(PAD * 2.0 + ICON)
 }

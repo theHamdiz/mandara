@@ -119,6 +119,10 @@ const GRIP_DOT_HALF: f32 = 2.0;
 fn menu_w() -> f32 {
     crate::m3::or(196.0, 220.0)
 }
+/// A menu's width in a card `w` wide.
+fn menu_in(w: f32) -> f32 {
+    menu_w().min(w - MENU_EDGE * 2.0)
+}
 fn menu_pad() -> f32 {
     crate::m3::or(4.0, 8.0)
 }
@@ -801,7 +805,7 @@ impl Render for ShelfWindow {
             .when_some(note, |el, n| el.child(note_bar(id, n, &p)))
             .when_some(over, |el, bytes| el.child(over_bar(bytes, &p)))
             .when(!frameless, |el| el.child(grip(&p, cx)))
-            .when(shelf_menu, |el| el.child(shelf_menu_el(id, move_out, in_files, count, h, &crate::glass::solid(&p))))
+            .when(shelf_menu, |el| el.child(shelf_menu_el(id, move_out, in_files, count, (w, h), &crate::glass::solid(&p))))
             .when_some(menu, |el, (item, at)| el.when_some(items_of(id, &[item], cx).into_iter().next(), |el, it| el.child(item_menu(id, &it, point(at.x - px(left), at.y - px(top)), w, h, &crate::glass::solid(&p)))))
             .when(confirm, |el| el.child(confirm_close(id, count, &crate::glass::solid(&p))))
             .when_some(poof.filter(|_| !reduce), |el, (at, centres)| el.child(poof_el(now.duration_since(at), &centres, (w, h), &p)))
@@ -1389,16 +1393,16 @@ fn grip(p: &MandaraPalette, cx: &mut Context<ShelfWindow>) -> impl IntoElement {
         )
 }
 
-/// A menu `top` below the edge of a card `h` high; it scrolls where the card
-/// is too low for all of it.
-fn menu_box(id: (&'static str, usize), top: f32, h: f32, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+/// A menu `top` below the edge of a card this wide and high; it scrolls where
+/// the card is too low for all of it.
+fn menu_box(id: (&'static str, usize), top: f32, (w, h): (f32, f32), p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .absolute()
         .top(px(top))
         .max_h(px((h - top - menu_pad()).max(menu_row_h())))
         .overflow_y_scroll()
-        .w(px(menu_w()))
+        .w(px(menu_in(w)))
         .p(px(menu_pad()))
         .rounded(px(menu_radius()))
         .bg(p.surface_container_high.hsla())
@@ -1432,13 +1436,13 @@ fn menu_row(id: (&'static str, usize), glyph: &'static str, label: SharedString,
 
 fn item_menu(shelf: u64, item: &Item, at: Point<Pixels>, w: f32, h: f32, p: &MandaraPalette) -> impl IntoElement {
     let id = item.id;
-    let (x, y) = (f32::from(at.x).min(w - 200.0).max(4.0), f32::from(at.y).min(h - 230.0).max(HEADER_H));
+    let (x, y) = (f32::from(at.x).min(w - menu_in(w) - MENU_EDGE / 2.0).max(MENU_EDGE / 2.0), f32::from(at.y).min(h - 230.0).max(HEADER_H));
     let selection = move |cx: &App| entity_ref(cx).and_then(|e| e.read(cx).ui.get(&shelf).map(|u| u.selected.clone())).filter(|s| !s.is_empty()).unwrap_or_else(|| vec![id]);
     let is_link = matches!(item.kind, ItemKind::Url { .. });
     let picture_link = matches!(&item.kind, ItemKind::Url { url, .. } if super::model::looks_like_image(url) && super::model::fetchable(url));
     let has_icon = matches!(&item.kind, ItemKind::Url { icon: Some(_), .. });
     let n = id as usize;
-    menu_box(("stash-m", n), y, h, p)
+    menu_box(("stash-m", n), y, (w, h), p)
         .left(px(x))
         .child(menu_row(("stash-m-open", n), "external", t("Open").into(), p, move |cx| {
             for it in items_of(shelf, &selection(cx), cx) {
@@ -1481,9 +1485,9 @@ fn item_menu(shelf: u64, item: &Item, at: Point<Pixels>, w: f32, h: f32, p: &Man
         }))
 }
 
-fn shelf_menu_el(shelf: u64, move_out: bool, in_files: bool, count: usize, h: f32, p: &MandaraPalette) -> impl IntoElement {
+fn shelf_menu_el(shelf: u64, move_out: bool, in_files: bool, count: usize, card: (f32, f32), p: &MandaraPalette) -> impl IntoElement {
     let n = shelf as usize;
-    menu_box(("stash-s", n), HEADER_H - menu_pad(), h, p)
+    menu_box(("stash-s", n), HEADER_H - menu_pad(), card, p)
         .inset_end(px(MENU_EDGE))
         .child(menu_row(("stash-s-move", n), if move_out { "check" } else { "arrow-up" }, t("Move items out (don't keep them)").into(), p, move |cx| {
             super::change(cx, |s, _| {
