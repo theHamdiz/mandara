@@ -178,6 +178,7 @@
 "Dark appearance" = "Giao diện tối"
 "For what Mandara itself opens. Other apps go by “Opens files and links”." = "Cho những gì chính Mandara mở. Các ứng dụng khác theo “Mở tệp và liên kết”."
 "Kept: {paths}" = "Giữ lại: {paths}"
+"Right-clicking empty bar space does nothing" = "Nhấp phải vào chỗ trống trên thanh sẽ không làm gì"
 "Something Mandara changed in another app couldn't be put back: {error}" = "Không thể khôi phục một thay đổi của Mandara trong ứng dụng khác: {error}"
 "Studio is measured separately. The figures above add up all of Mandara's other processes; memory shared with other programs counts by its part (PSS)." = "Studio được đo riêng. Các số ở trên cộng mọi tiến trình khác của Mandara; bộ nhớ dùng chung với chương trình khác chỉ tính theo phần của nó (PSS)."
 "Wind down" = "Thư giãn"

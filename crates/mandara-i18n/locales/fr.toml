@@ -177,6 +177,7 @@
 "Dark appearance" = "Apparence sombre"
 "For what Mandara itself opens. Other apps go by “Opens files and links”." = "Pour ce que Mandara ouvre lui-même. Les autres applications suivent « Ouvre les fichiers et liens »."
 "Kept: {paths}" = "Conservé : {paths}"
+"Right-clicking empty bar space does nothing" = "Un clic droit sur un espace vide de la barre ne fait rien"
 "Something Mandara changed in another app couldn't be put back: {error}" = "Un changement fait par Mandara dans une autre application n'a pas pu être annulé : {error}"
 "Studio is measured separately. The figures above add up all of Mandara's other processes; memory shared with other programs counts by its part (PSS)." = "Studio est mesuré à part. Les chiffres ci-dessus additionnent tous les autres processus de Mandara ; la mémoire partagée avec d'autres programmes compte pour sa part (PSS)."
 "Wind down" = "Se détendre"

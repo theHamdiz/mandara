@@ -178,6 +178,7 @@
 "Dark appearance" = "Mwonekano wa giza"
 "For what Mandara itself opens. Other apps go by “Opens files and links”." = "Kwa vile Mandara yenyewe hufungua. Programu nyingine hufuata “Hufungua faili na viungo”."
 "Kept: {paths}" = "Imebaki: {paths}"
+"Right-clicking empty bar space does nothing" = "Kubofya kulia kwenye nafasi tupu ya upau hakufanyi chochote"
 "Something Mandara changed in another app couldn't be put back: {error}" = "Kitu ambacho Mandara ilibadilisha kwenye programu nyingine hakikurejeshwa: {error}"
 "Studio is measured separately. The figures above add up all of Mandara's other processes; memory shared with other programs counts by its part (PSS)." = "Studio hupimwa kivyake. Takwimu za juu zinajumlisha michakato mingine yote ya Mandara; kumbukumbu inayoshirikiwa na programu nyingine huhesabiwa kwa sehemu yake (PSS)."
 "Wind down" = "Kupumzika"

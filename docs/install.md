@@ -1209,8 +1209,8 @@ under `[OSD]` in `~/.config/plasmarc`), and puts back what was there when you
 turn it off, turn Mandara's pills off or uninstall Mandara.
 
 **Volume above 100 % on Plasma.** Plasma handles the volume keys and stops at
-100 % until you turn on *Raise maximum volume* in its sound settings. Mandara
-keeps to the same ceiling for your speakers and microphone, so that a key
+100 % until you turn on *Raise maximum volume* at the bottom of the volume popup in
+Plasma's panel. Mandara keeps to the same ceiling for your speakers and microphone, so that a key
 never throws the volume back; apps of their own can still go to 150 %.
 
 **The wallpaper on Plasma.** Plasma draws a desktop of its own, usually in

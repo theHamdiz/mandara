@@ -178,6 +178,7 @@
 "Dark appearance" = "Koyu görünüm"
 "For what Mandara itself opens. Other apps go by “Opens files and links”." = "Mandara'nın kendi açtıkları için. Diğer uygulamalar “Dosyaları ve bağlantıları açar” ayarına uyar."
 "Kept: {paths}" = "Korundu: {paths}"
+"Right-clicking empty bar space does nothing" = "Çubuğun boş alanına sağ tıklamak hiçbir şey yapmaz"
 "Something Mandara changed in another app couldn't be put back: {error}" = "Mandara'nın başka bir uygulamada değiştirdiği bir şey geri alınamadı: {error}"
 "Studio is measured separately. The figures above add up all of Mandara's other processes; memory shared with other programs counts by its part (PSS)." = "Studio ayrı ölçülür. Yukarıdaki değerler Mandara'nın diğer tüm süreçlerinin toplamıdır; başka programlarla paylaşılan bellek payı kadar sayılır (PSS)."
 "Wind down" = "Dinlenme"

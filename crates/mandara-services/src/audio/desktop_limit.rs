@@ -3,8 +3,8 @@
 //! Plasma handles the volume keys itself and never goes above 100 % unless
 //! its *Raise maximum volume* is on: a key pressed at 130 % brought the
 //! volume *down* to 100 %. So Mandara keeps to Plasma's ceiling there.
-//! Plasma's file is only read, by the audio worker with every reading of
-//! the mixer, so a change counts from the next one.
+//! Plasma's file is only read, by the audio worker: with every reading of
+//! the mixer, and before it sets a volume.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

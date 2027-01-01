@@ -1459,10 +1459,16 @@ left|right [on|off|toggle]`, `side-bars status`.
 
 ## Main menu
 
-Right-clicking empty bar space opens the main menu (`bar.right_click`).
+Right-clicking empty bar space opens the main menu (`bar.right_click =
+"main-menu"`). Studio → Bars → Behaviour → *Right-click on empty bar space*
+picks another menu, or **Nothing** (`"none"`) to switch it off; the main menu
+then opens only from its button, a shortcut or `mandara msg panel open
+main-menu`.
 `desktop-menu` opens the desktop's menu; `menu` opens the shortcuts menu
 (`[bar_menu]`), which Studio → Bars → Behaviour can reorder, switch off, add a saved
-profile to, or extend with a program. `[bar] item_capsule` lists plugin
+profile to, or extend with a program. With every row off there is no menu to
+open, so the right-click is set to *Nothing*; choosing the shortcuts menu again
+brings its rows back. `[bar] item_capsule` lists plugin
 ids that wear a capsule of their own. `[[edges.menus]]` adds a hover
 menu or the sidebar on a screen edge (`open = "menu"` or `"sidebar"`).
 A split bar (glass pills, the island, the micro pill, the notch, and the

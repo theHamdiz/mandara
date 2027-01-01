@@ -351,6 +351,10 @@ fn set_mute_all(p: &mut Pulse, global: &mute::GlobalMute, on: bool) -> Result<St
 }
 
 fn execute(p: &mut Pulse, state: &AudioState, command: AudioCommand, global: &mute::GlobalMute) -> Result<String, String> {
+    // The switch may have moved since the last reading.
+    if matches!(command, AudioCommand::SetVolume(_) | AudioCommand::AdjustVolume(_) | AudioCommand::SetMicVolume(_)) {
+        desktop_limit::refresh();
+    }
     let (sink, source) = p.heard_defaults()?;
     let set_sink = |p: &mut Pulse, v: f32| -> Result<String, String> {
         let v = v.clamp(0.0, volume_limit());

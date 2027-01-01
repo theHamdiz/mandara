@@ -177,6 +177,7 @@
 "Dark appearance" = "深色外观"
 "For what Mandara itself opens. Other apps go by “Opens files and links”." = "用于 Mandara 自己打开的内容。其他应用遵循“打开文件和链接”。"
 "Kept: {paths}" = "已保留：{paths}"
+"Right-clicking empty bar space does nothing" = "右键单击栏的空白处不会执行任何操作"
 "Something Mandara changed in another app couldn't be put back: {error}" = "Mandara 在其他应用中所做的某项更改无法恢复：{error}"
 "Studio is measured separately. The figures above add up all of Mandara's other processes; memory shared with other programs counts by its part (PSS)." = "Studio 单独测量。上方数字是 Mandara 其他所有进程的总和；与其他程序共享的内存只按其份额计算（PSS）。"
 "Wind down" = "放松"

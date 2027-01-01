@@ -178,6 +178,7 @@
 "Dark appearance" = "చీకటి రూపం"
 "For what Mandara itself opens. Other apps go by “Opens files and links”." = "Mandara స్వయంగా తెరిచే వాటి కోసం. ఇతర యాప్‌లు “ఫైళ్లు మరియు లింక్‌లు తెరుస్తుంది” ప్రకారం నడుస్తాయి."
 "Kept: {paths}" = "ఉంచినవి: {paths}"
+"Right-clicking empty bar space does nothing" = "ఖాళీ పట్టీ స్థలంపై కుడి-నొక్కితే ఏమీ జరగదు"
 "Something Mandara changed in another app couldn't be put back: {error}" = "Mandara మరో యాప్‌లో మార్చినది ఒకటి మునుపటిలా చేయడం కుదరలేదు: {error}"
 "Studio is measured separately. The figures above add up all of Mandara's other processes; memory shared with other programs counts by its part (PSS)." = "Studio‌ను విడిగా కొలుస్తారు. పై అంకెలు Mandara మిగతా ప్రాసెస్‌లన్నిటి మొత్తం; ఇతర ప్రోగ్రామ్‌లతో పంచుకునే మెమరీ దాని వాటా మేరకే లెక్కలోకి వస్తుంది (PSS)."
 "Wind down" = "విశ్రాంతి సమయం"

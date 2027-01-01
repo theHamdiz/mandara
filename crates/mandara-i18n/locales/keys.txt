@@ -7520,6 +7520,7 @@ Right-click empty bar space
 Right-click empty desktop to open it; changes apply the next time it opens.
 Right-click on empty bar space
 Right-clicking between a split bar's pieces opens the main menu; the rest of the desktop, and Main menu → Apps & tools → Desktop menu, still open the desktop's menu
+Right-clicking empty bar space does nothing
 Right-clicking empty bar space opens the desktop's menu
 Right-clicking empty bar space opens the shortcuts menu
 Rim brightness

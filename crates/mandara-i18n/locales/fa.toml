@@ -23,6 +23,7 @@
 "Mandara plays AV1 video, so it converts this clip once with ffmpeg. Your wallpaper stays until it's ready." = "Mandara ویدیوی AV1 پخش می‌کند، پس این کلیپ را یک بار با ffmpeg تبدیل می‌کند. تصویر زمینهٔ شما تا آماده شدنش می‌ماند."
 "No wallpapers in {folder} yet: add images or videos (AV1 .webm, .mkv and .ivf play directly; .mp4 and .mov are converted with ffmpeg), or pick another folder." = "هنوز تصویر زمینه‌ای در {folder} نیست: تصویر یا ویدیو اضافه کنید (AV1 در ‎.webm، ‎.mkv و ‎.ivf مستقیم پخش می‌شود؛ ‎.mp4 و ‎.mov با ffmpeg تبدیل می‌شوند)، یا پوشهٔ دیگری انتخاب کنید."
 "Refresh a task's activity without changing its progress" = "تازه کردن فعالیت یک وظیفه بدون تغییر پیشرفت آن"
+"Right-clicking empty bar space does nothing" = "کلیک راست روی فضای خالی نوار کاری نمی‌کند"
 "Software dimming" = "کاهش نور نرم‌افزاری"
 "Something Mandara changed in another app couldn't be put back: {error}" = "چیزی که Mandara در برنامه‌ای دیگر تغییر داده بود برگردانده نشد: {error}"
 "Studio is measured separately. The figures above add up all of Mandara's other processes; memory shared with other programs counts by its part (PSS)." = "استودیو جداگانه سنجیده می‌شود. ارقام بالا مجموع همهٔ فرایندهای دیگر Mandara است؛ حافظهٔ مشترک با برنامه‌های دیگر به اندازهٔ سهمش شمرده می‌شود (PSS)."
