@@ -1,7 +1,9 @@
-//! Resource monitor: samples the shell's process (found through
-//! [`ShellLink`]) and Studio's own process from `/proc`, once a second
-//! while the Performance page is on screen (and not at all otherwise).
-//! Studio runs as its own process, so the shell figures never include it.
+//! Resource monitor: samples the shell (found through [`ShellLink`]) with
+//! every other Mandara process, and Studio's own process, from `/proc`, once
+//! a second while Home or the Performance page is on screen (and not at all
+//! otherwise). Studio has figures of its own, so the shell's never include
+//! it. Memory is the fair share (PSS): a page shared with other programs
+//! counts by its part.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -137,8 +139,11 @@ pub(crate) fn query_map<T: Send + 'static>(args: &[&str], cx: &App, map: impl Fn
 pub struct Usage {
     /// Percent of one core (like `top`): 100 = one core fully busy.
     pub cpu: f32,
-    /// Resident memory in MiB.
-    pub rss_mib: f32,
+    /// Memory in MiB.
+    pub memory_mib: f32,
+    /// Whether that is the fair share (PSS), not the resident memory (RSS),
+    /// which counts shared pages whole: FreeBSD has only the latter.
+    pub fair: bool,
     pub threads: u32,
     /// Video memory in MiB, from the DRM driver's per-process accounting
     /// (`None` where the driver doesn't report it).
@@ -196,8 +201,8 @@ impl PerfMonitor {
         history.map(|u| u.cpu).sum::<f32>() / n as f32
     }
 
-    pub fn peak_rss(&self) -> f32 {
-        self.performance_history().map(|u| u.rss_mib).fold(0.0, f32::max)
+    pub fn peak_memory(&self) -> f32 {
+        self.performance_history().map(|u| u.memory_mib).fold(0.0, f32::max)
     }
 
     pub fn peak_vram(&self) -> f32 {
@@ -273,11 +278,14 @@ impl PerfMonitor {
     }
 }
 
-/// Raw counters from `/proc/<pid>/stat` + `status`.
+/// Raw counters of one process, from `/proc/<pid>/stat`, `status` and
+/// `smaps_rollup`.
 #[derive(Copy, Clone, Debug, PartialEq)]
 struct Raw {
     ticks: u64,
-    rss_kib: u64,
+    memory_kib: u64,
+    /// See [`Usage::fair`].
+    fair: bool,
     threads: u32,
     vram_kib: Option<u64>,
 }
@@ -287,7 +295,7 @@ struct Raw {
 #[cfg(target_os = "freebsd")]
 fn read_raw(pid: u32) -> Option<Raw> {
     let p = mandara_services::freebsd::procs::one(pid)?;
-    Some(Raw { ticks: p.runtime_us, rss_kib: p.rss / BYTES_PER_KIB, threads: p.threads, vram_kib: None })
+    Some(Raw { ticks: p.runtime_us, memory_kib: p.rss / BYTES_PER_KIB, fair: false, threads: p.threads, vram_kib: None })
 }
 
 /// Units of [`Raw::ticks`] per second.
@@ -305,7 +313,40 @@ fn ticks_per_second() -> f32 {
 fn read_raw(pid: u32) -> Option<Raw> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let raw = parse_stat(&stat, &std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?)?;
-    Some(Raw { vram_kib: read_vram_kib(pid), ..raw })
+    // The fair share, or the resident memory `status` gave where the kernel
+    // tells no more.
+    let share = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok().and_then(|text| kib_field(&text, "Pss:"));
+    Some(Raw { memory_kib: share.unwrap_or(raw.memory_kib), fair: share.is_some(), vram_kib: read_vram_kib(pid), ..raw })
+}
+
+/// The figure of `key` in the kernel's `Key:   123 kB` lines.
+#[cfg(any(test, not(target_os = "freebsd")))]
+fn kib_field(text: &str, key: &str) -> Option<u64> {
+    text.lines().find_map(|line| line.strip_prefix(key))?.split_whitespace().next()?.parse().ok()
+}
+
+/// Several processes read at one moment; the first is the one they belong to.
+struct Reading {
+    each: Vec<(u32, Raw)>,
+    at: Instant,
+}
+
+impl Reading {
+    /// `first` and then `others`, those of them that still run.
+    fn of(first: u32, others: impl IntoIterator<Item = u32>) -> Option<Self> {
+        let mut each = vec![(first, read_raw(first)?)];
+        each.extend(others.into_iter().filter(|pid| *pid != first).filter_map(|pid| Some((pid, read_raw(pid)?))));
+        Some(Self { each, at: Instant::now() })
+    }
+
+    /// The shell with Mandara's other processes (its supervisor, a lock
+    /// screen, a video's decoder), all but this one.
+    fn of_shell(shell: u32) -> Option<Self> {
+        use mandara_services::self_update::processes;
+        let me = std::process::id();
+        let others = processes::image(shell).map(|exe| processes::running(&exe)).unwrap_or_default();
+        Self::of(shell, others.into_iter().filter(|pid| *pid != me))
+    }
 }
 
 #[cfg(not(target_os = "freebsd"))]
@@ -339,23 +380,27 @@ fn parse_stat(stat: &str, status: &str) -> Option<Raw> {
     let utime: u64 = fields.nth(STAT_UTIME)?.parse().ok()?;
     let stime: u64 = fields.nth(STAT_STIME - STAT_UTIME - 1)?.parse().ok()?;
     let threads: u32 = fields.nth(STAT_THREADS - STAT_STIME - 1)?.parse().ok()?;
-    let rss_kib = status
-        .lines()
-        .find_map(|l| l.strip_prefix("VmRSS:"))
-        .and_then(|v| v.split_whitespace().next()?.parse().ok())
-        .unwrap_or(0);
-    Some(Raw { ticks: utime + stime, rss_kib, threads, vram_kib: None })
+    Some(Raw { ticks: utime + stime, memory_kib: kib_field(status, "VmRSS:").unwrap_or(0), fair: false, threads, vram_kib: None })
 }
 
-fn usage(prev: Option<(Raw, Instant)>, now: (Raw, Instant), hz: f32) -> Usage {
-    let cpu = match prev {
-        Some((p, t)) if now.0.ticks >= p.ticks => {
-            let secs = now.1.duration_since(t).as_secs_f32().max(MIN_SAMPLE_SECS);
-            (now.0.ticks - p.ticks) as f32 / hz / secs * PERCENT
-        }
-        _ => 0.0,
-    };
-    Usage { cpu, rss_mib: now.0.rss_kib as f32 / KIB_PER_MIB, threads: now.0.threads, vram_mib: now.0.vram_kib.map(|k| k as f32 / KIB_PER_MIB) }
+/// What `now`'s processes use together. CPU counts those that were there at
+/// `prev` too: one that came or went since has no interval to divide by.
+fn usage(prev: Option<&Reading>, now: &Reading, hz: f32) -> Usage {
+    let cpu = prev.map_or(0.0, |prev| {
+        let secs = now.at.duration_since(prev.at).as_secs_f32().max(MIN_SAMPLE_SECS);
+        let before = |pid: u32| prev.each.iter().find(|(p, _)| *p == pid).map(|(_, raw)| raw.ticks);
+        let ticks: u64 = now.each.iter().filter_map(|(pid, raw)| raw.ticks.checked_sub(before(*pid)?)).sum();
+        ticks as f32 / hz / secs * PERCENT
+    });
+    let all = || now.each.iter().map(|(_, raw)| raw);
+    let vram = all().filter_map(|raw| raw.vram_kib).reduce(|a, b| a + b);
+    Usage {
+        cpu,
+        memory_mib: all().map(|raw| raw.memory_kib).sum::<u64>() as f32 / KIB_PER_MIB,
+        fair: all().all(|raw| raw.fair),
+        threads: all().map(|raw| raw.threads).sum(),
+        vram_mib: vram.map(|kib| kib as f32 / KIB_PER_MIB),
+    }
 }
 
 /// The monitor (idle until [`poll_while`] runs it).
@@ -375,8 +420,8 @@ pub fn poll_while(monitor: &Entity<PerfMonitor>, active: impl Fn(&mut AsyncApp) 
     cx.spawn(async move |cx| {
         let hz = ticks_per_second();
         let me = std::process::id();
-        let mut shell_prev: Option<(Raw, Instant)> = None;
-        let mut studio_prev: Option<(Raw, Instant)> = None;
+        let mut shell_prev: Option<Reading> = None;
+        let mut studio_prev: Option<Reading> = None;
         let mut pid: Option<u32> = weak.read_with(cx, |m, _| m.shell_pid).ok().flatten();
         let mut lookups = 0u32;
         loop {
@@ -402,8 +447,8 @@ pub fn poll_while(monitor: &Entity<PerfMonitor>, active: impl Fn(&mut AsyncApp) 
                 .background_executor()
                 .spawn(async move {
                     let pid = if refresh { link.and_then(|l| (l.0)()).or(known) } else { known };
-                    let shell = pid.and_then(read_raw).map(|r| (r, Instant::now()));
-                    (shell.and(pid), shell, read_raw(me).map(|r| (r, Instant::now())))
+                    let shell = pid.and_then(Reading::of_shell);
+                    (pid.filter(|_| shell.is_some()), shell, Reading::of(me, []))
                 })
                 .await;
             if next_pid != pid {
@@ -417,12 +462,12 @@ pub fn poll_while(monitor: &Entity<PerfMonitor>, active: impl Fn(&mut AsyncApp) 
                         return false;
                     }
                     m.shell_pid = pid;
-                    match shell_raw {
-                        Some(now) => m.record_read(usage(shell_prev, now, hz), started),
+                    match &shell_raw {
+                        Some(now) => m.record_read(usage(shell_prev.as_ref(), now, hz), started),
                         None => m.shell.clear(),
                     }
-                    if let Some(now) = studio_raw {
-                        m.studio = usage(studio_prev, now, hz);
+                    if let Some(now) = &studio_raw {
+                        m.studio = usage(studio_prev.as_ref(), now, hz);
                     }
                     cx.notify();
                     true
@@ -448,7 +493,7 @@ mod tests {
         let stat = "4242 (mandara (bar)) S 1 4242 4242 0 -1 4194560 100 0 0 0 250 50 0 0 20 0 17 0 123 456 789";
         let status = "Name:\tmandara\nVmRSS:\t  81920 kB\nThreads:\t17\n";
         let raw = parse_stat(stat, status).unwrap();
-        assert_eq!(raw, Raw { ticks: 300, rss_kib: 81920, threads: 17, vram_kib: None });
+        assert_eq!(raw, Raw { ticks: 300, memory_kib: 81920, fair: false, threads: 17, vram_kib: None });
     }
 
     #[test]
@@ -494,7 +539,7 @@ mod tests {
     #[test]
     fn performance_back_on_shows_no_history_from_before_its_switch_off() {
         let mut m = PerfMonitor::default();
-        let reading = |i: usize| Usage { cpu: i as f32, rss_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32) };
+        let reading = |i: usize| Usage { cpu: i as f32, memory_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32), fair: true };
         for i in 0..HISTORY + 5 {
             m.record(reading(i));
         }
@@ -503,12 +548,12 @@ mod tests {
         assert_eq!(m.shell.len(), HISTORY, "Home's CPU trend survives");
         let newest = reading(HISTORY + 4);
         assert_eq!(m.performance_history().copied().collect::<Vec<_>>(), [newest], "only the newest reading");
-        assert_eq!(m.peak_rss(), newest.rss_mib);
+        assert_eq!(m.peak_memory(), newest.memory_mib);
         assert_eq!(m.peak_vram(), newest.vram_mib.unwrap_or_default());
         assert_eq!(m.average_cpu(), newest.cpu);
         m.record(reading(1));
         assert_eq!(m.performance_history().len(), 2);
-        assert_eq!(m.peak_rss(), newest.rss_mib, "a new, lower reading doesn't bring the old peaks back");
+        assert_eq!(m.peak_memory(), newest.memory_mib, "a new, lower reading doesn't bring the old peaks back");
         // The sampler stops, then starts again: still nothing older.
         m.release_history();
         m.record(reading(2));
@@ -523,7 +568,7 @@ mod tests {
     #[test]
     fn a_reading_in_flight_at_a_switch_off_never_shows_in_performance() {
         let mut m = PerfMonitor::default();
-        let reading = |i: usize| Usage { cpu: i as f32, rss_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32) };
+        let reading = |i: usize| Usage { cpu: i as f32, memory_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32), fair: true };
         for i in 0..5 {
             m.record_read(reading(i), m.cutoffs());
         }
@@ -534,10 +579,10 @@ mod tests {
         assert_eq!(m.latest(), Some(reading(90)), "Home's trend has it");
         assert_eq!(m.shell.len(), 6);
         assert_eq!(m.performance_history().count(), 0, "Performance doesn't");
-        assert_eq!((m.peak_rss(), m.peak_vram(), m.average_cpu()), (0.0, 0.0, 0.0));
+        assert_eq!((m.peak_memory(), m.peak_vram(), m.average_cpu()), (0.0, 0.0, 0.0));
         m.record_read(reading(6), m.cutoffs());
         assert_eq!(m.performance_history().copied().collect::<Vec<_>>(), [reading(6)], "only what was read since");
-        assert_eq!(m.peak_rss(), reading(6).rss_mib);
+        assert_eq!(m.peak_memory(), reading(6).memory_mib);
     }
 
     /// A reading left out at one switch-off stays out through the next
@@ -545,7 +590,7 @@ mod tests {
     #[test]
     fn a_reading_left_out_stays_out_after_another_switch_off() {
         let mut m = PerfMonitor::default();
-        let reading = |i: usize| Usage { cpu: i as f32, rss_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32) };
+        let reading = |i: usize| Usage { cpu: i as f32, memory_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32), fair: true };
         for i in 0..5 {
             m.record_read(reading(i), m.cutoffs());
         }
@@ -554,7 +599,7 @@ mod tests {
         m.record_read(reading(90), in_flight);
         m.forget_for_performance();
         assert_eq!(m.performance_history().count(), 0, "the crossing reading doesn't come back");
-        assert_eq!((m.peak_rss(), m.peak_vram(), m.average_cpu()), (0.0, 0.0, 0.0));
+        assert_eq!((m.peak_memory(), m.peak_vram(), m.average_cpu()), (0.0, 0.0, 0.0));
         m.record_read(reading(6), m.cutoffs());
         assert_eq!(m.performance_history().copied().collect::<Vec<_>>(), [reading(6)]);
     }
@@ -564,7 +609,7 @@ mod tests {
     #[test]
     fn performance_figures_skip_a_reading_left_out() {
         let mut m = PerfMonitor::default();
-        let reading = |i: usize| Usage { cpu: i as f32, rss_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32) };
+        let reading = |i: usize| Usage { cpu: i as f32, memory_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32), fair: true };
         assert_eq!(m.performance_latest(), None);
         m.record_read(reading(1), m.cutoffs());
         assert_eq!(m.performance_latest(), Some(reading(1)));
@@ -578,20 +623,30 @@ mod tests {
     }
 
     #[test]
-    fn cpu_percent_from_tick_delta() {
+    fn figures_add_up_every_process() {
         let t0 = Instant::now();
-        let a = Raw { ticks: 100, rss_kib: 2048, threads: 4, vram_kib: None };
-        let b = Raw { ticks: 150, rss_kib: 2048, threads: 4, vram_kib: None };
-        let u = usage(Some((a, t0)), (b, t0 + Duration::from_secs(1)), 100.0);
-        assert!((u.cpu - 50.0).abs() < 0.5);
-        assert!((u.rss_mib - 2.0).abs() < 1e-3);
-        assert_eq!(usage(None, (b, t0), 100.0).cpu, 0.0);
+        let raw = |ticks, vram_kib| Raw { ticks, memory_kib: 2048, fair: true, threads: 4, vram_kib };
+        let before = Reading { each: vec![(1, raw(100, None)), (2, raw(10, None)), (3, raw(900, None))], at: t0 };
+        // 3 has gone, 4 is new: neither has an interval.
+        let after = Reading { each: vec![(1, raw(150, Some(1024))), (2, raw(20, None)), (4, raw(5000, Some(1024)))], at: t0 + Duration::from_secs(1) };
+        let u = usage(Some(&before), &after, 100.0);
+        assert!((u.cpu - 60.0).abs() < 0.5, "{}", u.cpu);
+        assert_eq!((u.memory_mib, u.vram_mib, u.threads, u.fair), (6.0, Some(2.0), 12, true));
+        assert_eq!(usage(None, &after, 100.0).cpu, 0.0);
+        assert_eq!(usage(None, &before, 100.0).vram_mib, None, "no driver reported any");
+        let mixed = Reading { each: vec![(1, raw(1, None)), (2, Raw { fair: false, ..raw(1, None) })], at: t0 };
+        assert!(!usage(None, &mixed, 100.0).fair, "one resident figure makes the sum no fair share");
     }
 
+    /// The fair share never counts more than what is resident.
     #[test]
     fn reads_own_process() {
-        let raw = read_raw(std::process::id()).unwrap();
-        assert!(raw.rss_kib > 0 && raw.threads >= 1);
+        let me = std::process::id();
+        let raw = read_raw(me).unwrap();
+        assert!(raw.memory_kib > 0 && raw.threads >= 1);
+        assert_eq!(raw.fair, cfg!(target_os = "linux"));
+        assert_eq!(Reading::of(me, [me, u32::MAX]).unwrap().each.len(), 1, "once, and only what runs");
+        assert_eq!(kib_field("Rss:    8220 kB\nPss:    4110 kB\nPss_Anon: 1 kB\n", "Pss:"), Some(4110));
     }
 
     #[test]
