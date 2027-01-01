@@ -203,6 +203,8 @@ pub struct StudioView {
     icon_path: Entity<TextField>,
     /// The font list of the bar widget being edited.
     item_font: Option<(String, Entity<font_picker::FontSelect>)>,
+    /// The colour fields of the bar widget being edited.
+    item_hex: Option<(String, [Entity<TextField>; 3])>,
     /// One font picker per font setting.
     font_selects: HashMap<&'static str, Entity<font_picker::FontSelect>>,
     /// Seeds extracted from the current wallpaper (path, hex colors).
@@ -443,6 +445,7 @@ impl StudioView {
             icon_query: String::new(),
             icon_path,
             item_font: None,
+            item_hex: None,
             font_selects: HashMap::new(),
             wallpaper_seeds: None,
             wallpaper_thumb: None,

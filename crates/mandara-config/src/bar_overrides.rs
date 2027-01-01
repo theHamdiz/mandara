@@ -30,6 +30,36 @@ pub struct BarOverride {
     /// Font family (empty: the bar's).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub font: String,
+    /// A colour of your own for the capsule: a role name or `#rrggbb`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub color: String,
+    /// Capsule opacity, 0 to 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capsule_opacity: Option<f32>,
+    /// Outline on or off (absent: as the bar).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline: Option<bool>,
+    /// Outline colour: a role name or `#rrggbb`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub outline_color: String,
+    /// Outline width in px.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outline_width: Option<f32>,
+    /// Capsule corner radius in px.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f32>,
+    /// Text colour: a role name or `#rrggbb`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text_color: String,
+    /// Text size, times the bar's.
+    pub text_scale: f32,
+    /// Font weight, 400 to 700.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weight: Option<u16>,
+    /// The whole widget's opacity.
+    pub opacity: f32,
+    /// Moves the content down (negative: up), in px.
+    pub nudge: f32,
     /// Custom widgets: draw the icon.
     pub show_icon: bool,
     /// Custom widgets: draw the label.
@@ -43,6 +73,17 @@ impl Default for BarOverride {
             bare: false,
             fill: None,
             font: String::new(),
+            color: String::new(),
+            capsule_opacity: None,
+            outline: None,
+            outline_color: String::new(),
+            outline_width: None,
+            radius: None,
+            text_color: String::new(),
+            text_scale: 1.0,
+            weight: None,
+            opacity: 1.0,
+            nudge: 0.0,
             show_icon: true,
             show_label: true,
         }

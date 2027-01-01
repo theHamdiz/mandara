@@ -1208,6 +1208,7 @@ Bold
 Bold ink, paper panels and playful rounded controls.
 Bold palace red: a framed spectrum box, a large clock and calligraphy.
 Bold, italic and links in notification text
+Boldness
 Book {book}, hadith {n}
 Book {n}
 Bookmark
@@ -1408,6 +1409,7 @@ Caps Lock, Num Lock and Scroll Lock
 Capsule
 Capsule colour
 Capsule on one item
+Capsule opacity
 Capsule outline
 Capsule strength
 Capsules
@@ -2166,6 +2168,7 @@ Curtains of northern light over a starry night
 Custom
 Custom accent
 Custom bitrate
+Custom capsule colour
 Custom color
 Custom colour
 Custom command
@@ -10352,6 +10355,7 @@ Versions, compositor and your changed settings with personal values removed.
 Vertical
 Vertical deck
 Vertical grid
+Vertical nudge
 Vertical offset
 Vertical poem
 Vertical scroller
@@ -10656,6 +10660,7 @@ Wi-Fi, Bluetooth, do not disturb and more; shapes that change when on
 Wi-Fi, VPN, hotspot and Bluetooth devices
 Widest name
 Widget kinds come from plugins: switch them on or off in Studio → Plugins (Desktop widgets).
+Widget opacity
 Widget sidebar
 Widgets
 Widgets on the desktop (a widget's own font wins)

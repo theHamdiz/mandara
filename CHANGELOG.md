@@ -10,6 +10,8 @@ Mandara looks flat and solid now, and liquid glass is yours to switch on.
 
 ### Improved
 
+- Per-widget **On the bar** settings gained your own colours, capsule opacity,
+  outline, corners, text colour, size and weight, widget opacity and a nudge.
 - The main menu editor now also orders the side rail's shortcuts and switches
   Home page cards off.
 - A widget's settings now have an **On the bar** section: capsule, colour, icon

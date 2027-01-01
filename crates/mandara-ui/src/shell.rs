@@ -38,6 +38,8 @@ use crate::state::{ShellState, config, shell};
 
 mod key_navigation;
 mod placement;
+mod item_look;
+pub use item_look::colour as role_colour;
 mod side_bars;
 use placement::Placement;
 use side_bars::{MAIN_ZONES, Zone, ZoneLook, content_length, zone_count, zone_kind};
@@ -2749,23 +2751,6 @@ fn bare_ids(cfg: &mandara_config::ShellConfig) -> Vec<String> {
     bare.map(|(id, _)| id.clone()).collect()
 }
 
-/// The fonts of items that override the bar's.
-fn own_fonts(cfg: &mandara_config::ShellConfig) -> Vec<(String, gpui::SharedString)> {
-    let own = cfg.bar_overrides.iter().filter(|(_, o)| !o.font.is_empty());
-    own.map(|(id, o)| (id.clone(), o.font.clone().into())).collect()
-}
-
-/// The capsule colours of items that override `bar`'s.
-fn own_fills(cfg: &mandara_config::ShellConfig, bar: &mandara_config::BarConfig, palette: &MandaraPalette) -> Vec<(String, Color)> {
-    let own = cfg.bar_overrides.iter().filter_map(|(id, o)| Some((id, o.fill?)));
-    own.map(|(id, fill)| {
-        let mut bar = bar.clone();
-        bar.capsule_fill = fill;
-        (id.clone(), capsule_colors(&bar, palette).0)
-    })
-    .collect()
-}
-
 /// The outline width of a bar item's tile or capsule: the ink's when
 /// inked, else the hairline.
 fn item_edge_px() -> f32 {
@@ -4415,8 +4400,7 @@ impl Render for ShellView {
             item_capsules: cfg.bar().item_capsules,
             capsule_ids: cfg.bar().item_capsule.clone(),
             bare_ids: bare_ids(&cfg),
-            own_fills: own_fills(&cfg, cfg.bar(), &palette),
-            own_fonts: own_fonts(&cfg),
+            own: item_look::all(&cfg, cfg.bar(), &palette),
             fill: capsule_fill,
             edge: if crate::style::ink_outline() > 0.0 {
                 Some(crate::plugins::panel_fx::ink(&palette))
@@ -4556,16 +4540,19 @@ impl Render for ShellView {
                 let Some(placed) = placed else {
                     continue;
                 };
+                let default = if placed.icon {
+                    look.icon_fill
+                } else {
+                    look.fill
+                };
                 let own = self
                     .zone(z)
                     .and_then(|s| s.get(i))
-                    .and_then(|s| look.own_fills.iter().find(|(id, _)| *id == s.id));
-                let color = match own {
-                    Some((_, color)) => *color,
-                    None if placed.icon => look.icon_fill,
-                    None => look.fill,
-                };
-                root = root.child(item_tile(placed, color, look.under, look.edge));
+                    .and_then(|s| look.own.iter().find(|(id, _)| *id == s.id));
+                root = root.child(match own {
+                    Some((_, own)) => item_look::tile(placed, default, look.under, look.edge, own),
+                    None => item_tile(placed, default, look.under, look.edge),
+                });
             }
             // Separator marks centred in the gaps between visible chips.
             if look.separator != BarSeparator::None {
@@ -4763,20 +4750,24 @@ impl Render for ShellView {
                         },
                     ),
                 };
+                let own = look.own.iter().find(|(id, _)| *id == slot.id);
+                let own = own.map(|(_, own)| own);
                 root = root.child(
                     div()
                         .absolute()
                         .left(px(x))
-                        .top(px(y))
+                        .top(px(y + own.map_or(0.0, |o| o.nudge)))
                         .w(px(w))
                         .h(px(h))
                         .when(clamped, |el| el.overflow_hidden())
-                        .text_size(px(look.text_px))
-                        .font_weight(look.weight)
-                        .when_some(
-                            look.own_fonts.iter().find(|(id, _)| *id == slot.id),
-                            |el, (_, family)| el.font_family(family.clone()),
-                        )
+                        .text_size(px(look.text_px * own.map_or(1.0, |o| o.text_scale)))
+                        .font_weight(match own.and_then(|o| o.weight) {
+                            Some(w) => FontWeight(f32::from(w)),
+                            None => look.weight,
+                        })
+                        .when_some(own.and_then(|o| o.text), |el, c| el.text_color(c.hsla()))
+                        .when_some(own.and_then(|o| o.font.clone()), |el, f| el.font_family(f))
+                        .when_some(own.map(|o| o.opacity), |el, a| el.opacity(a))
                         .when(active, |el| {
                             el.text_color(look.accent.lighten(ACTIVE_TEXT_LIGHTEN).hsla())
                         })

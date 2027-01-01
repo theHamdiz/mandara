@@ -1990,6 +1990,18 @@ icon_scale = 1.2    # 0.5 to 2.0, times the bar's icon_scale
 bare = true         # no capsule behind it
 fill = "accent"     # soft | container | accent; leave out to follow the bar
 font = "Inter"      # leave out to follow the bar
+color = "#7aa2f7"   # capsule: a role (primary, secondary, tertiary, text,
+                    # surface, urgent, success, warning) or #rrggbb
+capsule_opacity = 0.6
+outline = true
+outline_color = "primary"
+outline_width = 2.0
+radius = 8.0
+text_color = "text"
+text_scale = 1.1
+weight = 600
+opacity = 0.9       # the whole widget
+nudge = -1.0        # px up or down
 show_icon = true    # custom widgets only
 show_label = false  # custom widgets only
 ```

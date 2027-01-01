@@ -270,10 +270,8 @@ pub(super) struct ZoneLook {
     pub capsule_ids: Vec<String>,
     /// Items whose override draws no capsule.
     pub bare_ids: Vec<String>,
-    /// Capsule colours of items that override the bar's.
-    pub own_fills: Vec<(String, Color)>,
-    /// Fonts of items that override the bar's.
-    pub own_fonts: Vec<(String, gpui::SharedString)>,
+    /// How items with an override are drawn.
+    pub own: Vec<(String, super::item_look::OwnLook)>,
     pub fill: Color,
     pub edge: Option<Color>,
     pub accent: Color,
@@ -518,8 +516,7 @@ impl ShellView {
             item_capsules: items.chips == SideBarChips::Pills,
             capsule_ids: Vec::new(),
             bare_ids: super::bare_ids(cfg),
-            own_fills: super::own_fills(cfg, cfg.bar(), palette),
-            own_fonts: super::own_fonts(cfg),
+            own: super::item_look::all(cfg, cfg.bar(), palette),
             fill: accent.with_alpha(CHIP_WASH_ALPHA * sb.chip_fill()),
             edge: None,
             accent,
@@ -1154,8 +1151,7 @@ impl ShellView {
             item_capsules: b.item_capsules,
             capsule_ids: b.item_capsule.clone(),
             bare_ids: super::bare_ids(cfg),
-            own_fills: super::own_fills(cfg, b, palette),
-            own_fonts: super::own_fonts(cfg),
+            own: super::item_look::all(cfg, b, palette),
             fill: capsule_fill,
             edge: if crate::style::ink_outline() > 0.0 {
                 Some(crate::plugins::panel_fx::ink(palette))
