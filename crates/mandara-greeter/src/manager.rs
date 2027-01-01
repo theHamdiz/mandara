@@ -102,21 +102,35 @@ pub struct SysRoot {
     use_path_env: bool,
     /// A FreeBSD system: rc.conf services, OpenPAM, `/usr/local` ports.
     freebsd: bool,
+    /// Files a package removal under way takes along ([`Self::without`]).
+    leaving: Vec<PathBuf>,
 }
 
 impl SysRoot {
     pub fn system() -> SysRoot {
-        SysRoot { base: PathBuf::from("/"), use_path_env: true, freebsd: cfg!(target_os = "freebsd") }
+        SysRoot { base: PathBuf::from("/"), use_path_env: true, freebsd: cfg!(target_os = "freebsd"), leaving: Vec::new() }
     }
 
     pub fn at(base: impl Into<PathBuf>) -> SysRoot {
-        SysRoot { base: base.into(), use_path_env: false, freebsd: false }
+        SysRoot { base: base.into(), use_path_env: false, freebsd: false, leaving: Vec::new() }
     }
 
     /// The same root, as a FreeBSD system (tests on any platform).
     pub fn as_freebsd(mut self) -> SysRoot {
         self.freebsd = true;
         self
+    }
+
+    /// The same root, where the programs, units and greeters among `files`
+    /// (system paths) count as gone: they are about to be removed.
+    pub fn without<'a>(mut self, files: impl IntoIterator<Item = &'a str>) -> SysRoot {
+        self.leaving = files.into_iter().map(|f| in_real_folder(&self.path(f))).collect();
+        self
+    }
+
+    /// Whether `path` is one of the files being removed.
+    pub(crate) fn leaves(&self, path: &Path) -> bool {
+        !self.leaving.is_empty() && self.leaving.contains(&in_real_folder(path))
     }
 
     /// Whether services are FreeBSD rc scripts (no systemd).
@@ -134,17 +148,27 @@ impl SysRoot {
     }
 
     pub fn has_binary(&self, name: &str) -> bool {
-        if BIN_DIRS.iter().any(|d| self.path(d).join(name).is_file()) {
+        if BIN_DIRS.iter().any(|d| self.has_file(&self.path(d).join(name))) {
             return true;
         }
-        self.use_path_env && std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
+        self.use_path_env && std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| self.has_file(&d.join(name))))
+    }
+
+    fn has_file(&self, path: &Path) -> bool {
+        path.is_file() && !self.leaves(path)
+    }
+
+    /// Whether the program a command names is there: a full path as it is,
+    /// any other name where programs are looked up.
+    pub(crate) fn has_program(&self, name: &str) -> bool {
+        if name.contains('/') { self.has_file(&self.path(name)) } else { self.has_binary(name) }
     }
 
     pub fn has_unit(&self, unit: &str) -> bool {
         if self.freebsd {
             return RC_DIRS.iter().any(|d| self.path(d).join(rc_name(unit)).is_file());
         }
-        UNIT_DIRS.iter().any(|d| self.path(d).join(unit).exists())
+        UNIT_DIRS.iter().map(|d| self.path(d).join(unit)).any(|p| p.exists() && !self.leaves(&p))
     }
 
     /// Whether rc.conf turns `service` on (`<service>_enable="YES"`).
@@ -188,6 +212,13 @@ impl SysRoot {
     pub(crate) fn read(&self, abs: &str) -> Option<String> {
         std::fs::read_to_string(self.path(abs)).ok()
     }
+}
+
+/// `path` with the links in its folder resolved (`/lib` → `/usr/lib`), not
+/// the file's own.
+fn in_real_folder(path: &Path) -> PathBuf {
+    let folder = path.parent().and_then(|dir| std::fs::canonicalize(dir).ok());
+    folder.zip(path.file_name()).map_or_else(|| path.to_path_buf(), |(dir, name)| dir.join(name))
 }
 
 /// How a login manager is started.
@@ -569,6 +600,40 @@ fn executable_position(words: &[&str], i: usize) -> bool {
     *before == "--" || env_assignment_before(words, i) || WRAPPERS.contains(&base) || cage_program(words, i)
 }
 
+/// The programs a greetd command needs: its first one and, behind each
+/// wrapper that only starts another (`env`, `cage`, `dbus-run-session`, the
+/// shell's `exec`), the one it starts.
+pub(crate) fn programs(words: &[String]) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut words = words.iter().map(String::as_str).peekable();
+    while let Some(word) = words.next() {
+        let base = word.rsplit('/').next().unwrap_or(word);
+        // The options whose value is the next word.
+        let valued: &[&str] = match base {
+            "exec" => &["-a"],
+            "env" => &["-u", "--unset", "-C", "--chdir"],
+            "cage" => &["-m"],
+            "dbus-run-session" => &["--config-file", "--dbus-daemon"],
+            _ => {
+                found.push(word);
+                break;
+            }
+        };
+        if base != "exec" {
+            found.push(word);
+        }
+        let mut options = true;
+        while let Some(next) = words.next_if(|w| options && w.starts_with('-') || base == "env" && is_env_assignment(w)) {
+            if next == "--" {
+                options = false;
+            } else if valued.contains(&next) {
+                words.next();
+            }
+        }
+    }
+    found
+}
+
 /// Whether `option` is how Niri or Hyprland is given its config file.
 fn config_option(option: &str) -> bool {
     matches!(option, "-c" | "--config")
@@ -671,7 +736,7 @@ pub fn missing_for(root: &SysRoot, m: &LoginManager, kiosk: Kiosk, family: Famil
 
 /// [`missing_for`] with the command greetd runs now: the programs it names
 /// by their full path are there for that greeter, wherever they are.
-pub(crate) fn missing_with(root: &SysRoot, m: &LoginManager, kiosk: Kiosk, family: Family, command: Option<&str>) -> Vec<Missing> {
+fn missing_with(root: &SysRoot, m: &LoginManager, kiosk: Kiosk, family: Family, command: Option<&str>) -> Vec<Missing> {
     let running = command.filter(|c| greeter_in_command(c) == Some(m.id)).map(command_words).unwrap_or_default();
     let has = |name: &str| root.has_binary(name) || running.iter().any(|w| w.starts_with('/') && w.rsplit('/').next() == Some(name) && root.path(w).is_file());
     let mut out = Vec::new();
@@ -745,7 +810,7 @@ pub fn detect(root: &SysRoot) -> Detection {
 
 /// Where to change a login screen the system chooses itself
 /// ([`Detection::fixed`]).
-pub(crate) fn fixed_note(d: &Detection) -> String {
+fn fixed_note(d: &Detection) -> String {
     if d.family == Family::NixOS {
         return "NixOS chooses the login screen in its own configuration (Mandara Login: programs.mandara.greeter.enable = true;). Change it there, then rebuild.".into();
     }
@@ -792,14 +857,16 @@ fn toml_string(s: &str) -> String {
     toml::Value::String(s.to_string()).to_string()
 }
 
-/// The table a header line opens (`[default_session]` → `default_session`).
-fn header_name(line: &str) -> Option<&str> {
+/// The table a header line opens, however its name is quoted
+/// (`['default_session'] # …` → `default_session`). Any other header is
+/// returned as it is written.
+fn header_name(line: &str) -> Option<String> {
     let t = line.trim();
-    if !t.starts_with('[') || t.starts_with("[[") {
+    if !t.starts_with('[') {
         return None;
     }
-    let end = t.find(']')?;
-    Some(t[1..end].trim())
+    let (name, inner) = toml::from_str::<toml::Table>(t).ok()?.into_iter().next()?;
+    Some(if inner.as_table().is_some_and(toml::Table::is_empty) { name } else { t.to_string() })
 }
 
 /// The key a `key = value` line assigns.
@@ -809,7 +876,7 @@ fn line_key(line: &str) -> Option<&str> {
         return None;
     }
     let (k, _) = t.split_once('=')?;
-    Some(k.trim().trim_matches('"'))
+    Some(k.trim().trim_matches(['"', '\'']))
 }
 
 /// Sets `[default_session] command` in greetd's config text, keeping every
@@ -1365,6 +1432,7 @@ impl SwitchPlan {
             files: Vec::new(),
             left_groups: Vec::new(),
             refresh: self.refresh_only,
+            undone: false,
         };
         // The console drop-in is backed up with the switch, so restoring it
         // puts back (or removes) the drop-in too.
@@ -1524,6 +1592,10 @@ pub struct Manifest {
     /// `restore <id>` can still use it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refresh: bool,
+    /// What this backup was made for doesn't hold: this backup or an older
+    /// one was restored since, or an uninstall didn't get to its end.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub undone: bool,
 }
 
 /// A user the change took out of a group.
@@ -1579,7 +1651,7 @@ impl Backup {
 
     pub(crate) fn save(&self) -> Result<(), String> {
         let text = toml::to_string(&self.manifest).map_err(|e| e.to_string())?;
-        std::fs::write(self.dir.join(MANIFEST), text).map_err(|e| format!("writing the backup manifest: {e}"))
+        write_atomic(&self.dir.join(MANIFEST), &text).map_err(|e| format!("writing the backup manifest: {e}"))
     }
 
     pub(crate) fn logical_dir(&self) -> String {
@@ -1611,6 +1683,9 @@ fn put_back(root: &SysRoot, manifest: &Manifest, copies: &[Option<String>]) -> R
         let p = root.path(&f.path);
         match copy {
             Some(text) => {
+                if let Some(parent) = p.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+                }
                 write_atomic(&p, text)?;
                 done.push(format!("restored {}", f.path));
             }
@@ -1623,6 +1698,29 @@ fn put_back(root: &SysRoot, manifest: &Manifest, copies: &[Option<String>]) -> R
         }
     }
     Ok(done)
+}
+
+/// Notes that the switches and uninstalls backed up in `from` and after it
+/// are undone: `from` was just restored, so the system is as it was before
+/// them.
+fn mark_undone(root: &SysRoot, from: &str) -> Result<(), String> {
+    let base = root.path(BACKUP_DIR);
+    for (id, dir) in backup_dirs(root) {
+        if id.as_str() < from || dir.parent() != Some(base.as_path()) {
+            continue;
+        }
+        let Ok((manifest, _)) = read_backup(&base, &id) else { continue };
+        if !manifest.undone && changes_login_screen(&manifest) {
+            Backup { id, dir, manifest: Manifest { undone: true, ..manifest } }.save()?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `manifest` is a switch's or an uninstall's, not an update's
+/// refresh or a keyring or power-rule change.
+pub(crate) fn changes_login_screen(manifest: &Manifest) -> bool {
+    !manifest.refresh && (find(&manifest.target).is_some() || manifest.target == crate::uninstall::BACKUP_TARGET)
 }
 
 /// Backup ids under `root`, oldest first.
@@ -1821,7 +1919,7 @@ impl RestorePlan {
         if manifest.units_switched && !manifest.undo.is_empty() {
             // Only the service commands that switch writes, never another
             // program, unit or rc variable.
-            if let Some(c) = manifest.undo.iter().find(|c| !expected_undo(root, c, &units)) {
+            if let Some(c) = manifest.undo.iter().find(|c| !expected_undo(root, c, &units) && !crate::uninstall::turned_on_text_login(root, &manifest, c)) {
                 return Err(format!("backup {id}: unexpected undo command `{}`", c.join(" ")));
             }
             commands.clone_from(&manifest.undo);
@@ -1843,6 +1941,8 @@ impl RestorePlan {
             let _ = writeln!(s, "  Undoes a `greeter keyring-unlock` change.");
         } else if self.manifest.target == crate::power_rule::BACKUP_TARGET {
             let _ = writeln!(s, "  Undoes a `greeter power-rule` change.");
+        } else if self.manifest.target == crate::uninstall::BACKUP_TARGET {
+            let _ = writeln!(s, "  {}", mandara_i18n::t("Undoes the uninstall of Mandara Login."));
         } else if self.manifest.refresh {
             let _ = writeln!(s, "  Undoes an update's refresh of {}.", find(&self.manifest.target).map_or(self.manifest.target.as_str(), |m| m.name));
         } else {
@@ -1895,6 +1995,9 @@ impl RestorePlan {
         // Back to Mandara Login after an uninstall: its files stay.
         if GreetdConfig::read(root).command.as_deref().is_some_and(runs_mandara) {
             crate::uninstall::keep_files(root.base())?;
+        }
+        if changes_login_screen(&self.manifest) {
+            mark_undone(root, &self.id)?;
         }
         if apply {
             for c in &self.commands {

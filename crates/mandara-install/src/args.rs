@@ -126,7 +126,7 @@ pub struct UninstallArgs {
     pub dry_run: bool,
     /// Leave Mandara Login as the login screen. Without this, the login
     /// screen used before it comes back.
-    #[arg(long)]
+    #[arg(long, help = mandara_i18n::t("Keep Mandara Login as your login screen. Otherwise the one you used before comes back."))]
     pub keep_login_screen: bool,
 }
 
