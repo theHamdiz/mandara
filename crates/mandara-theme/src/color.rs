@@ -124,7 +124,7 @@ impl Color {
 
     /// [`Self::mix`], but as see-through as this colour is.
     pub fn tinted(self, other: Color, t: f32) -> Self {
-        self.with_alpha(1.0).mix(other, t).fade(self.alpha())
+        self.with_alpha(1.0).mix(other, t).with_alpha(self.alpha())
     }
 
     pub fn with_lightness(self, lightness: f32) -> Self {
@@ -503,6 +503,7 @@ mod tests {
     fn a_tinted_veil_stays_a_veil() {
         let (card, ink) = (Color::hex("#223344"), Color::hex("#ffcc00"));
         assert_eq!(card.tinted(ink, 0.3), card.mix(ink, 0.3), "a solid card mixes as before");
+        assert_eq!(card.tinted(ink.with_alpha(0.5), 0.3).alpha(), 1.0, "a see-through tint leaves it solid");
         let veil = card.with_alpha(0.1).tinted(ink, 0.3);
         assert!((veil.alpha() - 0.1).abs() < 1e-6);
         assert!((veil.lightness() - card.mix(ink, 0.3).lightness()).abs() < 1e-6);

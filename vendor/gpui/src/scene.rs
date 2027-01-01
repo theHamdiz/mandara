@@ -1519,7 +1519,8 @@ pub struct LensSprite {
     pub order: DrawOrder,
     /// [`EdgeFadeId`] of the scroll fade it is in.
     pub fade: u32,
-    /// Around both drops.
+    /// Around all it covers: both drops and the fillet between them, or the
+    /// body alone.
     pub bounds: Bounds<ScaledPixels>,
     /// Clip of the primitive.
     pub content_mask: ContentMask<ScaledPixels>,
@@ -1540,6 +1541,10 @@ pub struct LensSprite {
     /// Device pixels per logical pixel.
     pub scale: f32,
 }
+
+/// How far the fillet between two drops may lie beside both, for each pixel
+/// of its radius.
+const FILLET: f32 = 0.3;
 
 impl LensSprite {
     /// Whether it shows anything of what is under it differently. Glass that
@@ -1564,7 +1569,7 @@ impl LensSprite {
         Self {
             order: 0,
             fade: 0,
-            bounds: if drop.is_empty() { body } else { body.union(&drop) },
+            bounds: if drop.is_empty() { body } else { body.union(&drop).dilate(ScaledPixels(1. + FILLET * lens.optics.merge.scale(scale).0.max(0.))) },
             content_mask,
             body,
             corner_radii: lens.corner_radii.scale(scale),
@@ -2368,7 +2373,9 @@ mod tests {
         let batches: Vec<_> = scene.batches().map(|batch| format!("{batch:?}")).collect();
         assert_eq!(batches, ["Lenses(0..2)", "Lenses(2..3)"]);
         let wide = scene.lenses.iter().find(|lens| !lens.drop.is_empty()).unwrap();
-        assert_eq!((wide.bounds.left(), wide.bounds.right()), (ScaledPixels(30.), ScaledPixels(66.)));
+        // (Both drops and the room their fillet may take beside them.)
+        let room = 1. + FILLET * 9.;
+        assert_eq!((wide.bounds.left(), wide.bounds.right()), (ScaledPixels(30. - room), ScaledPixels(66. + room)));
         assert!(size_of::<Primitive>() <= size_of::<Quad>() + 8);
     }
 

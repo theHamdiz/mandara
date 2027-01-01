@@ -774,7 +774,9 @@ Where it can't be, such glass is drawn with its colour and light alone.
   and the uniform block) and, in the headless renderer, those whose names
   contain `glass`, `lens` or `pane`: bending, light alone, joined drops, frost,
   held highlights, clipping, opacity, glass on glass, what is released and
-  when. `LENS_SHEET=sheet.png LENS_PICTURE=wallpaper.png cargo test lens --
+  when. In the copy [Tests](#tests) sets up, `LENS_SHEET=sheet.png
+  LENS_PICTURE=wallpaper.png cargo test --manifest-path
+  /tmp/zt/crates/gpui_wgpu/Cargo.toml --features test-support lens_sheet --
   --ignored` draws samples over a picture.
 
 ## 36. Windows share large images (`wgpu_atlas.rs`, `wgpu_context.rs`)

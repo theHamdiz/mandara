@@ -185,8 +185,8 @@ impl Plan {
             return;
         }
         let joined = !lens.drop.is_empty() && lens.drop_radius.0 >= 0.0;
-        // The fillet between two drops may lie a little beside both.
-        let grow = 1.0 + if joined { lens.optics.merge.0.max(0.0) * 0.3 } else { 0.0 };
+        // (Two drops come with room for their fillet and its soft edge.)
+        let grow = if joined { 0.0 } else { 1.0 };
         let (b, m) = (&lens.bounds, &lens.content_mask.bounds);
         let min = [b.origin.x.0 - grow, b.origin.y.0 - grow];
         let max = [b.right().0 + grow, b.bottom().0 + grow];
