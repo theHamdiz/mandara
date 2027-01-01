@@ -22,6 +22,7 @@ use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_i18n::{t, tf};
 use mandara_services::icons::install::ImportSource;
 use mandara_theme::{Color, MandaraPalette};
+use mandara_ui::components::notice::{ERROR_LINES, Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::icons::icon;
 
@@ -178,7 +179,7 @@ pub(super) fn glass_card(id: impl Into<SharedString>, tint: Color, amount: f32, 
         .relative()
         .top(px(-LIFT_PX * amount))
         .rounded(px(RADIUS_22_PX))
-        .bg(mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container, p.surface_container.mix(tint, CARD_TINT + CARD_TINT * amount)))
+        .bg(mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container, p.surface_container.tinted(tint, CARD_TINT + CARD_TINT * amount)))
         .shadow(mandara_core::glass_rim(p.specular_rim_light.with_alpha(ALPHA_60 + (1.0 - ALPHA_60) * amount.min(1.0)), p.specular_rim_shadow))
 }
 
@@ -193,9 +194,9 @@ pub(super) fn progress_bar(permille: u32, p: &MandaraPalette) -> gpui::Div {
     )
 }
 
-/// An error line with its icon.
+/// What went wrong with one of them.
 pub(super) fn error_row(text: String, p: &MandaraPalette) -> gpui::Div {
-    div().row().items_start().gap(px(SPACE_6_PX)).child(icon("alert", ICON_13_PX, p.urgent_coral)).child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.urgent_coral.hsla()).child(mandara_ui::bidi::paragraph(text)))
+    notice(Level::Error, text).lines(ERROR_LINES).draw(p)
 }
 
 /// A GitHub star count in words ("4.2k stars"), no star glyph.
@@ -260,7 +261,7 @@ impl StudioView {
     }
 
     /// The search field of `kind`'s tab (made on first use).
-    pub(super) fn gallery_search(&mut self, kind: ImportKind, placeholder: String, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn gallery_search(&mut self, kind: ImportKind, placeholder: String, cx: &mut Context<Self>) -> AnyElement {
         let field = match st(cx).searches.get(&kind) {
             Some((f, _)) => f.clone(),
             None => {
@@ -280,20 +281,13 @@ impl StudioView {
                         }),
                         cx,
                     )
+                    .search()
                 });
                 st(cx).searches.insert(kind, (f.clone(), Rc::from("")));
                 f
             }
         };
-        div()
-            .w(px(SEARCH_W_PX))
-            .max_w_full()
-            .row()
-            .items_center()
-            .gap(px(SPACE_8_PX))
-            .child(icon("search", ICON_15_PX, p.on_surface_variant))
-            .child(div().flex_1().min_w(px(0.0)).child(field))
-            .into_any_element()
+        div().w(px(SEARCH_W_PX)).max_w_full().child(field).into_any_element()
     }
 
     /// A row of filter chips; `on_pick(index)` selects one.

@@ -36,6 +36,7 @@ use mandara_services::sound_themes::catalog::{CATALOG, SIGNATURE, SoundTheme};
 use mandara_services::sound_themes::{self, ThemeInfo, install};
 use mandara_services::sounds::{self, PEAKS, Played, SoundEvent};
 use mandara_theme::{Color, MandaraPalette};
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::icons::icon;
 use mandara_ui::plugins::lifecycle::Action;
@@ -538,7 +539,7 @@ impl StudioView {
                     });
                 }),
                 cx,
-            )
+            ).search()
         });
         st(cx).search = Some(field.clone());
         field
@@ -612,7 +613,7 @@ impl StudioView {
         let details = button("sound-gate-details", "info", t("Details"), false, p).tab_index(0).on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_plugin(ID, ModalView::Detail, window, cx)));
         div()
             .rounded(px(RADIUS_26_PX))
-            .bg(mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container, p.surface_container.mix(p.primary_container, ALPHA_35)))
+            .bg(mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container, p.surface_container.tinted(p.primary_container, ALPHA_35)))
             .p(px(SPACE_22_PX))
             .row()
             .flex_col()
@@ -657,13 +658,13 @@ impl StudioView {
         let playing = Self::sound_playing(&shown, window, cx);
         let peaks = playing.as_ref().map(|(pk, ..)| *pk).unwrap_or_else(|| idle_peaks(&shown));
         let wave = wave_strip(&peaks, playing.as_ref().map(|(_, pr, _)| *pr), playing.is_some(), tint, p);
-        let off = (!cfg.sounds.enabled).then(|| div().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.warning_amber.hsla()).child(mandara_ui::bidi::paragraph(t("Mandara's own sounds are off: switch Shell sounds on below to hear them on events."))));
+        let off = (!cfg.sounds.enabled).then(|| notice(Level::Info, t("Mandara's own sounds are off: switch Shell sounds on below to hear them on events.")).draw(p));
         let rows = self.rows_plain(registry::in_section(registry::Section::Audio).filter(|s| s.group == registry::alert_settings::SOUNDS && s.path != "/sounds/theme"), self.panel_w() - 2.0 * SPACE_16_PX, cfg, p, cx);
         let panel = div()
             .flex_1()
             .min_w(px(0.0))
             .rounded(px(RADIUS_22_PX))
-            .bg(mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container, p.surface_container.mix(p.primary_container, ALPHA_35)))
+            .bg(mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container, p.surface_container.tinted(p.primary_container, ALPHA_35)))
             .p(px(SPACE_16_PX))
             .row()
             .flex_col()
@@ -974,7 +975,7 @@ impl StudioView {
             div().h(px(PROGRESS_H_PX)).w_full().rounded_full().bg(p.surface_container_high.hsla()).child(div().h_full().w(gpui::relative((pm.min(PERMILLE as u32) as f32 / PERMILLE).max(PROGRESS_MIN))).rounded_full().bg(mandara_core::oklab_gradient(HORIZONTAL_DEG, p.accent_gradient_start, p.accent_gradient_end)))
         });
         let error_row = error.map(|e| {
-            div().row().items_start().gap(px(SPACE_6_PX)).child(icon("alert", ICON_13_PX, p.urgent_coral)).child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.urgent_coral.hsla()).child(mandara_ui::bidi::paragraph(e)))
+            notice(Level::Error, e).draw(p)
         });
         let preview_first = {
             let theme = name.clone();

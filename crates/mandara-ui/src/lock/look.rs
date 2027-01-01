@@ -149,10 +149,11 @@ impl LockLook {
         Self {
             cfg: {
                 let mut lock = cfg.lock.clone();
+                lock.design = cfg.lock_design();
                 lock.widgets.normalize();
                 lock
             },
-            widget_fonts: widget_fonts(&cfg.typography),
+            widget_fonts: widget_fonts(&cfg.drawn_typography()),
             time_pattern: cfg.datetime.lock_time_pattern(cfg.general.clock_24h),
             date_pattern: (!custom_date.is_empty()).then(|| custom_date.to_string()),
             clock_24h: cfg.general.clock_24h,

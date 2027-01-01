@@ -10,6 +10,10 @@
 //!   controls at the end; on a narrow page the controls drop under the
 //!   text instead of squeezing it.
 //! * [`status`]: a dot and a word: the one place a row shows a colour.
+//!
+//! In Material 3 a group is an expressive list instead: every row a
+//! [`segment`] of its own, a hair apart, with the group's large corners at
+//! its ends.
 
 use gpui::{
     AnyElement, Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, div,
@@ -19,9 +23,47 @@ use mandara_core::ToGpui;
 use mandara_theme::{Color, MandaraPalette};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::components::surfaces::{CardSurface as _, Fill};
+use mandara_ui::components::surfaces::Surface as _;
 use mandara_ui::icons::icon;
+use mandara_ui::m3;
+use mandara_ui::style::ClipRounded as _;
 
 use crate::tokens::*;
+
+/// The gap between two segments of a Material list.
+pub(super) const SEGMENT_GAP_PX: f32 = m3::LIST_GAP;
+
+/// `row` as the `index`th of a Material list's `count` segments.
+pub(super) fn segment(row: impl IntoElement, index: usize, count: usize, p: &MandaraPalette) -> Div {
+    div()
+        .w_full()
+        .flex_none()
+        .with_corners(m3::segment_corners(index, count))
+        .bg(p.surface_container.hsla())
+        .clip_rounded()
+        .child(row)
+}
+
+/// The least height of a row and its padding above and below.
+fn row_heights() -> (f32, f32) {
+    if m3::on() { (MATERIAL_ROW_MIN_H_PX, MATERIAL_ROW_PAD_Y_PX) } else { (GROUP_ROW_MIN_H_PX, GROUP_ROW_PAD_Y_PX) }
+}
+
+/// A row's title, in `el`.
+pub(super) fn titled(el: Div) -> Div {
+    if m3::on() { m3::set(el, m3::BODY_LARGE) } else { el.text_size(px(TEXT_13_5_PX)).font_weight(FontWeight::MEDIUM) }
+}
+
+/// The quiet words under it.
+pub(super) fn captioned(el: Div, p: &MandaraPalette) -> Div {
+    let el = el.text_color(p.on_surface_variant.hsla());
+    if m3::on() { m3::set(el, m3::BODY_MEDIUM) } else { el.text_size(px(TEXT_12_PX)).line_height(px(CAPTION_LINE_PX)) }
+}
+
+/// A section's title, in `el`.
+pub(super) fn section_title(el: Div, p: &MandaraPalette) -> Div {
+    if m3::on() { m3::set(el, m3::TITLE_SMALL).text_color(p.primary.hsla()) } else { el.text_size(px(TEXT_15_PX)).font_weight(FontWeight::SEMIBOLD) }
+}
 
 /// A group's corner radius: the card design's, or Studio's own.
 pub(super) fn radius() -> f32 {
@@ -31,6 +73,11 @@ pub(super) fn radius() -> f32 {
 /// An inset group: `rows` on one surface, divided by hairlines that start
 /// after the rows' icons (`inset`: they have one).
 pub(super) fn group(rows: Vec<AnyElement>, inset: bool, p: &MandaraPalette) -> Div {
+    if m3::on() {
+        let count = rows.len();
+        let rows = rows.into_iter().enumerate().map(|(i, row)| segment(row, i, count, p));
+        return div().w_full().row().flex_col().gap(px(SEGMENT_GAP_PX)).children(rows);
+    }
     let line = hairline(p);
     let start = if inset {
         GROUP_ROW_PAD_X_PX + GROUP_MARK_PX + GROUP_ROW_GAP_PX
@@ -88,12 +135,7 @@ pub(super) fn header(
                 .flex_col()
                 .cross_start()
                 .gap(px(SPACE_3_PX))
-                .child(
-                    div()
-                        .text_size(px(TEXT_15_PX))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(mandara_ui::bidi::paragraph(title.into())),
-                )
+                .child(section_title(div(), p).child(mandara_ui::bidi::paragraph(title.into())))
                 .when_some(caption, |el, c| {
                     el.child(
                         div()
@@ -327,11 +369,7 @@ impl Row {
     /// The row; with `stack` (a narrow page) its controls go under the text.
     pub fn render(self, stack: bool, mono: SharedString, p: &MandaraPalette) -> AnyElement {
         let caption = self.caption.map(|c| {
-            div()
-                .w_full()
-                .text_size(px(TEXT_12_PX))
-                .line_height(px(CAPTION_LINE_PX))
-                .text_color(p.on_surface_variant.hsla())
+            captioned(div().w_full(), p)
                 .when(!self.wrap, |el| el.truncate().text_start().child(c.clone()))
                 .when(self.wrap, |el| el.child(mandara_ui::bidi::paragraph(c)))
         });
@@ -345,11 +383,7 @@ impl Row {
             .cross_start()
             .gap(px(SPACE_3_PX))
             .child(
-                div()
-                    .w_full()
-                    .text_size(px(TEXT_13_5_PX))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(mandara_ui::bidi::paragraph(self.title)),
+                titled(div().w_full()).child(mandara_ui::bidi::paragraph(self.title)),
             )
             .children(caption)
             .children(slot);
@@ -382,11 +416,12 @@ impl Row {
             .gap(px(GROUP_ROW_GAP_PX))
             .children(self.glyph.map(|g| mark(g, if self.accent { p.primary } else { p.on_surface_variant })))
             .child(text);
+        let (min_h, pad_y) = row_heights();
         let row = div()
             .w_full()
-            .min_h(px(GROUP_ROW_MIN_H_PX))
+            .min_h(px(min_h))
             .px(px(GROUP_ROW_PAD_X_PX))
-            .py(px(GROUP_ROW_PAD_Y_PX))
+            .py(px(pad_y))
             .row();
         if stack && has_trailing {
             let indent = if self.glyph.is_some() {
@@ -424,17 +459,10 @@ pub(super) fn empty(
         .cross_start()
         .gap(px(SPACE_3_PX))
         .child(
-            div()
-                .text_size(px(TEXT_13_5_PX))
-                .font_weight(FontWeight::MEDIUM)
-                .child(title.into()),
+            titled(div()).child(title.into()),
         )
         .child(
-            div()
-                .max_w(px(TEXT_MEASURE_PX))
-                .text_size(px(TEXT_12_PX))
-                .line_height(px(LEADING_17_PX))
-                .text_color(p.on_surface_variant.hsla())
+            captioned(div().max_w(px(TEXT_MEASURE_PX)), p)
                 .child(mandara_ui::bidi::paragraph(caption)),
         )
         .into_any_element()
@@ -449,11 +477,12 @@ pub(super) fn notice_row(
     caption: impl Into<SharedString>,
     p: &MandaraPalette,
 ) -> AnyElement {
+    let (min_h, pad_y) = row_heights();
     div()
         .w_full()
-        .min_h(px(GROUP_ROW_MIN_H_PX))
+        .min_h(px(min_h))
         .px(px(GROUP_ROW_PAD_X_PX))
-        .py(px(GROUP_ROW_PAD_Y_PX))
+        .py(px(pad_y))
         .row()
         .items_center()
         .gap(px(GROUP_ROW_GAP_PX))
@@ -467,17 +496,10 @@ pub(super) fn notice_row(
                 .cross_start()
                 .gap(px(SPACE_3_PX))
                 .child(
-                    div()
-                        .text_size(px(TEXT_13_5_PX))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(mandara_ui::bidi::paragraph(title.into())),
+                    titled(div()).child(mandara_ui::bidi::paragraph(title.into())),
                 )
                 .child(
-                    div()
-                        .max_w(px(TEXT_MEASURE_PX))
-                        .text_size(px(TEXT_12_PX))
-                        .line_height(px(LEADING_17_PX))
-                        .text_color(p.on_surface_variant.hsla())
+                    captioned(div().max_w(px(TEXT_MEASURE_PX)), p)
                         .child(mandara_ui::bidi::paragraph(caption)),
                 ),
         )

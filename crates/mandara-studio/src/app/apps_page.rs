@@ -21,6 +21,7 @@
 //! * **Launching** — launch prefix, systemd scopes, the terminal for
 //!   terminal apps, and window → app matches for icons.
 
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -528,7 +529,7 @@ impl StudioView {
             let s = st(cx);
             (s.installed.clone(), s.installed_loading, s.source_filter, s.show_helpers, s.show_all)
         };
-        let search = form::input("apps-installed-search", t("Search apps by name or id"), false, cx);
+        let search = form::search("apps-installed-search", t("Search apps by name or id"), cx);
         let q = form::value("apps-installed-search", cx).to_lowercase();
         let hidden = &cfg.launcher.hidden;
         let is_hidden = |a: &InstalledApp| hidden.iter().any(|h| h.eq_ignore_ascii_case(a.app.stem()));
@@ -600,7 +601,6 @@ impl StudioView {
                     .row()
                     .items_center()
                     .gap(px(SPACE_12_PX))
-                    .child(icon("search", ICON_16_PX, p.on_surface_variant))
                     .child(div().flex_1().min_w(px(0.0)).child(search))
                     .child(
                         div()
@@ -1105,7 +1105,7 @@ impl StudioView {
                         .child(div().row().flex_wrap().gap(px(SPACE_6_PX)).children(plan.also_removes.iter().map(|n| badge(n.clone(), p.warning_amber))));
                 }
                 if let Some(n) = &plan.preview_note {
-                    what = what.child(div().text_size(px(TEXT_12_PX)).text_color(p.warning_amber.hsla()).child(n.clone()));
+                    what = what.child(notice(Level::Warning, n.clone()).draw(p));
                 }
                 body = body.child(card(p).p(px(SPACE_14_PX)).bg(p.surface_container.hsla()).child(what));
                 // Cautions: an extra yes.
@@ -1236,7 +1236,7 @@ impl StudioView {
                                 .w(px(w))
                                 .max_h(px(h))
                                 .rounded(px(RADIUS_26_PX))
-                                .bg(p.surface_container_low.hsla())
+                                .bg(mandara_ui::glass::opaque(p.surface_container_low, p).hsla())
                                 .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(ALPHA_35), offset: point(px(0.0), px(DIALOG_SHADOW_Y_PX)), blur_radius: px(DIALOG_SHADOW_BLUR_PX), spread_radius: px(0.0), inset: false }])
                                 .row()
                                 .flex_col()
@@ -1561,7 +1561,7 @@ impl StudioView {
             ));
         }
         // Add: an installed app (search) or a command.
-        let search = form::input("autostart-search", t("Add an app: search by name"), false, cx);
+        let search = form::search("autostart-search", t("Add an app: search by name"), cx);
         let q = form::value("autostart-search", cx).to_lowercase();
         let results = (!q.is_empty()).then(|| {
             div().row().flex_wrap().gap(px(SPACE_6_PX)).children(

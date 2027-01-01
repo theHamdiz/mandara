@@ -40,13 +40,6 @@ use crate::slider_visualizer::External;
 // Spacing steps and text sizes live in `crate::kit::{tokens, text}`; these
 // are the panel-specific ones. Alpha pairs are `(dark, light)` theme.
 
-// The old names, until every panel uses the ones below.
-pub const SECTION_H_PX: f32 = 18.0;
-pub const HEADER_H: f32 = 38.0;
-pub const HEADER_CHIP_PX: f32 = 36.0;
-pub const PILL_H_PX: f32 = 28.0;
-pub const CHIP_H_PX: f32 = 24.0;
-
 /// Corner radius of a chromatic-glass card.
 pub const CARD_RADIUS_PX: f32 = 18.0;
 /// Smallest radius a card nested in a panel may get.

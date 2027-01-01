@@ -280,7 +280,7 @@ fn build_screen_with_config(demo: bool, deadline: Option<Instant>, minimal: bool
     let palette = if minimal {
         mandara_theme::engine::default_palette(dark)
     } else {
-        ThemeEngine::new(cfg.theme.source.clone(), dark, cfg.theme.adjustments).target().clone()
+        ThemeEngine::new(cfg.theme.source.clone(), dark, cfg.palette_adjustments()).target().clone()
     };
     let user = current_user();
     let make: fn() -> Box<dyn Authenticator> = if demo {
@@ -288,7 +288,7 @@ fn build_screen_with_config(demo: bool, deadline: Option<Instant>, minimal: bool
     } else {
         || Box::new(PamAuthenticator::system())
     };
-    let typography = if minimal { mandara_config::TypographyConfig::default() } else { cfg.typography.clone() };
+    let typography = if minimal { mandara_config::TypographyConfig::default() } else { cfg.drawn_typography().into_owned() };
     let mut screen = LockScreen::new(
         demo,
         palette,

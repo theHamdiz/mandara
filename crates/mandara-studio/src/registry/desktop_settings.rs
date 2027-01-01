@@ -39,6 +39,7 @@ pub(crate) const SLIDER_VISUALIZER_STYLE: &[(&str, &str)] = &[("bars", tk("Spect
 pub(crate) const SLIDER_VISUALIZER_RATE: &[(&str, &str)] = &[("display", tk("Every screen refresh")), ("60fps", tk("60 frames a second")), ("30fps", tk("30 frames a second"))];
 /// The other component designs, each in its design's `ALL` order
 /// (`mandara_config::components`).
+const DESIGN_LANGUAGE: &[(&str, &str)] = &[("mandara", "Mandara"), ("liquid-glass", tk("Liquid glass")), ("material", tk("Material 3"))];
 pub(crate) const BUTTON_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("square", tk("Square")), ("expressive", tk("Expressive")), ("cut", tk("Cut")), ("elevated", tk("Elevated")), ("glass", tk("Glass")), ("leaf", tk("Leaf"))];
 pub(crate) const TOGGLE_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("material", tk("Material")), ("expressive", tk("Expressive")), ("round", tk("Round")), ("slim", tk("Slim")), ("tile", tk("Squared"))];
 pub(crate) const INPUT_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("filled", tk("Filled")), ("outlined", tk("Outlined")), ("pill", tk("Pill")), ("underline", tk("Underline")), ("inset", tk("Inset"))];
@@ -85,6 +86,8 @@ pub(crate) const TRANSITION: &[(&str, &str)] = &[
 /// The Sketch transition's group (Wallpaper → Fit & effects, and the
 /// Motion page's Wallpaper change card).
 pub(crate) const SKETCH_GROUP: &str = tk("Sketch transition");
+/// Themes' group of liquid glass, drawn under the design languages.
+pub(crate) const GLASS: &str = tk("Liquid glass");
 const SKETCH_INK: &[(&str, &str)] = &[("accent", tk("Theme accent")), ("ink", tk("Ink black")), ("white", tk("White")), ("wallpaper", tk("The wallpaper's own colour"))];
 const SKETCH_ORDER: &[(&str, &str)] = &[("subject", tk("Subject first, then the background")), ("top-down", tk("Top to bottom")), ("center", tk("From the centre")), ("pointer", tk("From the pointer"))];
 const SKETCH_FILL: &[(&str, &str)] = &[("fade", tk("Fade in")), ("bleed", tk("Watercolour bleed from the lines")), ("wipe", tk("Wipe along the strokes"))];
@@ -253,6 +256,15 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Themes, tk("Ink"), "/style/ink/shadow", tk("Hard shadow"), tk("A crisp offset shadow in ink instead of the soft one; 0 keeps the soft shadows"), slider(0.0, 10.0, 0.5, " px")),
         s(Themes, tk("Ink"), "/style/ink/bubbles", tk("Speech-bubble notifications"), tk("Notifications pop up as comic speech bubbles, their tail toward the notification corner"), Toggle),
         s(Themes, tk("Ink"), "/style/ink/texture", tk("Shading texture"), tk("Halftone dots or pen hatching in the far corner of panels, the launcher and notifications"), Choice(INK_TEXTURE)),
+        s(Themes, tk("Design language"), "/style/language", tk("Design language"), tk("What everything Mandara draws is made of. Switching back leaves your other choices as they were"), Choice(DESIGN_LANGUAGE)),
+        s(Themes, GLASS, "/style/glass/controls", tk("Glass controls"), tk("Buttons, sliders, switches and choices are liquid glass; what you move lifts off and bends what it passes"), Toggle),
+        s(Themes, GLASS, "/style/glass/bars", tk("Glass bars"), tk("Bars, islands, the dock and side bars are clear glass over your wallpaper"), Toggle),
+        s(Themes, GLASS, "/style/glass/panels", tk("Glass panels"), tk("Panels, the launcher, menus, notifications and Studio are clear glass over your wallpaper"), Toggle),
+        s(Themes, GLASS, "/style/glass/bend", tk("Bending"), tk("How far glass bends what is under it"), slider(0.0, 1.0, 0.05, "")),
+        s(Themes, GLASS, "/style/glass/dispersion", tk("Colour split"), tk("How far the colours part at the edge, like in a prism"), slider(0.0, 1.0, 0.05, "")),
+        s(Themes, GLASS, "/style/glass/light", tk("Edge light"), tk("How bright the light on the edge is"), slider(0.0, 1.0, 0.05, "")),
+        s(Themes, GLASS, "/style/glass/tint", tk("Milkiness"), tk("How much colour of its own the glass has"), slider(0.0, 1.0, 0.05, "")),
+        s(Themes, GLASS, "/style/glass/blur", tk("Frosting"), tk("How blurred things are behind the glass; 0 keeps them sharp"), slider(0.0, 1.0, 0.05, "")),
         s(Themes, COMPONENTS, "/style/slider_design", tk("Slider design"), tk("How the volume, brightness and mixer sliders look; thin sliders keep the classic look"), Choice(SLIDER_DESIGN)),
         s(Themes, COMPONENTS, "/style/slider_handle", tk("Slider handle"), tk("The upright line between a slider's fill and its track; None shows the fill alone"), Choice(SLIDER_HANDLE)),
         s(Themes, COMPONENTS, "/style/slider_visualizer", tk("Sliders as visualizers"), tk("The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain"), Choice(SLIDER_VISUALIZER)),

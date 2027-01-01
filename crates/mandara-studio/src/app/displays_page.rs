@@ -1118,7 +1118,7 @@ impl StudioView {
             .w(px(canvas_w))
             .h(px(CANVAS_H_PX))
             .rounded(px(RADIUS_16_PX))
-            .bg(p.surface_dim.hsla())
+            .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla())
             .overflow_hidden()
             .on_mouse_move(cx.listener(move |_, e: &MouseMoveEvent, _, cx| {
                 let s = st(cx);
@@ -1389,7 +1389,7 @@ impl StudioView {
                         .bg(if on {
                             p.primary.with_alpha(ALPHA_12).hsla()
                         } else {
-                            p.surface_container_high.with_alpha(ALPHA_60).hsla()
+                            p.surface_container_high.fade(ALPHA_60).hsla()
                         })
                         .border_2()
                         .border_color(if on {

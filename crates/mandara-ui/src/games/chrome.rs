@@ -31,7 +31,9 @@ pub const HEADER_H: f32 = 48.0;
 pub const BOARD_RADIUS: f32 = 16.0;
 pub const TOOLS_H: f32 = 44.0;
 const TOOL_ICON: f32 = 17.0;
-const TOOL_LABEL: f32 = text::CAPTION;
+fn tool_label() -> f32 {
+    text::caption()
+}
 const TOOL_RADIUS: f32 = 10.0;
 const BOX_RADIUS: f32 = 10.0;
 const BOX_PAD_X: f32 = 10.0;
@@ -92,6 +94,10 @@ impl Look<'_> {
 
     /// The colour of small words that lie on `plate`.
     pub fn quiet_on(&self, plate: Color) -> Color {
+        // (On glass the palette's own is ready for what shows through.)
+        if plate.alpha() < 1.0 {
+            return self.p.on_surface_variant;
+        }
         ensure_contrast(self.p.on_surface_variant, plate, READABLE)
     }
 
@@ -139,7 +145,7 @@ impl Look<'_> {
             .bg(self.p.surface_container_high.hsla())
             .when(enabled, |el| el.cursor_pointer().hover(|st| st.opacity(HOVER_OPACITY)).on_click(act))
             .when(!enabled, |el| el.opacity(OFF_OPACITY))
-            .child(icon(glyph, self.s(BUTTON) * crate::kit::metrics::ICON_BUTTON_GLYPH, self.p.on_surface_variant))
+            .child(icon(glyph, self.s(BUTTON) * crate::kit::metrics::icon_button_glyph(), self.p.on_surface_variant))
     }
 
     pub fn header(&self) -> Div {
@@ -173,7 +179,7 @@ impl Look<'_> {
             .when(enabled, |el| el.cursor_pointer().hover(move |st| st.bg(hover.hsla())).on_click(act))
             .when(!enabled, |el| el.opacity(OFF_OPACITY))
             .child(icon(glyph, self.s(TOOL_ICON), if on { self.accent } else { self.p.on_surface_variant }))
-            .child(div().max_w_full().truncate().text_size(self.small(TOOL_LABEL)).text_color(self.quiet_on(self.p.surface_container).hsla()).child(label.into()))
+            .child(div().max_w_full().truncate().text_size(self.small(tool_label())).text_color(self.quiet_on(self.p.surface_container).hsla()).child(label.into()))
     }
 
     /// A round-ended button; `main`: the one the eye should land on.
@@ -189,7 +195,7 @@ impl Look<'_> {
             .cursor_pointer()
             .text_size(self.small(TEXT))
             .font_features(tabular_nums())
-            .bg(if main { self.accent.hsla() } else { self.p.surface_container_high.mix(self.p.on_surface, CHIP_LIFT).hsla() })
+            .bg(if main { self.accent.hsla() } else { self.p.surface_container_high.tinted(self.p.on_surface, CHIP_LIFT).hsla() })
             .text_color(if main { self.on_accent().hsla() } else { self.p.on_surface.hsla() })
             .hover(|st| st.opacity(HOVER_OPACITY))
             .whitespace_nowrap()
@@ -356,6 +362,11 @@ impl<T: Played + Game> Frame<T> {
                 })
             }
         }
+    }
+
+    /// The view's colours in this `style`.
+    pub fn palette(&self, style: GameStyle, window: &mut Window, cx: &mut App) -> MandaraPalette {
+        sidebar_card::palette(&self.surface, style, window, cx)
     }
 
     /// Per-frame upkeep before the view draws at `card` size: focus as the

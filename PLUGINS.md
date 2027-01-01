@@ -422,6 +422,14 @@ A third-party panel opens at 360 × 380 px (or its `[panel]` size) with
 16 px of padding and a quiet line naming the plugin. One plugin instance
 backs every surface, so state you keep in the plugin is shared between them.
 
+**The design language decides how your nodes look.** People choose between
+Mandara's own surfaces, liquid glass and Material 3 for the whole shell, and your
+view follows: in Material 3 your buttons, choices, switches, sliders, groups,
+text sizes and corners become Material's. You write the same view for all three
+and there is nothing to detect. So use `tone` for what something means (`error`,
+`warning`, `accent`) instead of fixed colours, leave heights to the node, and let
+a column scroll when it could grow: Material's controls are taller.
+
 ## Desktop widgets
 
 A plugin can also put widgets on the desktop, next to Mandara's own clocks,

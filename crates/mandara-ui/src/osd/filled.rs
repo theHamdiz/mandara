@@ -16,6 +16,7 @@ use super::{BOOST_THRESHOLD, Body, Look, OsdEvent, OsdKind, PERCENT, pill_fill};
 use crate::bidi::Bidi as _;
 use crate::components::{ProgressDesign, badges, shapes::Shape};
 use crate::fonts::tabular_nums;
+use crate::glass::Bodied as _;
 use crate::icons::icon;
 use crate::kit::text;
 use crate::plugins::panel_fx::{elevation, surface_edge};
@@ -180,7 +181,7 @@ pub(super) fn card(event: &OsdEvent, value: f32, presence: f32, palette: &Mandar
         .w(sz(w))
         .h(sz(h))
         .rounded(px(radius))
-        .bg(top.hsla())
+        .bodied(look.behind, radius, top.hsla())
         .border(px(crate::plugins::panel_fx::edge_px()))
         .border_color(surface_edge(palette, look.rim).hsla())
         .shadow(elevation(palette, presence.clamp(0.0, 1.0)))
@@ -207,8 +208,8 @@ pub(super) fn card(event: &OsdEvent, value: f32, presence: f32, palette: &Mandar
             Body::Label => event.lines(),
         };
         // A toggle's detail stands under its title, a label's title over it.
-        let detail = small.map(|line| div().text_size(sz(text::LABEL)).text_color(inks.quiet.hsla()).truncate().child(line));
-        let main = div().text_size(sz(text::TITLE)).font_weight(FontWeight::SEMIBOLD).truncate().child(large);
+        let detail = small.map(|line| div().text_size(sz(text::label())).text_color(inks.quiet.hsla()).truncate().child(line));
+        let main = div().text_size(sz(text::title())).font_weight(FontWeight::SEMIBOLD).truncate().child(large);
         let lines = div().flex_1().min_w(px(0.0)).flex().flex_col().gap(sz(LINE_GAP_PX));
         let lines = if event.body() == Body::Toggle { lines.child(main).children(detail) } else { lines.children(detail).child(main) };
         let value = event.value();

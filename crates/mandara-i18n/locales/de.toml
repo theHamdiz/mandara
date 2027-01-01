@@ -184,6 +184,7 @@
 "Dark appearance" = "Dunkles Erscheinungsbild"
 "For what Mandara itself opens. Other apps go by “Opens files and links”." = "Für das, was Mandara selbst öffnet. Andere Apps richten sich nach „Öffnet Dateien und Links“."
 "Kept: {paths}" = "Behalten: {paths}"
+"Liquid glass decides how clear this is: Themes → Liquid glass" = "Flüssiges Glas bestimmt, wie klar das ist: Themen → Flüssiges Glas"
 "NetworkManager gave up (reason {reason})." = "NetworkManager hat aufgegeben (Grund {reason})."
 "Right-clicking empty bar space does nothing" = "Ein Rechtsklick auf freie Leistenfläche bewirkt nichts"
 "Something Mandara changed in another app couldn't be put back: {error}" = "Etwas, das Mandara in einer anderen App geändert hat, konnte nicht zurückgesetzt werden: {error}"

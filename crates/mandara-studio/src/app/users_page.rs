@@ -18,6 +18,7 @@
 //! running agent) asks for a password when needed. `mandara studio users
 //! --demo` swaps in an in-memory backend with fictional accounts.
 
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -1101,7 +1102,7 @@ impl UsersPage {
                             .w(px(w))
                             .max_h(px(h))
                             .rounded(px(RADIUS_26_PX))
-                            .bg(p.surface_container_low.hsla())
+                            .bg(mandara_ui::glass::opaque(p.surface_container_low, p).hsla())
                             .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(ALPHA_35), offset: point(px(0.0), px(DIALOG_SHADOW_Y_PX)), blur_radius: px(DIALOG_SHADOW_BLUR_PX), spread_radius: px(0.0), inset: false }])
                             .row()
                             .flex_col()
@@ -1554,7 +1555,7 @@ impl UsersPage {
             div().relative().size(px(full)).flex_none().child(div().absolute().left(px(EDITOR_RING)).top(px(EDITOR_RING)).child(content)).child(ring).into_any_element()
         };
         let preview: AnyElement = match &ed.choice {
-            AvatarChoice::Photo(prep) => photo_preview(prep, ed.crop, d, p.surface_container_low, p.primary),
+            AvatarChoice::Photo(prep) => photo_preview(prep, ed.crop, d, mandara_ui::glass::opaque(p.surface_container_low, p), p.primary),
             AvatarChoice::Preset(i) => ring_only(match ed.presets.get(*i) {
                 Some(path) => img(path.clone()).size(px(d)).rounded_full().into_any_element(),
                 None => monogram(&ed.initials, *i, d),
@@ -1757,21 +1758,12 @@ fn modal_width(viewport: Size<Pixels>) -> f32 {
 impl Render for UsersPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.reload_if_stale(cx);
-        let p = mandara_core::frame_palette(window, cx);
+        let p = mandara_ui::glass::surface_palette(window, cx);
         let viewport = window.viewport_size();
         let mut page = div().row().flex_col().gap(px(SPACE_20_PX));
         if self.is_demo() {
             page = page.child(
-                div()
-                    .px(px(SPACE_14_PX))
-                    .py(px(SPACE_10_PX))
-                    .rounded(px(RADIUS_14_PX))
-                    .row()
-                    .items_center()
-                    .gap(px(SPACE_10_PX))
-                    .bg(p.warning_amber.with_alpha(ALPHA_14).hsla())
-                    .child(icon("alert", ICON_15_PX, p.warning_amber))
-                    .child(div().flex_1().min_w(px(0.0)).text_color(p.warning_amber.hsla()).child(mandara_ui::bidi::paragraph(t("Demo mode: fictional accounts. Nothing on this computer changes.")))),
+                notice(Level::Info, t("Demo mode: fictional accounts. Nothing on this computer changes.")).draw(&p),
             );
         }
         page = page.child(self.header(&p, cx));

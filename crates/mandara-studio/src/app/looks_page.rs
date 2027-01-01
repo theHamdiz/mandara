@@ -58,7 +58,7 @@ use std::rc::Rc;
 
 /// Themes settings drawn by the galleries instead of as rows: light / dark
 /// (the gallery's header) and the wallpaper scheme (the wallpaper card).
-const SHOWN_ABOVE: &[&str] = &["/theme/mode", "/theme/source/variant"];
+const SHOWN_ABOVE: &[&str] = &["/theme/mode", "/theme/source/variant", super::language_page::PATH];
 /// When a schedule switches light and dark.
 const SCHEDULE_TIMES: &[&str] = &["/theme/light_at", "/theme/dark_at"];
 /// The app-theme switches, drawn as tiles by `app_templates::native`.
@@ -1089,6 +1089,7 @@ impl StudioView {
             // The other tab's previews go: nothing of them stays alive.
             self.components = Default::default();
             cx.defer(super::theme_galleries::release);
+            cx.defer(mandara_ui::glass::release);
             if self.themes_tab != ThemesTab::Boot {
                 cx.defer(super::boot_page::release);
             }
@@ -1151,7 +1152,7 @@ impl StudioView {
             .into_any_element()
     }
 
-    /// Themes → Colors & style: the live preview (with light / dark), the
+    /// Themes → Colors & style: the design languages, the live preview (with light / dark), the
     /// designed themes, the wallpaper's colors and schemes, then
     /// tuning, style, icons and
     /// app themes. Rows the galleries already show (light / dark, the
@@ -1163,13 +1164,14 @@ impl StudioView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let display = mandara_ui::fonts::fonts(cx).display.clone();
+        let languages = self.design_languages(cfg, p, cx);
         let preview = self.theme_preview(cfg, p, cx);
         let head = super::fold::FoldHead {
             title: t("Designed themes").into(),
             preview: t("Hand-made palettes, Mandara's own and community favourites").to_string(),
             badge: None,
             trailing: None,
-            closed: true,
+            segments: false, closed: true,
         };
         let themes = self.fold("Designed themes", head, p, cx, |this, cx| {
             this.designed_themes(cfg, p, cx)
@@ -1193,6 +1195,7 @@ impl StudioView {
                     && s.group != CURSOR
                     && s.group != APP_THEMES_GROUP
                     && s.group != COMPONENTS
+                    && s.group != registry::desktop_settings::GLASS
                     && s.group != registry::studio_settings::GROUP
                     && !registry::grain_settings::GROUPS.contains(&s.group)
             }),
@@ -1211,6 +1214,7 @@ impl StudioView {
             .row()
             .flex_col()
             .gap(px(PAGE_SECTION_GAP_PX))
+            .child(languages)
             .child(preview)
             .child(themes)
             .child(wallpaper)
@@ -1640,7 +1644,7 @@ impl StudioView {
                 div()
                     .p(px(SPACE_12_PX))
                     .rounded(px(RADIUS_14_PX))
-                    .bg(p.surface_container_high.with_alpha(ALPHA_50).hsla())
+                    .bg(p.surface_container_high.fade(ALPHA_50).hsla())
                     .row()
                     .flex_col()
                     .gap(px(SPACE_8_PX))

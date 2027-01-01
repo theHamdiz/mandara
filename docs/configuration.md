@@ -382,7 +382,7 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 
 | Page | Settings |
 |---|---|
-| Themes | **looks** — 20 one-click looks, new ones made for you, and *Restore my look* (`looks.*`, see [Looks](#looks)); light / dark / automatic and its schedule (`theme.*`), **Match the desktop** (`theme.sync_system`, on by default: the shell's light / dark becomes the desktop's color-scheme preference, the light or dark variant of your GTK 3 theme when installed, and `gtk-application-prefer-dark-theme` where your GTK settings files already set it; a change of that preference made elsewhere switches the shell), **Desktop colors** (`theme.desktop_colors`, on by default, under Templates → Mandara apps: the palette written to `$XDG_RUNTIME_DIR/desktop-colors.toml` for apps that draw their own controls, see [Desktop colors](#desktop-colors-theme-desktop_colors)), palette tuning (`theme.adjustments`; its `contrast` is `standard`, `medium` or `high`, the last WCAG AAA — the `high_contrast = true` of earlier releases still reads as `high` —; its `flat_colors`, off by default, is *Flat colors (no gradients)* under Components: widgets, cards and accents in one solid color, soft fades at the end of lists and over pictures stay), theme crossfade (`theme.transition_ms`), icons (`appearance.*`), corner roundness, shadows, borders, backdrop dim; under **Components**, the **slider design** of the thick volume, brightness and mixer sliders (`style.slider_design` = `classic`, the default: the fill, a small gap, an upright handle, another gap and the rest of the track ending in a stop dot; `continuous`: one track with a short grip inside the fill's end; `pill`: a round knob on the fill's end that stretches into a pill while held; `wavy`: the classic layout with a gentle wave along the fill that flows only while you drag; `segmented`: ten rounded steps that fill in turn; thin sliders always keep the classic look); the other **component designs**, each `classic` by default: `style.button_design` (`classic`, `square`, `expressive`, `cut`, `elevated`, `glass`, `leaf`), `style.toggle_design` (`classic`, `material`, `expressive`, `round`, `slim`, `tile` — *Squared* in Studio), `style.input_design` (`classic`, `filled`, `outlined`, `pill`, `underline`, `inset`), `style.chip_design` (`classic`, `material`, `connected`, `tabs`), `style.progress_design` (`classic`, `material`, `wavy`, `segmented`, `dots`, `rail` — *Thin rail* in Studio; bars, meters and progress rings, always at their classic size; `wavy` also draws the filled on-screen display's edge as a wave), `style.surface_corners` (`rounded`, `asymmetric`, `square`, `squircle`, `cut`; `style.radius_scale` still sets the size; squircle and cut cards clip their contents to the rounded rectangle inside their shape) and `style.card_style` (`tonal`, `raised` — no shadow while `style.shadows` is off —, `outlined`, `inset`), `style.list_design` (`classic`; `grouped`: one block of rows with large outer and small inner corners; `separated`: each row on a plate of its own; for the lists in panels and the notification history), `style.tile_design` (`classic`; `morph`: quick settings tiles are pills while off and square off as they go on), `style.badge_shape` (`classic`, `circle`, `squircle`, `cookie`, `flower`, `sunny`, `arch`, `pill`, `mixed`: the plate behind icons in panel headers, rows, tiles, notifications and the filled on-screen display; `mixed` gives each icon a shape and a tone it always keeps) and `style.press_feedback` (`classic`; `ripple`: a wave spreads from the press, never with reduced motion); the eleven Components **presets** (Classic, Material You, Expressive, Minimal, Brutalist soft, Glass, Hairline, Soft touch, Playful, Blocks, Tonal) write these and `style.slider_design` together (`looks.keep_components`: picking a look keeps your designs instead of applying the look's); and the **slider handle** (`style.slider_handle` = `line`: the upright handle between a slider's fill and its track, with a small gap on each side and a stop dot at the track's end, or the grip of the continuous design; `none`: the fill's rounded end alone; the pill and segmented designs ignore it); and **sliders as visualizers** (`style.slider_visualizer` = `off`, the default; `progress`: the media player's track slider; `volume`: the output's volume in the sound panel, its sidebar card and the Mandara menu, and the radio's own volume; `both`): the slider's track itself moves with the music, the part up to the value in the fill's colours, and a panel or card showing such a slider draws no other visualizer (microphone, brightness and per-app sliders stay plain); `style.slider_visualizer_style` = `bars` or `wave`; `style.slider_visualizer_rate` = `60fps`, the default, `30fps` or `display` (every refresh of the screen), how often they are drawn: on every refresh of the screen, every second and so on, whichever comes closest, so the motion stays even; `style.slider_visualizer_sensitivity` = 0.5–2 (default 1; higher lets quiet music move them more); `style.slider_visualizer_smoothing` = 0–0.9 (default 0; higher falls back more gently). Presets, looks and restoring your setup never change these five (`style.*`); the theme; **other apps** — the app theming switches, all off by default (`integrations.*`, see [App theming](#app-theming-integrations)); **cursor** (the opt-in `cursors` plugin) — theme, size, hide while typing / when idle, Hyprland's software cursor and hide on touch (`compositor.input.cursor.theme`, `.size`, `.hide_when_typing`, `.hide_after_secs`, `.no_hardware_cursors`, `.hide_on_touch`; themes Mandara downloaded are listed in `~/.local/share/mandara/cursor-themes.json`) |
+| Themes | **looks** — 20 one-click looks, new ones made for you, and *Restore my look* (`looks.*`, see [Looks](#looks)); the [design language](#design-languages) (`style.language`), light / dark / automatic and its schedule (`theme.*`), **Match the desktop** (`theme.sync_system`, on by default: the shell's light / dark becomes the desktop's color-scheme preference, the light or dark variant of your GTK 3 theme when installed, and `gtk-application-prefer-dark-theme` where your GTK settings files already set it; a change of that preference made elsewhere switches the shell), **Desktop colors** (`theme.desktop_colors`, on by default, under Templates → Mandara apps: the palette written to `$XDG_RUNTIME_DIR/desktop-colors.toml` for apps that draw their own controls, see [Desktop colors](#desktop-colors-theme-desktop_colors)), palette tuning (`theme.adjustments`; its `contrast` is `standard`, `medium` or `high`, the last WCAG AAA — the `high_contrast = true` of earlier releases still reads as `high` —; its `flat_colors`, off by default, is *Flat colors (no gradients)* under Components: widgets, cards and accents in one solid color, soft fades at the end of lists and over pictures stay), theme crossfade (`theme.transition_ms`), icons (`appearance.*`), corner roundness, shadows, borders, backdrop dim; under **Components**, the **slider design** of the thick volume, brightness and mixer sliders (`style.slider_design` = `classic`, the default: the fill, a small gap, an upright handle, another gap and the rest of the track ending in a stop dot; `continuous`: one track with a short grip inside the fill's end; `pill`: a round knob on the fill's end that stretches into a pill while held; `wavy`: the classic layout with a gentle wave along the fill that flows only while you drag; `segmented`: ten rounded steps that fill in turn; thin sliders always keep the classic look); the other **component designs**, each `classic` by default: `style.button_design` (`classic`, `square`, `expressive`, `cut`, `elevated`, `glass`, `leaf`), `style.toggle_design` (`classic`, `material`, `expressive`, `round`, `slim`, `tile` — *Squared* in Studio), `style.input_design` (`classic`, `filled`, `outlined`, `pill`, `underline`, `inset`), `style.chip_design` (`classic`, `material`, `connected`, `tabs`), `style.progress_design` (`classic`, `material`, `wavy`, `segmented`, `dots`, `rail` — *Thin rail* in Studio; bars, meters and progress rings, always at their classic size; `wavy` also draws the filled on-screen display's edge as a wave), `style.surface_corners` (`rounded`, `asymmetric`, `square`, `squircle`, `cut`; `style.radius_scale` still sets the size; squircle and cut cards clip their contents to the rounded rectangle inside their shape) and `style.card_style` (`tonal`, `raised` — no shadow while `style.shadows` is off —, `outlined`, `inset`), `style.list_design` (`classic`; `grouped`: one block of rows with large outer and small inner corners; `separated`: each row on a plate of its own; for the lists in panels and the notification history), `style.tile_design` (`classic`; `morph`: quick settings tiles are pills while off and square off as they go on), `style.badge_shape` (`classic`, `circle`, `squircle`, `cookie`, `flower`, `sunny`, `arch`, `pill`, `mixed`: the plate behind icons in panel headers, rows, tiles, notifications and the filled on-screen display; `mixed` gives each icon a shape and a tone it always keeps) and `style.press_feedback` (`classic`; `ripple`: a wave spreads from the press, never with reduced motion); the eleven Components **presets** (Classic, Material You, Expressive, Minimal, Brutalist soft, Glass, Hairline, Soft touch, Playful, Blocks, Tonal) write these and `style.slider_design` together (`looks.keep_components`: picking a look keeps your designs instead of applying the look's); and the **slider handle** (`style.slider_handle` = `line`: the upright handle between a slider's fill and its track, with a small gap on each side and a stop dot at the track's end, or the grip of the continuous design; `none`: the fill's rounded end alone; the pill and segmented designs ignore it); and **sliders as visualizers** (`style.slider_visualizer` = `off`, the default; `progress`: the media player's track slider; `volume`: the output's volume in the sound panel, its sidebar card and the Mandara menu, and the radio's own volume; `both`): the slider's track itself moves with the music, the part up to the value in the fill's colours, and a panel or card showing such a slider draws no other visualizer (microphone, brightness and per-app sliders stay plain); `style.slider_visualizer_style` = `bars` or `wave`; `style.slider_visualizer_rate` = `60fps`, the default, `30fps` or `display` (every refresh of the screen), how often they are drawn: on every refresh of the screen, every second and so on, whichever comes closest, so the motion stays even; `style.slider_visualizer_sensitivity` = 0.5–2 (default 1; higher lets quiet music move them more); `style.slider_visualizer_smoothing` = 0–0.9 (default 0; higher falls back more gently). Presets, looks and restoring your setup never change these five (`style.*`); the theme; **other apps** — the app theming switches, all off by default (`integrations.*`, see [App theming](#app-theming-integrations)); **cursor** (the opt-in `cursors` plugin) — theme, size, hide while typing / when idle, Hyprland's software cursor and hide on touch (`compositor.input.cursor.theme`, `.size`, `.hide_when_typing`, `.hide_after_secs`, `.no_hardware_cursors`, `.hide_on_touch`; themes Mandara downloaded are listed in `~/.local/share/mandara/cursor-themes.json`) |
 | Wallpaper | folder, picker style / size / focus / names, fill and colour, transitions, random transition each change (`wallpaper.random_transition`), crossfade (`wallpaper.crossfade_ms`), **Keep the wallpaper still** (`wallpaper.still_on_niri`, off by default, Niri only: one wallpaper stays in place behind see-through workspaces, in the Overview and while switching, while windows and widgets move with their workspace; the depth effect rests meanwhile; needs Mandara's Niri drop-in and the default wallpaper renderer, not the older GPU one), light / dark and per-display variants, depth effect (`wallpaper.depth_effect`) and how its subject is found: `wallpaper.depth.mode` (`hand-tuned` or `model`), `auto_split`, `split` (0.05–0.95, model mode) (`wallpaper.*`); video wallpapers: pause behind windows / on battery, frame-rate limit, first frame only (`wallpaper.video.*`, see [Video wallpapers](#video-wallpapers)); the slideshow (`wallpaper.slideshow.*`, see [Wallpaper slideshow](#wallpaper-slideshow)) |
 | Desktop | clocks (24 faces, including depth, analog, word, split-flap, glass-tube and binary), system monitor, gauges, meters and thermals, weather, world clock, countdown, progress, to-do, sticky note, focus timer, quote, notebook tabs, calendars, sun / moon / globe, profile, shortcuts, toggles, sliders, palette, desk pets (cat, dog, rabbit, fox), bubbles, photo frame, sticker, six media layouts, machine card, screen time, prayer times, search, at a glance, GitHub, exchange rates, AI usage, games, decorations, plane visualizer, per-widget plate shape, outline, shadow, header, frame, rotation and mirror, alignment, font, numerals, calendar and language, show / hide them all (`desktop.widgets.*`, see [Desktop widgets](#desktop-widgets)); desktop cards and visualizers (`cards.*`, `visualizers.*`); the right-click menu: ring or list, items and their order, custom programs, size, labels, gesture, glass and animation (`desktop.menu.*`, see [Desktop menu](#desktop-menu)) |
 | Typography | interface / display / Arabic / monospace fonts, ordered fallback fonts (`typography.fallback_fonts`, tried after `arabic_font` and before automatic per-language fallbacks), text scale, weight, and for large titles and numbers their own `typography.display_weight` (0, the default, keeps the weight each was designed with; or 300–700) and `typography.display_scale` (0.8–1.4, default 1) (`typography.*`); opt-in **system font sync** (`typography.sync.enabled` plus `fontconfig` / `gtk` / `qt` / `kde` / `browsers`) pushes those families to the desktop and restores Mandara's writes when turned off; the [font library](#font-library) (`font_library.*`) |
@@ -1239,9 +1239,8 @@ item_inset = 6           # 0–14: space between the items and the bar's long ed
 
 An icon-sized item (about as long as it is thick) takes `icon_shape`; any
 shape but `match` also makes it square, so it reads as a round button. The
-round Material 3 Expressive shapes are painted from overlapping circles,
-so over a see-through bar (`bar.opacity` below 1) they draw as plain
-circles. `side_bars.icon_shape` does the same for a regular sidebar's pill items
+round Material 3 Expressive shapes are smooth outlines, drawn the same on a
+solid and a see-through bar. `side_bars.icon_shape` does the same for a regular sidebar's pill items
 (`match` follows the bar). `bar.height` goes up to 60 for the taller
 styles.
 
@@ -1705,6 +1704,94 @@ stay crisp: a hand-drawn wobble would need every edge drawn as a path
 instead of the GPU's rounded rectangles, at a cost on every frame. The textures are one cached image each, drawn once on
 first use; nothing animates. Text keeps its surface colours, so contrast
 is unchanged.
+
+### Design languages
+
+What everything Mandara draws is made of. Choose it at the top of Studio →
+Themes, or with:
+
+```toml
+[style]
+language = "mandara"   # mandara (default) | liquid-glass | material
+```
+
+| Language | What you get |
+|---|---|
+| **Mandara** | Its own surfaces, in the shapes, fills and component designs you picked. |
+| [**Liquid glass**](#liquid-glass) | Clear glass over your wallpaper that bends it at the rim. |
+| [**Material 3**](#material-3) | Google's Material 3 Expressive: its shapes, colour roles, type and components. |
+
+It covers bars, the dock, panels, sidebars, the launcher, menus,
+notifications, on-screen displays, desktop widgets and Studio. Plugins follow
+it too, the ones that come with Mandara and the ones you add. It works with
+every theme, light and dark, and with colours from your wallpaper. Switching
+back leaves your other settings as they were.
+
+### Material 3
+
+With `language = "material"`, Mandara follows the Material 3 guidelines:
+
+* **Colour** comes from Material's roles, worked out from the theme you use or
+  from your wallpaper: tonal surfaces in steps instead of borders and blur.
+* **Components** are Material's own: sections as tabs over a sliding bar,
+  options as connected button groups, switches with a check, sliders with a
+  bar for a handle, lists in segments, menus, dialogs and search bars.
+* **Shapes** are smooth: cookies, flowers and sunny shapes behind icons, and
+  corners in Material's steps.
+* **Type** is Google Sans Flex for Latin text and Material Symbols for icons,
+  both built in. Arabic stays in Alexandria, and other scripts keep the font you
+  chose.
+
+Panels take the sizes this design asks for, so some are wider or taller than in
+the other two. Bars keep the preset, the items and the place you gave them.
+
+### Liquid glass
+
+Mandara can be made of liquid glass. Bars, the dock, panels, the launcher,
+menus, notifications and Studio become clear glass over your wallpaper: their
+rim bends it, splits its colours and catches the light. On them, the mark of a
+tab or a choice is a drop that flows to the one you pick, and a slider's knob
+lifts off while you drag it and magnifies the track it passes. It is a design
+language you choose at the top of Studio → Themes, and works with every look.
+Switching back to *Mandara* leaves all your other settings as they were. The look
+generator makes some of its glass looks with it.
+
+```toml
+[style]
+language = "liquid-glass"
+
+# While it is liquid glass: what is made of it, and how clear it is.
+[style.glass]
+controls = true   # buttons, sliders, switches, tabs and choices, also in the launcher and Studio
+bars = true       # bars, islands, the dock and side bars
+panels = true     # panels, the launcher, menus, notifications, pop-up levels and Studio's window
+bend = 0.6        # 0–1: how far glass bends what is under it
+dispersion = 0.3  # 0–1: how far the colours part at its edge
+light = 0.75      # 0–1: light on the edge
+tint = 0.3        # 0–1: how much colour of its own it has
+blur = 0.4        # 0–1: how blurred things are behind it
+```
+
+* **Glass shows what Mandara draws**: your wallpaper, and the labels, tracks and
+  covers under a control. On Wayland no app can see the windows of another, so a
+  panel in front of one still shows your wallpaper.
+* **These settings decide how clear everything is**, all surfaces alike. The
+  opacity, blur and material you gave a bar, the dock, a panel, notifications or
+  a widget's plate wait for you until you choose another design language; Studio
+  says so in their place. They still count without a wallpaper drawn by Mandara
+  or with a tiled one, where there is nothing to bend.
+* **Text stays readable.** Glass tones down what is behind it where text needs
+  it, and the colours of text and icons adapt to what they lie on. Password,
+  keyring and admin prompts stay solid on purpose.
+* Button, slider and chip designs keep their shape; the *Cut* button design and
+  segmented sliders stay as they are.
+* A Studio with a look of its own has its own design language: Studio → Themes →
+  Components → *Studio design*.
+* It costs nothing while it is off. Bars and panels share one small copy of your
+  wallpaper. Only a control that bends something copies the pixels under it, a
+  few hundred kilobytes at most, and that copy is released shortly after nothing
+  needs it.
+
 ### Surface grain
 
 A fine texture a surface can wear: one settings table for every surface

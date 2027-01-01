@@ -108,7 +108,8 @@ changes; an empty collection starts no painter or weather service.
   notification count and battery, with classic, stacked or compact layouts
   and black secondary displays for OLED care. Studio → Login & Lock Screens → Lock →
   **Design** (`lock.design`) offers **Mandara**, **Midnight card**, **Material
-  You**, **Ghostline**, **Chrome Halo** and **Meridian**. Material You brings colours from your wallpaper, a big stacked clock whose weight grows
+  You**, **Ghostline**, **Chrome Halo** and **Meridian**. In the Material 3 design
+  language it is Material You until you pick one. Material You brings colours from your wallpaper, a big stacked clock whose weight grows
   as the screen appears, weather, music and notifications as tonal chips, and
   a tonal card with your picture in a scalloped shape, a filled password field
   and a round button beside it that squares off and shows Material's loading

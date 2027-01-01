@@ -590,7 +590,7 @@ impl StudioView {
         Self::looks_type_name(window, cx);
         // Your wallpaper's colour comes once it has been read.
         if self.look_maker.wishes.colors == Some(Colors::Wallpaper) {
-            let lead = cfg.wallpaper.path.clone().and_then(|path| self.wallpaper_assets(&path, cx).1.first().copied());
+            let lead = super::themes_page::wallpaper_now(cfg).and_then(|path| self.wallpaper_assets(&path, cx).1.first().copied());
             self.look_wish(|w| w.wallpaper = lead.map(|c| (c.chroma(), c.hue())), cx);
         }
         let drawn = self.look_maker.drawn();

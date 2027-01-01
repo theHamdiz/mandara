@@ -523,12 +523,15 @@ pub fn indent(text: &mut String, outdent: bool) -> bool {
 
 // ── Rendering ────────────────────────────────────────────────────────────
 
-const H_SIZES: [f32; 3] = [text::TITLE + 3.0, text::TITLE + 1.0, text::TITLE];
+/// What each heading level adds to a title's size.
+const H_STEPS: [f32; 3] = [3.0, 1.0, 0.0];
 const BLOCK_GAP_PX: f32 = tokens::SM;
 const LINE_PX: f32 = 19.0;
 const CODE_PAD_PX: f32 = 10.0;
 const CODE_RADIUS_PX: f32 = 10.0;
-const CODE_TEXT_PX: f32 = text::BODY_S;
+fn code_text_px() -> f32 {
+    text::body_s()
+}
 const CODE_BG_ALPHA: f32 = 0.06;
 const INLINE_CODE_ALPHA: f32 = 0.1;
 const QUOTE_BAR_PX: f32 = 3.0;
@@ -663,7 +666,7 @@ fn blocks(bs: &[Block], around: bool, palette: &MandaraPalette, rcx: &RenderCx, 
 fn block(b: &Block, around: bool, palette: &MandaraPalette, rcx: &RenderCx, path: &mut Vec<usize>, id: ElementId) -> AnyElement {
     match b {
         Block::Heading { level, text: t } => {
-            let size = H_SIZES.get(usize::from(*level).saturating_sub(1)).copied().unwrap_or(text::BODY);
+            let size = H_STEPS.get(usize::from(*level).saturating_sub(1)).map_or(text::body(), |step| text::title() + step);
             div().text_size(px(size)).font_weight(FontWeight::SEMIBOLD).child(inline(t, around, palette, id, &rcx.mono)).into_any_element()
         }
         Block::Paragraph(t) => div().line_height(px(LINE_PX)).child(inline(t, around, palette, id, &rcx.mono)).into_any_element(),
@@ -676,7 +679,7 @@ fn block(b: &Block, around: bool, palette: &MandaraPalette, rcx: &RenderCx, path
             .bg(palette.on_surface.with_alpha(CODE_BG_ALPHA).hsla())
             .overflow_x_scroll()
             .font_family(rcx.mono.clone())
-            .text_size(px(CODE_TEXT_PX))
+            .text_size(px(code_text_px()))
             .text_left()
             .child(div().flex().flex_col().children(code.lines().map(|l| div().font_family(rcx.mono.clone()).whitespace_nowrap().child(if l.is_empty() { " ".to_string() } else { l.to_string() }))))
             .into_any_element(),
@@ -747,7 +750,7 @@ fn block(b: &Block, around: bool, palette: &MandaraPalette, rcx: &RenderCx, path
                 .rounded(px(crate::style::radius(CODE_RADIUS_PX)))
                 .border_1()
                 .border_color(border)
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .flex()
                 .flex_col()
                 .child(row(head, 0, true))
@@ -760,7 +763,7 @@ fn block(b: &Block, around: bool, palette: &MandaraPalette, rcx: &RenderCx, path
 /// Draws a parsed note.
 pub fn render(doc: &Doc, palette: &MandaraPalette, rcx: &RenderCx) -> AnyElement {
     let mut path = Vec::new();
-    div().w_full().flex().flex_col().gap(px(BLOCK_GAP_PX)).text_size(px(text::BODY)).children(blocks(&doc.blocks, crate::bidi::rtl(), palette, rcx, &mut path)).into_any_element()
+    div().w_full().flex().flex_col().gap(px(BLOCK_GAP_PX)).text_size(px(text::body())).children(blocks(&doc.blocks, crate::bidi::rtl(), palette, rcx, &mut path)).into_any_element()
 }
 
 #[cfg(test)]

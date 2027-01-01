@@ -34,6 +34,7 @@ use serde_json::json;
 use zeroize::{Zeroize as _, Zeroizing};
 
 use crate::bidi::Bidi as _;
+use crate::m3::dialog;
 use crate::first_frame::{self, FirstFrame};
 use crate::icons::icon;
 
@@ -62,7 +63,9 @@ pub(crate) mod m {
     pub const HEADER_GAP: f32 = 14.0;
     pub const TITLE_GAP: f32 = metrics::NUDGE;
     pub const TITLE: f32 = 17.0;
-    pub const SUBTITLE: f32 = text::BODY_S;
+    pub fn subtitle() -> f32 {
+        text::body_s()
+    }
     /// The request's message.
     pub const MESSAGE: f32 = 13.5;
     pub const MESSAGE_LEADING: f32 = tokens::XL;
@@ -76,7 +79,9 @@ pub(crate) mod m {
     /// The single admin: monogram, gap, name and login.
     pub const USER_MONOGRAM: f32 = 30.0;
     pub const USER_GAP: f32 = tokens::SM + metrics::NUDGE;
-    pub const USER_NAME: f32 = text::BODY;
+    pub fn user_name() -> f32 {
+        text::body()
+    }
     pub const USER_LOGIN: f32 = 11.5;
     /// Password pill: height, padding, radius, gap, text, lock glyph,
     /// hidden-character dots and the caret.
@@ -97,7 +102,9 @@ pub(crate) mod m {
     /// Notes under the pill and the action id.
     pub const NOTE: f32 = 12.5;
     pub const NOTE_GAP: f32 = tokens::SM;
-    pub const DETAILS: f32 = text::LABEL;
+    pub fn details() -> f32 {
+        text::label()
+    }
     /// Buttons: height, padding, radius, gap, label size, glow.
     pub const BUTTON_H: f32 = 40.0;
     pub const BUTTON_PAD: f32 = tokens::XL;
@@ -495,6 +502,7 @@ fn monogram(user: &AdminUser, size: f32, p: &MandaraPalette) -> impl IntoElement
         .flex_none()
         .rounded_full()
         .bg(mandara_core::oklab_gradient(135.0, p.accent_gradient_start, p.accent_gradient_end))
+        .when(crate::m3::on(), |el| el.bg(p.primary.hsla()))
         .flex()
         .items_center()
         .justify_center()
@@ -560,6 +568,7 @@ impl Render for PolkitDialog {
                     .bg(p.primary.with_alpha(0.14).hsla())
                     .border_1()
                     .border_color(p.primary.with_alpha(0.28).hsla())
+                    .map(|el| dialog::emblem(el, &p))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -572,7 +581,7 @@ impl Render for PolkitDialog {
                     .gap(px(m::TITLE_GAP))
                     .min_w_0()
                     .child(div().text_size(px(m::TITLE)).font_weight(FontWeight::SEMIBOLD).child(t("Authentication required")))
-                    .child(div().text_size(px(m::SUBTITLE)).text_color(p.on_surface_variant.hsla()).child(t("An app needs administrator rights"))),
+                    .child(div().text_size(px(m::subtitle())).text_color(p.on_surface_variant.hsla()).child(t("An app needs administrator rights"))),
             );
 
         let message = div().text_size(px(m::MESSAGE)).line_height(px(m::MESSAGE_LEADING)).text_color(p.on_surface.with_alpha(0.86).hsla()).child(crate::bidi::paragraph(self.request.message.clone()));
@@ -596,9 +605,10 @@ impl Render for PolkitDialog {
                         .py(px(m::CHIP_PAD_Y))
                         .rounded_full()
                         .cursor_pointer()
-                        .bg(if selected { p.primary.with_alpha(0.16).hsla() } else { p.surface_container_high.with_alpha(0.6).hsla() })
+                        .bg(if selected { p.primary.with_alpha(0.16).hsla() } else { p.surface_container_high.fade(0.6).hsla() })
                         .border_1()
                         .border_color(if selected { p.primary.with_alpha(0.55).hsla() } else { p.outline.with_alpha(0.18).hsla() })
+                        .map(|el| dialog::pick(el, selected, &p))
                         .child(monogram(u, m::CHIP_MONOGRAM, &p))
                         .child(div().text_size(px(m::CHIP_TEXT)).font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(u.display.clone()))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -617,7 +627,7 @@ impl Render for PolkitDialog {
                     div()
                         .flex()
                         .flex_col()
-                        .child(div().text_size(px(m::USER_NAME)).font_weight(FontWeight::SEMIBOLD).child(u.display.clone()))
+                        .child(div().text_size(px(m::user_name())).font_weight(FontWeight::SEMIBOLD).child(u.display.clone()))
                         .child(div().text_size(px(m::USER_LOGIN)).text_color(p.on_surface_variant.hsla()).child(u.name.clone())),
                 )
                 .into_any_element()
@@ -646,10 +656,11 @@ impl Render for PolkitDialog {
             .h(px(m::PILL_H))
             .px(px(m::PILL_PAD))
             .rounded(px(crate::style::radius(m::PILL_RADIUS)))
-            .bg(p.surface_container_high.with_alpha(0.75).hsla())
+            .bg(p.surface_container_high.fade(0.75).hsla())
             .border_1()
             .border_color(if flash > 0.02 { rim } else { p.outline.with_alpha(0.16).hsla() })
             .shadow(pill_shadows)
+            .map(|el| dialog::field(el, &p))
             .row()
             .items_center()
             .gap(px(m::PILL_GAP))
@@ -674,7 +685,7 @@ impl Render for PolkitDialog {
         });
 
         let details = div()
-            .text_size(px(m::DETAILS))
+            .text_size(px(m::details()))
             .font_family(f.mono.clone())
             .text_color(p.on_surface_variant.with_alpha(0.6).hsla())
             .overflow_hidden()
@@ -696,6 +707,7 @@ impl Render for PolkitDialog {
             .text_color(p.on_primary.hsla())
             .bg(mandara_core::oklab_gradient(135.0, p.accent_gradient_start, p.accent_gradient_end))
             .shadow(vec![BoxShadow { color: p.primary_glow.with_alpha(0.35).hsla(), offset: point(px(0.0), px(m::GLOW_Y)), blur_radius: px(m::GLOW_BLUR), spread_radius: px(0.0), inset: false }])
+            .map(|el| dialog::confirm(el, &p))
             .opacity(if ready || busy { 1.0 } else { 0.55 })
             .cursor_pointer()
             .child(if busy { t("Checking…") } else { t("Authenticate") })
@@ -711,9 +723,7 @@ impl Render for PolkitDialog {
             .flex()
             .items_center()
             .text_size(px(m::BUTTON_TEXT))
-            .text_color(p.on_surface.hsla())
-            .bg(p.surface_container_high.with_alpha(0.55).hsla())
-            .hover(|s| s.bg(p.surface_container_high.hsla()))
+            .map(|el| dialog::dismiss(el, &p, |el| el.text_color(p.on_surface.hsla()).bg(p.surface_container_high.fade(0.55).hsla()).hover(|s| s.bg(p.surface_container_high.hsla()))))
             .cursor_pointer()
             .child(t("Cancel"))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx)));
@@ -729,10 +739,11 @@ impl Render for PolkitDialog {
             .opacity(shown)
             .p(px(m::CARD_PAD))
             .rounded(px(crate::style::radius(m::CARD_RADIUS)))
-            .bg(p.surface_container.with_alpha(0.94).hsla())
+            .bg(p.surface_container.fade(0.94).hsla())
             .border_1()
             .border_color(p.outline.with_alpha(0.14).hsla())
             .shadow(card_shadows)
+            .map(|el| dialog::dialog(el, &p))
             .flex()
             .flex_col()
             .gap(px(m::CARD_GAP))

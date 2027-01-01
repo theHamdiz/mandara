@@ -342,7 +342,7 @@ impl StudioView {
                     });
                 }),
                 cx,
-            )
+            ).search()
         });
         self.designer.search = Some(field.clone());
         field
@@ -611,7 +611,7 @@ impl StudioView {
                         .bg(if active {
                             p.primary.hsla()
                         } else {
-                            p.surface_base.hsla()
+                            mandara_ui::glass::recess(p.surface_base, p).hsla()
                         })
                         .text_color(fg.hsla())
                         .when(!active, |el| {
@@ -644,37 +644,7 @@ impl StudioView {
         };
 
         // Title, hint and search.
-        let clear = searching.then(|| {
-            let field = search.clone();
-            div()
-                .id("designer-search-clear")
-                .size(px(DIM_28_PX))
-                .flex_none()
-                .rounded_full()
-                .row()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
-                .child(icon("close", ICON_12_PX, p.on_surface_variant))
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    field.update(cx, |f, cx| {
-                        f.set("");
-                        f.focus(window, cx);
-                    });
-                    this.designer.query.clear();
-                    cx.notify();
-                }))
-        });
-        let search_box = div()
-            .when(!self.stack_rows, |el| {
-                el.w(px(POOL_SEARCH_W_PX)).flex_none()
-            })
-            .row()
-            .items_center()
-            .gap(px(SPACE_6_PX))
-            .child(div().flex_1().min_w(px(0.0)).child(search))
-            .children(clear);
+        let search_box = div().when(!self.stack_rows, |el| el.w(px(POOL_SEARCH_W_PX)).flex_none()).child(search);
         let title = div()
             .flex_1()
             .min_w(px(0.0))
@@ -819,7 +789,7 @@ impl StudioView {
             .bg(if placed {
                 p.primary.with_alpha(ALPHA_8).hsla()
             } else {
-                p.surface_base.hsla()
+                mandara_ui::glass::recess(p.surface_base, p).hsla()
             })
             .border_1()
             .border_color(if placed {

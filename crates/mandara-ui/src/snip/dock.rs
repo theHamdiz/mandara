@@ -80,7 +80,7 @@ impl Render for Tip {
             .rounded(px(crate::style::radius(geo::TIP_RADIUS)))
             .bg(self.bg.hsla())
             .text_color(self.fg.hsla())
-            .text_size(px(text::LABEL))
+            .text_size(px(text::label()))
             .whitespace_nowrap()
             .child(self.text.clone())
     }
@@ -98,7 +98,7 @@ pub(super) fn frame(palette: &MandaraPalette, ts: f32, fade: f32) -> Div {
         .h(z(bar::H))
         .px(z(bar::PAD))
         .flex_none()
-        .rounded(px(crate::style::radius(bar::RADIUS) * ts))
+        .rounded(px(crate::style::radius(crate::m3::or(bar::RADIUS, bar::H / 2.0)) * ts))
         .bg(crate::shell::frame_color(palette).hsla())
         .opacity(fade)
         .shadow(vec![gpui::BoxShadow {
@@ -112,7 +112,7 @@ pub(super) fn frame(palette: &MandaraPalette, ts: f32, fade: f32) -> Div {
         .items_center()
         .gap(z(bar::GAP))
         .whitespace_nowrap()
-        .text_size(z(text::BODY))
+        .text_size(z(text::body()))
 }
 
 /// A hairline between toolbar groups.
@@ -451,7 +451,7 @@ impl Render for CountdownView {
                     .font_family(fonts(cx).ui.clone())
                     .font_weight(FontWeight::SEMIBOLD)
                     .font_features(tabular_nums())
-                    .text_size(z(text::HEADLINE))
+                    .text_size(z(text::headline()))
                     .text_color(palette.primary.hsla())
                     .opacity(pulse)
                     .child(self.left.to_string()),

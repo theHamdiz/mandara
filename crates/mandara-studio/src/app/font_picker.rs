@@ -130,7 +130,7 @@ impl FontSelect {
                     let _ = me.update(cx, |_, cx| cx.notify());
                 }),
                 cx,
-            )
+            ).search()
         });
         search.update(cx, |f, cx| f.focus(window, cx));
         // Read at each opening: fonts come and go while Studio runs.
@@ -266,7 +266,7 @@ impl FontSelect {
 
 impl Render for FontSelect {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = mandara_core::frame_palette(window, cx);
+        let p = mandara_ui::glass::surface_palette(window, cx);
         let reduce = mandara_ui::state::config(cx).read(cx).get().motion.reduce_motion;
         let appear = if self.search.is_some() { self.appear.frame(reduce, window) } else { None };
         if appear.is_none() {

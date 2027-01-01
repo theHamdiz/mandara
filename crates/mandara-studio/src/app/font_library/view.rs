@@ -257,7 +257,7 @@ impl Piece {
 
 impl Render for Piece {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = mandara_core::frame_palette(window, cx);
+        let p = mandara_ui::glass::surface_palette(window, cx);
         let drawn = self.page.upgrade().map(|page| page.update(cx, |page, cx| (self.draw)(page, &p, cx)));
         let me = cx.entity().downgrade();
         div().size_full().children(drawn).on_children_prepainted(move |bounds, _, cx| {
@@ -291,7 +291,7 @@ impl Render for List {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         super::drawing_tests::drew("list");
-        let p = Rc::new(mandara_core::frame_palette(window, cx));
+        let p = Rc::new(mandara_ui::glass::surface_palette(window, cx));
         let Some(page) = self.0.upgrade() else { return div().into_any_element() };
         let (count, scroll, focus) = {
             let page = page.read(cx);
@@ -343,7 +343,7 @@ impl Steps {
 
 impl Render for Steps {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = mandara_core::frame_palette(window, cx);
+        let p = mandara_ui::glass::surface_palette(window, cx);
         let page = self.0.clone();
         canvas(
             move |_, window, cx| {
@@ -1432,7 +1432,7 @@ impl Render for FontLibrary {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         super::drawing_tests::drew("page");
-        let p = mandara_core::frame_palette(window, cx);
+        let p = mandara_ui::glass::surface_palette(window, cx);
         let open = self.pane != Pane::None;
         let listed = !open || self.split();
         self.follow_focus(listed, window, cx);

@@ -129,7 +129,7 @@ impl<C: Copy + PartialEq> Picker<C> {
                 .right(px(-off))
                 .rounded_full()
                 .border(px(LINE_PX))
-                .border_color(ensure_contrast(look.accent, look.p.surface_container, CONTRAST).hsla())
+                .border_color(ensure_contrast(look.accent, crate::glass::opaque(look.p.surface_container, look.p), CONTRAST).hsla())
                 .child(place.absolute().size_full()),
         )
     }

@@ -524,7 +524,7 @@ fn preview(right: bool, choice: EdgeUse, bar: BarPosition, p: &MandaraPalette) -
         .w_full()
         .rounded(px(RADIUS_8_PX))
         .overflow_hidden()
-        .bg(p.surface_base.hsla())
+        .bg(mandara_ui::glass::recess(p.surface_base, p).hsla())
         .child(window)
         .child(main_bar)
         .children(held)

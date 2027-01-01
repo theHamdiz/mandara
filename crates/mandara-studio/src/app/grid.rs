@@ -38,7 +38,7 @@ impl PageMetrics {
     }
 
     pub fn with_frame(window_w: f32, frame: Option<&mandara_config::studio::StudioFrame>) -> Self {
-        let inset = frame.map_or(0.0, |f| f.inset * 2.0 + f.border * 2.0);
+        let inset = frame.map_or_else(super::studio_frame::sheet_edge, |f| f.inset * 2.0 + f.border * 2.0);
         let window_w = (window_w - inset).max(0.0);
         let rail = window_w < RAIL_BELOW_PX;
         let content_w = (window_w - super::studio_frame::sidebar_width(frame, rail) - frame.map_or(0.0, |f| f.sidebar_inset * 2.0)).max(0.0);

@@ -4,6 +4,7 @@ use gpui::{AnyElement, ClickEvent, Context, FocusHandle, FontWeight, Interactive
 use mandara_core::ToGpui;
 use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
+use mandara_ui::components::glass;
 use mandara_ui::hstrip::HStrip;
 use mandara_ui::icons::icon;
 
@@ -12,8 +13,14 @@ use std::rc::Rc;
 
 /// The active page tab has a two-pixel underline in every Studio page.
 const TAB_UNDERLINE_PX: f32 = 2.0;
-/// The tab bar: a tab and the hairline under it.
-const TAB_BAR_H_PX: f32 = DIM_36_PX + 1.0;
+/// A tab's height and its icon's in Material.
+const MATERIAL_TAB_H_PX: f32 = 48.0;
+const MATERIAL_ICON_PX: f32 = 20.0;
+
+/// How tall a tab is; the bar adds the hairline under it.
+fn tab_h() -> f32 {
+    mandara_ui::m3::or(DIM_36_PX, MATERIAL_TAB_H_PX)
+}
 
 /// Keys a bar's focus and scrolling beside its tabs, which are keyed by place.
 const STATE_KEY: usize = usize::MAX;
@@ -126,23 +133,44 @@ struct Face {
     on: bool,
 }
 
+/// The chosen tab's glass stands a little inside the tab.
+const TAB_GLASS_Y_PX: f32 = 4.0;
+const TAB_GLASS_RADIUS_PX: f32 = (DIM_36_PX - 2.0 * TAB_GLASS_Y_PX) / 2.0;
+
 /// A tab, named to assistive technology with its count, without its handlers.
-fn tab_element(id: &'static str, at: usize, face: Face, focus: &FocusHandle, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+/// `under` is the glass below all of them, held by the first: the strip
+/// scrolls to its children by their place.
+fn tab_element(id: &'static str, at: usize, face: Face, under: Option<glass::Under>, focus: &FocusHandle, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
     let on = face.on;
+    let glassy = mandara_ui::style::glass_controls();
+    let material = mandara_ui::m3::on();
+    let ink = if material { p.primary } else { p.on_surface };
     div()
         .id((id, at))
         .role(gpui::Role::Tab)
         .aria_selected(on)
-        .relative().flex_none().h(px(DIM_36_PX)).px(px(SPACE_10_PX))
-        .row().items_center().gap(px(SPACE_6_PX)).cursor_pointer().track_focus(focus).tab_index(0)
-        .text_size(px(TEXT_13_PX))
-        .focus(|style| style.bg(p.surface_container_high.hsla()).text_color(p.on_surface.hsla()))
-        .when(on, |el| el.text_color(p.on_surface.hsla()).font_weight(FontWeight::SEMIBOLD))
-        .when(!on, |el| el.text_color(p.on_surface_variant.hsla()).hover(|style| style.text_color(p.on_surface.hsla())))
-        .child(icon(face.icon, ICON_14_PX, if on { p.primary } else { p.on_surface_variant }))
+        .relative().flex_none().h(px(tab_h())).px(px(mandara_ui::m3::or(SPACE_10_PX, SPACE_16_PX)))
+        .row().items_center().gap(px(mandara_ui::m3::or(SPACE_6_PX, SPACE_8_PX))).cursor_pointer().track_focus(focus).tab_index(0)
+        .map(|el| if material { mandara_ui::m3::set(el, mandara_ui::m3::TITLE_SMALL) } else { el.text_size(px(TEXT_13_PX)) })
+        // A fill would hide the chosen tab's glass: that one shows a ring.
+        .map(|el| if on && glassy {
+            super::keyboard::key_target(el.rounded(px(TAB_GLASS_RADIUS_PX)), p)
+        } else {
+            el.focus(|style| style.bg(p.surface_container_high.hsla()).text_color(p.on_surface.hsla()))
+        })
+        .when(on, |el| el.text_color(ink.hsla()))
+        .when(on && !material, |el| el.font_weight(FontWeight::SEMIBOLD))
+        .when(material, |el| el.hover(|style| style.bg(ink.with_alpha(mandara_ui::m3::HOVER).hsla())))
+        .when(!on, |el| el.text_color(p.on_surface_variant.hsla()))
+        .when(!on && !material, |el| el.hover(|style| style.text_color(p.on_surface.hsla())))
+        .children(under)
+        .child(icon(face.icon, mandara_ui::m3::or(ICON_14_PX, MATERIAL_ICON_PX), if on { p.primary } else { p.on_surface_variant }))
         .child(face.label)
         .children(face.count.map(|count| count_badge(count, on, p)))
-        .when(on, |el| el.child(div().absolute().bottom_0().left(px(SPACE_8_PX)).right(px(SPACE_8_PX)).h(px(TAB_UNDERLINE_PX)).rounded_full().bg(p.primary.hsla())))
+        .when(on && glassy, |el| el.child(div().absolute().left_0().right_0().top(px(TAB_GLASS_Y_PX)).bottom(px(TAB_GLASS_Y_PX)).child(glass::Chosen(at))))
+        // (Material's bar is as wide as the content, and slides: `under` draws it.)
+        .when(on && material, |el| el.child(div().absolute().top_0().bottom_0().left(px(SPACE_16_PX)).right(px(SPACE_16_PX)).child(glass::Chosen(at))))
+        .when(on && !glassy && !material, |el| el.child(div().absolute().bottom_0().left(px(SPACE_8_PX)).right(px(SPACE_8_PX)).h(px(TAB_UNDERLINE_PX)).rounded_full().bg(p.primary.hsla())))
 }
 
 /// The counter beside a tab's name: even digits in a quiet pill, wide enough
@@ -294,7 +322,7 @@ pub(super) fn bar_with_counts<V: 'static, T: PageTab>(
             let _ = view.update(cx, |_, cx| cx.notify());
         });
     }
-    let mut row = strip.row(id).border_b_1().border_color(p.outline.with_alpha(ALPHA_35).hsla());
+    let mut row = strip.row(id).border_b_1().border_color(if mandara_ui::m3::on() { mandara_ui::m3::Roles::of(p).outline_variant } else { p.outline.with_alpha(ALPHA_35) }.hsla());
     let choices: Rc<[T]> = Rc::from(tabs);
     let plugin_choices: Rc<[(String, String)]> = plugin_tabs.iter().map(|(plugin, _, tab)| (plugin.clone(), tab.id.clone())).collect();
     // Selects tab `at` of all of them: the page's own first, then plugins'.
@@ -327,11 +355,15 @@ pub(super) fn bar_with_counts<V: 'static, T: PageTab>(
         else { for _ in next..at { window.focus_prev(cx); } }
         Some(next)
     };
+    let (mut under, over) = match mandara_ui::m3::on() {
+        true => (Some(glass::underline(glass::mark_id(id), p.primary.hsla(), px(mandara_ui::m3::BAR))), None),
+        false => glass::mark(|| glass::mark_id(id), Some(TAB_GLASS_RADIUS_PX), || glass::mark_fill(p)).unzip(),
+    };
     for (at, &tab) in tabs.iter().enumerate() {
         let on = tab == current && plugin_chosen.is_none();
         let (pick, pick_key) = (pick.clone(), pick.clone());
         let face = Face { icon: tab.icon(), label: tab.label().into(), count: count(tab), on };
-        row = row.child(tab_element(id, at, face, &focus[at], p)
+        row = row.child(tab_element(id, at, face, under.take(), &focus[at], p)
             .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| pick(view, at, TabActivation::Activate, window, cx)))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 let (next, how) = match event.keystroke.key.as_str() {
@@ -351,7 +383,7 @@ pub(super) fn bar_with_counts<V: 'static, T: PageTab>(
         let icon_name = mandara_ui::icons::ICON_NAMES.iter().find(|x| **x == tab.icon).copied().unwrap_or("plug");
         let (pick, pick_key) = (pick.clone(), pick.clone());
         let face = Face { icon: icon_name, label: tab.title.clone().into(), count: None, on };
-        row = row.child(tab_element(id, at, face, &focus[at], p)
+        row = row.child(tab_element(id, at, face, under.take(), &focus[at], p)
             .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| pick(view, at, TabActivation::Activate, window, cx)))
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
                 let (next, how) = match event.keystroke.key.as_str() {
@@ -364,7 +396,8 @@ pub(super) fn bar_with_counts<V: 'static, T: PageTab>(
                 }
             })));
     }
-    strip.with_chevrons(id, row, TAB_BAR_H_PX, p)
+    row = row.children(over);
+    strip.with_chevrons(id, row, tab_h() + 1.0, p)
 }
 
 #[cfg(test)]
