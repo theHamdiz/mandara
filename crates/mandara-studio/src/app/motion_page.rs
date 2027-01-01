@@ -148,7 +148,7 @@ impl Render for Preview {
                 }
             }));
         }
-        let p = mandara_core::frame_palette(window, cx);
+        let p = mandara_ui::glass::surface_palette(window, cx);
         let shown = self.shown();
         let reduced = shown.reduced(mandara_core::spring::system_reduced_motion());
         let profile = mandara_ui::style::motion_profile_of(&shown);
@@ -294,10 +294,10 @@ impl StudioView {
         // The wallpaper's transition lives on the Wallpaper page too: both
         // edit the same settings.
         let wall: Vec<&registry::Setting> = WALLPAPER_ROWS.iter().filter_map(|path| registry::by_path(path)).collect();
-        let wall_rows = self.group_card(&wall, inner, cfg, p, cx);
+        let wall_rows = self.setting_rows(&wall, inner, Some(0), cfg, p, cx);
         let wallpaper = grouped::section(
             grouped::header(t("Wallpaper change"), Some(t("How a new wallpaper replaces the old one (also on the Wallpaper page)").into()), Vec::new(), p),
-            grouped::group(vec![wall_rows.into_any_element()], false, p),
+            if mandara_ui::m3::on() { wall_rows } else { grouped::group(vec![wall_rows.into_any_element()], false, p) },
         );
         div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(presets).child(preview).child(rows).child(wallpaper).into_any_element()
     }

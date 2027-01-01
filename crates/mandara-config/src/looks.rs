@@ -824,9 +824,11 @@ const EXTRA_PATHS: &[&str] = &[
     "bar.auto_hide.mode",
     "hot_corners",
     "style.ink",
+    "style.language",
+    "style.glass",
 ];
 
-/// Details of the bar no built-in Look says anything about, so that nothing
+/// Details of the bar, and liquid glass, no built-in Look says anything about, so that nothing
 /// tells them apart from the parent's: a Look that brings a whole desktop
 /// holds them as they are.
 pub const WHOLE_BAR_PATHS: &[&str] = &[
@@ -843,6 +845,8 @@ pub const WHOLE_BAR_PATHS: &[&str] = &[
     "bar.tint",
     "bar.floating_frame",
     "bar.pill_rows",
+    "style.language",
+    "style.glass",
 ];
 
 /// What only a Look that brings a whole desktop sets: how every other
@@ -922,15 +926,16 @@ pub const WHOLE_PATHS: &[&str] = &[
     "typography.display_scale",
 ];
 
-/// Those of [`WHOLE_PATHS`] that came after such Looks did: a file leaves one
+/// Those of [`WHOLE_PATHS`] and [`WHOLE_BAR_PATHS`] that came after such Looks did: a file leaves one
 /// out where it is the default, so an older version still reads it, and one
 /// left out is the default, whatever you have there yourself.
-pub(crate) const LATER_WHOLE_PATHS: &[&str] = &["osd.design", "notifications.design", "typography.display_weight", "typography.display_scale"];
+pub(crate) const LATER_WHOLE_PATHS: &[&str] = &["osd.design", "notifications.design", "typography.display_weight", "typography.display_scale", "style.language", "style.glass"];
 
 /// Puts the [`LATER_WHOLE_PATHS`] of `c` back to their defaults.
 fn reset_later(c: &mut ShellConfig) {
     c.osd.design = Default::default();
     c.notifications.design = Default::default();
+    (c.style.language, c.style.glass) = Default::default();
     let plain = crate::TypographyConfig::default();
     (c.typography.display_weight, c.typography.display_scale) = (plain.display_weight, plain.display_scale);
 }
@@ -1180,6 +1185,8 @@ impl LookDef {
         active: &str,
     ) -> ShellConfig {
         let mut c = cfg.clone();
+        // Your own main bar, not as Material had it: the look sets this one.
+        c.main_bar_out_of_material();
         // Your items, before anything moves.
         let (mine, shown_before, hidden) = (bar_items::yours(&c), bar_items::showing(&c), bar_items::hidden(&c));
         // A bar style preset gives way to the look's own bar.

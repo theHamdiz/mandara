@@ -2,6 +2,7 @@
 //! settings pages, a theme gallery and plugin management. Every change goes
 //! straight into the shared config entity, so the live shell updates at once.
 
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -47,6 +48,7 @@ mod font_library;
 mod font_picker;
 mod greeter_page;
 mod keyrings_card;
+mod language_page;
 mod lock_pam_card;
 mod page_tabs;
 mod plugin_credentials;
@@ -386,7 +388,7 @@ impl StudioView {
                     });
                 }),
                 cx,
-            )
+            ).search()
         });
         let this = cx.entity().downgrade();
         let icon_search = cx.new(|cx| {
@@ -401,7 +403,7 @@ impl StudioView {
                     });
                 }),
                 cx,
-            )
+            ).search()
         });
         let icon_path = cx.new(|cx| {
             TextField::new(
@@ -603,6 +605,7 @@ impl StudioView {
                 match leaving {
                     Section::LoginScreen => greeter_page::release(cx),
                     Section::Themes => {
+                        mandara_ui::glass::release(cx);
                         theme_galleries::release(cx);
                         boot_page::release(cx);
                         sounds_page::release(cx);
@@ -866,7 +869,7 @@ impl StudioView {
         if let Some(component) = component_designs::by_path(setting.path) {
             return self.design_picker(component, setting, room.width, cfg, p, cx);
         }
-        let value = registry::get(cfg, setting);
+        let value = if matches!(setting.control, Control::Choice { .. }) { registry::shown(cfg, setting) } else { registry::get(cfg, setting) };
         match setting.control.clone() {
             Control::Time => {
                 let minutes = mandara_services::jannah::reminders::parse_time(value.as_str().unwrap_or_default()).unwrap_or_default();
@@ -1303,7 +1306,22 @@ impl StudioView {
         p: &MandaraPalette,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let mut card = div().row().flex_col();
+        self.setting_rows(list, width, None, cfg, p, cx)
+    }
+
+    /// [`Self::group_card`]; with `above`, in Material, as segments of a
+    /// list that has so many before them.
+    fn setting_rows(
+        &mut self,
+        list: &[&Setting],
+        width: f32,
+        above: Option<usize>,
+        cfg: &ShellConfig,
+        p: &MandaraPalette,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let above = above.filter(|_| mandara_ui::m3::on());
+        let mut card = div().w_full().row().flex_col().when(above.is_some(), |el| el.gap(px(grouped::SEGMENT_GAP_PX)));
         let pad = if self.stack_rows {
             SPACE_14_PX
         } else {
@@ -1315,7 +1333,7 @@ impl StudioView {
         // or beside a label squeezed to its minimum.
         let under = (width - 2.0 * pad).max(0.0);
         let beside = (under - SPACE_24_PX - ROW_LABEL_MIN_PX).max(0.0);
-        for s in list.iter() {
+        for (at, s) in list.iter().enumerate() {
             let locked = registry::locked(s, cfg);
             let help = registry::note(s, cfg).unwrap_or(s.help);
             // A choice too long for one line beside its label goes under
@@ -1356,7 +1374,7 @@ impl StudioView {
             };
             let picker = (s.control == Control::Icon).then(|| self.icon_picker(s, cfg, p, cx));
             // Rows are divided by inset hairlines, one calm list.
-            if !std::mem::take(&mut first) {
+            if !std::mem::take(&mut first) && above.is_none() {
                 card = card.child(
                     div()
                         .w_full()
@@ -1364,8 +1382,7 @@ impl StudioView {
                         .child(div().h(px(BORDER_1_PX)).w_full().bg(line)),
                 );
             }
-            card = card.child(
-                div()
+            let row = div()
                     .min_h(px(ROW_MIN_H_PX))
                     .px(px(pad))
                     .py(px(SPACE_12_PX))
@@ -1392,26 +1409,22 @@ impl StudioView {
                             .flex_col()
                             .gap(px(SPACE_3_PX))
                             .child(
-                                div()
-                                    .text_size(px(TEXT_13_5_PX))
-                                    .font_weight(FontWeight::MEDIUM)
+                                grouped::titled(div())
                                     .child(bundled_row::label_with_apps(bundled_row::named_app_icons(s.label).or_else(|| bundled_row::named_app_icons(s.help)), mandara_ui::bidi::paragraph(tr(s.label)))),
                             )
                             .when(!help.is_empty(), |el| {
                                 el.child(
-                                    div()
-                                        .text_size(px(TEXT_12_PX))
-                                        .line_height(px(LEADING_17_PX))
-                                        .text_color(p.on_surface_variant.hsla())
+                                    grouped::captioned(div(), p)
                                         .child(mandara_ui::bidi::paragraph(tr(help))),
                                 )
                             }),
                     )
-                    .child(control),
-            );
-            if let Some(picker) = picker {
-                card = card.child(div().px(px(SPACE_18_PX)).pb(px(SPACE_14_PX)).child(picker));
-            }
+                    .child(control);
+            let picker = picker.map(|picker| div().px(px(SPACE_18_PX)).pb(px(SPACE_14_PX)).child(picker));
+            card = match above {
+                Some(above) => card.child(grouped::segment(div().w_full().row().flex_col().child(row).children(picker), above + at, above + list.len(), p)),
+                None => card.child(row).children(picker),
+            };
         }
         card
     }
@@ -1448,6 +1461,8 @@ impl StudioView {
         } else {
             self.page.column_w
         }) - 2.0 * SPACE_6_PX;
+        // Material's lists are never one card.
+        let one_card = one_card && !mandara_ui::m3::on();
         let sides = grid::two_columns(&groups.iter().map(|(_, l)| l.len()).collect::<Vec<_>>());
         let mut cols = [
             div()
@@ -1497,6 +1512,7 @@ impl StudioView {
                 preview: if self.fold_opens(&key, false) { String::new() } else { fold::preview_of(list.iter().map(|s| s.label)) },
                 badge,
                 trailing: reset,
+                segments: true,
                 closed: false,
             };
             let body = move |this: &mut Self, cx: &mut Context<Self>| {
@@ -1504,7 +1520,7 @@ impl StudioView {
                 // A primed snapshot either way: its address is what the
                 // JSON of every row is found by.
                 let cfg = this.bar_view(&snap).unwrap_or(snap);
-                this.group_card(&list, card_w, &cfg, p, cx).into_any_element()
+                this.setting_rows(&list, card_w, Some(1), &cfg, p, cx).into_any_element()
             };
             let fold = if one_card {
                 self.fold_row(key, head, p, cx, body)
@@ -1564,7 +1580,14 @@ impl StudioView {
         let mut col = div().row().flex_col().gap(px(SPACE_26_PX));
         for (title, list) in groups {
             let reset = (registry::changed(cfg, &list) > 0).then(|| self.group_reset(title, &list, p, cx));
-            let card = self.group_card(&list, width - 2.0 * SPACE_6_PX, cfg, p, cx);
+            let rows = self.setting_rows(&list, width - 2.0 * SPACE_6_PX, Some(0), cfg, p, cx);
+            // The surface first (a squircle or cut one is drawn behind), then the rows.
+            let card = if mandara_ui::m3::on() {
+                rows
+            } else {
+                use mandara_ui::components::surfaces::{CardSurface, Fill};
+                CardSurface::card_surface(div(), RADIUS_20_PX, Fill(p.surface_container, None), Vec::new(), p).p(px(SPACE_6_PX)).child(rows)
+            };
             col = col.child(
                 div()
                     .row()
@@ -1575,27 +1598,12 @@ impl StudioView {
                             .row()
                             .items_center()
                             .child(
-                                div()
-                                    .flex_1()
-                                    .px(px(SPACE_4_PX))
-                                    .text_size(px(TEXT_15_PX))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                grouped::section_title(div().flex_1().px(px(SPACE_4_PX)), p)
                                     .child(mandara_ui::bidi::paragraph(tr(title))),
                             )
                             .children(reset),
                     )
-                    // The surface first (a squircle or cut one is drawn behind), then the rows.
-                    .child(
-                        mandara_ui::components::surfaces::CardSurface::card_surface(
-                            div(),
-                            RADIUS_20_PX,
-                            mandara_ui::components::surfaces::Fill(p.surface_container, None),
-                            Vec::new(),
-                            p,
-                        )
-                        .p(px(SPACE_6_PX))
-                        .child(card),
-                    ),
+                    .child(card),
             );
         }
         col.into_any_element()
@@ -2021,7 +2029,7 @@ impl StudioView {
                 div()
                     .p(px(SPACE_10_PX))
                     .rounded(px(RADIUS_14_PX))
-                    .bg(p.surface_container_high.with_alpha(ALPHA_50).hsla())
+                    .bg(p.surface_container_high.fade(ALPHA_50).hsla())
                     .row()
                     .when(stack, |el| el.flex_col())
                     .gap(px(SPACE_8_PX))
@@ -2122,7 +2130,7 @@ impl StudioView {
                 div()
                     .p(px(SPACE_10_PX))
                     .rounded(px(RADIUS_14_PX))
-                    .bg(p.surface_container_high.with_alpha(ALPHA_50).hsla())
+                    .bg(p.surface_container_high.fade(ALPHA_50).hsla())
                     .row()
                     .flex_col()
                     .gap(px(SPACE_8_PX))
@@ -2677,7 +2685,7 @@ impl StudioView {
             .into_any_element();
         };
         let cpu_hist: Vec<f32> = m.performance_history().map(|u| u.cpu).collect();
-        let mem_hist: Vec<f32> = m.performance_history().map(|u| u.rss_mib).collect();
+        let mem_hist: Vec<f32> = m.performance_history().map(|u| u.memory_mib).collect();
         let vram_hist: Vec<f32> = m.performance_history().map(|u| u.vram_mib.unwrap_or(0.0)).collect();
         let tile =
             |label: &'static str,
@@ -2767,11 +2775,11 @@ impl StudioView {
                             ),
                             tile(
                                 t("Memory"),
-                                format!("{:.0} MB", now.rss_mib),
-                                tf(
-                                    "resident · peak {peak} MB",
-                                    &[("peak", &format!("{:.0}", m.peak_rss()))],
-                                ),
+                                format!("{:.0} MB", now.memory_mib),
+                                {
+                                    let peak = format!("{:.0}", m.peak_memory());
+                                    if now.fair { tf("fair share · peak {peak} MB", &[("peak", &peak)]) } else { tf("resident · peak {peak} MB", &[("peak", &peak)]) }
+                                },
                                 &mem_hist,
                                 1.0,
                                 p.tertiary,
@@ -2796,9 +2804,13 @@ impl StudioView {
         let mono = mandara_ui::fonts::fonts(cx).mono.clone();
         let studio = grouped::group(
             vec![grouped::row(Some("window"), t("Mandara Studio (this window)"))
-                .caption(t("Studio runs as its own process, so its usage is measured separately and never counted in the shell figures above."))
+                .caption(if now.fair {
+                    t("Studio is measured separately. The figures above add up all of Mandara's other processes; memory shared with other programs counts by its part (PSS).")
+                } else {
+                    t("Studio runs as its own process, so its usage is measured separately and never counted in the shell figures above.")
+                })
                 .wrap()
-                .value(format!("{:.1}% · {:.0} MB", m.studio.cpu, m.studio.rss_mib))
+                .value(format!("{:.1}% · {:.0} MB", m.studio.cpu, m.studio.memory_mib))
                 .render(self.stack_rows, mono, p)],
             true,
             p,
@@ -2921,7 +2933,7 @@ impl Render for StudioView {
             self.root_focus.focus(window, cx);
         }
         self.reveal_focused(window, cx);
-        let p = mandara_core::frame_palette(window, cx);
+        let p = mandara_ui::glass::surface_palette(window, cx);
         let cfg = config(cx).read(cx).snapshot();
         // The layout designer edits the selected bar through the registry's
         // stable `/bar/...` paths (see `designer::with_selected_bar`).
@@ -2967,6 +2979,8 @@ impl Render for StudioView {
             compositor_page::release(cx);
         }
         let fonts = mandara_ui::fonts::fonts(cx);
+        // A window of glass: the wallpaper, as if the window were the display.
+        let behind = if mandara_ui::style::glass_panels() { mandara_ui::glass::anywhere(&p, cx).map(|b| b.staged(&Default::default())) } else { None };
         // Grain behind the pages and on the cards (`[grain.studio]`, `[grain.cards]`).
         mandara_ui::components::grain::prepare(
             mandara_ui::components::grain::Slot::Studio,
@@ -3210,12 +3224,15 @@ impl Render for StudioView {
                                     .child(
                                         div()
                                             .font_family(fonts.display.clone())
-                                            .text_size(px(if gutter < GUTTER_MEDIUM_PX {
-                                                PAGE_TITLE_SMALL_PX
-                                            } else {
-                                                PAGE_TITLE_PX
-                                            }))
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .map(|el| {
+                                                use mandara_ui::m3;
+                                                let small = gutter < GUTTER_MEDIUM_PX;
+                                                match (m3::on(), small) {
+                                                    (true, true) => m3::set(el, m3::HEADLINE_SMALL),
+                                                    (true, false) => m3::set(el, m3::HEADLINE_LARGE),
+                                                    (false, _) => el.text_size(px(if small { PAGE_TITLE_SMALL_PX } else { PAGE_TITLE_PX })).font_weight(FontWeight::SEMIBOLD),
+                                                }
+                                            })
                                             .child(title),
                                     )
                                     .when_some(subtitle, |el, s| {
@@ -3233,13 +3250,7 @@ impl Render for StudioView {
                     )
                     .when_some(self.error.clone(), |el, e| {
                         el.child(
-                            div()
-                                .px(px(SPACE_14_PX))
-                                .py(px(SPACE_10_PX))
-                                .rounded(px(RADIUS_12_PX))
-                                .bg(p.urgent_coral.with_alpha(ALPHA_15).hsla())
-                                .text_color(p.urgent_coral.hsla())
-                                .child(e),
+                            notice(Level::Error, e).draw(&p),
                         )
                     })
                     .children(shell_declined)
@@ -3310,6 +3321,7 @@ impl Render for StudioView {
                     titlebar,
                     &p,
                     &self.blur,
+                    behind.as_ref(),
                 )
                 .children(modal)
                 .children(edge_choice)
@@ -3469,6 +3481,7 @@ fn group_order(section: Section) -> Option<&'static [&'static str]> {
             "Colors",
             "Style",
             "Ink",
+            "Liquid glass",
             "Icons",
             "Components",
             "Wallpaper colors",

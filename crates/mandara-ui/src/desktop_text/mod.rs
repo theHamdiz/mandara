@@ -370,7 +370,7 @@ impl Render for Editor {
             .flex_col()
             .gap(px(tokens::SM))
             .font_family(crate::fonts::fonts(cx).ui)
-            .text_size(px(text::BODY))
+            .text_size(px(text::body()))
             .text_color(palette.on_surface.hsla())
             .capture_key_down(cx.listener(Self::key))
             .child(

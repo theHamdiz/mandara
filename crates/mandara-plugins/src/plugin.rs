@@ -610,6 +610,8 @@ pub struct PluginRegistry {
     pub generation: u64,
     /// Desktop widget kinds the plugins offer, in registration order.
     widgets: Vec<DesktopWidgetType>,
+    /// The user's own bar items ([`Self::set_own_item`]).
+    own: Vec<PluginFactory>,
 }
 
 impl Global for PluginRegistry {}
@@ -642,6 +644,42 @@ impl PluginRegistry {
         if let Some(&i) = self.by_id.get(id) {
             self.factories[i].card = Some(release);
         }
+    }
+
+    /// Adds or replaces a bar item of the user's own. It is placed, looked up
+    /// and built by id like a plugin, but [`Self::manifests`] leaves it out:
+    /// it is no plugin to list, switch or remove. A plugin with the same id
+    /// wins.
+    pub fn set_own_item(
+        &mut self,
+        manifest: PluginManifest,
+        build: impl Fn(&mut Window, &mut App, PanelCx) -> PluginInstance + 'static,
+    ) {
+        self.generation += 1;
+        let item = PluginFactory { manifest, build: Rc::new(build), generation: self.generation, card: None };
+        match self.own.iter_mut().find(|f| f.manifest.id == item.manifest.id) {
+            Some(before) => *before = item,
+            None => self.own.push(item),
+        }
+    }
+
+    /// Takes one of the user's own bar items away.
+    pub fn remove_own_item(&mut self, id: &str) {
+        let before = self.own.len();
+        self.own.retain(|f| f.manifest.id != id);
+        if self.own.len() != before {
+            self.generation += 1;
+        }
+    }
+
+    /// Everything a bar can hold: the plugins, then the user's own items.
+    pub fn placeable(&self) -> impl Iterator<Item = &PluginManifest> {
+        self.manifests().chain(self.own.iter().map(|f| &f.manifest).filter(|m| !self.by_id.contains_key(m.id.as_str())))
+    }
+
+    /// Whether `id` is one of the user's own bar items.
+    pub fn is_own_item(&self, id: &str) -> bool {
+        !self.by_id.contains_key(id) && self.own.iter().any(|f| f.manifest.id == id)
     }
 
     /// Removes a plugin (hot unload) and the desktop widgets it offered.
@@ -698,7 +736,10 @@ impl PluginRegistry {
     }
 
     pub fn get(&self, id: &str) -> Option<&PluginFactory> {
-        self.by_id.get(id).map(|&i| &self.factories[i])
+        match self.by_id.get(id) {
+            Some(&i) => Some(&self.factories[i]),
+            None => self.own.iter().find(|f| f.manifest.id == id),
+        }
     }
 
     /// The manifest of plugin `id`, without scanning the registry.

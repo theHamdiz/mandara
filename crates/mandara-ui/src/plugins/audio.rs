@@ -45,10 +45,11 @@ use mandara_theme::MandaraPalette;
 
 mod apps;
 mod device_picker;
+mod material;
 
 use apps::{AppsTap, Presence, RowCx};
 
-use super::panel_fx::{HEADER_H, PanelShape, SpectrumTap, TINT_FILL, alpha, big_slider, glass_card, header, icon_chip, partner, pill_button, readable, redraw_in, spectrum_bars, volume_slider};
+use super::panel_fx::{header_h, PanelShape, SpectrumTap, TINT_FILL, alpha, big_slider, glass_card, header, icon_chip, partner, pill_button, readable, redraw_in, spectrum_bars, volume_slider};
 use crate::hub::Domains;
 use super::{domain_view, domain_view_observing, json, on_panel_open};
 use crate::bidi::Bidi as _;
@@ -82,7 +83,9 @@ const OUT_VIZ_H: f32 = ROW_GAP + VIZ_H;
 /// never the one the spectrum belongs to.
 const EFFECT_APPS: [&str; 6] = ["easyeffects", "pulseeffects", "noisetorch", "jamesdsp", "carla", "pipewire"];
 const IN_CARD_H: f32 = CARD_PAD * 2.0 + LABEL_H + ROW_GAP + SLIDER_H;
-const PANEL_H: f32 = PAD * 2.0 + HEADER_H + HEADER_GAP + OUT_CARD_H + GAP + IN_CARD_H;
+fn panel_h() -> f32 {
+    PAD * 2.0 + header_h() + HEADER_GAP + OUT_CARD_H + GAP + IN_CARD_H
+}
 
 // "All sound muted" banner (shown under the header while global mute is on).
 const BANNER_H: f32 = 58.0;
@@ -94,7 +97,9 @@ const BANNER_FILL_BOOST: f32 = 0.6;
 /// Banner coral edge alpha (dark / light).
 const BANNER_EDGE: (f32, f32) = (0.32, 0.28);
 /// Panel height while the banner shows.
-const PANEL_H_MUTED: f32 = PANEL_H + BANNER_H + GAP;
+fn panel_h_muted() -> f32 {
+    panel_h() + BANNER_H + GAP
+}
 
 // Apps card (per-app volume): its label, the gap under it, the gap between
 // rows, the empty line, and the tallest the panel grows before the list
@@ -109,7 +114,9 @@ const MAX_PANEL_H: f32 = 720.0;
 // Channel card head.
 const KIND_TEXT_PX: f32 = 10.5;
 /// Device name: half a step above the small body size.
-const DEVICE_TEXT_PX: f32 = text::BODY_S + 0.5;
+fn device_text_px() -> f32 {
+    text::body_s() + 0.5
+}
 const VOLUME_TEXT_PX: f32 = 22.0;
 const HEAD_GAP_PX: f32 = 10.0;
 /// Gap between the device name and an optional Bluetooth codec chip.
@@ -196,8 +203,14 @@ fn device_name(ch: &Channel, fallback: &'static str, cx: &App) -> SharedString {
     if name.is_empty() { fallback.into() } else { name.to_string().into() }
 }
 
-/// The volume ceiling (`[audio] overamplify`): 100 % or 150 %.
+/// The volume ceiling of a device (`[audio] overamplify`, and the desktop's
+/// own): 100 % or 150 %.
 fn limit(cx: &App) -> f32 {
+    mandara_services::audio::allowed(app_limit(cx))
+}
+
+/// The same for one app, which the desktop's keys don't reach.
+fn app_limit(cx: &App) -> f32 {
     crate::state::config(cx).read(cx).get().audio.volume_limit()
 }
 
@@ -274,7 +287,7 @@ fn codec_badge(codec: &str, palette: &MandaraPalette) -> AnyElement {
 #[allow(clippy::too_many_arguments)]
 fn channel_head(
     id: &'static str,
-    kind: &'static str,
+    kind: gpui::SharedString,
     ch: &Channel,
     name: AnyElement,
     (on_icon, off_icon): (&'static str, &'static str),
@@ -301,7 +314,7 @@ fn channel_head(
                         .items_center()
                         .gap(px(CODEC_GAP_PX))
                         .min_w(px(0.0))
-                        .child(div().text_size(px(DEVICE_TEXT_PX)).font_weight(FontWeight::MEDIUM).truncate().child(name))
+                        .child(div().text_size(px(device_text_px())).font_weight(FontWeight::MEDIUM).truncate().child(name))
                         .when_some(ch.codec.as_deref(), |row, codec| row.child(codec_badge(codec, palette))),
                 ),
         )
@@ -334,7 +347,7 @@ fn output_card(s: &AudioState, sound: Option<Sound>, spectrum: Option<(&External
         .p(px(CARD_PAD))
         .flex()
         .flex_col()
-        .child(channel_head("audio-out-mute", t("OUTPUT"), o, devices.name, ("volume-high", "volume-mute"), AudioCommand::ToggleMute, palette, (display, volume)))
+        .child(channel_head("audio-out-mute", crate::m3::label(t("OUTPUT")), o, devices.name, ("volume-high", "volume-mute"), AudioCommand::ToggleMute, palette, (display, volume)))
         .children(devices.list)
         .child(div().h(px(ROW_GAP)))
         .child(volume_slider(OUT_SLIDER, o.volume / lim, volume_icon(volume, o.muted), o.muted, sound, palette, move |v, _, cx| write(cx, AudioCommand::SetVolume(v * lim))))
@@ -349,7 +362,7 @@ fn input_card(s: &AudioState, palette: &MandaraPalette, radius: f32, display: gp
         .p(px(CARD_PAD))
         .flex()
         .flex_col()
-        .child(channel_head("audio-in-mute", t("MICROPHONE"), i, devices.name, ("mic", "mic-off"), AudioCommand::ToggleMicMute, palette, (display, volume)))
+        .child(channel_head("audio-in-mute", crate::m3::label(t("MICROPHONE")), i, devices.name, ("mic", "mic-off"), AudioCommand::ToggleMicMute, palette, (display, volume)))
         .children(devices.list)
         .child(div().h(px(ROW_GAP)))
         .child(big_slider(IN_SLIDER, i.volume / lim, if i.muted { "mic-off" } else { "mic" }, i.muted, palette, move |v, _, cx| write(cx, AudioCommand::SetMicVolume(v * lim))))
@@ -368,7 +381,7 @@ pub fn volume_row(visible: bool, palette: &MandaraPalette, window: &mut gpui::Wi
         .items_center()
         .gap(px(tokens::SM))
         .child(div().flex_1().min_w(px(0.0)).child(volume_slider(KEY, o.volume / lim, volume_icon(volume, o.muted), o.muted, sound, palette, move |v, _, cx| write(cx, AudioCommand::SetVolume(v * lim)))))
-        .child(div().w(px(VOLUME_LABEL_W)).row().justify_end().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(volume_text(volume)))
+        .child(div().w(px(VOLUME_LABEL_W)).row().justify_end().font_features(tabular_nums()).text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(volume_text(volume)))
         .into_any_element()
 }
 
@@ -406,8 +419,8 @@ fn muted_banner(palette: &MandaraPalette, radius: f32) -> impl IntoElement {
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).text_color(coral.hsla()).truncate().child(t("All sound muted")))
-                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(t("Every output and app is silent; your own mutes are kept"))),
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).text_color(coral.hsla()).truncate().child(t("All sound muted")))
+                .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(t("Every output and app is silent; your own mutes are kept"))),
         )
 }
 
@@ -499,7 +512,7 @@ fn apps_card(rows: &[(Rc<apps::AppGroup>, f32)], rc: &RowCx<'_>, radius: f32, ma
     let content_h = apps_list_h(rows, spectrum.map(|(host, ..)| host));
     let list_h = content_h.min(max_list_h.max(0.0));
     let list = if rows.is_empty() {
-        div().h(px(APPS_EMPTY_H)).row().items_center().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(t("No apps are playing sound")).into_any_element()
+        div().h(px(APPS_EMPTY_H)).row().items_center().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(t("No apps are playing sound")).into_any_element()
     } else {
         let from = readable(palette.primary, palette);
         let items = rows.iter().enumerate().map(|(i, (g, a))| {
@@ -518,7 +531,7 @@ fn apps_card(rows: &[(Rc<apps::AppGroup>, f32)], rc: &RowCx<'_>, radius: f32, ma
         .p(px(CARD_PAD))
         .flex()
         .flex_col()
-        .child(div().h(px(APPS_LABEL_H)).row().items_center().text_size(px(KIND_TEXT_PX)).font_weight(FontWeight::BOLD).text_color(accent.hsla()).child(t("APPS")))
+        .child(div().h(px(APPS_LABEL_H)).row().items_center().text_size(px(KIND_TEXT_PX)).font_weight(FontWeight::BOLD).text_color(accent.hsla()).child(crate::m3::label(t("APPS"))))
         .child(div().h(px(APPS_LABEL_GAP)))
         .child(list)
         .into_any_element();
@@ -528,7 +541,7 @@ fn apps_card(rows: &[(Rc<apps::AppGroup>, f32)], rc: &RowCx<'_>, radius: f32, ma
 /// What the panel holds besides the open device lists and its apps. The
 /// spectrum's room counts wherever it is drawn: under the output or its app.
 fn fixed_height(all_muted: bool, external: bool) -> f32 {
-    (if all_muted { PANEL_H_MUTED } else { PANEL_H }) - if external { 0.0 } else { OUT_VIZ_H }
+    (if all_muted { panel_h_muted() } else { panel_h() }) - if external { 0.0 } else { OUT_VIZ_H }
 }
 
 /// The panel's size, and what [`fixed_height`] stood beside when it was last
@@ -563,7 +576,11 @@ impl PanelSize {
 
     /// The panel opens: what a setting or *Mute all* changed since it was
     /// last drawn is in its height from the first frame.
+    /// (Material's sheet keeps its own height.)
     fn reopen(&self, fixed: f32) {
+        if crate::m3::on() {
+            return;
+        }
         self.cell.set(size(px(PANEL_W), px(self.beside.get().panel_h(fixed))));
     }
 }
@@ -575,6 +592,7 @@ fn opening_fixed(cx: &App) -> f32 {
 fn panel_view(p: PanelCx, panel_size: Rc<PanelSize>, apps_tap: Rc<RefCell<AppsTap>>, picker: Rc<RefCell<device_picker::State>>) -> impl Fn(&MandaraPalette, &mut gpui::Window, &mut App) -> AnyElement {
     let tap = Rc::new(RefCell::new(SpectrumTap::default()));
     let presence = RefCell::new(Presence::default());
+    let sheet = crate::m3::Sheet::new(panel_size.cell.clone());
     let showing = super::panel_fx::visibility::Showing::Panel(p.downgrade());
     move |palette, window, cx| {
         let visible = p.progress() > 0.0;
@@ -617,8 +635,12 @@ fn panel_view(p: PanelCx, panel_size: Rc<PanelSize>, apps_tap: Rc<RefCell<AppsTa
         let base_h = fixed - if host.is_some() { OUT_VIZ_H } else { 0.0 } + picker_h;
         let default_sink = snapshot.outputs.iter().find(|d| d.is_default).map(|d| d.index);
         let player = player_level(&snapshot.groups, hub.read(cx).media.as_ref());
-        let rc = RowCx { tap: &apps_tap, limit: lim, all_muted: all, outputs: &outputs, default_sink, palette, id_prefix: "audio-app", player };
+        let rc = RowCx { tap: &apps_tap, limit: app_limit(cx), all_muted: all, outputs: &outputs, default_sink, palette, id_prefix: "audio-app", player };
         let band_slice = bands.as_ref().map(|b| &b[..]);
+        if crate::m3::on() {
+            let spectrum = external.as_ref().map(|external| (external, band_slice));
+            return material::Frame { state: s, sound, spectrum, host: host.as_deref(), devices: (out_devices, in_devices), rows: &rows, limit: lim, row: &rc }.draw(&p, &sheet, cx);
+        }
         let (apps, apps_h) = apps_card(&rows, &rc, r, MAX_PANEL_H - base_h - GAP - APPS_CARD_CHROME_H, host.as_deref().zip(external.as_ref()).map(|(host, external)| (host, external, band_slice)), cx);
         panel_size.beside.set(Beside { devices: picker_h, apps: apps_list_h(&rows, None) });
         panel_size.cell.set(size(px(PANEL_W), px(base_h + GAP + apps_h)));
@@ -654,8 +676,8 @@ fn sidebar_apps(rows: &[(Rc<apps::AppGroup>, f32)], rc: &RowCx<'_>) -> AnyElemen
             .items_center()
             .gap(px(tokens::SM))
             .child(crate::plugins::workspaces::app_icon(&g.icon_key, SIDEBAR_APP_ICON_PX, palette.on_surface, false, palette))
-            .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(g.name.clone()))
-            .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).when(muted || rc.all_muted, |el| el.opacity(UNAVAILABLE_OPACITY)).child(volume_text(volume)));
+            .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::body_s())).child(g.name.clone()))
+            .child(div().font_features(tabular_nums()).text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).when(muted || rc.all_muted, |el| el.opacity(UNAVAILABLE_OPACITY)).child(volume_text(volume)));
         div()
             .flex_none()
             .h(px(a * (SIDEBAR_APP_ROW_H + gap)))
@@ -690,7 +712,7 @@ pub fn register(r: &mut PluginRegistry) {
                     .child(icon(audio_icon(s), crate::style::bar_icon(BAR_ICON_PX), if s.all_muted { readable(palette.urgent_coral, palette) } else { palette.on_surface }))
                     .when(level, |el| {
                         let text = volume_text(s.output.volume);
-                        let figure = if vertical { crate::bar::column_figure(text, text::LABEL, window) } else { div().child(text) };
+                        let figure = if vertical { crate::bar::column_figure(text, text::label(), window) } else { div().child(text) };
                         el.child(figure.text_color(palette.on_surface_variant.hsla()).when(s.all_muted, |el| el.opacity(UNAVAILABLE_OPACITY)))
                     })
                     .on_mouse_down(MouseButton::Middle, |_: &MouseDownEvent, _, cx| {
@@ -767,8 +789,8 @@ pub fn register(r: &mut PluginRegistry) {
                                 .row()
                                 .items_center()
                                 .gap(px(tokens::SM))
-                                .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(devices.name))
-                                .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(volume_text(volume))),
+                                .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::body_s())).child(devices.name))
+                                .child(div().font_features(tabular_nums()).text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(volume_text(volume))),
                         )
                         .children(devices.list)
                         .child(volume_slider(id, ch.volume / lim, icon_name, ch.muted, sound.filter(|_| !mic), palette, move |v, _, cx| write(cx, set(v * lim))))
@@ -776,7 +798,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let out_devices = device_picker::controls("side-out-device", device_picker::Kind::Output, names.0, &snapshot, &side_picker, palette, cx);
                 let in_devices = device_picker::controls("side-in-device", device_picker::Kind::Input, names.1, &snapshot, &side_picker, palette, cx);
                 let player = player_level(&snapshot.groups, hub(cx).read(cx).media.as_ref());
-                let rc = RowCx { tap: &apps_tap, limit: lim, all_muted: s.all_muted, outputs: &[], default_sink: None, palette, id_prefix: "side-app", player };
+                let rc = RowCx { tap: &apps_tap, limit: app_limit(cx), all_muted: s.all_muted, outputs: &[], default_sink: None, palette, id_prefix: "side-app", player };
                 let app_list = (!app_rows.is_empty()).then(|| sidebar_apps(&app_rows, &rc));
                 card(palette)
                     .flex()
@@ -971,16 +993,16 @@ mod tests {
         let empty = GAP + APPS_CARD_CHROME_H + APPS_EMPTY_H;
         let height = |s: &PanelSize| f32::from(s.cell.get().height);
         let first = PanelSize::new(fixed_height(false, false));
-        assert_eq!(height(&first), PANEL_H - OUT_VIZ_H + empty);
+        assert_eq!(height(&first), panel_h() - OUT_VIZ_H + empty);
         // Built before the setting was changed.
         let panel = PanelSize::new(fixed_height(false, true));
-        assert_eq!(height(&panel), PANEL_H + empty);
+        assert_eq!(height(&panel), panel_h() + empty);
         panel.reopen(fixed_height(false, false));
         assert_eq!(height(&panel), height(&first));
         panel.reopen(fixed_height(false, false));
         assert_eq!(height(&panel), height(&first), "nothing changed");
         panel.reopen(fixed_height(true, true));
-        assert_eq!(height(&panel), PANEL_H_MUTED + empty);
+        assert_eq!(height(&panel), panel_h_muted() + empty);
         // With so many apps that their list scrolls, it takes the room.
         panel.beside.set(Beside { devices: 0.0, apps: MAX_PANEL_H });
         for external in [true, false, true] {
@@ -988,7 +1010,7 @@ mod tests {
             assert_eq!(height(&panel), MAX_PANEL_H, "{external}");
         }
         // A list that only just scrolls stops scrolling.
-        panel.beside.set(Beside { devices: 0.0, apps: MAX_PANEL_H - PANEL_H - GAP - APPS_CARD_CHROME_H + 1.0 });
+        panel.beside.set(Beside { devices: 0.0, apps: MAX_PANEL_H - panel_h() - GAP - APPS_CARD_CHROME_H + 1.0 });
         panel.reopen(fixed_height(false, true));
         assert_eq!(height(&panel), MAX_PANEL_H);
         panel.reopen(fixed_height(false, false));
@@ -1019,7 +1041,7 @@ mod tests {
         let all = AudioState { all_muted: true, ..Default::default() };
         assert_eq!(audio_icon(&all), "volume-off", "global mute has its own glyph");
         assert!(crate::icons::ICON_NAMES.contains(&audio_icon(&all)));
-        const { assert!(PANEL_H_MUTED > PANEL_H) };
+        assert!(panel_h_muted() > panel_h());
     }
 
     #[test]

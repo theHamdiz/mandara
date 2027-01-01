@@ -8,8 +8,10 @@ use gpui::{AnyElement, App, FontWeight, InteractiveElement as _, IntoElement as 
 use mandara_core::ToGpui as _;
 use mandara_i18n::{t, tf};
 use mandara_plugins::PanelCx;
+use gpui::prelude::FluentBuilder as _;
 use mandara_services::backups::Operation;
 use mandara_theme::MandaraPalette;
+use crate::components::notice::{Level, notice};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{text, tokens};
@@ -22,6 +24,7 @@ const HERO_PX: f32 = 26.0;
 const MEDALLION_PX: f32 = 34.0;
 const RADIUS_PX: f32 = 18.0;
 const PROGRESS_H: f32 = 5.0;
+const EMPTY_H: f32 = 260.0;
 
 fn button(id: impl Into<SharedString>, glyph: &'static str, label: impl Into<SharedString>, p: &MandaraPalette, action: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     // In a row of its own, so a column does not stretch it.
@@ -36,11 +39,11 @@ fn snapshot(row: &super::timeline::Row, busy: bool, model: &Shared, p: &MandaraP
             .child(icon("box", MEDALLION_PX, readable(p.primary, p)))
             .child(div().flex_1().min_w_0().row().flex_col().gap(px(tokens::XS))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(row.time.clone()))
-                .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(row.detail.clone())))
+                .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(row.detail.clone())))
             .child(div().font_features(crate::fonts::tabular_nums()).child(row.size.clone())))
-        .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(row.files.clone()))
-        .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).children(row.paths.iter().map(|path| div().truncate().child(path.clone()))));
-    if let Some(more) = &row.more { card = card.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(more.clone())); }
+        .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(row.files.clone()))
+        .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).children(row.paths.iter().map(|path| div().truncate().child(path.clone()))));
+    if let Some(more) = &row.more { card = card.child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(more.clone())); }
     if !busy {
         card = card.child(button(row.restore_id.clone(), "clock", t("Restore a copy…"), p, move |_, cx| {
             let identity = identity.clone();
@@ -102,7 +105,7 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
         .child(header("box", accent, t("Backups"), t("Keep a way back"), p, Some(button("backups-settings", "sliders", t("Settings"), p,
             |_, cx| crate::state::open_studio_at(Some("plugins/backups/settings".into()), cx)))));
     let selected_page = state.page;
-    let navigation = super::super::extras::segmented("backup-tabs", [
+    let navigation = super::super::extras::section_tabs("backup-tabs", [
         (Page::Archive, t("Backups"), "lock"),
         (Page::Snapshots, t("Snapshots"), "clock"),
         (Page::Cleanup, t("Cleanup"), "disk"),
@@ -113,7 +116,7 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
     }), p);
     body = body.child(navigation);
     if selected_page != Page::Archive {
-        if let Some(error) = &state.error { body = body.child(div().text_size(px(text::BODY_S)).text_color(p.warning_amber.hsla()).child(crate::bidi::paragraph(error.clone()))); }
+        if let Some(error) = &state.error { body = body.child(notice(Level::Error, error.clone()).draw(p)); }
         if busy { body = body.child(t(state.status)); }
         if busy {
             let shared = model.clone();
@@ -127,13 +130,13 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
     }
     let mut hero = glass_card(p).rounded(px(RADIUS_PX)).p(px(tokens::LG)).row().flex_col().gap(px(tokens::SM))
         .child(div().text_size(px(HERO_PX)).font_weight(FontWeight::SEMIBOLD).child(if busy { t(state.status) } else { t("Your backup archive") }))
-        .child(div().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Encrypted backups can live on another disk. Local snapshots stay on this filesystem."))));
+        .child(div().text_size(px(text::body_s())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Encrypted backups can live on another disk. Local snapshots stay on this filesystem."))));
     if busy {
         redraw_in(jobs::PROGRESS_TICK, window, cx);
         let progress = state.progress.lock().unwrap_or_else(|error| error.into_inner());
         if progress.total_files > 0 {
             hero = hero.child(meter(progress.percent_done as f32, PROGRESS_H, p.primary, p.secondary, p))
-                .child(div().font_features(crate::fonts::tabular_nums()).text_size(px(text::LABEL)).child(tf("{done} of {total} files", &[("done", &progress.files_done), ("total", &progress.total_files)])));
+                .child(div().font_features(crate::fonts::tabular_nums()).text_size(px(text::label())).child(tf("{done} of {total} files", &[("done", &progress.files_done), ("total", &progress.total_files)])));
         }
         let shared = model.clone();
         hero = hero.child(button("backups-cancel", "close", t("Cancel"), p, move |_, cx| {
@@ -151,22 +154,25 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
             })));
     }
     if !preferences.1.archive_ready {
-        hero = hero.child(div().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Choose a repository, password file and source folders in Settings. Initialize only a new repository."))));
+        hero = hero.child(div().text_size(px(text::body_s())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Choose a repository, password file and source folders in Settings. Initialize only a new repository."))));
     } else if !preferences.1.backup_ready {
-        hero = hero.child(div().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Add source folders in Settings to enable Back up now."))));
+        hero = hero.child(div().text_size(px(text::body_s())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Add source folders in Settings to enable Back up now."))));
     }
     body = body.child(hero);
     if let Some(error) = state.error.as_ref().or(history.error.as_ref()) {
-        body = body.child(glass_card(p).p(px(tokens::MD)).text_size(px(text::BODY_S)).text_color(p.warning_amber.hsla()).child(crate::bidi::paragraph(error.clone())));
+        body = body.child(notice(Level::Error, error.clone()).draw(p));
     } else if let Some(summary) = &state.summary {
-        body = body.child(div().text_size(px(text::BODY_S)).text_color(p.success_emerald.hsla()).child(summary.restored_to.as_ref().map_or_else(|| t("Completed successfully").to_string(), |path| tf("Copies restored to {path}", &[("path", &path.display())]))));
+        body = body.child(notice(Level::Success, summary.restored_to.as_ref().map_or_else(|| t("Completed successfully").to_string(), |path| tf("Copies restored to {path}", &[("path", &path.display())]))).draw(p));
     }
     let rows = history.value.as_deref().map_or(&[][..], Vec::as_slice);
     let mut list = div().id("backup-history").flex_1().min_h_0().overflow_y_scroll().row().flex_col().gap(px(tokens::SM));
     if rows.is_empty() {
         let shared = model.clone();
         list = list.child(div().p(px(tokens::LG)).row().flex_col().gap(px(tokens::MD))
-            .child(if history.busy() { t("Loading backup history…") } else { t("Your backups will appear here") })
+            .map(|el| {
+                let waiting = if history.busy() { t("Loading backup history…") } else { t("Your backups will appear here") };
+                el.child(crate::plugins::panel_fx::empty_state("clock", waiting, "", EMPTY_H, p))
+            })
             .children((preferences.1.archive_ready && !busy && !history.busy() && history.value.is_none()).then(|| button("backups-init", "lock", t("Initialize repository"), p, move |_, cx| {
                 if let Err(error) = jobs::start(&shared, Operation::Initialize, cx) { shared.borrow_mut().error = Some(error); shared.borrow().views.notify(cx); }
             }))));

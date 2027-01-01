@@ -57,11 +57,12 @@ use mandara_services::keybinds::{self as kb, Entry, Group};
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
-use super::extras::{CONTROL_H, caption, search_box};
+use super::extras::{control_h, caption, search_box};
 use super::model_view;
-use super::panel_fx::{CARD_RADIUS_PX, HEADER_H, chip, elevation, empty_state, header, readable, rim};
+use super::panel_fx::{CARD_RADIUS_PX, header_h, chip, elevation, empty_state, header, readable, rim};
 use crate::bidi::{Bidi as _, paragraph};
 use crate::fonts::{fonts, tabular_nums};
+use crate::glass::Bodied as _;
 use crate::icons::icon;
 use crate::kit::text;
 use crate::state::config;
@@ -363,7 +364,7 @@ fn group_head(group: Group, count: usize, continued: bool, top: bool, tags: bool
         .items_center()
         .gap(px(ROW_GAP_PX / 2.0))
         .child(icon(group.icon(), GROUP_ICON_PX, accent))
-        .child(div().flex_1().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(paragraph(label)))
+        .child(div().flex_1().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(paragraph(label)))
         .child(caption(count.to_string(), palette).font_features(tabular_nums()))
         .into_any_element()
 }
@@ -377,7 +378,7 @@ fn bind_row(e: &Entry, palette: &MandaraPalette) -> AnyElement {
         .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
-        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(paragraph(SharedString::from(e.description.clone()))))
+        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::body_s())).child(paragraph(SharedString::from(e.description.clone()))))
         .child(keycaps(&e.keys, palette))
         .into_any_element()
 }
@@ -467,7 +468,7 @@ impl SheetView {
 
 impl Render for SheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
         if !self.focused {
             self.focused = true;
             self.field.update(cx, |f, cx| f.focus(window, cx));
@@ -487,7 +488,7 @@ impl Render for SheetView {
             None => tn("1 shortcut", "{n} shortcuts", entries.len(), &[("n", &entries.len())]),
         };
         let trailing = (!query.is_empty()).then(|| chip("search", tf("{n} found", &[("n", &shown)]), accent, &palette).into_any_element());
-        let room = self.output.1 * SCREEN_SHARE_H - (PAD * 2.0 + HEADER_H + GAP + CONTROL_H + GAP);
+        let room = self.output.1 * SCREEN_SHARE_H - (PAD * 2.0 + header_h() + GAP + control_h() + GAP);
         let sheet_h = height.clamp(EMPTY_H, MAX_SHEET_H.min(room.max(EMPTY_H)));
         let body: AnyElement = if self.sheet.is_none() {
             div().h(px(sheet_h)).into_any_element()
@@ -523,13 +524,15 @@ impl Render for SheetView {
                 .children((cols.len()..COLUMNS).map(|_| div().flex_1()))
                 .into_any_element()
         };
+        let behind = crate::glass::behind_whole(&palette, window, cx);
+        let radius = crate::style::radius(CARD_RADIUS_PX);
         let card = div()
             .id("keybinds-card")
             .w(px(SHEET_W.min(self.output.0 - SCREEN_MARGIN_PX * 2.0)))
             .p(px(PAD))
             .mt(px(RISE_PX * (1.0 - eased)))
-            .rounded(px(crate::style::radius(CARD_RADIUS_PX)))
-            .bg(palette.surface_container_low.hsla())
+            .rounded(px(radius))
+            .bodied(behind.as_ref(), radius, crate::glass::opaque(palette.surface_container_low, &palette).hsla())
             .shadow([rim(&palette), elevation(&palette, eased)].concat())
             .flex()
             .flex_col()

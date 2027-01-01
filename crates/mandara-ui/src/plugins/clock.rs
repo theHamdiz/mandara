@@ -296,8 +296,8 @@ pub fn register(r: &mut PluginRegistry) {
             );
             // The panel reports the height it needs on its first frame.
             let panel_size = Rc::new(Cell::new(size(
-                px(panel::PANEL_W_PX),
-                px(panel::PANEL_MIN_H_PX),
+                px(panel::panel_w_px()),
+                px(panel::panel_min_h_px()),
             )));
             let panel = model_view(
                 None,

@@ -83,7 +83,9 @@ const HINT_OPACITY: f32 = 0.92;
 const HINT_PAD_X_PX: f32 = 14.0;
 const HINT_H_PX: f32 = 28.0;
 const HINT_FILL_ALPHA: f32 = 0.55;
-const HINT_TEXT_PX: f32 = text::LABEL + 0.5;
+fn hint_text_px() -> f32 {
+    text::label() + 0.5
+}
 /// Bit offsets of red and green in a packed `0xRRGGBB`.
 const RED_SHIFT: u32 = 16;
 const GREEN_SHIFT: u32 = 8;
@@ -325,8 +327,8 @@ impl PickView {
                     .gap(px(FOOTER_GAP_PX))
                     .child(div().flex_none().size(px(SWATCH_PX)).rounded(px(crate::style::radius(SWATCH_RADIUS_PX))).bg(swatch).border_1().border_color(gpui::white().opacity(SWATCH_EDGE_ALPHA)))
                     .map(|footer| {
-                        let hex = div().flex_none().whitespace_nowrap().font_family(mono).font_features(tabular_nums()).text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).text_color(gpui::white()).child(hex);
-                        let rgb = div().flex_none().whitespace_nowrap().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(gpui::white().opacity(RGB_TEXT_ALPHA)).child(rgb_text);
+                        let hex = div().flex_none().whitespace_nowrap().font_family(mono).font_features(tabular_nums()).text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).text_color(gpui::white()).child(hex);
+                        let rgb = div().flex_none().whitespace_nowrap().font_features(tabular_nums()).text_size(px(text::label())).text_color(gpui::white().opacity(RGB_TEXT_ALPHA)).child(rgb_text);
                         if footer_fits_one_line(cell) {
                             footer.child(hex).child(rgb.push_end())
                         } else {
@@ -378,7 +380,7 @@ impl Render for PickView {
             .track_focus(&self.focus)
             .cursor(gpui::CursorStyle::Crosshair)
             .font_family(f.ui.clone())
-            .text_size(px(text::BODY))
+            .text_size(px(text::body()))
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                 let step = if e.keystroke.modifiers.shift { SHIFT_NUDGE } else { 1 };
                 match e.keystroke.key.as_str() {
@@ -478,7 +480,7 @@ impl Render for PickView {
                     .rounded_full()
                     .bg(gpui::black().opacity(HINT_FILL_ALPHA))
                     .text_color(gpui::white())
-                    .text_size(px(HINT_TEXT_PX))
+                    .text_size(px(hint_text_px()))
                     .flex()
                     .items_center()
                     .child(hint),

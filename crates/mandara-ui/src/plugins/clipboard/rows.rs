@@ -39,7 +39,9 @@ const ROW_RADIUS_PX: f32 = 12.0;
 const ROW_GAP_PX: f32 = 12.0;
 const ROW_TEXT_GAP_PX: f32 = 2.0;
 /// Row title: half a step above the small body size.
-const ROW_TITLE_PX: f32 = text::BODY_S + 0.5;
+fn row_title_px() -> f32 {
+    text::body_s() + 0.5
+}
 /// Height of the meta line under a preview.
 const META_H_PX: f32 = 15.0;
 /// Image preview tile.
@@ -73,7 +75,9 @@ const MARK_GAP_PX: f32 = 4.0;
 const MAX_MARK_DOTS: usize = 3;
 const MARK_ROOM_PX: f32 = 44.0;
 /// Code / CSS preview lines: text size and line height, box padding.
-const CODE_TEXT_PX: f32 = text::LABEL + 0.5;
+fn code_text_px() -> f32 {
+    text::label() + 0.5
+}
 const CODE_LINE_PX: f32 = 16.0;
 /// Markdown previews keep the notes' line height.
 const MD_LINE_PX: f32 = 19.0;
@@ -507,7 +511,7 @@ fn preview_box(e: &ClipEntry, r: &RowText, rcx: &RowCx, palette: &MandaraPalette
     shell
         .h(px(CODE_LINE_PX * n + PREVIEW_PAD_Y_PX * 2.0))
         .font_family(rcx.mono.clone())
-        .text_size(px(CODE_TEXT_PX))
+        .text_size(px(code_text_px()))
         .line_height(px(CODE_LINE_PX))
         .text_left()
         .flex()
@@ -571,7 +575,7 @@ pub fn entry_row(e: &ClipEntry, rcx: &RowCx, palette: &MandaraPalette, actions: 
         None => (SharedString::default(), SharedString::default()),
     };
     let mono_title = matches!(e.class.kind(), Kind::Code | Kind::Css | Kind::Color);
-    let meta_el = div().h(px(META_H_PX)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(meta);
+    let meta_el = div().h(px(META_H_PX)).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(meta);
     let body = match rcx.text {
         Some(r) if preview => div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(ROW_TEXT_GAP_PX)).child(preview_box(e, r, rcx, palette)).child(meta_el),
         _ => div()
@@ -580,7 +584,7 @@ pub fn entry_row(e: &ClipEntry, rcx: &RowCx, palette: &MandaraPalette, actions: 
             .flex()
             .flex_col()
             .gap(px(ROW_TEXT_GAP_PX))
-            .child(div().text_size(px(ROW_TITLE_PX)).font_weight(FontWeight::MEDIUM).when(mono_title, |el| el.font_family(rcx.mono.clone())).truncate().child(title))
+            .child(div().text_size(px(row_title_px())).font_weight(FontWeight::MEDIUM).when(mono_title, |el| el.font_family(rcx.mono.clone())).truncate().child(title))
             .child(meta_el),
     };
     let quiet = palette.on_surface_variant.with_alpha(BUTTON_ALPHA);
@@ -607,7 +611,7 @@ pub fn entry_row(e: &ClipEntry, rcx: &RowCx, palette: &MandaraPalette, actions: 
         .gap(px(ACTIONS_GAP_PX))
         .p(px(ACTIONS_PAD_PX))
         .rounded_full()
-        .bg(palette.surface_container_high.hsla())
+        .bg(crate::glass::opaque(palette.surface_container_high, palette).hsla())
         .shadow(vec![crate::plugins::panel_fx::glow(palette.surface_dim.with_alpha(ACTIONS_SHADOW_ALPHA), ACTIONS_SHADOW_BLUR_PX, 0.0, 2.0)]);
     let actions_pill = actions_pill
         .when(is_image && rcx.can_edit, |el| {
@@ -692,7 +696,7 @@ pub fn picker(e: &ClipEntry, collections: &[ClipCollection], palette: &MandaraPa
             .items_center()
             .gap(px(PICKER_GAP_PX))
             .cursor_pointer()
-            .text_size(px(text::BODY_S))
+            .text_size(px(text::body_s()))
             .font_weight(if member { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .bg(if member { tint.with_alpha(PICKER_ACTIVE_ALPHA).hsla() } else { palette.on_surface.with_alpha(PICKER_IDLE_ALPHA).hsla() })
             .hover(move |s| s.bg(tint.with_alpha(PICKER_ACTIVE_ALPHA).hsla()))
@@ -711,7 +715,7 @@ pub fn picker(e: &ClipEntry, collections: &[ClipCollection], palette: &MandaraPa
         .items_center()
         .gap(px(tokens::XS))
         .cursor_pointer()
-        .text_size(px(text::BODY_S))
+        .text_size(px(text::body_s()))
         .text_color(palette.on_surface_variant.hsla())
         .bg(palette.on_surface.with_alpha(PICKER_IDLE_ALPHA).hsla())
         .hover(|s| s.bg(wash(WASH_SOFT, palette).hsla()))

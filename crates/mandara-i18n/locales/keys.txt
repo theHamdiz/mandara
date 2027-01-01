@@ -161,6 +161,7 @@ A bar item and panel with today's time per app and the last seven days. Recorded
 A bar on a side edge always stays on screen
 A bar on a side edge is always an edge frame
 A bar on a side edge shares no edge with the launcher: it opens from the bare screen edge, beside the bar.
+A bar on a side edge shows only the icon.
 A bar on a side edge uses Width on a side edge
 A bar on a side edge, edge frame and hairline only
 A bar pill that scripts, builds and AI agents report progress to
@@ -174,7 +175,6 @@ A brief pill when volume, brightness, keyboard layout and more change
 A bright, macOS-inspired desktop look with matching icons
 A broader grant overlaps this access. Review that grant and the native details first.
 A bundled Mandara icon by name, such as sun or timer
-A capsule under just these bar items, without turning capsules on for the whole group.
 A card for the sidebar, or none.
 A cat, a dog, a rabbit or a fox, soap bubbles, a photo frame and stickers on the desktop
 A cel-shaded comic desktop: thick ink outlines, hard shadows, halftone shading, bold colour and bouncy motion.
@@ -558,6 +558,7 @@ Add to PATH as {name}
 Add to PATH by default
 Add to bar
 Add to sidebar
+Add to the menu
 Add to the slideshow playlist
 Add to {zone}
 Add user
@@ -684,6 +685,7 @@ Also check Flatpak apps and runtimes
 Also check and update AUR packages with the installed AUR helper
 Also check packages installed with cargo install against crates.io
 Also checks the plugins you installed from the marketplace (Mandara's own plugins update with the shell)
+Also delete everything of yours in Mandara (settings, notes, looks) and the wallpapers, themes and fonts it downloaded? This can't be undone.
 Also fire while a fullscreen app is shown (on MangoWM the bar must show over fullscreen windows too)
 Also here: {places}
 Also inside articles
@@ -1124,6 +1126,7 @@ Bare icons, every item on its own pill, or each group on one island
 Bars
 Bars that move with the sound in the now-playing card
 Bars, dock, panels and desktop
+Bars, islands, the dock and side bars are clear glass over your wallpaper
 Base currency
 Bass boost
 Batt.
@@ -1160,6 +1163,7 @@ Behind the subject
 Bell and badge
 Below the hardware floor, dimming is software-based
 Below this, notifications go straight to the history
+Bending
 Benjamin Franklin
 Beside the ring
 Bessie Head
@@ -1225,6 +1229,7 @@ Bold ink, paper panels and playful rounded controls.
 Bold palace red: a framed spectrum box, a large clock and calligraphy.
 Bold tonal
 Bold, italic and links in notification text
+Book
 Book {book}, hadith {n}
 Book {n}
 Bookmark
@@ -1266,6 +1271,7 @@ Bounce only while music plays
 Bouncy
 Box
 Box shape
+Branch
 Break every
 Break's over
 Breath period
@@ -1349,6 +1355,7 @@ Buttons apps attach, like Reply or Open
 Buttons in panels, the sidebar, the main menu and Studio, and the round icon buttons. Filled buttons stay the main action in every design
 Buttons in the sidebar
 Buttons straight on the bar, or on a tray of the dock's classic or liquid glass
+Buttons, sliders, switches and choices are liquid glass; what you move lifts off and bends what it passes
 Buy me a coffee on Ko-fi
 By choosing an empty password, your stored passwords will not be safely encrypted. They will be accessible by anyone with access to your files (preview)
 By name
@@ -1424,7 +1431,6 @@ Caps Lock is on
 Caps Lock, Num Lock and Scroll Lock
 Capsule
 Capsule colour
-Capsule on one item
 Capsule outline
 Capsule strength
 Capsules
@@ -1615,6 +1621,7 @@ Chip refresh every
 Chips and choices
 Chips for text, links, Markdown, code, CSS, colors, images and files above the list
 Choices between a few options in Studio and in panels, and filter chips
+Choose Liquid glass as the design language first
 Choose Qur'an, hadith or both in Studio
 Choose a .conf or .ovpn file first
 Choose a Studio Look in Themes → Studio first.
@@ -1710,6 +1717,7 @@ Clear at startup
 Clear copied codes after
 Clear done
 Clear finished
+Clear glass over your wallpaper. Its rim bends and lights what is behind it, and controls flow like drops
 Clear notes automatically
 Clear rule
 Clear sky
@@ -1814,6 +1822,7 @@ Colors from your wallpaper
 Colour
 Colour must be a tone (primary, secondary, tertiary, success, warning, urgent) or hue:<0-359>
 Colour row
+Colour split
 Colourful tiles
 Colours from your wallpaper, a big stacked clock and a tonal card with a scalloped avatar, chips and tonal buttons
 Colours of the art drawn for each station
@@ -1918,6 +1927,7 @@ Connected · Wi-Fi
 Connected · Wired
 Connecting to the engine…
 Connecting to the shell…
+Connecting to {name}…
 Connecting {name}…
 Connecting…
 Connection notifications
@@ -2035,7 +2045,6 @@ Could not open {uri}: {error}
 Could not prepare the request
 Could not reach KDE Connect: {error}
 Could not reach Reddit: {error}
-Could not reach the AI server
 Could not reach the engine: {error}
 Could not reach the server: {error}
 Could not read Flatpak. Install Flatpak to use App permissions.
@@ -2046,6 +2055,7 @@ Could not read this feed: {error}
 Could not read {path}: {error}. Left it unchanged.
 Could not refresh {feeds}; trying again later
 Could not remove {app}. Remove {path} yourself.
+Could not remove {path}. To remove it yourself: {command}
 Could not remove {path}: {error}
 Could not restart into the firmware setup: {error}
 Could not restore the shortcut service: {error}
@@ -2082,6 +2092,8 @@ Couldn't list windows: {error}
 Couldn't load GPUI projects
 Couldn't load contributors
 Couldn't load it
+Couldn't load the languages
+Couldn't load the models
 Couldn't load the site's icon: {error}
 Couldn't load this
 Couldn't load: {error}
@@ -2106,6 +2118,7 @@ Couldn't remove {path}: {error}
 Couldn't save: {error}
 Couldn't start KeePassXC: {error}
 Couldn't take Mandara's lines out of {path}: {error}
+Couldn't translate this
 Couldn't uninstall {app}: {error}
 Couldn't uninstall: {error}
 Couldn't unmute the microphone: {error}
@@ -2366,6 +2379,7 @@ Design & art
 Design & fun
 Design a wallpaper, then generate it at full size. Every file remembers its recipe, so you can remix it later.
 Design capacity
+Design language
 Designed theme
 Designed themes
 Designer
@@ -2512,6 +2526,7 @@ Dock settings…
 Docker and Podman containers: status, live usage, logs and controls
 Doctor Brodie's Report
 Documents (PDF)
+Does nothing yet
 Doesn't match
 Doesn't parse: {error}
 Dog
@@ -2683,6 +2698,7 @@ Each one is its own small surface, created only while it shows; visualizers list
 Each place's own soft plate, or the icon alone
 Each preset sets the spring and how content enters; adjust either below
 Each repair is safe: your compositor config only ever gets one include line, with a backup.
+Each runs a program or opens a menu of yours. A new one goes on this bar; drag it wherever you like.
 Each sets the launcher's style, layout and placement together; the other tabs change any part of it.
 Each shelf's view button switches between them
 Each station remembers its own volume
@@ -2700,6 +2716,7 @@ Edge frame only
 Edge frame, floating glass pills, one island, a thin hairline, a tiny micro pill or a notch hanging from the edge
 Edge frame, hairline and notch only
 Edge gap
+Edge light
 Edge lines
 Edge to edge
 Edge-frame panels hang from the bar
@@ -3314,6 +3331,7 @@ For the Sketch transition
 For the chips that show the device's name
 For the chips that show the network's name
 For the things we have to learn before we can do, we learn by doing.
+For what Mandara itself opens. Other apps go by “Opens files and links”.
 For windows whose app id doesn't name their app (games, web apps): * matches anything, e.g. steam_app_* → steam.
 For you only needs no password; for everyone, Flatpak asks for it
 For your desk
@@ -3402,6 +3420,7 @@ Front pages
 Frost
 Frosted glass
 Frosted glass prisms with light caustics
+Frosting
 Fruit salad
 Full
 Full HD (1080p)
@@ -3531,9 +3550,12 @@ Give the station a name
 Give time to those who owe you, and let go when you can.
 Give, and give again, in every good cause you can reach.
 Glass
+Glass bars
 Glass blur
+Glass controls
 Glass menu
 Glass opacity
+Glass panels
 Glass pill
 Glass pills
 Glass pills and island: their corners. Edge frame: the hover chips, and the frame's ends when it floats
@@ -3673,6 +3695,7 @@ Health checks with repairs, downloads, caches and backups
 Health checks, downloads, caches and backups
 Heap & buffers
 Hear about desktop changes
+Heart
 Heavier springs move more slowly
 Heavy
 Heavy and gentle: surfaces glide in on a slant, content trailing like a sail
@@ -3816,7 +3839,9 @@ How an icon calls you when its app has an urgent window or a critical notificati
 How app icons are drawn
 How apps, files and commands are found
 How big the hot spot in each corner is
+How blurred things are behind the glass; 0 keeps them sharp
 How blurred your wallpaper is behind the glass menu and regular glass sidebars
+How bright the light on the edge is
 How buttons, tiles and rows answer a press; with reduced motion they keep the classic one
 How cards stand off their panel: tonal, raised on a shadow, outlined or sunk into it
 How cards stand off their panel; panels and popups keep Shadows and Panel borders
@@ -3824,7 +3849,9 @@ How chips and choices between options look
 How dark the bar's shadow is
 How far a history card travels before it is dismissed
 How far back the clock sits in the picture: low lets everything but the far background pass in front, high only the nearest things
+How far glass bends what is under it
 How far text and surfaces stand apart. High reaches WCAG AAA (7:1)
+How far the colours part at the edge, like in a prism
 How far the icon under the pointer rises with the Lift hover
 How far you have read through a hadith collection
 How fast a long title scrolls in the bar (it stays still with reduced motion)
@@ -3866,6 +3893,7 @@ How many rows the items of a glass pill take. Automatic adds the second one wher
 How many windows are listed
 How many, evenly apart from the first to the last
 How meters and progress bars are drawn
+How much colour of its own the glass has
 How much of it has passed
 How much of the screen edge the notch spans
 How notifications look, popping up and in the history
@@ -4114,7 +4142,6 @@ Install ffmpeg (with SVT-AV1 or libaom) and Mandara converts it for you, or conv
 Install font families from the library, or fonts and zip archives from your own files, for you only; every download is checked
 Install fonts from files
 Install from link
-Install gnome-keyring or KeePassXC (Secret Service) · {error}
 Install icon themes from an archive or folder, or from an https:// link (no checksum exists for those: pass --unverified)
 Install it from Studio → About.
 Install it in Studio → AI Shell Agent
@@ -4437,6 +4464,7 @@ Kept awake for an hour
 Kept custom startup entry {path}
 Kept in the Dock
 Kept {file}: it isn't the file Mandara installed.
+Kept: {paths}
 Kernel
 Key
 Key bindings for Mandara and your compositor
@@ -4498,6 +4526,7 @@ Large icons, or rows with each app's description
 Large leading top and trailing bottom corners, small ones between
 Large text size
 Large text weight
+Larger
 Larger screens are scaled down to fit; smaller ones keep their size
 Largest
 Largest image
@@ -4629,6 +4658,7 @@ Light / dark
 Light and dark, colors, style, ink and icons
 Light angle
 Light appearance
+Light bulb
 Light cell height
 Light cell spacing
 Light cell width
@@ -4645,6 +4675,7 @@ Light, natural and pleasant: a few physical sounds over freedesktop
 Lighten a burden, cover a fault, help a brother or sister through.
 Lighthouse sweep
 Lightness
+Lightning
 Like my wallpaper
 Limestone
 Limine has no theme folders: it takes colours, a branding line and a wallpaper. Pick a Mandara theme to dress it in.
@@ -4674,6 +4705,7 @@ Links it into ~/.config/Kvantum and runs kvantummanager --set Mandara
 Linux & open source
 Liquid
 Liquid glass
+Liquid glass decides how clear this is: Themes → Liquid glass
 Liquid metal: shapes stretch as they travel and round off at rest
 Liquid stretch
 Liquid wave
@@ -4929,6 +4961,8 @@ Main display
 Main for nights, Dawn for mornings.
 Main menu
 Main menu in the bar's gaps
+Main menu's home page
+Main menu's tiles
 Mains
 Mains power
 Maintenance
@@ -5140,6 +5174,8 @@ Matches every notification
 Matches nothing yet — set an app id or a title
 Matching icons
 Material
+Material 3
+Material 3 uses this one until you pick another design
 Material 3: outlined toggles, filled fields, tinted choices
 Material Design sounds, packaged for the desktop
 Material You
@@ -5192,6 +5228,7 @@ Meridian
 Meridian draws a hairline underline instead of a box.
 Meridian has no profile picture.
 Mesh gradient
+Message
 Message to send
 Messages
 Metaphysics, Book I
@@ -5221,6 +5258,7 @@ Midnight sun
 Midnight violet: a side bar framing the screen, a greeting, calendar and bars.
 Mighty is he who has knowledge.
 Miguel de Cervantes
+Milkiness
 Mines
 Mines in a custom field; at least a few cells always stay free
 Minesweeper
@@ -5474,6 +5512,7 @@ Nawawi
 Nearby
 Nearby Wi-Fi networks
 Nearby Wi-Fi rows visible at once; scroll for the rest
+Nearby networks
 Nearly full at
 Needs Hyprland 0.55 or newer (its Lua config)
 Needs Mandara Login (greetd): its PAM file wasn't found.
@@ -5510,6 +5549,7 @@ Network passwords
 Network sign-in
 Network speed
 Network, sound, power and upkeep, one click away
+NetworkManager gave up (reason {reason}).
 NetworkManager isn't reachable
 NetworkManager's OpenVPN plugin isn't installed (networkmanager-openvpn)
 Networking isn't available
@@ -5753,6 +5793,7 @@ No installed app {id}
 No installed app {name} (use its desktop id, e.g. org.gnome.Nautilus)
 No journal entries for this unit
 No key file
+No keyring is running, so saved keys can't be read. Start one, such as GNOME Keyring or KWallet.
 No keyring service
 No keyring service: {error}
 No leftovers found.
@@ -5993,6 +6034,7 @@ Notes folder
 Notes on the Analytical Engine
 Notes, tasks, calendar and timers
 Nothing
+Nothing answered at that address. Is the server running?
 Nothing coming up
 Nothing copied yet
 Nothing else is removed.
@@ -6463,6 +6505,7 @@ PNG / JPEG / WebP file
 PNG file to write
 PNG, JPEG or WebP. It's cropped to a square and saved at 256 × 256.
 PROCESS
+Package
 Package: installed system-wide by your package manager, for every user.
 Package: {package}
 Packages for the next boot
@@ -6498,6 +6541,7 @@ Panels
 Panels & plugins
 Panels wider or narrower than their natural width
 Panels you popped out of the bar come back where they were after a restart
+Panels, the launcher, menus, notifications and Studio are clear glass over your wallpaper
 Panic inside a command (debug builds; tests fault isolation)
 Paper
 Paper and ink for focused work: the productive bar at the bottom with tasks, notes and a focus timer.
@@ -6631,6 +6675,7 @@ Pick a window
 Pick a window for this rule
 Pick a window to make a rule for
 Pick an icon theme folder or an archive (.tar.gz, .tar.xz, .tar.zst, .tar.bz2 or .zip)
+Pick an item to change what is under it and the size of its icon, without changing the rest of the bar.
 Pick any pixel on screen
 Pick colors from the screen, with formats, tonal ramps and contrast
 Pick one from your folder below; it fades in on the desktop.
@@ -7029,7 +7074,6 @@ Qur'an and hadith
 Qur'an recitation
 RAM
 RECENT
-RECONNECTING · {n}
 RPM
 RSS, Atom or JSON feed address
 RTL
@@ -7271,7 +7315,6 @@ Reliability
 Relief
 Reload compositor
 Reload config
-Reload languages
 Reload the config
 Remember Allah often
 Remember floating panels
@@ -7397,7 +7440,6 @@ Report written to {file} (personal values redacted) — attach it to your bug re
 Repositories
 Repository details are missing IDs required by the store policy.
 Republic, Book II
-Request failed: {error}
 Required
 Required NixOS update tools or polkit are not installed.
 Rescan for networks
@@ -7516,6 +7558,7 @@ Right-click empty bar space
 Right-click empty desktop to open it; changes apply the next time it opens.
 Right-click on empty bar space
 Right-clicking between a split bar's pieces opens the main menu; the rest of the desktop, and Main menu → Apps & tools → Desktop menu, still open the desktop's menu
+Right-clicking empty bar space does nothing
 Right-clicking empty bar space opens the desktop's menu
 Right-clicking empty bar space opens the shortcuts menu
 Rim brightness
@@ -7651,7 +7694,6 @@ SE
 SKIPPED TODAY
 SLEEP TIMER
 SSH agent
-STEP FOR {date}
 STORAGE
 SURAH {n}
 SVG, PNG, JPEG or WebP
@@ -8209,6 +8251,7 @@ Show the hidden bar briefly when you change workspace or tag
 Show the last app-theme export and any setup errors
 Show the meaning
 Show the minutes left next to the playing indicator
+Show the name on the bar
 Show the next slideshow wallpaper now
 Show the next wallpaper each time Mandara starts
 Show the picture faintly
@@ -8288,6 +8331,7 @@ Simplified Han
 Simplify, simplify.
 Simulate
 Since the link came up
+Single items
 Sinhala
 Sits between the glass pills of the bar at the bottom. The icons shrink to fit; where there is too little room, the dock goes above the bar
 Six
@@ -8354,6 +8398,7 @@ Small
 Small good deeds, done sincerely and kept up, are the most beloved.
 Small, crisp corners
 Small, even points like a sun's
+Smaller
 Smallest
 Smallest download
 Smallest exact file
@@ -8393,6 +8438,7 @@ Software updates
 Solid
 Solid color
 Solid pill
+Solid, softly lit surfaces with a fine edge. Your theme, designs and looks, as they are
 Solid-state drive
 Solved in {time}
 Solved!
@@ -8401,6 +8447,7 @@ Some compositor shortcuts cannot be resolved safely. Edit them in their source c
 Some folders
 Some items
 Some of your settings were reset
+Something Mandara changed in another app couldn't be put back: {error}
 Something went wrong while installing. The details say what.
 Something went wrong with this font
 Somewhere in your config
@@ -8632,6 +8679,7 @@ Studio
 Studio design
 Studio design: Themes → Studio
 Studio grain
+Studio is measured separately. The figures above add up all of Mandara's other processes; memory shared with other programs counts by its part (PSS).
 Studio isn't connected to the shell
 Studio isn't running inside a Wayland session.
 Studio look id (see studio look list)
@@ -8932,6 +8980,7 @@ Texture
 Tgmix
 Thaana
 Thai
+That address can't be found. Check it, and your connection.
 That address is too long
 That didn't work — try again
 That doesn't look like a web address
@@ -8979,6 +9028,7 @@ The App Installer plugin is off: turn it on in Studio → Plugins
 The App templates plugin is off, so Mandara writes no app themes
 The Applications folder is off (Studio → Dock → Applications folder)
 The Applications folder: open or close its grid of apps
+The Apps & tools page, in order. Add your own programs at the end.
 The Arabic and the meanings are shown exactly as the dataset gives them, with its grades and graders. Where your language has no translation of a collection, the English one is shown and labelled.
 The Art of War III
 The Bluetooth icon with how many devices are connected, or the connected device's name (and its battery)
@@ -9103,6 +9153,7 @@ The cache location overlaps personal data. Cleanup is unavailable for this locat
 The calendar isn't running
 The card itself fills up, under a badge and a large number
 The cards always open in the middle of the screen
+The cards the main menu opens with. The clock stays while nothing else would fill the page.
 The carousel opened from the bar, the main menu or `mandara msg wallpaper picker toggle`
 The centre
 The change is still finishing with administrator rights. Its result shows as soon as it is known; start no other change before then.
@@ -9149,6 +9200,7 @@ The compositor's environment is too large to inspect.
 The compositor's launch arguments are too large to inspect.
 The compositor's shortcut checker could not run. No files were changed.
 The connection icon, or a chip with the network's name and / or its Wi-Fi signal
+The connection to the server broke off. Try again.
 The connection to the station dropped
 The contract (WIT)
 The conversion was cancelled
@@ -9337,7 +9389,11 @@ The model returned no text
 The models run in mandara-agent, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.
 The name is empty
 The name is too long
+The network gave this computer no address.
+The network is out of range.
 The network name is empty
+The network needs a password, and none was given.
+The network turned this computer away. Its password may have changed.
 The neutral baseline: short chimes and clicks every desktop falls back to
 The new generation starts at the next boot
 The new release is plugin {new}, not {old}; reinstall it from the marketplace
@@ -9460,6 +9516,7 @@ The secret is too short
 The sending app's name above the title
 The server answered HTTP {status}
 The server answered with error {code}
+The server couldn't be asked. Check its address and try again.
 The server did not return valid JSON
 The server is busy (HTTP {status}); trying again later
 The server is receiving too many requests; try again later
@@ -9470,6 +9527,7 @@ The server redirected too many times
 The server redirected without saying where
 The server rejected the API key
 The server sends too slowly, so the download was given up
+The server took too long to answer.
 The server's answer couldn't be read
 The server's response was too large
 The service did not reply
@@ -9620,6 +9678,7 @@ There are no fonts in this archive
 There are too many sources; remove one first
 There is already a collection called {name}
 There is no app permission change to undo.
+There is no connection to the network.
 There is no default keyring; create one in your keyring app
 There is no display named {name}
 There is no puzzle yet. Start one with `picture-puzzle new`.
@@ -9929,6 +9988,7 @@ Tokyo Night
 Tomorrow
 Tonal
 Tonal spot
+Tonal surfaces without edges, large round shapes, and controls that change shape when you press them
 Tone
 Tones map to the live theme
 Tonight's moon and how much of it is lit
@@ -10062,6 +10122,7 @@ Turn on Separators first
 Turn on Shadow first
 Turn on Show names on hover first
 Turn on Sliders as visualizers first
+Turn on glass controls, bars or panels first
 Turn on group or item capsules first
 Turn on names first
 Turn on the depth effect first
@@ -10631,6 +10692,7 @@ Well done is better than well said.
 Were the diver to think on the jaws of the shark, he would never lay hands on the precious pearl.
 Western (123)
 What Mandara writes for {compositor} from these settings, in {file}
+What a click runs while the menu below is empty.
 What a middle click between and around the bar's items does
 What a new game deals; the game's New button can pick another
 What changed between two NixOS generations (packages and closure size)
@@ -10639,12 +10701,14 @@ What do we live for, if it is not to make life less difficult to each other?
 What each edge holds
 What each recorder can do on this computer
 What each tag or workspace pill says
+What everything Mandara draws is made of. Switching back leaves your other choices as they were
 What happens
 What happens (needs your password)
 What happens to the file you installed from
 What is coming (empty: New Year)
 What is downloaded and loaded, its size, the khatm and the recitation
 What is downloaded, what is downloading and how far, and any errors
+What is made of it, and how clear it is
 What is open: panel, sidebar, launcher, power menu, wallpaper picker; whether the launcher opens on hover
 What is shared: link, kind, name, time left and downloads (JSON)
 What it does
@@ -10831,6 +10895,7 @@ Wired connection
 With Apply to apps: GTK's sound theme (gsettings and existing settings.ini files) and KDE's kdeglobals. Turning the plugin off puts them back.
 With a bounce
 With a picture
+With a row in the menu, a click opens it.
 With my image as the wallpaper
 With the anchor
 With your approval each time: backs up and changes the boot menu and splash files, then runs the bootloader's and initramfs tools
@@ -10868,6 +10933,7 @@ World news
 Worship
 Worship Him alone
 Would change {path}
+Would put back the colors, icons and fonts of other apps
 Would remove {path}
 Would take Mandara's lines out of {path}
 Woven star
@@ -10957,6 +11023,7 @@ Your bookmarked ayahs, newest first
 Your bookmarked hadith, newest first
 Your boot
 Your boot entries are managed by limine-entry-tool: Mandara changes only the look options above them, and the tool keeps them.
+Your buttons
 Your choice to leave out Mandara's icons wasn't saved. Run `mandara icons skip` before you start Mandara, or it installs them by itself.
 Your clipboard collections and how many entries each holds
 Your command
@@ -11267,6 +11334,7 @@ expected a port between 1 and 65535
 expected a unit name
 fades out over the last {n} s
 failed
+fair share · peak {peak} MB
 family names or file paths, separated by commas
 family names, separated by commas
 ffmpeg could not convert it: {reason}
@@ -12040,6 +12108,7 @@ your default
 {name}'s birthday
 {name}, which you used before, isn't installed any more.
 {name}: {reason}
+{network} didn't connect. Another network is in use now.
 {network} needs a password to connect.
 {n} accounts · {backend}
 {n} app theme files exported
@@ -12111,6 +12180,7 @@ your default
 {option} needs a value
 {option} takes a whole number from {minimum} to {maximum}
 {outputs} refused the warmer colours: another night-light app may hold them (wlsunset, gammastep, hyprsunset…), or the compositor or display driver doesn't allow it.
+{packages} came with Mandara Login, unless you had them before. If nothing else needs them, remove them after a restart: {command}
 {package} didn't build: {reason}
 {package} is part of your system and can't be removed here
 {page} is back to its defaults

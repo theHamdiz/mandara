@@ -51,7 +51,7 @@ pub mod con;
 pub mod playhead;
 pub mod skwir;
 pub mod tarball;
-mod processes;
+pub mod processes;
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

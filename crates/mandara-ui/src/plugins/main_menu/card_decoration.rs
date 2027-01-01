@@ -28,8 +28,8 @@ fn fills(palette: &MandaraPalette, surface: MenuTileSurface, active: bool) -> (C
         1.0
     };
     (
-        palette.surface_container.with_alpha(alpha),
-        palette.surface_container_high.with_alpha(alpha),
+        palette.surface_container.fade(alpha),
+        palette.surface_container_high.fade(alpha),
     )
 }
 
@@ -202,8 +202,8 @@ mod tests {
                 } else {
                     1.0
                 };
-                assert_eq!(rest, palette.surface_container.with_alpha(alpha));
-                assert_eq!(high, palette.surface_container_high.with_alpha(alpha));
+                assert_eq!(rest, palette.surface_container.fade(alpha));
+                assert_eq!(high, palette.surface_container_high.fade(alpha));
                 let rim = shadows(&palette, surface, 0.0).len();
                 assert_eq!(
                     rim,

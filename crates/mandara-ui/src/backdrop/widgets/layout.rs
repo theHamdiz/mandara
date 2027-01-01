@@ -37,8 +37,10 @@ pub enum InkRole {
     Accent,
     /// Text on an accent-filled shape.
     OnAccent,
-    /// The plate behind the widget.
+    /// Shapes of the plate's colour: a dial, tiles, a clock's boxes.
     Plate,
+    /// The plate behind the widget.
+    Ground,
     /// The outline around the plate's shape.
     Outline,
     /// The chrome (tape, a window's title bar details).

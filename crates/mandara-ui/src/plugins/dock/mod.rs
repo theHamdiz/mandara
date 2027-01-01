@@ -56,6 +56,7 @@ pub mod picker;
 pub mod previews;
 pub mod sheet;
 pub mod stacks;
+mod tonal;
 mod smart_watch;
 
 use std::cell::Cell;
@@ -204,8 +205,12 @@ const MEDIA_CHIP_SLOTS: f32 = 4.6;
 /// Media chip: inner gap, title / artist text sizes, play button share of
 /// the chip's height and its glyph share.
 const MEDIA_GAP_PX: f32 = 8.0;
-const MEDIA_TITLE_PX: f32 = text::BODY_S;
-const MEDIA_ARTIST_PX: f32 = text::LABEL;
+fn media_title_px() -> f32 {
+    text::body_s()
+}
+fn media_artist_px() -> f32 {
+    text::label()
+}
 const MEDIA_PLAY_FRAC: f32 = 0.62;
 const MEDIA_PLAY_GLYPH: f32 = 0.5;
 pub(crate) const TILE_RADIUS_FRAC: f32 = 0.3;
@@ -1726,6 +1731,12 @@ impl Render for DockView {
 
         let accent = readable(palette.primary, &palette);
         let mut children: Vec<gpui::AnyElement> = Vec::with_capacity(list.len() * 2 + 4);
+        let behind = if crate::style::glass_bars() {
+            let origin = self.to_output((0.0, 0.0, 0.0, 0.0), cx);
+            crate::glass::behind_bar(&self.monitor, (origin.0, origin.1), &palette, scale, cx)
+        } else {
+            None
+        };
         let mut rects = std::mem::take(&mut self.spare_rects);
         rects.clear();
         let mut along = start + cfg.padding;
@@ -1734,6 +1745,7 @@ impl Render for DockView {
         let shape = crate::icon_shape::current(cx);
         let trash_full = cfg.trash && stacks::trash_full(cx);
         let media_cover = self.media_cover.clone();
+        let material_look = crate::m3::on();
         // A new order slides every icon over from where it was drawn.
         let reflow = std::mem::take(&mut self.reflow) && !instant_items;
         for (idx, (it, f)) in list.iter().zip(frames.iter_mut()).enumerate() {
@@ -1825,8 +1837,17 @@ impl Render for DockView {
             }
             // Its tile fills the snapped rectangle exactly (centred to the pixel).
             let tile_px = rect.2.min(rect.3);
+            // Material: a running app's icon sits on a tonal seat.
+            if material_look && it.is_app() && f.marks > 0.0 && shown > 0.0 && !removing {
+                let pad = tonal::seat_pad(cfg.padding, cfg.spacing);
+                let at = snap((rect.0 - pad, rect.1 - pad, rect.2 + pad * 2.0, rect.3 + pad * 2.0), scale);
+                children.push(tonal::seat(at, crate::style::radius(tile_px * TILE_RADIUS_FRAC), pad, it.focused(), f.marks.min(1.0) * f.alpha * shown, &palette).into_any_element());
+            }
             let tile: gpui::AnyElement = match &it.kind {
                 // The launcher button wears the bar's launcher icon (Studio → Launcher).
+                Kind::Launcher if material_look => tonal::launcher(&config(cx).read(cx).get().appearance.launcher_icon, tile_px, &palette),
+                Kind::Applications if material_look => tonal::applications(tile_px, &palette),
+                Kind::Trash if material_look => tonal::trash(trash_full, tile_px, &palette),
                 Kind::Launcher => launcher_tile(&config(cx).read(cx).get().appearance.launcher_icon, tile_px, &palette, accent),
                 Kind::Applications => applications::folder_tile(tile_px, &palette),
                 Kind::Trash => trash_tile(trash_full, tile_px, &palette),
@@ -1906,7 +1927,12 @@ impl Render for DockView {
                 // (along, length, depth, opacity) per mark, without allocating.
                 let mut marks = [(0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32); MAX_DOTS];
                 let mut n = 0;
-                if cfg.indicator == DockIndicator::Dots {
+                if material_look && focused {
+                    let (w, h) = tonal::ACTIVE_MARK;
+                    let grown = f.marks.min(1.0);
+                    marks[0] = (centre - w * grown / 2.0, w * grown, h * grown, grown);
+                    n = 1;
+                } else if cfg.indicator == DockIndicator::Dots {
                     let count = f.marks.min(MAX_DOTS as f32);
                     let span = count.max(1.0);
                     let total = span * DOT_PX + (span - 1.0) * DOT_GAP_PX;
@@ -2188,11 +2214,12 @@ impl Render for DockView {
                 DockPosition::Right => (r.0 - est_w - TOOLTIP_GAP, r.1 + r.3 / 2.0 - TOOLTIP_H / 2.0),
             };
             let (x, y, w, h) = snap((x.clamp(2.0, (surface.0 - est_w - 2.0).max(2.0)), y.max(2.0), est_w, TOOLTIP_H), scale);
-            let tip = div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).flex().items_center().justify_center().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).truncate();
+            let tip = div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).flex().items_center().justify_center().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).truncate();
             let tip = match cfg.tooltip_style {
+                _ if material_look => tonal::tooltip(tip, &palette),
                 TooltipStyle::Pill => tip.rounded_full().bg(crate::shell::frame_color(&palette).hsla()).shadow(rim(&palette)),
                 // The dock's own glass and texture, on a pill.
-                TooltipStyle::Material => crate::components::materials::dress(tip, &crate::components::materials::Material { border: None, ..crate::components::materials::Material::dock(cfg) }, h, h / 2.0, &palette, scale, Some(window.window_handle()), cx),
+                TooltipStyle::Material => crate::components::materials::dress(tip, &crate::components::materials::Material { border: None, ..crate::components::materials::Material::dock(cfg) }, behind.clone(), h, h / 2.0, &palette, scale, Some(window.window_handle()), cx),
             };
             children.push(tip.child(label).into_any_element());
         }
@@ -2220,7 +2247,7 @@ impl Render for DockView {
                     .justify_center()
                     .bg(accent.hsla())
                     .text_color(accent.best_on(Color::hex("#ffffff"), Color::hex("#101010")).hsla())
-                    .text_size(px(text::BODY_S))
+                    .text_size(px(text::body_s()))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(label)
                     .into_any_element(),
@@ -2261,7 +2288,7 @@ impl Render for DockView {
                 gpui::Corners::all(px(glass_r)),
             );
         let background = div().id("dock-glass").absolute().left(px(bg.0)).top(px(bg.1)).w(px(bg.2)).h(px(bg.3));
-        let background = crate::components::materials::dress(background, &material, glass_h, glass_r, &palette, scale, Some(window.window_handle()), cx);
+        let background = crate::components::materials::dress(background, &material, behind, glass_h, glass_r, &palette, scale, Some(window.window_handle()), cx);
         let background = if self.install_hover {
             let mut shadow = crate::components::materials::shadows(&material, glass_h, &palette);
             shadow.push(glow(accent.with_alpha(INSTALL_GLOW.0), INSTALL_GLOW.1, 0.0, 0.0));
@@ -2533,8 +2560,8 @@ fn media_chip(cover: &Rc<std::cell::RefCell<crate::plugins::media::CoverSlot>>, 
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(MEDIA_TITLE_PX)).font_weight(gpui::FontWeight::SEMIBOLD).truncate().child(title))
-                .child(div().text_size(px(MEDIA_ARTIST_PX)).text_color(m.a.hsla()).truncate().child(artist)),
+                .child(div().text_size(px(media_title_px())).font_weight(gpui::FontWeight::SEMIBOLD).truncate().child(title))
+                .child(div().text_size(px(media_artist_px())).text_color(m.a.hsla()).truncate().child(artist)),
         )
         .child(
             div()
@@ -2595,6 +2622,11 @@ fn outputs(cx: &App) -> Vec<mandara_core::OutputGeometry> {
 pub(crate) fn output_size(monitor: &str, cx: &App) -> (f32, f32) {
     crate::outputs::with_geometries(cx, |all| all.iter().find(|o| o.name == monitor).or(all.first()).map(|o| (o.width as f32, o.height as f32)))
         .unwrap_or_else(|| crate::overlays::primary_output_size(cx))
+}
+
+/// How many of its own pixels one logical pixel of `monitor` covers.
+pub(crate) fn output_scale(monitor: &str, cx: &App) -> f32 {
+    crate::outputs::with_geometries(cx, |all| all.iter().find(|o| o.name == monitor).and_then(mandara_core::OutputGeometry::scale)).unwrap_or(1.0)
 }
 
 pub(crate) fn display_for(monitor: &str, cx: &App) -> Option<gpui::DisplayId> {

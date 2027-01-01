@@ -163,6 +163,32 @@ pub struct Kept {
     pub heads: Vec<Head>,
     /// The saved profile that was tested, if it was one.
     pub profile: Option<String>,
+    /// Adaptive sync someone chose meanwhile, by connector.
+    vrr: Vec<(String, VrrMode)>,
+}
+
+impl Kept {
+    /// What to save.
+    pub fn arrangement(&self) -> Vec<OutputConfig> {
+        asked_for(&self.heads, &self.vrr)
+    }
+}
+
+/// `heads` with the adaptive sync chosen for them.
+fn asked_for(heads: &[Head], vrr: &[(String, VrrMode)]) -> Vec<OutputConfig> {
+    heads.iter().map(|head| OutputConfig { vrr: vrr.iter().find(|(name, _)| *name == head.name).map(|(_, vrr)| *vrr), ..head.to_config() }).collect()
+}
+
+/// `heads` to arrange again after a reload: adaptive sync as it was asked
+/// for, or as it is where a compositor reports just that.
+fn to_put_back(heads: &[Head], vrr: &[(String, VrrMode)], kind: Option<CompositorKind>) -> Vec<OutputConfig> {
+    let mut all = asked_for(heads, vrr);
+    if !super::syncs_for_fullscreen(kind) {
+        for (output, head) in all.iter_mut().zip(heads) {
+            output.vrr = output.vrr.or(head.as_shown().vrr);
+        }
+    }
+    all
 }
 
 struct Trial {
@@ -179,6 +205,8 @@ struct Trial {
     in_doubt: Option<Vec<Head>>,
     /// The saved profile it tests: kept, that is the one used last.
     profile: Option<String>,
+    /// Adaptive sync it asks for, and the tests before it did.
+    vrr: Vec<(String, VrrMode)>,
     /// Dropping it wakes the countdown.
     wake: Sender<()>,
 }
@@ -827,7 +855,10 @@ impl<S: Screens> Trials<S> {
     pub fn reload_preserving<T>(&'static self, saved: &[OutputConfig], preserve_current: bool, expected: Revision, reload: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         let _operation = self.operation.lock();
         let live = self.screens.heads().ok();
-        let preserved = live.as_ref().filter(|_| preserve_current || self.revision() != expected || self.testing() || self.take_over()).map(|heads| heads.iter().map(Head::to_config).collect::<Vec<_>>());
+        let preserved = live.as_ref().filter(|_| preserve_current || self.revision() != expected || self.testing() || self.take_over()).map(|heads| match &*self.slot.lock() {
+            Slot::Trial(trial) => to_put_back(heads, &trial.vrr, super::detected()),
+            _ => to_put_back(heads, &[], super::detected()),
+        });
         let result = reload()?;
         // Always arranged again, even if the monitors still look the same:
         // Sway and scroll answer before they reload, and put their file's
@@ -891,6 +922,7 @@ impl<S: Screens> Trials<S> {
         let applied = self.screens.apply(configs, &mut |heads| {
             let trial = Slot::Trial(Trial {
                 before: self.before_with(heads),
+                vrr: self.chosen_vrr(heads, configs),
                 deadline: self.screens.now() + wait,
                 generation,
                 monitors: monitors(heads),
@@ -931,6 +963,21 @@ impl<S: Screens> Trials<S> {
         Ok(())
     }
 
+    /// Adaptive sync `configs` ask for, over what the test before this one did.
+    fn chosen_vrr(&self, heads: &[Head], configs: &[OutputConfig]) -> Vec<(String, VrrMode)> {
+        let earlier = match &*self.slot.lock() {
+            Slot::Trial(trial) => trial.vrr.clone(),
+            _ => Vec::new(),
+        };
+        let mut chosen: Vec<_> = heads.iter().filter_map(|head| Some((head.name.clone(), wanted(head, heads, configs)?.vrr?))).collect();
+        for (name, vrr) in earlier {
+            if !chosen.iter().any(|(other, _)| *other == name) {
+                chosen.push((name, vrr));
+            }
+        }
+        chosen
+    }
+
     /// What a test that begins with `heads` restores. An arrangement that
     /// couldn't be restored may be days old: what is on the screens now is
     /// what someone sees and works with, unless that is nothing.
@@ -939,7 +986,7 @@ impl<S: Screens> Trials<S> {
         let stale = slot.failed() && heads.iter().any(|h| h.enabled);
         let mut before = slot.before().filter(|_| !stale).unwrap_or_default().to_vec();
         before.extend(self.those_back(heads));
-        let came: Vec<_> = heads.iter().filter(|h| wanted(h, heads, &before).is_none()).map(Head::to_config).collect();
+        let came: Vec<_> = heads.iter().filter(|h| wanted(h, heads, &before).is_none()).map(Head::as_shown).collect();
         before.extend(came);
         before
     }
@@ -955,8 +1002,8 @@ impl<S: Screens> Trials<S> {
         if !heads.iter().any(|h| h.enabled) {
             return Err(mandara_i18n::t("The displays changed meanwhile; try again").into());
         }
-        let (made_for, in_doubt, profile) = match &mut *self.slot.lock() {
-            Slot::Trial(trial) => (trial.monitors.clone(), trial.in_doubt.clone(), trial.profile.clone()),
+        let (made_for, in_doubt, profile, vrr) = match &mut *self.slot.lock() {
+            Slot::Trial(trial) => (trial.monitors.clone(), trial.in_doubt.clone(), trial.profile.clone(), trial.vrr.clone()),
             _ => return Ok(None),
         };
         // It is still on its way: nobody has seen it yet. A compositor may
@@ -969,7 +1016,7 @@ impl<S: Screens> Trials<S> {
         *self.slot.lock() = Slot::Settled;
         self.settled(&heads);
         self.over(Some(made_for));
-        Ok(Some(Kept { heads, profile }))
+        Ok(Some(Kept { heads, profile, vrr }))
     }
 
     /// The arrangement on the screens, for someone who wants to save it: not

@@ -3,10 +3,12 @@
 // AI agents: follow the rules for plugin code in docs/performance.md.
 
 use super::{Shared, State, WIDTH, clear, following_tail, load_catalog, model, notify, submit};
+use crate::components::notice::{Level, notice};
 use crate::bidi::Bidi as _;
 use crate::style::DisplayText as _;
 use crate::icons::icon;
 use crate::kit::{alpha, text, tokens};
+use crate::plugins::extras::{choice_gap, choice_row};
 use crate::plugins::panel_fx::{glass_card, readable};
 use gpui::{
     AnyElement, App, ClipboardItem, Div, ElementId, FontWeight, InteractiveElement, IntoElement,
@@ -86,7 +88,7 @@ fn action(
         .items_center()
         .justify_center()
         .gap(px(tokens::XS))
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(foreground.hsla())
         .when(primary, |el| el.bg(p.primary.hsla()))
@@ -106,6 +108,10 @@ fn action(
         })
 }
 
+fn settings_page(cx: &mut App) {
+    crate::state::open_studio_at(Some("plugins/local-ai/settings".into()), cx);
+}
+
 fn toolbar(state: &State, shared: &Shared, settings: &Settings, p: &MandaraPalette) -> Div {
     let reset = shared.clone();
     let draft = state.input.clone();
@@ -118,7 +124,8 @@ fn toolbar(state: &State, shared: &Shared, settings: &Settings, p: &MandaraPalet
         .items_center()
         .gap(px(tokens::SM))
         .flex_none()
-        .child(icon(
+        .when(crate::m3::on(), |el| el.child(crate::m3::line(t("Local AI"), crate::m3::TITLE_LARGE, p.on_surface).flex_1()))
+        .when(!crate::m3::on(), |el| el.child(icon(
             "sparkles",
             CONTROL_H - tokens::SM,
             readable(p.primary, p),
@@ -127,11 +134,11 @@ fn toolbar(state: &State, shared: &Shared, settings: &Settings, p: &MandaraPalet
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(text::TITLE))
+                .text_size(px(text::title()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .truncate()
                 .child(t("Local AI")),
-        )
+        ))
         .child(action(
             "ai-chat-reset",
             "plus",
@@ -163,17 +170,13 @@ fn toolbar(state: &State, shared: &Shared, settings: &Settings, p: &MandaraPalet
                 notify(&models, cx);
             },
         ))
-        .child(action(
-            "ai-chat-settings",
-            "sliders",
-            t("Settings"),
-            true,
-            false,
-            p,
-            |_, cx| {
-                crate::state::open_studio_at(Some("plugins/local-ai/settings".into()), cx);
-            },
-        ))
+        .child(
+            div().id("ai-chat-settings-key").aria_label(t("Settings")).focusable().tab_index(0).on_key_down(|event, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    settings_page(cx);
+                }
+            }).child(crate::kit::icon_button("ai-chat-settings", "sliders", CONTROL_H, p.on_surface_variant, None, |_, cx| settings_page(cx))),
+        )
 }
 
 fn model_picker(
@@ -201,8 +204,8 @@ fn model_picker(
                 .min_w_0()
                 .h(px(CONTROL_H))
                 .px(px(tokens::SM))
-                .rounded(px(crate::style::radius(tokens::SM)))
-                .bg(p.on_surface.with_alpha(alpha::HOVER).hsla())
+                .rounded(px(crate::m3::or(crate::style::radius(tokens::SM), CONTROL_H / 2.0)))
+                .bg(if crate::m3::on() { crate::m3::Tone::surface(p).bg } else { p.on_surface.with_alpha(alpha::HOVER) }.hsla())
                 .row()
                 .items_center()
                 .gap(px(tokens::SM))
@@ -211,7 +214,7 @@ fn model_picker(
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(p.on_surface_variant.hsla())
                         .child(mandara_i18n::tr(settings.provider.name())),
                 )
@@ -219,7 +222,7 @@ fn model_picker(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .font_weight(FontWeight::MEDIUM)
                         .truncate()
                         .child(if name.is_empty() {
@@ -264,59 +267,44 @@ fn catalog(state: &State, shared: &Shared, p: &MandaraPalette) -> Div {
         .overflow_y_scroll()
         .flex()
         .flex_col()
-        .gap(px(tokens::XS));
+        .gap(px(choice_gap()));
     if let Some(names) = &data.value {
-        let mut matches = 0;
-        for (index, name) in names
-            .iter()
-            .filter(|name| name.folded.contains(query.as_str()))
-            .take(VISIBLE_MODELS)
-            .enumerate()
-        {
-            matches += 1;
+        // The matches are looked up once; each row says where in the list it is.
+        let found: smallvec::SmallVec<[_; VISIBLE_MODELS]> = names.iter().filter(|name| name.folded.contains(query.as_str())).take(VISIBLE_MODELS).collect();
+        let count = found.len();
+        for (index, name) in found.into_iter().enumerate() {
             let choose = shared.clone();
             let name = name.label.clone();
             let input = state.input.clone();
-            rows = rows.child(
-                action(
-                    ("ai-choice", index),
-                    "box",
-                    name.clone(),
-                    true,
-                    false,
-                    p,
-                    move |window, cx| {
-                        let mut model = choose.borrow_mut();
-                        clear(&mut model);
-                        model.selected = Some(name.clone());
-                        drop(model);
-                        input.update(cx, |field, cx| field.focus(window, cx));
-                        notify(&choose, cx);
-                    },
-                )
-                .w_full()
-                .justify_start(),
-            );
+            let chosen = model.selected.as_ref() == Some(&name);
+            rows = rows.child(choice_row(("ai-choice", index), name.clone(), chosen, (index, count), p, move |window, cx| {
+                let mut model = choose.borrow_mut();
+                clear(&mut model);
+                model.selected = Some(name.clone());
+                drop(model);
+                input.update(cx, |field, cx| field.focus(window, cx));
+                notify(&choose, cx);
+            }));
         }
-        if matches == 0 {
-            rows = rows.child(div().text_size(px(text::BODY_S)).child(t("No results")));
+        if count == 0 {
+            rows = rows.child(div().text_size(px(text::body_s())).child(t("No results")));
         }
         if names.len() > VISIBLE_MODELS {
             rows = rows.child(
                 div()
-                    .text_size(px(text::LABEL))
+                    .text_size(px(text::label()))
                     .text_color(p.on_surface_variant.hsla())
                     .child(t("Search to find more models or workspaces")),
             );
         }
     }
     if data.value.is_none() && data.busy() {
-        rows = rows.child(div().text_size(px(text::BODY_S)).child(t("Loading…")));
+        rows = rows.child(div().text_size(px(text::body_s())).child(t("Loading…")));
     }
     if let Some(error) = &data.error {
-        rows = rows.child(error_line(error, p));
+        rows = rows.child(notice(Level::Error, error.clone()).title(t("Couldn't load the models")).draw(p));
     }
-    glass_card(p)
+    glass_card(&crate::glass::solid(p))
         .absolute()
         .top(px(CATALOG_TOP))
         .left(px(tokens::LG))
@@ -336,26 +324,19 @@ fn introduction(p: &MandaraPalette) -> Div {
         .gap(px(tokens::XL)).py(px(tokens::XXL))
         .child(glass_card(p).size(px(MARK_SIDE)).flex_none().flex().items_center().justify_center()
             .child(icon("sparkles", MARK_GLYPH, accent)))
-        .child(div().max_w(px(INTRO_W)).display_text(text::HEADLINE, FontWeight::SEMIBOLD).line_height(px(INTRO_LINE_H)).child(crate::bidi::paragraph(t("A little room to think"))))
-        .child(div().max_w(px(INTRO_W)).text_size(px(text::BODY)).line_height(px(MESSAGE_LINE_H))
+        .child(div().max_w(px(INTRO_W)).display_text(text::headline(), FontWeight::SEMIBOLD).line_height(px(INTRO_LINE_H)).child(crate::bidi::paragraph(t("A little room to think"))))
+        .child(div().max_w(px(INTRO_W)).text_size(px(text::body())).line_height(px(MESSAGE_LINE_H))
             .text_color(p.on_surface_variant.hsla())
             .child(crate::bidi::paragraph(t("Ask your local model. Mandara clears this chat when you close the panel. Your server may keep its own history."))))
 }
 
-fn error_line(error: &str, p: &MandaraPalette) -> Div {
-    div()
-        .row()
-        .gap(px(tokens::SM))
-        .text_size(px(text::BODY_S))
-        .line_height(px(MESSAGE_LINE_H))
-        .text_color(readable(p.warning_amber, p).hsla())
-        .child(icon("alert", CONTROL_ICON, readable(p.warning_amber, p)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(crate::bidi::paragraph(error.to_owned())),
-        )
+/// The list of models can't be read: why, and another try.
+fn no_models(error: &str, shared: &Shared, settings: &Arc<Settings>, p: &MandaraPalette) -> Div {
+    let (shared, settings) = (shared.clone(), settings.clone());
+    notice(Level::Error, error.to_owned())
+        .title(t("Couldn't load the models"))
+        .action("ai-models-retry", t("Try again"), move |_, cx| load_catalog(&shared, settings.clone(), true, cx))
+        .draw(p)
 }
 
 fn transcript(state: &State, shared: &Shared, p: &MandaraPalette) -> Stateful<Div> {
@@ -386,7 +367,7 @@ fn transcript(state: &State, shared: &Shared, p: &MandaraPalette) -> Stateful<Di
             .flex()
             .flex_col()
             .gap(px(tokens::SM))
-            .text_size(px(text::BODY))
+            .text_size(px(text::body()))
             .line_height(px(MESSAGE_LINE_H));
         if user {
             block = block
@@ -396,7 +377,7 @@ fn transcript(state: &State, shared: &Shared, p: &MandaraPalette) -> Stateful<Di
                 .bg(p.primary.with_alpha(alpha::HOVER).hsla())
                 .child(
                     div()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.on_surface_variant.hsla())
                         .child(t("You")),
@@ -414,7 +395,7 @@ fn transcript(state: &State, shared: &Shared, p: &MandaraPalette) -> Stateful<Di
                         .child(icon("sparkles", CONTROL_ICON, readable(p.primary, p)))
                         .child(
                             div()
-                                .text_size(px(text::LABEL))
+                                .text_size(px(text::label()))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.on_surface_variant.hsla())
                                 .child(t("Assistant")),
@@ -451,7 +432,7 @@ fn transcript(state: &State, shared: &Shared, p: &MandaraPalette) -> Stateful<Di
                 .flex()
                 .flex_col()
                 .gap(px(tokens::SM))
-                .text_size(px(text::BODY))
+                .text_size(px(text::body()))
                 .line_height(px(MESSAGE_LINE_H))
                 .child(
                     div()
@@ -461,7 +442,7 @@ fn transcript(state: &State, shared: &Shared, p: &MandaraPalette) -> Stateful<Di
                         .child(icon("sparkles", CONTROL_ICON, readable(p.primary, p)))
                         .child(
                             div()
-                                .text_size(px(text::LABEL))
+                                .text_size(px(text::label()))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.on_surface_variant.hsla())
                                 .child(t("Assistant")),
@@ -471,7 +452,7 @@ fn transcript(state: &State, shared: &Shared, p: &MandaraPalette) -> Stateful<Di
         );
     }
     if let Some(error) = &model.error {
-        body = body.child(error_line(error, p));
+        body = body.child(notice(Level::Error, error.clone()).draw(p));
     }
     body
 }
@@ -526,7 +507,7 @@ fn composer(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(p.on_surface_variant.hsla())
                         .font_features(crate::fonts::tabular_nums())
                         .child(crate::bidi::paragraph(hint)),
@@ -597,7 +578,7 @@ pub(super) fn render(
     if settings.provider != Provider::Ollama {
         column = column.child(
             div()
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .text_color(p.on_surface_variant.hsla())
                 .child(crate::bidi::paragraph(t(
                     "This server manages model loading and memory use.",
@@ -605,7 +586,7 @@ pub(super) fn render(
         );
     }
     if !picker && let Some(error) = &data.borrow().error {
-        column = column.child(error_line(error, p));
+        column = column.child(no_models(error, &shared, &settings, p));
     }
     let dismiss = shared.clone();
     column

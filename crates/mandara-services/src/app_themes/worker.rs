@@ -518,6 +518,26 @@ fn export_at(
     export_with(inputs, locations, cancel, superseded, &|| None)
 }
 
+/// Takes every app's colours back, as if each were switched off (an
+/// uninstall): files go back to what they were and setup commands undo
+/// themselves, unless `hooks` is off.
+pub fn take_back(locations: &Locations, hooks: bool) -> anyhow::Result<Report> {
+    let mut integrations = IntegrationsConfig::default();
+    integrations.app_themes.run_hooks = hooks;
+    let inputs = Inputs {
+        palette: mandara_theme::engine::default_palette(true),
+        source: ThemeSource::default(),
+        adjustments: Default::default(),
+        integrations,
+        font_family: String::new(),
+        image: PathBuf::new(),
+        refresh: false,
+        undo_only: None,
+        retire: Vec::new(),
+    };
+    export_with(&inputs, locations, &AtomicBool::new(false), &|| false, &|| None)
+}
+
 /// Runs `inputs`; an undo goes by `latest`, the settings as they are when
 /// it starts (its own when none were given).
 fn export_with(
@@ -771,6 +791,27 @@ mod tests {
             undo_only: None,
             retire: Vec::new(),
         }
+    }
+
+    /// An uninstall: the app's own file is what it was before Mandara.
+    #[test]
+    fn taking_everything_back_leaves_your_files_as_they_were() {
+        let root = tempfile::tempdir().unwrap();
+        let at = locations(root.path());
+        let css = at.config.join("gtk-4.0/gtk.css");
+        std::fs::create_dir_all(css.parent().unwrap()).unwrap();
+        std::fs::write(&css, "/* mine */\n").unwrap();
+        // Nothing was ever exported: nothing is created.
+        assert_eq!(take_back(&at, true).unwrap().errors, BTreeMap::new());
+        assert!(!at.config.join("mandara").exists());
+        let mut on = inputs();
+        on.integrations.gtk4 = true;
+        on.integrations.ghostty = true;
+        export_at(&on, &at, &AtomicBool::new(false), &|| false).unwrap();
+        assert_ne!(std::fs::read_to_string(&css).unwrap(), "/* mine */\n");
+        assert_eq!(take_back(&at, true).unwrap().errors, BTreeMap::new());
+        assert_eq!(std::fs::read_to_string(&css).unwrap(), "/* mine */\n");
+        assert!(!at.config.join("gtk-4.0/mandara-colors.css").exists());
     }
 
     #[test]

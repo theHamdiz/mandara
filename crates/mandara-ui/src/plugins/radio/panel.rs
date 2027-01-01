@@ -28,7 +28,8 @@ use mandara_services::radio::{Category, Player, Status, Station, directory};
 use mandara_services::spectrum::BANDS;
 use mandara_theme::{Color, MandaraPalette};
 
-use crate::plugins::extras::{CONTROL_H, Flash, Segment, caption, search_box, segmented, toast};
+use crate::components::notice::{Level, notice};
+use crate::plugins::extras::{control_h, Flash, Segment, caption, search_box, section_tabs, tabs_h, toast};
 use crate::plugins::panel_fx::{
     ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, Cached, PanelShape, WASH_SOFT, alpha, chip, empty_state, glass_card, glow, partner, pill_button, readable, redraw_in, volume_slider, wash,
 };
@@ -92,7 +93,6 @@ const SIDE_BUTTON_PX: f32 = 36.0;
 const VOLUME_H: f32 = 40.0;
 const MUTE_PX: f32 = 36.0;
 // The tabs.
-const TABS_H: f32 = CONTROL_H;
 const LIST_H: f32 = 262.0;
 const ROW_H_PX: f32 = 46.0;
 /// Gap between list rows.
@@ -132,7 +132,7 @@ pub(super) fn opening_height() -> f32 {
 
 /// Total panel height around a now-playing card `hero_h` tall.
 fn panel_height(hero_h: f32) -> f32 {
-    PAD * 2.0 + hero_h + GAP + TRANSPORT_H + GAP + VOLUME_H + GAP + TABS_H + GAP + LIST_H
+    PAD * 2.0 + hero_h + GAP + TRANSPORT_H + GAP + VOLUME_H + GAP + tabs_h(3) + GAP + LIST_H
 }
 
 struct Fields {
@@ -144,7 +144,7 @@ struct Fields {
 /// Labels formatted only when what they show changes.
 #[derive(Default)]
 struct Labels {
-    status: Cached<(Lang, Status, u32, bool)>,
+    status: Cached<(Lang, bool, Status, u32, bool)>,
     details: Cached<(Lang, &'static str, Option<u32>, u32)>,
     sleep: Cached<(Lang, u64)>,
 }
@@ -334,7 +334,7 @@ impl View {
                 .into_any_element(),
             None => art::placeholder(ART_PX, crate::style::radius(ART_RADIUS_PX), palette),
         };
-        let label = self.labels.borrow_mut().status.get((mandara_i18n::language(), status, attempt, buffering), |(_, status, attempt, buffering)| status_text(*status, *attempt, *buffering));
+        let label = self.labels.borrow_mut().status.get((mandara_i18n::language(), crate::m3::on(), status, attempt, buffering), |(_, _, status, attempt, buffering)| status_text(*status, *attempt, *buffering).into());
         let live = status == Status::Playing && !buffering;
         let badge_color = if live { readable(palette.urgent_coral, palette) } else if status.active() { readable(palette.warning_amber, palette) } else { palette.on_surface_variant };
         let badge = div()
@@ -377,12 +377,12 @@ impl View {
                 .items_center()
                 .gap(px(tokens::XS))
                 .child(ring(f, BADGE_H_PX - 4.0, 2.0, accent, palette.on_surface.with_alpha(0.12)))
-                .child(div().font_features(tabular_nums()).text_size(px(text::CAPTION)).text_color(palette.on_surface_variant.hsla()).child(super::super::panel_fx::percent_text(f)))
+                .child(div().font_features(tabular_nums()).text_size(px(text::caption())).text_color(palette.on_surface_variant.hsla()).child(super::super::panel_fx::percent_text(f)))
         });
         let shelf = tune.as_ref().map(|_| chip(category.icon(), tr(category.label()), accent, palette));
         let error_line = error.filter(|_| !status.active() || attempt > 0).map(|e| {
             let coral = readable(palette.urgent_coral, palette);
-            div().row().items_center().gap(px(tokens::XS)).child(icon("alert", ERROR_ICON_PX, coral)).child(div().text_size(px(text::CAPTION)).text_color(coral.hsla()).truncate().child(e))
+            div().row().items_center().gap(px(tokens::XS)).child(icon("alert", ERROR_ICON_PX, coral)).child(div().text_size(px(text::caption())).text_color(coral.hsla()).truncate().child(e))
         });
         // An error takes the meter's row, or without one the details' line.
         let (error_line, error_detail) = if external.is_some() { (error_line, None) } else { (None, error_line) };
@@ -394,10 +394,10 @@ impl View {
             .gap(px(LINE_GAP_PX))
             .child(div().row().items_center().gap(px(tokens::SM)).child(badge).when_some(buffer, |el, b| el.child(b)))
             .child(div().text_size(px(STATION_TEXT_PX)).font_weight(FontWeight::BOLD).text_color(accent.hsla()).truncate().child(station_name))
-            .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).clamp_text(TITLE_LINES).child(crate::bidi::paragraph(now)))
+            .child(div().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).clamp_text(TITLE_LINES).child(crate::bidi::paragraph(now)))
             .child(match error_detail {
                 Some(error) => error,
-                None => div().row().items_center().gap(px(tokens::SM)).when_some(shelf, |el, c| el.child(c)).when_some(details, |el, d| el.child(div().text_size(px(text::CAPTION)).text_color(palette.on_surface_variant.hsla()).truncate().child(d))),
+                None => div().row().items_center().gap(px(tokens::SM)).when_some(shelf, |el, c| el.child(c)).when_some(details, |el, d| el.child(div().text_size(px(text::caption())).text_color(palette.on_surface_variant.hsla()).truncate().child(d))),
             });
         let hero_h = hero_height(external.is_some());
         Self::set_height(&self.size_cell, panel_height(hero_h));
@@ -405,7 +405,7 @@ impl View {
         glass_card(palette)
             .h(px(hero_h))
             .rounded(px(radius))
-            .bg(oklab_gradient(ANGLE_DOWN_DEG, palette.surface_container.mix(a, tint), palette.surface_container.mix(b, tint * 0.5)))
+            .bg(oklab_gradient(ANGLE_DOWN_DEG, palette.surface_container.tinted(a, tint), palette.surface_container.tinted(b, tint * 0.5)))
             .p(px(HERO_PAD))
             .flex()
             .flex_col()
@@ -510,7 +510,7 @@ impl View {
             .when(sleeping.is_some(), |el| el.bg(accent.with_alpha(alpha(super::super::panel_fx::TINT_FILL, palette)).hsla()))
             .hover(|st| st.bg(wash(WASH_SOFT, palette).hsla()))
             .child(icon("moon", SIDE_BUTTON_PX * 0.48, if sleeping.is_some() { accent } else { palette.on_surface_variant }))
-            .when(sleeping.is_some(), |el| el.child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(accent.hsla()).child(sleep_label)))
+            .when(sleeping.is_some(), |el| el.child(div().font_features(tabular_nums()).text_size(px(text::label())).text_color(accent.hsla()).child(sleep_label)))
             .on_click(move |_, _, cx| {
                 // Off → the chosen length; on → off.
                 let on = existing(cx).is_some_and(|m| m.borrow().player.sleep_remaining().is_some());
@@ -583,15 +583,15 @@ fn player_level(shared: &Shared) -> f32 {
     shared.borrow().player.level()
 }
 
-fn status_text(status: Status, attempt: u32, buffering: bool) -> String {
+fn status_text(status: Status, attempt: u32, buffering: bool) -> SharedString {
     match status {
-        Status::Playing if buffering => t("BUFFERING").into(),
-        Status::Playing => t("LIVE").into(),
-        Status::Connecting => t("CONNECTING").into(),
-        Status::Buffering => t("BUFFERING").into(),
-        Status::Reconnecting => tf("RECONNECTING · {n}", &[("n", &attempt)]),
-        Status::Paused => t("PAUSED").into(),
-        Status::Stopped => t("OFF AIR").into(),
+        Status::Playing if buffering => crate::m3::label(t("BUFFERING")),
+        Status::Playing => crate::m3::label(t("LIVE")),
+        Status::Connecting => crate::m3::label(t("CONNECTING")),
+        Status::Buffering => crate::m3::label(t("BUFFERING")),
+        Status::Reconnecting => crate::m3::label_with("RECONNECTING · {n}", "n", &attempt.to_string(), str::to_owned),
+        Status::Paused => crate::m3::label(t("PAUSED")),
+        Status::Stopped => crate::m3::label(t("OFF AIR")),
     }
 }
 
@@ -636,7 +636,7 @@ fn tabs(shared: &Shared, tab: Tab, palette: &MandaraPalette) -> AnyElement {
             }),
         }
     };
-    segmented("radio-tabs", vec![seg(tk("Favourites"), "heart", Tab::Favourites), seg(tk("Stations"), "radio", Tab::Stations), seg(tk("Add"), "plus", Tab::Add)], palette)
+    section_tabs("radio-tabs", vec![seg(tk("Favourites"), "heart", Tab::Favourites), seg(tk("Stations"), "radio", Tab::Stations), seg(tk("Add"), "plus", Tab::Add)], palette)
 }
 
 /// A station row: art, name, a subtitle, a favourite heart and an action.
@@ -676,8 +676,8 @@ fn station_row(index: usize, st: Station<'_>, current: Option<&str>, favourite: 
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY)).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(if on { accent.hsla() } else { palette.on_surface.hsla() }).truncate().child(st.name().to_string()))
-                .child(div().text_size(px(text::CAPTION)).text_color(palette.on_surface_variant.hsla()).truncate().child(subtitle)),
+                .child(div().text_size(px(text::body())).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(if on { accent.hsla() } else { palette.on_surface.hsla() }).truncate().child(st.name().to_string()))
+                .child(div().text_size(px(text::caption())).text_color(palette.on_surface_variant.hsla()).truncate().child(subtitle)),
         )
         .when_some(edit, |el, edit| el.child(icon_button(("radio-row-edit", index), "pencil", ROW_ACTION_PX, palette.on_surface_variant, None, move |window, cx| edit(window, cx))))
         .child(fav)
@@ -744,7 +744,7 @@ fn favourites(shared: &Shared, s: &Settings, palette: &MandaraPalette, flash: &F
                         .items_center()
                         .gap(px(tokens::MD))
                         .child(art::tile(st.id(), st.name(), st.category(), s.art, ROW_ART_PX, crate::style::radius(ROW_ART_RADIUS_PX), palette))
-                        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY)).child(st.name().to_string()))
+                        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::body())).child(st.name().to_string()))
                         .when(i > 0, |el| {
                             el.child(icon_button(("radio-up", i), "chevron-up", ROW_ACTION_PX, palette.on_surface_variant, None, move |_, cx| {
                                 super::move_favourite(&up, -1, cx);
@@ -784,7 +784,7 @@ fn favourites(shared: &Shared, s: &Settings, palette: &MandaraPalette, flash: &F
                         .when(on, |el| el.bg(accent.with_alpha(alpha(super::super::panel_fx::TINT_FILL, palette)).hsla()))
                         .hover(|st| st.bg(wash(WASH_SOFT, palette).hsla()))
                         .child(art::tile(st.id(), st.name(), st.category(), s.art, TILE_ART_PX, crate::style::radius(TILE_ART_RADIUS_PX), palette))
-                        .child(div().max_w(px(TILE_W_PX - tokens::SM)).truncate().text_size(px(text::LABEL)).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(if on { accent.hsla() } else { palette.on_surface.hsla() }).child(st.name().to_string()))
+                        .child(div().max_w(px(TILE_W_PX - tokens::SM)).truncate().text_size(px(text::label())).font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).text_color(if on { accent.hsla() } else { palette.on_surface.hsla() }).child(st.name().to_string()))
                         .on_click(move |_, _, cx| {
                             super::play(&play_id, cx);
                             super::changed(cx);
@@ -817,11 +817,11 @@ fn shelf_chip(id: (&'static str, usize), label: SharedString, icon_name: &'stati
         .items_center()
         .gap(px(tokens::XS))
         .cursor_pointer()
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
         .when(active, |el| el.bg(accent.with_alpha(alpha(super::super::panel_fx::TINT_FILL, palette)).hsla()).text_color(accent.hsla()))
         .when(!active, |el| el.bg(palette.on_surface.with_alpha(0.05).hsla()).text_color(palette.on_surface_variant.hsla()).hover(move |s| s.bg(hover.hsla())))
-        .child(icon(icon_name, text::LABEL + 1.0, if active { accent } else { palette.on_surface_variant }))
+        .child(icon(icon_name, text::label() + 1.0, if active { accent } else { palette.on_surface_variant }))
         .child(label)
         .on_click(move |_, window, cx| on_click(window, cx))
         .into_any_element()
@@ -909,7 +909,7 @@ fn stations(shared: &Shared, s: &Settings, search: &Entity<TextField>, palette: 
         .flex()
         .flex_col()
         .gap(px(LIST_GAP_PX))
-        .when(found_none && dir_rows.is_empty(), |el| el.child(empty_state("search", t("No station matches"), t("Try another word or shelf"), LIST_H - CONTROL_H - SHELF_CHIP_H_PX - tokens::SM * 2.0, palette)))
+        .when(found_none && dir_rows.is_empty(), |el| el.child(empty_state("search", t("No station matches"), t("Try another word or shelf"), LIST_H - control_h() - SHELF_CHIP_H_PX - tokens::SM * 2.0, palette)))
         .children(rows)
         .when(!dir_rows.is_empty(), |el| el.child(div().pt(px(tokens::SM)).flex().flex_col().gap(px(tokens::XS)).children(dir_rows)));
     div()
@@ -957,8 +957,8 @@ fn found_row(i: usize, f: &directory::Found, current: Option<&str>, palette: &Ma
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY)).truncate().child(f.name.clone()))
-                .child(div().text_size(px(text::CAPTION)).text_color(palette.on_surface_variant.hsla()).truncate().child(sub.join(" · "))),
+                .child(div().text_size(px(text::body())).truncate().child(f.name.clone()))
+                .child(div().text_size(px(text::caption())).text_color(palette.on_surface_variant.hsla()).truncate().child(sub.join(" · "))),
         )
         .child(icon("play", ROW_ACTION_PX * 0.45, palette.on_surface_variant))
         .on_click(move |_, _, cx| {
@@ -1062,9 +1062,9 @@ fn editor(shared: &Shared, name: &Entity<TextField>, url: &Entity<TextField>, pa
         })
     });
     let status: Option<AnyElement> = match (&result, checked) {
-        (Some(Ok(msg)), _) => Some(note("check", msg.clone(), readable(palette.success_emerald, palette), palette)),
-        (Some(Err(e)), _) => Some(note("alert", e.clone(), readable(palette.urgent_coral, palette), palette)),
-        (None, Err(e)) if !url_value.trim().is_empty() => Some(note("alert", tr(e.message()), readable(palette.warning_amber, palette), palette)),
+        (Some(Ok(msg)), _) => Some(notice(Level::Success, msg.clone()).draw(palette).into_any_element()),
+        (Some(Err(e)), _) => Some(notice(Level::Error, e.clone()).draw(palette).into_any_element()),
+        (None, Err(e)) if !url_value.trim().is_empty() => Some(notice(Level::Warning, tr(e.message())).draw(palette).into_any_element()),
         _ => None,
     };
     div()
@@ -1081,11 +1081,6 @@ fn editor(shared: &Shared, name: &Entity<TextField>, url: &Entity<TextField>, pa
         .child(div().flex_1())
         .child(div().row().gap(px(tokens::SM)).justify_end().when_some(remove, |el, r| el.child(r)).child(save))
         .into_any_element()
-}
-
-fn note(icon_name: &'static str, msg: String, color: Color, palette: &MandaraPalette) -> AnyElement {
-    let _ = palette;
-    div().row().items_center().gap(px(tokens::XS)).child(icon(icon_name, ERROR_ICON_PX, color)).child(div().flex_1().min_w(px(0.0)).text_size(px(text::LABEL)).text_color(color.hsla()).child(crate::bidi::paragraph(msg))).into_any_element()
 }
 
 // ── Sidebar card ─────────────────────────────────────────────────────────
@@ -1158,7 +1153,7 @@ pub(super) fn sidebar(palette: &MandaraPalette, window: &mut Window, cx: &mut Ap
         super::changed(cx);
     });
     card(palette)
-        .bg(oklab_gradient(ANGLE_DOWN_DEG, palette.surface_container.mix(a, tint), palette.surface_container.mix(b, tint * SIDE_TINT_FALLOFF)))
+        .bg(oklab_gradient(ANGLE_DOWN_DEG, palette.surface_container.tinted(a, tint), palette.surface_container.tinted(b, tint * SIDE_TINT_FALLOFF)))
         .flex()
         .flex_col()
         .gap(px(tokens::MD))
@@ -1181,7 +1176,7 @@ pub(super) fn sidebar(palette: &MandaraPalette, window: &mut Window, cx: &mut Ap
                                 .items_center()
                                 .gap(px(tokens::XS))
                                 .when(active, |el| el.child(div().size(px(BADGE_DOT_PX)).flex_none().rounded_full().bg(dot_color.hsla())))
-                                .child(div().min_w(px(0.0)).text_size(px(text::LABEL)).text_color(accent.hsla()).truncate().child(line2)),
+                                .child(div().min_w(px(0.0)).text_size(px(text::label())).text_color(accent.hsla()).truncate().child(line2)),
                         ),
                 )
                 .when_some(heart, |el, h| el.child(h)),

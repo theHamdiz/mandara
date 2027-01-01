@@ -18,7 +18,7 @@ use crate::fonts::Fonts;
 
 /// Which typography settings a process draws with (Studio has its own
 /// interface font).
-pub type Settings = fn(&ShellConfig) -> &TypographyConfig;
+pub type Settings = fn(&ShellConfig) -> std::borrow::Cow<'_, TypographyConfig>;
 
 /// When this process last read the fonts in the folder.
 static READ: Mutex<Option<SystemTime>> = Mutex::new(None);
@@ -95,7 +95,7 @@ pub fn reload(settings: Settings, done: impl FnOnce(bool, &mut App) + 'static, c
     let changed = move |cx: &mut App| {
         let config = crate::state::config(cx).read(cx).snapshot();
         let settings = settings(&config);
-        cx.set_global(Fonts::resolve(settings, cx));
+        cx.set_global(Fonts::resolve(&settings, cx));
         cx.refresh_windows();
     };
     in_turn(Arc::new(look), changed, Box::new(done), cx);

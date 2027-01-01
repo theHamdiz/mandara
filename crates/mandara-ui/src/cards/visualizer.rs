@@ -19,6 +19,7 @@
 
 use std::time::{Duration, Instant};
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{Bounds, Context, Hsla, IntoElement, ParentElement, Pixels, Render, Styled, Task, Window, canvas, div, fill, point, px, size};
 use mandara_config::desktop_cards::{self as dc, FRAMED_BARS, MIRRORED_BARS};
 use mandara_core::ToGpui;
@@ -372,7 +373,7 @@ impl Render for VisualizerView {
             window.set_input_region(Some(&[]));
             self.input_cleared = true;
         }
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
         let cfg = crate::state::config(cx).read(cx).snapshot();
         let widget = cfg.desktop.widgets.get(&self.widget).cloned();
         let card = widget.as_ref().and_then(dc::as_card).cloned().unwrap_or_default();
@@ -447,8 +448,7 @@ impl Render for VisualizerView {
                     super::now_playing::glass(&palette, crate::style::radius(BOX_RADIUS_PX) * k, opacity)
                         .w(px(w * k))
                         .h(px(h * k))
-                        .border_1()
-                        .border_color(palette.on_surface.with_alpha(BORDER_ALPHA).hsla())
+                        .when(!crate::glass::lies_on_glass(&palette), |el| el.border_1().border_color(palette.on_surface.with_alpha(BORDER_ALPHA).hsla()))
                         .child(paint),
                 )
             }

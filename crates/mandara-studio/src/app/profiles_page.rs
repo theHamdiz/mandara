@@ -17,6 +17,7 @@
 //! the kept changes and the cached profile list are released and the page
 //! offers the plugin, with "Reset a page" still below it.
 
+use mandara_ui::components::notice::{ERROR_LINES, Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -894,10 +895,7 @@ impl StudioView {
             .detach();
         }));
         let warning = (!sensitive.is_empty() && !redact).then(|| {
-            div()
-                .text_size(px(TEXT_12_PX))
-                .text_color(p.warning_amber.hsla())
-                .child(mandara_ui::bidi::paragraph(tf("That file includes personal values ({keys}); turn on “Redact personal values” before sharing it.", &[("keys", &sensitive.join(", "))])))
+            notice(Level::Warning, tf("That file includes personal values ({keys}); turn on “Redact personal values” before sharing it.", &[("keys", &sensitive.join(", "))])).lines(ERROR_LINES).draw(p)
         });
         let block = |el: gpui::Div| {
             el.w_full()

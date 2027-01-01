@@ -359,7 +359,7 @@ impl StudioView {
                         .max_h(px(height))
                         .overflow_hidden()
                         .rounded(px(RADIUS_16_PX))
-                        .bg(p.surface_container_low.hsla())
+                        .bg(mandara_ui::glass::opaque(p.surface_container_low, p).hsla())
                         .shadow({
                             let mut s = mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow);
                             s.push(gpui::BoxShadow {

@@ -4,7 +4,9 @@
 //! at any scale and follow the theme. Also provides a few procedural icons
 //! (ring meters, battery) that encode live values.
 
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::LazyLock;
 use std::time::Duration;
 use std::borrow::Cow;
 use std::f32::consts::TAU;
@@ -16,13 +18,55 @@ use gpui::{
 use mandara_core::ToGpui;
 use mandara_theme::Color;
 
+mod symbols;
+
+/// The folder Material symbols are served from.
+const SYMBOLS_DIR: &str = "symbols/";
 const HEAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"#;
+/// The same for a Material symbol, whose grid is 960 units.
+const SYMBOL_HEAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 -960 960 960">"#;
 const DIM: &str = r#" stroke-opacity="0.28""#;
 
-/// The complete SVG document of a bundled icon (black strokes; tint by
-/// coverage), for painting outside GPUI.
+/// The complete SVG document of a bundled icon as the design language draws
+/// it (black; tint by coverage), for painting outside GPUI.
 pub fn svg_source(name: &str) -> Option<String> {
+    if crate::style::material()
+        && let Some(svg) = symbol_source(name)
+    {
+        return Some(svg);
+    }
     icon_body(name).map(|body| format!("{HEAD}{body}</svg>"))
+}
+
+/// The Material symbol for `name`.
+fn symbol_source(name: &str) -> Option<String> {
+    symbols::outline(name).map(|d| format!(r#"{SYMBOL_HEAD}<path d="{d}"/></svg>"#))
+}
+
+/// Where a bundled icon is served, in Mandara's drawing and as a symbol.
+struct Served {
+    drawn: SharedString,
+    symbol: Option<SharedString>,
+}
+
+static SERVED: LazyLock<HashMap<&'static str, Served>> = LazyLock::new(|| {
+    let served = |name: &'static str| Served {
+        drawn: format!("icons/{name}.svg").into(),
+        symbol: symbols::outline(name).map(|_| format!("{SYMBOLS_DIR}{name}.svg").into()),
+    };
+    ICON_NAMES.iter().map(|name| (*name, served(name))).collect()
+});
+
+/// The asset path of the bundled icon `name` in the current design
+/// language.
+pub fn path(name: &str) -> SharedString {
+    let Some(served) = SERVED.get(name) else {
+        return format!("icons/{name}.svg").into();
+    };
+    match &served.symbol {
+        Some(symbol) if crate::style::material() => symbol.clone(),
+        _ => served.drawn.clone(),
+    }
 }
 
 /// `(name, body)` pairs; bodies are wrapped in [`HEAD`] when served.
@@ -205,6 +249,8 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         // An artist's palette: colours and themes.
         "palette" => r#"<path d="M12 21a9 9 0 1 1 9-9c0 2.5-2 3.5-4 3.5h-1.8a1.7 1.7 0 0 0-1.2 2.9 1.6 1.6 0 0 1-1.1 2.6z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/><circle cx="17" cy="11" r="1"/>"#.into(),
         // A die: something chosen at random.
+        "smile" => r#"<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.5c1.8 2.3 5.2 2.3 7 0"/><path d="M9 9.8v.1M15 9.8v.1" stroke-width="2.2"/>"#.into(),
+        "calculator" => r#"<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7.5h7"/><path d="M9 12v.1M12 12v.1M15 12v.1M9 16.5v.1M12 16.5v.1M15 16.5v.1" stroke-width="2"/>"#.into(),
         "dice" => r#"<rect x="4" y="4" width="16" height="16" rx="3.5"/><circle cx="8.8" cy="8.8" r="1.25" fill="black" stroke="none"/><circle cx="15.2" cy="8.8" r="1.25" fill="black" stroke="none"/><circle cx="12" cy="12" r="1.25" fill="black" stroke="none"/><circle cx="8.8" cy="15.2" r="1.25" fill="black" stroke="none"/><circle cx="15.2" cy="15.2" r="1.25" fill="black" stroke="none"/>"#.into(),
         // A page with lines and a version tag: release notes.
         "release-notes" => r#"<path d="M14.5 3H7a2.5 2.5 0 0 0-2.5 2.5v13A2.5 2.5 0 0 0 7 21h10a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14.5 3v5h5"/><path d="M8.5 12.5h7M8.5 16h4"/><path d="M8.5 7.5h2.5"/>"#.into(),
@@ -253,9 +299,16 @@ impl AssetSource for MandaraAssets {
         if path.starts_with("password-symbols/") {
             return Ok(mandara_core::password_symbols::Symbol::from_asset_path(path).map(|s| Cow::Borrowed(s.svg().as_bytes())));
         }
+        // The wavy plates behind icons.
+        if path.starts_with("shapes/") {
+            return Ok(crate::components::shapes::svg(path).map(|svg| Cow::Borrowed(svg.as_bytes())));
+        }
         // The Material You login avatar's shape and its morph steps.
         if path.starts_with("login-shapes/") {
             return Ok(mandara_core::avatar_shape::Step::from_asset_path(path).map(|s| Cow::Borrowed(s.svg().as_bytes())));
+        }
+        if let Some(name) = path.strip_prefix(SYMBOLS_DIR).and_then(|p| p.strip_suffix(".svg")) {
+            return Ok(symbol_source(name).map(|svg| Cow::Owned(svg.into_bytes())));
         }
         let Some(name) = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg")) else {
             return Ok(None);
@@ -284,7 +337,7 @@ pub const ICON_NAMES: &[&str] = &[
     "eject", "usb", "box", "package", "gauge", "leaf", "download", "server", "terminal", "battery", "plug", "external", "github", "discord", "patreon", "rss", "folder",
     "stop", "heart", "pet-cat", "pet-dog", "pet-rabbit", "pet-fox", "alert", "zap",
     "eyedropper", "waves", "arrow-down", "arrow-up", "shield", "copy", "clock", "flame",
-    "user", "user-plus", "key", "tiles", "eye", "eye-off", "pencil", "sparkles", "brush", "dice", "release-notes", "home", "phone", "palette",
+    "user", "user-plus", "key", "tiles", "eye", "eye-off", "pencil", "sparkles", "brush", "dice", "smile", "calculator", "release-notes", "home", "phone", "palette",
     "git-branch", "workflow", "bug",
     "arch", "book", "books", "gamepad", "ship", "info",
     "hadith", "bookmark", "message", "messages", "radio",
@@ -295,7 +348,7 @@ pub const ICON_NAMES: &[&str] = &[
 
 /// An icon element tinted with `color`.
 pub fn icon(name: &'static str, size: f32, color: Color) -> impl IntoElement {
-    svg().path(format!("icons/{name}.svg")).size(px(size)).flex_none().text_color(color.hsla())
+    svg().path(path(name)).size(px(size)).flex_none().text_color(color.hsla())
 }
 
 fn circle_points(center: (f32, f32), r: f32, from: f32, sweep: f32) -> impl Iterator<Item = (f32, f32)> {
@@ -308,16 +361,24 @@ fn circle_points(center: (f32, f32), r: f32, from: f32, sweep: f32) -> impl Iter
 }
 
 pub(crate) fn stroke_arc(window: &mut Window, bounds: Bounds<Pixels>, width: f32, from: f32, sweep: f32, color: Color) {
+    stroke_arc_as(window, bounds, width, from, sweep, color, false);
+}
+
+/// [`stroke_arc`], its ends `round` or cut straight.
+fn stroke_arc_as(window: &mut Window, bounds: Bounds<Pixels>, width: f32, from: f32, sweep: f32, color: Color, round: bool) {
     let size = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
     let r = (size - width) / 2.0;
     let c = (f32::from(bounds.origin.x) + size / 2.0, f32::from(bounds.origin.y) + size / 2.0);
-    let mut builder = PathBuilder::stroke(px(width));
-    for (i, (x, y)) in circle_points(c, r, from, sweep).enumerate() {
-        if i == 0 {
-            builder.move_to(point(px(x), px(y)));
-        } else {
-            builder.line_to(point(px(x), px(y)));
-        }
+    paint_line(window, width, round, color, circle_points(c, r, from, sweep));
+}
+
+/// A line `width` thick through `points`.
+fn paint_line(window: &mut Window, width: f32, round: bool, color: Color, points: impl Iterator<Item = (f32, f32)>) {
+    let options = gpui::StrokeOptions::default().with_line_width(width).with_line_cap(if round { gpui::LineCap::Round } else { gpui::LineCap::Butt });
+    let mut builder = PathBuilder::stroke(px(width)).with_style(gpui::PathStyle::Stroke(options));
+    for (i, (x, y)) in points.enumerate() {
+        let p = point(px(x), px(y));
+        if i == 0 { builder.move_to(p) } else { builder.line_to(p) }
     }
     if let Ok(path) = builder.build() {
         window.paint_path(path, color.hsla());
@@ -346,21 +407,25 @@ pub fn ring_as(design: crate::components::ProgressDesign, value: f32, diameter: 
 /// the shell paints through here, so each design draws the same wherever
 /// it appears ([`crate::components::progress::ring_marks`]).
 pub(crate) fn paint_ring(window: &mut Window, bounds: Bounds<Pixels>, design: crate::components::ProgressDesign, value: f32, stroke: f32, color: Color, track: Color) {
-    use crate::components::progress::{ArcKind, RING_DOTS, RingMark, rail_ink, ring_marks};
+    use crate::components::progress::{ArcKind, RING_DOTS, RingMark, rail_ink, ring_marks, ring_swing, round_ends};
     let size = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
     let r = (size - stroke) / 2.0;
     let c = (f32::from(bounds.origin.x) + size / 2.0, f32::from(bounds.origin.y) + size / 2.0);
-    // The wave swings inside the stroke band: a thinner line.
-    let thin = stroke * WAVE_STROKE_SHARE;
+    // The wave swings inside the ring's own box, and its track keeps to the
+    // middle of it.
+    let swing = ring_swing(design, r, stroke);
+    let inner = Bounds::new(point(bounds.origin.x + px(swing), bounds.origin.y + px(swing)), gpui::size(px(size - 2.0 * swing), px(size - 2.0 * swing)));
+    let round = round_ends(design);
     // A dot is as wide as the stroke, never so wide that neighbours touch
     // on a small ring.
     let d = stroke.min(TAU * r / RING_DOTS as f32 * RING_DOT_ROOM);
-    for mark in ring_marks(design, value) {
+    for mark in ring_marks(design, value, stroke / (r - swing).max(stroke)) {
         match mark {
             RingMark::Arc(arc) => match arc.kind {
-                ArcKind::Track => stroke_arc(window, bounds, stroke, arc.from, arc.sweep, track),
-                ArcKind::Fill => stroke_arc(window, bounds, stroke, arc.from, arc.sweep, color),
-                ArcKind::Wave => stroke_wave(window, bounds, stroke, thin, arc.from, arc.sweep, color),
+                // (All the way round it has no ends: two would show where they meet.)
+                ArcKind::Track => stroke_arc_as(window, inner, stroke, arc.from, arc.sweep, track, round && arc.sweep < TAU),
+                ArcKind::Fill => stroke_arc_as(window, inner, stroke, arc.from, arc.sweep, color, round),
+                ArcKind::Wave => stroke_wave(window, inner, stroke, swing, arc.from, arc.sweep, color),
                 ArcKind::Hairline => hairline_ring(window, bounds, stroke, rail_ink(track)),
             },
             RingMark::Dot { angle, lit } => {
@@ -385,32 +450,24 @@ fn hairline_ring(window: &mut Window, bounds: Bounds<Pixels>, band: f32, color: 
 /// The share of a ring dot's room along the ring it may fill.
 const RING_DOT_ROOM: f32 = 0.62;
 
-/// The wavy ring's line as a share of the ring's stroke.
-const WAVE_STROKE_SHARE: f32 = 0.6;
-
-/// A wavy arc: the ring's mid line swinging inside a band `band` wide,
-/// drawn `width` thick.
-fn stroke_wave(window: &mut Window, bounds: Bounds<Pixels>, band: f32, width: f32, from: f32, sweep: f32, color: Color) {
+/// A wavy arc `width` thick: the mid line of a ring that fills `bounds`,
+/// swinging `swing` either side of it.
+fn stroke_wave(window: &mut Window, bounds: Bounds<Pixels>, width: f32, swing: f32, from: f32, sweep: f32, color: Color) {
     let size = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
-    let r = (size - band) / 2.0;
+    let r = (size - width) / 2.0;
     let c = (f32::from(bounds.origin.x) + size / 2.0, f32::from(bounds.origin.y) + size / 2.0);
-    let swing = ((band - width) / 2.0).max(0.0);
-    // Finer steps than a plain arc: the wave needs them to stay smooth.
-    let steps = ((sweep.abs() / TAU) * WAVE_POINTS_PER_TURN).ceil().max(2.0) as usize;
-    let mut builder = PathBuilder::stroke(px(width));
-    for i in 0..=steps {
-        let a = from + sweep * i as f32 / steps as f32;
-        let rr = crate::components::progress::ring_wave_radius(a, r, swing);
-        let p = point(px(c.0 + rr * a.cos()), px(c.1 + rr * a.sin()));
-        if i == 0 { builder.move_to(p) } else { builder.line_to(p) }
-    }
-    if let Ok(path) = builder.build() {
-        window.paint_path(path, color.hsla());
-    }
+    let waves = crate::components::progress::ring_waves(r, width);
+    let steps = ((sweep.abs() / TAU) * waves * POINTS_PER_WAVE).ceil().max(2.0) as usize;
+    let points = (0..=steps).map(|i| {
+        let turned = sweep * i as f32 / steps as f32;
+        let (a, rr) = (from + turned, r + swing * (waves * turned).sin());
+        (c.0 + rr * a.cos(), c.1 + rr * a.sin())
+    });
+    paint_line(window, width, true, color, points);
 }
 
-/// Points per turn of a wavy ring.
-const WAVE_POINTS_PER_TURN: f32 = 240.0;
+/// Points along one wave of a wavy ring.
+const POINTS_PER_WAVE: f32 = 12.0;
 
 /// Horizontal battery filled with `ink` in proportion to `value`.
 pub fn battery(value: f32, ink: impl Fn() -> Color + 'static, outline: Color, breath: Option<Duration>) -> impl IntoElement {
@@ -438,7 +495,7 @@ pub fn battery(value: f32, ink: impl Fn() -> Color + 'static, outline: Color, br
 
 /// The bundled icon `name` in an `ink` that may change on its own.
 pub fn breathing_icon(name: &'static str, size: f32, ink: impl Fn() -> Color + 'static, breath: Option<Duration>) -> impl IntoElement {
-    let path = gpui::SharedString::from(format!("icons/{name}.svg"));
+    let path = path(name);
     let paint = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App| {
         let _ = window.paint_svg(bounds, path.clone(), None, gpui::TransformationMatrix::unit(), ink().hsla(), cx);
         true

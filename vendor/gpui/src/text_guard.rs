@@ -79,6 +79,15 @@ impl TextGuard {
         })
     }
 
+    /// The guard for text on a surface that never gets brighter (dark ones)
+    /// or darker (light ones) than `ground`, such as glass that holds what
+    /// shows through it. It needs no soft edge: only colors are adjusted.
+    pub fn held(fill: Hsla, ground: Rgba) -> Self {
+        let solid = channels(fill.into());
+        let light_ink = contrast(1.0, luminance(solid)) >= contrast(0.0, luminance(solid));
+        Self { fill: solid, ground: channels(ground), light_ink, edge: None }
+    }
+
     /// Whether `color` is meant for this surface. Dark text on a dark
     /// surface stands on something of its own, such as an accent button.
     fn covers(&self, color: [f32; 3]) -> bool {
@@ -178,6 +187,21 @@ mod tests {
         }
         let ink = guard.ink(color, target);
         contrast(luminance(mix(ground, channels(ink.into()), ink.a)), luminance(ground))
+    }
+
+    #[test]
+    fn text_on_a_held_surface_only_changes_its_colors() {
+        for (surface, inks) in THEMES {
+            let dark = luminance(channels(rgb(surface).into())) < 0.18;
+            let ground = if dark { rgb(0x6b4a20) } else { rgb(0xd09a70) };
+            let guard = TextGuard::held(fill(surface, 0.5), ground);
+            assert!(!guard.has_edge());
+            for ink in &inks[..3] {
+                let ink = guard.ink(rgb(*ink).into(), 4.5);
+                let (ink, ground) = (luminance(channels(ink.into())), luminance(channels(ground)));
+                assert!(contrast(ink, ground) >= 4.45, "{surface:x}: {}", contrast(ink, ground));
+            }
+        }
     }
 
     #[test]

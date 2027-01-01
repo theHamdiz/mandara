@@ -17,6 +17,7 @@ use mandara_theme::MandaraPalette;
 
 use super::apps::Snapshot;
 use super::super::panel_fx::ViewSet;
+use crate::components::notice::{Level, height, notice};
 use crate::bidi::Bidi as _;
 use crate::kit::{text, tokens};
 
@@ -24,8 +25,8 @@ use crate::kit::{text, tokens};
 const ROW_H: f32 = 32.0;
 /// Keep long device lists inside the panel; the rest remain scrollable.
 const VISIBLE_ROWS: usize = 4;
-/// One wrapped service error, with room for a retry below the device name.
-const ERROR_H: f32 = 40.0;
+/// Lines of a service error: one alone cuts most of them.
+const ERROR_LINES: usize = 2;
 /// Selection and hover use the same low tonal fill as other audio controls.
 const SELECTED_ALPHA: f32 = 0.14;
 const HOVER_ALPHA: f32 = 0.07;
@@ -202,7 +203,7 @@ pub(super) fn controls(
             .text_color(p.on_surface.hsla())
             .child(div().flex_1().min_w_0().truncate().child(current))
             .child(div().flex_none().child(gpui::svg()
-                .path(format!("icons/{DISCLOSURE_ICON}.svg"))
+                .path(crate::icons::path(DISCLOSURE_ICON))
                 .size(px(ICON_PX))
                 .text_color(p.primary.hsla())
                 .with_transformation(gpui::Transformation::rotate(gpui::radians(
@@ -275,7 +276,7 @@ pub(super) fn controls(
                 .focus(|style| style.bg(p.primary.with_alpha(FOCUS_ALPHA).hsla()).underline())
                 .when(busy, |row| row.opacity(super::UNAVAILABLE_OPACITY))
                 .text_color(p.on_surface.hsla())
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .font_weight(if active {
                     FontWeight::MEDIUM
                 } else {
@@ -308,14 +309,14 @@ pub(super) fn controls(
             div()
                 .h(px(ROW_H))
                 .flex_none()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .child(match kind {
                     Kind::Output => t("No output devices"),
                     Kind::Input => t("No input devices"),
                 }),
         );
     }
-    let height = list_h + tokens::SM + if error.is_some() { ERROR_H } else { 0.0 };
+    let height = list_h + tokens::SM + if error.is_some() { tokens::SM + height(ERROR_LINES) } else { 0.0 };
     let list = div()
         .pt(px(tokens::SM))
         .flex_none()
@@ -323,13 +324,7 @@ pub(super) fn controls(
         .flex_col()
         .child(rows)
         .when_some(error, |list, error| {
-            list.child(
-                div()
-                    .h(px(ERROR_H))
-                    .text_size(px(text::LABEL))
-                    .text_color(super::super::panel_fx::readable(p.warning_amber, p).hsla())
-                    .child(crate::bidi::paragraph(error)),
-            )
+            list.child(div().pt(px(tokens::SM)).child(notice(Level::Error, error).fixed(ERROR_LINES).draw(p)))
         })
         .into_any_element();
     Controls {

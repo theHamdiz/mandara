@@ -17,6 +17,7 @@
 //! close button, and keep keyboard focus inside while open. Scrolled, the
 //! close button sits in a strip with the sheet's name ([`super::sheet_header`]).
 
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -295,7 +296,7 @@ impl Access {
         match self {
             Access::Network => "globe",
             Access::Location => "crosshair",
-            Access::DBus => "bolt",
+            Access::DBus => "zap",
             Access::Compositor => "monitor",
             Access::Audio => "volume-high",
             Access::Clipboard => "clipboard",
@@ -1469,7 +1470,7 @@ impl StudioView {
             .flex_col()
             .overflow_hidden()
             .rounded(px(CARD_RADIUS))
-            .bg(p.surface_container_low.hsla())
+            .bg(mandara_ui::glass::opaque(p.surface_container_low, p).hsla())
             .opacity(fade)
             .shadow({
                 let mut s = mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow);
@@ -1687,8 +1688,8 @@ impl StudioView {
                 .child(div().absolute().top_0().left_0().size_full().bg(
                     mandara_core::oklab_gradient(
                         GRADIENT_VERTICAL_DEG,
-                        p.surface_container_low.with_alpha(HERO_WASH_TOP_ALPHA),
-                        p.surface_container_low,
+                        mandara_ui::glass::opaque(p.surface_container_low, p).with_alpha(HERO_WASH_TOP_ALPHA),
+                        mandara_ui::glass::opaque(p.surface_container_low, p),
                     ),
                 ))
                 .child(mandara_core::grain_overlay())
@@ -2553,13 +2554,7 @@ impl StudioView {
             .child(header)
             .when_some(self.error.clone(), |el, e| {
                 el.child(
-                    div()
-                        .px(px(SPACE_14_PX))
-                        .py(px(SPACE_10_PX))
-                        .rounded(px(RADIUS_12_PX))
-                        .bg(p.urgent_coral.with_alpha(ALPHA_15).hsla())
-                        .text_color(p.urgent_coral.hsla())
-                        .child(e),
+                    notice(Level::Error, e).draw(p),
                 )
             })
             .child(body)

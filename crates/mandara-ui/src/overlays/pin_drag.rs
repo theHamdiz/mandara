@@ -49,7 +49,7 @@ impl Render for Ghost {
                 .items_center()
                 .bg(self.bg.hsla())
                 .text_color(self.fg.hsla())
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .child(crate::bidi::paragraph(self.name.clone()))
                 .into_any_element(),
         };

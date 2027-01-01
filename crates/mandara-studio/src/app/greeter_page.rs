@@ -393,9 +393,9 @@ impl GreeterPage {
         cx.notify();
     }
 
-    /// Applies a keystroke in a text field: preview now, draft file once the
-    /// typing pauses for [`DRAFT_SAVE_DELAY`] (not once per key).
-    fn edit_typing(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut GreeterConfig)) {
+    /// Applies one of many edits in a row, a keystroke or a slider's step:
+    /// preview now, draft file once they pause for [`DRAFT_SAVE_DELAY`].
+    fn edit_often(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut GreeterConfig)) {
         self.apply_edit(cx, f);
         self.dirty = true;
         self.save_soon = Some(cx.spawn(async move |this, cx| {
@@ -453,19 +453,23 @@ impl GreeterPage {
 
     fn row(p: &MandaraPalette, label: String, control: AnyElement) -> AnyElement {
         div()
-            .min_h(px(DIM_40_PX))
-            .px(px(SPACE_14_PX))
+            .min_h(px(mandara_ui::m3::or(DIM_40_PX, MATERIAL_ROW_MIN_H_PX)))
+            .px(px(mandara_ui::m3::or(SPACE_14_PX, SPACE_16_PX)))
             .py(px(SPACE_6_PX))
             .row()
             .items_center()
             .justify_between()
             .gap(px(SPACE_16_PX))
-            .child(div().flex_1().min_w(px(0.0)).text_color(p.on_surface.hsla()).child(label))
+            .child(div().flex_1().min_w(px(0.0)).text_color(p.on_surface.hsla()).map(|el| if mandara_ui::m3::on() { super::grouped::titled(el) } else { el }).child(label))
             .child(control)
             .into_any_element()
     }
 
     fn card(p: &MandaraPalette, title: String, rows: Vec<AnyElement>) -> AnyElement {
+        if mandara_ui::m3::on() {
+            let title = super::grouped::section_title(div().px(px(SPACE_4_PX)), p).child(title);
+            return div().row().flex_col().gap(px(SPACE_10_PX)).child(title).child(super::grouped::group(rows, false, p)).into_any_element();
+        }
         div()
             .row()
             .flex_col()
@@ -487,6 +491,7 @@ impl GreeterPage {
             .bg(if on { p.primary.hsla() } else { p.surface_container_high.hsla() })
             .child(knob);
         let switch = super::keyboard::switch_role(div().id(id).flex_none().rounded_full().cursor_pointer(), label.clone(), on);
+        let track = if mandara_ui::m3::on() { mandara_ui::m3::switch(on, p) } else { track };
         let switch = super::keyboard::key_row(switch, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.edit(cx, |c| set(c, !on)))).child(track);
         Self::row(p, label, switch.into_any_element())
     }
@@ -515,6 +520,16 @@ impl GreeterPage {
                     this.slide_to(drag, f32::from(e.position.x), cx);
                 }),
             );
+        let track = if mandara_ui::m3::on() {
+            let view = cx.weak_entity();
+            let slide = move |frac: f32, _: &mut Window, cx: &mut gpui::App| {
+                let value = ((min + (max - min) * frac) / step).round() * step;
+                let _ = view.update(cx, |this, cx| this.edit_often(cx, |c| set(c, value)));
+            };
+            div().w(px(TRACK_W_PX)).child(mandara_ui::kit::slider(id, frac, p, slide)).into_any_element()
+        } else {
+            track.into_any_element()
+        };
         let unit = super::unit_text(unit);
         let shown = if step >= 1.0 { format!("{value:.0}{unit}") } else if step >= ONE_DECIMAL_STEP { format!("{value:.1}{unit}") } else { format!("{value:.2}{unit}") };
         let control = div()
@@ -597,7 +612,7 @@ impl GreeterPage {
                         placeholder,
                         false,
                         Rc::new(move |v, _, cx| {
-                            let _ = this.update(cx, |this, cx| this.edit_typing(cx, |c| set(c, v)));
+                            let _ = this.update(cx, |this, cx| this.edit_often(cx, |c| set(c, v)));
                         }),
                         cx,
                     )
@@ -611,6 +626,9 @@ impl GreeterPage {
     }
 
     fn button(p: &MandaraPalette, id: &'static str, label: String, ic: &'static str, primary: bool) -> gpui::Stateful<gpui::Div> {
+        if mandara_ui::m3::on() {
+            return super::compositor_page::button(id, ic, label, primary, p);
+        }
         use mandara_ui::components::buttons::{Ink, designed};
         // The classic primary fades on hover; the designs deepen its fill.
         let ink = if primary { Ink { bg: Some(p.primary), hover: p.primary.mix(p.on_primary, ALPHA_8), outline: None } } else { Ink { bg: Some(p.surface_container_high), hover: p.surface_container, outline: None } };
@@ -1189,7 +1207,7 @@ fn split_paths(v: &str) -> Vec<std::path::PathBuf> {
 
 impl Render for GreeterPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = mandara_core::frame_palette(window, cx);
+        let p = mandara_ui::glass::surface_palette(window, cx);
         // The page column's width, known from the window this frame (the
         // canvas below confirms it after layout).
         self.width.set(super::grid::PageMetrics::of(window, cx).column_w);
@@ -1343,7 +1361,7 @@ impl GreeterPage {
     /// The group tabs and the selected group's controls (rendered inside
     /// [`GreeterControls`]).
     fn controls(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = mandara_core::frame_palette(window, cx);
+        let p = mandara_ui::glass::surface_palette(window, cx);
         let groups = Group::ALL;
         // One slim row of tabs, underlined (it scrolls sideways when narrow).
         let mut tabs = div().id("greeter-tabs").row().overflow_x_scroll().border_b_1().border_color(p.outline.with_alpha(ALPHA_35).hsla());

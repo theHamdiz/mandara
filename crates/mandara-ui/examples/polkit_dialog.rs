@@ -13,7 +13,7 @@ fn main() {
     mandara_i18n::set_language(cfg.general.locale.lang());
     gpui_platform::application().with_assets(mandara_ui::MandaraAssets).run(move |cx: &mut App| {
         cx.set_global(mandara_ui::Fonts::resolve(&cfg.typography, cx));
-        mandara_core::init_theme(cfg.theme.source.clone(), cfg.theme.mode.is_dark(), cfg.theme.adjustments, cx);
+        mandara_core::init_theme(cfg.theme.source.clone(), cfg.theme.mode.is_dark(), cfg.palette_adjustments(), cx);
         mandara_ui::polkit::open_demo(cx);
         cx.spawn(async move |cx| {
             cx.background_executor().timer(Duration::from_secs(seconds)).await;

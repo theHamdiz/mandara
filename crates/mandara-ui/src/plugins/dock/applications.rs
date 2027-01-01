@@ -38,6 +38,7 @@ use mandara_core::{SpringConfig, ToGpui};
 use mandara_i18n::{t, tf, tn};
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::glass::Bodied as _;
 use super::model::{Item, Kind};
 use super::sheet::{self, MenuRow, Sheet};
 use crate::apps::App as DesktopApp;
@@ -288,9 +289,12 @@ impl AppsGrid {
                     });
                 }),
                 cx,
-            )
+            ).search().height(SEARCH_H)
         });
-        field.update(cx, |f, cx| f.focus(window, cx));
+        field.update(cx, |f, cx| {
+            f.set_font(None, Some(text::body()));
+            f.focus(window, cx);
+        });
         field
     }
 
@@ -430,7 +434,7 @@ impl AppsGrid {
             let Some(row) = self.rows.get(r).cloned() else { continue };
             let mut el = div().flex().flex_col().w_full();
             if let Some(c) = row.caption {
-                el = el.child(div().h(px(CAPTION_H)).row().items_end().pb(px(CHIP_GAP)).px(px(CHIP_GAP)).text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(t(c)));
+                el = el.child(div().h(px(CAPTION_H)).row().items_end().pb(px(CHIP_GAP)).px(px(CHIP_GAP)).text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(t(c)));
             } else if self.rows.iter().any(|r| r.caption.is_some()) {
                 el = el.child(div().h(px(CAPTION_H)));
             }
@@ -470,8 +474,8 @@ impl AppsGrid {
                                 .text_start()
                                 .flex()
                                 .flex_col()
-                                .child(div().truncate().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).child(a.name.clone()))
-                                .when(!a.comment.is_empty(), |el| el.child(div().truncate().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(a.comment.clone()))),
+                                .child(div().truncate().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).child(a.name.clone()))
+                                .when(!a.comment.is_empty(), |el| el.child(div().truncate().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(a.comment.clone()))),
                         )
                         .children(badge);
                 } else {
@@ -484,7 +488,7 @@ impl AppsGrid {
                         .pb(px(TILE_PAD_BOTTOM))
                         .gap(px(NAME_GAP))
                         .child(shaped(icon_px))
-                        .child(div().w_full().px(px(CHIP_GAP)).text_center().clamp_text(NAME_LINES).text_size(px(text::BODY_S)).line_height(px(NAME_LINE_H)).when(selected, |el| el.text_color(accent.hsla())).child(crate::bidi::name(a.name.clone())))
+                        .child(div().w_full().px(px(CHIP_GAP)).text_center().clamp_text(NAME_LINES).text_size(px(text::body_s())).line_height(px(NAME_LINE_H)).when(selected, |el| el.text_color(accent.hsla())).child(crate::bidi::name(a.name.clone())))
                         .when_some(badge, |el, b| el.child(div().absolute().top(px(CHIP_GAP)).inset_end(px(CHIP_GAP)).child(b)));
                 }
                 tile = tile.on_click(cx.listener(move |this, _, _, cx| this.launch(i, cx))).on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -541,7 +545,8 @@ impl AppsGrid {
 
 impl Render for AppsGrid {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
+        let behind = crate::glass::behind_whole(&palette, window, cx);
         let f = crate::fonts::fonts(cx);
         let vp = window.viewport_size();
         let screen = (f32::from(vp.width), f32::from(vp.height));
@@ -591,7 +596,7 @@ impl Render for AppsGrid {
                 .items_center()
                 .flex_none()
                 .cursor_pointer()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .when(on, |el| el.bg(accent.hsla()).text_color(accent.best_on(Color::hex("#ffffff"), Color::hex("#101010")).hsla()).font_weight(FontWeight::SEMIBOLD))
                 .when(!on, |el| el.bg(wash(WASH_SOFT, &palette).hsla()).hover(|st| st.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())))
                 .child(label)
@@ -622,8 +627,8 @@ impl Render for AppsGrid {
             .items_center()
             .gap(px(GAP))
             .child(folder_tile(HEADER_H * FOLDER_HEADER_FRAC, &palette))
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(text::TITLE)).child(t("Applications")))
-            .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).font_features(crate::fonts::tabular_nums()).child(tn("1 app", "{n} apps", self.order.len(), &[("n", &self.order.len())])))
+            .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(text::title())).child(t("Applications")))
+            .child(div().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).font_features(crate::fonts::tabular_nums()).child(tn("1 app", "{n} apps", self.order.len(), &[("n", &self.order.len())])))
             .child(div().flex_1())
             .child(div().w(px(SEARCH_W)).h(px(SEARCH_H)).child(self.search.clone()));
         let count = self.rows.len();
@@ -631,7 +636,7 @@ impl Render for AppsGrid {
             "apps-grid",
             count,
             cx.processor(move |this, range: Range<usize>, window, cx| {
-                let palette = mandara_core::frame_palette(window, cx);
+                let palette = crate::glass::surface_palette(window, cx);
                 this.render_rows(range, icon_px, tile_w, list, &palette, cx)
             }),
         )
@@ -694,7 +699,7 @@ impl Render for AppsGrid {
                     .opacity(p.clamp(0.0, 1.0).sqrt())
                     .rounded(px(crate::style::radius(radius)))
                     .overflow_hidden()
-                    .bg(fill.hsla())
+                    .bodied(behind.as_ref(), crate::style::radius(radius), fill.hsla())
                     .shadow(shadow)
                     .on_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                         if this.menu.take().is_some() {
@@ -719,7 +724,7 @@ impl Render for AppsGrid {
                                 .items_center()
                                 .justify_center()
                                 .bg(accent.with_alpha(DROP_SCRIM_ALPHA).hsla())
-                                .text_size(px(text::TITLE))
+                                .text_size(px(text::title()))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(accent.hsla())
                                 .child(t("Drop to install")),
@@ -728,7 +733,7 @@ impl Render for AppsGrid {
             );
         if let Some((i, at, _)) = self.menu {
             let on: sheet::MenuHandler<Self> = Rc::new(|this, row, _, cx| this.run_menu(row, cx));
-            root = root.child(sheet::item_menu(self.menu_rows(i, cx), at, screen, &palette, fill, on, cx));
+            root = root.child(sheet::item_menu(self.menu_rows(i, cx), at, screen, &palette, behind.as_ref(), fill, on, cx));
         }
         root
     }

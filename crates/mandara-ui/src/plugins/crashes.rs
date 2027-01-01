@@ -53,7 +53,7 @@ use serde_json::json;
 
 use super::extras::{Flash, toast};
 use super::model_view;
-use super::panel_fx::{HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, pill_button, readable, rim, rows_list};
+use super::panel_fx::{header_h, PanelShape, ViewSet, alpha, empty_state, header, pill_button, readable, rim, rows_list};
 use crate::bidi::Bidi as _;
 use crate::style::DisplayText as _;
 use crate::fonts::{fonts, tabular_nums};
@@ -492,7 +492,7 @@ fn actions(c: &Crash, row: &Row, m: &Shared, palette: &MandaraPalette, cx: &App)
         let m = m.clone();
         pill_button(crash_id("crash-debug", c), Some("terminal"), t("Debug in terminal"), accent, palette, move |_, cx| debug_in_terminal(&m, pid, cx)).into_any_element()
     } else {
-        div().text_size(px(text::LABEL)).text_color(muted.hsla()).child(t("No core file to debug")).into_any_element()
+        div().text_size(px(text::label())).text_color(muted.hsla()).child(t("No core file to debug")).into_any_element()
     };
     div()
         .h(px(ACTIONS_H))
@@ -558,7 +558,7 @@ fn crash_row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32, cx: &A
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .min_w(px(0.0))
-                        .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY)).font_weight(if new { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).child(row.name.clone()))
+                        .child(div().min_w(px(0.0)).truncate().text_size(px(text::body())).font_weight(if new { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM }).child(row.name.clone()))
                         .child(
                             div()
                                 .flex_none()
@@ -574,7 +574,7 @@ fn crash_row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32, cx: &A
                                 .child(row.signal.clone()),
                         ),
                 )
-                .child(div().min_w(px(0.0)).truncate().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(muted.hsla()).child(crate::bidi::paragraph(row.detail.clone()))),
+                .child(div().min_w(px(0.0)).truncate().font_features(tabular_nums()).text_size(px(text::label())).text_color(muted.hsla()).child(crate::bidi::paragraph(row.detail.clone()))),
         )
         .on_click(move |_, _, cx| {
             let views = {
@@ -632,14 +632,14 @@ fn hero(mb: &Model, palette: &MandaraPalette, radius: f32) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(HERO_LINE_GAP_PX))
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(match (mb.crashes.len(), unseen) {
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(match (mb.crashes.len(), unseen) {
                     (1, 0) => t("crash in the last 7 days").to_string(),
                     (1, _) => t("crash in the last 7 days · new").to_string(),
                     (_, 0) => t("crashes in the last 7 days").to_string(),
                     (_, n) => tf("crashes in the last 7 days · {count} new", &[("count", &n)]),
                 }))
-                .child(div().truncate().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(most))
-                .child(div().truncate().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(last)),
+                .child(div().truncate().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(most))
+                .child(div().truncate().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(last)),
         )
         .into_any_element()
 }
@@ -710,7 +710,7 @@ impl View {
             (Source::Ready, _) => rows_list("crash-list", list_h, ROW_GAP, rows, palette),
         };
         let hero_h = if show_hero { HERO_H + GAP } else { 0.0 };
-        let height = PAD * 2.0 + HEADER_H + GAP + hero_h + list_h;
+        let height = PAD * 2.0 + header_h() + GAP + hero_h + list_h;
         if (f32::from(self.size_cell.get().height) - height).abs() > SIZE_EPSILON_PX {
             self.size_cell.set(size(px(PANEL_W), px(height)));
         }
@@ -774,7 +774,7 @@ pub fn register(r: &mut PluginRegistry) {
         let m = model();
         let bar_model = m.clone();
         let bar = model_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + EMPTY_H))));
+        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + header_h() + GAP + EMPTY_H))));
         let view = View { p: panel_cx.clone(), m, size_cell: size_cell.clone() };
         let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }

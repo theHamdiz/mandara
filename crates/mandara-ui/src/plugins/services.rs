@@ -53,9 +53,10 @@ use serde_json::json;
 
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_CHIP_PX, HEADER_H, PARTNER_HUE_DEG, PanelShape, SMALL_ICON_PX, ViewSet, rows_list,
+    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, header_chip_px, header_h, PARTNER_HUE_DEG, PanelShape, SMALL_ICON_PX, ViewSet, rows_list,
     alpha, empty_state, glass_card, glow, header, readable, redraw_in,
 };
+use crate::components::glass;
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
@@ -73,7 +74,9 @@ const PANEL_W: f32 = 600.0;
 const PAD: f32 = 14.0;
 const GAP: f32 = 12.0;
 const TILE_H: f32 = 80.0;
-const SEARCH_H: f32 = 36.0;
+fn search_h() -> f32 {
+    crate::m3::or(36.0, 40.0)
+}
 const CONTROLS_GAP: f32 = 10.0;
 const ROW_H: f32 = 52.0;
 const ROW_GAP: f32 = 2.0;
@@ -130,7 +133,9 @@ const BADGE_PAD_X_PX: f32 = 6.0;
 const BADGE_TEXT_PX: f32 = 10.0;
 const BADGE_TINT: (f32, f32) = (0.14, 0.1);
 /// Label size of buttons and segments: half a step above the label size.
-const BUTTON_TEXT_PX: f32 = text::LABEL + 0.5;
+fn button_text_px() -> f32 {
+    text::label() + 0.5
+}
 /// State avatar: radius and glyph as fractions of its side, fill alphas.
 const AVATAR_RADIUS_FRAC: f32 = 0.32;
 const AVATAR_GLYPH_FRAC: f32 = 0.44;
@@ -723,9 +728,9 @@ fn state_pill(u: &Unit, palette: &MandaraPalette) -> AnyElement {
         .gap(px(PILL_GAP_PX))
         .bg(c.with_alpha(alpha(PILL_FILL, palette)).hsla())
         .child(div().size(px(DOT_PX)).rounded_full().bg(c.hsla()).when(h == Health::Active || h == Health::Failed, |el| el.shadow(vec![glow(c.with_alpha(DOT_GLOW.0), DOT_GLOW.1, 0.0, 0.0)])))
-        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(fg.hsla()).child(state_label(&u.active_state)))
+        .child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(fg.hsla()).child(state_label(&u.active_state)))
         .when(!u.sub_state.is_empty() && u.sub_state != u.active_state, |el| {
-            el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.with_alpha(SUBSTATE_ALPHA).hsla()).child(u.sub_state.clone()))
+            el.child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.with_alpha(SUBSTATE_ALPHA).hsla()).child(u.sub_state.clone()))
         })
         .into_any_element()
 }
@@ -764,13 +769,13 @@ fn unit_row(u: &Unit, index: usize, scope: Scope, m: &Shared, palette: &MandaraP
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .min_w(px(0.0))
-                        .child(div().min_w(px(0.0)).text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).truncate().child(u.short_name().to_string()))
+                        .child(div().min_w(px(0.0)).text_size(px(text::body())).font_weight(FontWeight::MEDIUM).truncate().child(u.short_name().to_string()))
                         .when(u.kind() != "service", |el| el.child(badge(u.kind().to_string(), readable(palette.tertiary, palette), palette)))
                         .when_some(file_state_badge(u.file_state.as_deref(), palette), |el, b| el.child(b)),
                 )
                 .child(
                     div()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(palette.on_surface_variant.with_alpha(MUTED_TEXT_ALPHA).hsla())
                         .truncate()
                         .child(if u.description.is_empty() { u.name.clone() } else { u.description.clone() }),
@@ -824,7 +829,7 @@ fn action_button(m: &Shared, key: &UnitKey, action: UnitAction, palette: &Mandar
         .items_center()
         .gap(px(ACTION_GAP_PX))
         .cursor_pointer()
-        .text_size(px(BUTTON_TEXT_PX))
+        .text_size(px(button_text_px()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(if armed { ink.hsla() } else { soft.hsla() })
         .child(icon(if armed { "check" } else { glyph }, SMALL_ICON_PX, if armed { ink } else { soft }))
@@ -894,7 +899,7 @@ fn journal_view(m: &Shared, key: &UnitKey, palette: &MandaraPalette, radius: f32
                 .px(px(JOURNAL_PAD_X_PX))
                 .py(px(JOURNAL_PAD_Y_PX))
                 .font_family(mono)
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .flex()
                 .flex_col()
                 .gap(px(JOURNAL_LINE_GAP_PX))
@@ -923,8 +928,8 @@ fn journal_view(m: &Shared, key: &UnitKey, palette: &MandaraPalette, radius: f32
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .child(icon("note", SMALL_ICON_PX, palette.on_surface_variant))
-                        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(t("Recent log")))
-                        .when(loading, |el| el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.with_alpha(UPDATING_ALPHA).hsla()).child(t("updating…")))),
+                        .child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(t("Recent log")))
+                        .when(loading, |el| el.child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.with_alpha(UPDATING_ALPHA).hsla()).child(t("updating…")))),
                 )
                 .child(icon_button("svc-journal-refresh", "refresh", JOURNAL_HEAD_H, palette.on_surface_variant, None, move |_, cx| {
                     load_journal(&m2, k2.clone(), cx);
@@ -943,7 +948,7 @@ fn quiet_line(glyph: &'static str, msg: impl Into<SharedString>, palette: &Manda
         .justify_center()
         .gap(px(tokens::SM))
         .px(px(QUIET_PAD_X_PX))
-        .text_size(px(text::BODY_S))
+        .text_size(px(text::body_s()))
         .text_color(palette.on_surface_variant.hsla())
         .child(icon(glyph, QUIET_ICON_PX, palette.on_surface_variant))
         .child(div().min_w(px(0.0)).child(msg.into()))
@@ -966,7 +971,7 @@ fn detail_sheet(u: &Unit, scope: Scope, m: &Shared, palette: &MandaraPalette, ra
                 .items_center()
                 .gap(px(INLINE_GAP_PX))
                 .bg(palette.on_surface.with_alpha(BUSY_FILL_ALPHA).hsla())
-                .text_size(px(BUTTON_TEXT_PX))
+                .text_size(px(button_text_px()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(palette.on_surface_variant.hsla())
                 .child(icon("timer", SMALL_ICON_PX, palette.on_surface_variant))
@@ -1012,7 +1017,7 @@ fn detail_sheet(u: &Unit, scope: Scope, m: &Shared, palette: &MandaraPalette, ra
                 .gap(px(tokens::SM))
                 .children(actions)
                 .child(div().flex_1())
-                .when_some(hint, |el, h| el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(h))),
+                .when_some(hint, |el, h| el.child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(h))),
         )
         .child(journal_view(m, &key, palette, (radius - NESTED_RADIUS_INSET_PX).max(MIN_NESTED_RADIUS_PX), mono))
         .into_any_element()
@@ -1032,7 +1037,7 @@ fn tile(glyph: &'static str, label: &'static str, value: String, detail: impl In
         .gap(px(tokens::MD))
         .child(
             div()
-                .size(px(HEADER_CHIP_PX))
+                .size(px(header_chip_px()))
                 .flex_none()
                 .rounded(px(crate::style::radius(TILE_ICON_RADIUS_PX)))
                 .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, accent.with_alpha(TILE_ICON_FILL.0), accent.rotate_hue(PARTNER_HUE_DEG).with_alpha(TILE_ICON_FILL.1)))
@@ -1047,17 +1052,36 @@ fn tile(glyph: &'static str, label: &'static str, value: String, detail: impl In
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(tr(label))))
+                .child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(tr(label))))
                 .child(div().font_features(tabular_nums()).text_size(px(TILE_VALUE_PX)).line_height(px(TILE_VALUE_LINE_PX)).font_weight(FontWeight::MEDIUM).child(value))
                 .child(div().font_features(tabular_nums()).text_size(px(TILE_CAPTION_PX)).text_color(palette.on_surface_variant.hsla()).truncate().child(detail.into())),
         )
         .into_any_element()
 }
 
+fn pick_scope(m: &Shared, which: Scope, cx: &mut App) {
+    {
+        let mut mb = m.borrow_mut();
+        mb.scope = Some(which);
+        mb.selected = None;
+    }
+    refresh_list(m, which, false, cx);
+    notify_panels(m, cx);
+}
+
 /// System / User switch with a coral dot on a scope that has failures.
 fn scope_toggle(m: &Shared, current: Scope, palette: &MandaraPalette) -> AnyElement {
     let accent = readable(palette.primary, palette);
     let failed_in = |s: Scope| m.borrow().failed.get(&s).copied().unwrap_or(0) > 0;
+    if crate::m3::on() {
+        let choices = [(tk("System"), Scope::System), (tk("User"), Scope::User)].map(|(label, which)| {
+            let m = m.clone();
+            crate::m3::Choice { label: tr(label).into(), icon: failed_in(which).then_some("alert"), chosen: current == which, on_click: Rc::new(move |_, cx| pick_scope(&m, which, cx)) }
+        });
+        return crate::m3::choices("svc-scope", choices, false, palette).into_any_element();
+    }
+    let (under, over) = glass::mark(|| glass::mark_id("svc-scope"), Some(crate::style::radius(SEG_RADIUS_PX)), || glass::mark_fill(palette)).unzip();
+    let glassy = under.is_some();
     let seg = |label: &'static str, which: Scope| {
         let active = current == which;
         let dot = failed_in(which);
@@ -1072,21 +1096,15 @@ fn scope_toggle(m: &Shared, current: Scope, palette: &MandaraPalette) -> AnyElem
             .items_center()
             .gap(px(SEG_GAP_PX))
             .cursor_pointer()
-            .text_size(px(BUTTON_TEXT_PX))
+            .text_size(px(button_text_px()))
             .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-            .when(active, |el| el.bg(accent.with_alpha(alpha(SEG_ACTIVE, palette)).hsla()).text_color(accent.hsla()))
+            .when(active, |el| el.text_color(accent.hsla()))
+            .when(active && !glassy, |el| el.bg(accent.with_alpha(alpha(SEG_ACTIVE, palette)).hsla()))
+            .when(active && glassy, |el| el.relative().child(glass::Chosen(which as usize)))
             .when(!active, |el| el.text_color(palette.on_surface_variant.hsla()).hover(move |s| s.bg(hover.hsla())))
             .child(crate::bidi::paragraph(tr(label)))
             .when(dot, |el| el.child(div().size(px(DOT_PX)).rounded_full().bg(palette.urgent_coral.hsla())))
-            .on_click(move |_, _, cx| {
-                {
-                    let mut mb = m.borrow_mut();
-                    mb.scope = Some(which);
-                    mb.selected = None;
-                }
-                refresh_list(&m, which, false, cx);
-                notify_panels(&m, cx);
-            })
+            .on_click(move |_, _, cx| pick_scope(&m, which, cx))
     };
     div()
         .h(px(SCOPE_TOGGLE_H_PX))
@@ -1097,9 +1115,21 @@ fn scope_toggle(m: &Shared, current: Scope, palette: &MandaraPalette) -> AnyElem
         .row()
         .items_center()
         .gap(px(SEGMENTS_GAP_PX))
+        .when(glassy, |el| el.relative())
+        .children(under)
         .child(seg(tk("System"), Scope::System))
         .child(seg(tk("User"), Scope::User))
+        .children(over)
         .into_any_element()
+}
+
+fn toggle_types(m: &Shared, cx: &mut App) {
+    {
+        let mut mb = m.borrow_mut();
+        mb.all_types = !mb.all_types;
+        mb.selected = None;
+    }
+    notify_panels(m, cx);
 }
 
 fn filter_segments(m: &Shared, palette: &MandaraPalette) -> AnyElement {
@@ -1108,8 +1138,23 @@ fn filter_segments(m: &Shared, palette: &MandaraPalette) -> AnyElement {
         (mb.filter, mb.all_types)
     };
     let accent = readable(palette.primary, palette);
+    if crate::m3::on() {
+        let choices = [(tk("Failed"), Filter::Failed), (tk("Running"), Filter::Running), (tk("All"), Filter::All)].map(|(label, which)| {
+            let m = m.clone();
+            let pick = move |_: &mut Window, cx: &mut App| {
+                m.borrow_mut().filter = which;
+                notify_panels(&m, cx);
+            };
+            crate::m3::Choice { label: tr(label).into(), icon: None, chosen: current == which, on_click: Rc::new(pick) }
+        });
+        let all = m.clone();
+        let types = crate::m3::Choice { label: t("All types").into(), icon: Some("grid"), chosen: all_types, on_click: Rc::new(move |_, cx| toggle_types(&all, cx)) };
+        return div().row().items_center().gap(px(INLINE_GAP_PX)).child(crate::m3::choices("svc-filter", choices, false, palette)).child(crate::m3::choices("svc-types", [types], false, palette)).into_any_element();
+    }
     let hover = palette.on_surface.with_alpha(SEG_HOVER_ALPHA);
-    let seg_h = SEARCH_H - SEG_INSET_PX * 2.0;
+    let seg_h = search_h() - SEG_INSET_PX * 2.0;
+    let (under, over) = glass::mark(|| glass::mark_id("svc-filter"), Some(crate::style::radius(SEG_RADIUS_PX)), || glass::mark_fill(palette)).unzip();
+    let glassy = under.is_some();
     let seg = |label: &'static str, glyph: &'static str, which: Filter| {
         let active = current == which;
         let m = m.clone();
@@ -1122,9 +1167,11 @@ fn filter_segments(m: &Shared, palette: &MandaraPalette) -> AnyElement {
             .items_center()
             .gap(px(SEG_GAP_PX))
             .cursor_pointer()
-            .text_size(px(BUTTON_TEXT_PX))
+            .text_size(px(button_text_px()))
             .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-            .when(active, |el| el.bg(accent.with_alpha(alpha(SEG_ACTIVE, palette)).hsla()).text_color(accent.hsla()))
+            .when(active, |el| el.text_color(accent.hsla()))
+            .when(active && !glassy, |el| el.bg(accent.with_alpha(alpha(SEG_ACTIVE, palette)).hsla()))
+            .when(active && glassy, |el| el.relative().child(glass::Chosen(which as usize)))
             .when(!active, |el| el.text_color(palette.on_surface_variant.hsla()).hover(move |s| s.bg(hover.hsla())))
             .child(icon(glyph, SMALL_ICON_PX, if active { accent } else { palette.on_surface_variant }))
             .child(crate::bidi::paragraph(tr(label)))
@@ -1144,24 +1191,18 @@ fn filter_segments(m: &Shared, palette: &MandaraPalette) -> AnyElement {
             .items_center()
             .gap(px(SEG_GAP_PX))
             .cursor_pointer()
-            .text_size(px(BUTTON_TEXT_PX))
+            .text_size(px(button_text_px()))
             .font_weight(if all_types { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .when(all_types, |el| el.bg(accent.with_alpha(alpha(SEG_ACTIVE, palette)).hsla()).text_color(accent.hsla()))
             .when(!all_types, |el| el.text_color(palette.on_surface_variant.hsla()).hover(move |s| s.bg(hover.hsla())))
             .child(icon("grid", SMALL_ICON_PX, if all_types { accent } else { palette.on_surface_variant }))
             .child(t("All types"))
-            .on_click(move |_, _, cx| {
-                {
-                    let mut mb = m.borrow_mut();
-                    mb.all_types = !mb.all_types;
-                    mb.selected = None;
-                }
-                notify_panels(&m, cx);
-            })
+            .on_click(move |_, _, cx| toggle_types(&m, cx))
     };
     let group = |children: Vec<AnyElement>| {
         div()
-            .h(px(SEARCH_H))
+            .relative()
+            .h(px(search_h()))
             .flex_none()
             .p(px(SEG_INSET_PX))
             .rounded(px(crate::style::radius(SEGMENTS_RADIUS_PX)))
@@ -1175,11 +1216,14 @@ fn filter_segments(m: &Shared, palette: &MandaraPalette) -> AnyElement {
         .row()
         .items_center()
         .gap(px(INLINE_GAP_PX))
-        .child(group(vec![
-            seg(tk("Failed"), "alert", Filter::Failed).into_any_element(),
-            seg(tk("Running"), "play", Filter::Running).into_any_element(),
-            seg(tk("All"), "list-check", Filter::All).into_any_element(),
-        ]))
+        .child(
+            group(under.map(IntoElement::into_any_element).into_iter().chain([
+                seg(tk("Failed"), "alert", Filter::Failed).into_any_element(),
+                seg(tk("Running"), "play", Filter::Running).into_any_element(),
+                seg(tk("All"), "list-check", Filter::All).into_any_element(),
+            ]).collect())
+            .children(over),
+        )
         .child(group(vec![types.into_any_element()]))
         .into_any_element()
 }
@@ -1190,7 +1234,7 @@ fn search_box(m: &Shared, field: &Entity<TextField>, query: &str, palette: &Mand
     crate::components::inputs::search_frame(div(), SEARCH_RADIUS_PX, focused, palette)
         .flex_1()
         .min_w(px(0.0))
-        .h(px(SEARCH_H))
+        .h(px(search_h()))
         .pad_start(px(SEARCH_PAD_START_PX))
         .pad_end(px(SEARCH_PAD_END_PX))
         .row()
@@ -1242,7 +1286,7 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
                         .justify_center()
                         .child(icon(if ok { "check" } else { "close" }, SMALL_ICON_PX, tint)),
                 )
-                .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(msg)),
+                .child(div().min_w(px(0.0)).truncate().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).child(msg)),
         )
         .into_any_element()
 }
@@ -1250,7 +1294,9 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
 // ── Panel ────────────────────────────────────────────────────────────────
 
 /// Panel height without the unit list (or its footer).
-const FIXED_H: f32 = PAD * 2.0 + HEADER_H + GAP + TILE_H + GAP + SEARCH_H + CONTROLS_GAP;
+fn fixed_h() -> f32 {
+    PAD * 2.0 + header_h() + GAP + TILE_H + GAP + search_h() + CONTROLS_GAP
+}
 
 struct View {
     p: PanelCx,
@@ -1413,12 +1459,12 @@ impl View {
         // panel doesn't grow (and reflow) when the units arrive.
         // While a list loads, the placeholder keeps the last loaded height.
         let list_h = match (&listing, empty) {
-            (None, _) => (self.last_h.get() - FIXED_H).max(EMPTY_H),
+            (None, _) => (self.last_h.get() - fixed_h()).max(EMPTY_H),
             (_, true) => EMPTY_H,
             (_, false) => list_h.min(max_h),
         };
         let more = total.saturating_sub(ROWS);
-        let height = FIXED_H + list_h + if more > 0 { FOOTER_H } else { 0.0 };
+        let height = fixed_h() + list_h + if more > 0 { FOOTER_H } else { 0.0 };
         if listing.is_some() {
             self.last_h.set(height);
         }
@@ -1473,7 +1519,7 @@ impl View {
                             .items_center()
                             .justify_center()
                             .gap(px(INLINE_GAP_PX))
-                            .text_size(px(text::LABEL))
+                            .text_size(px(text::label()))
                             .text_color(palette.on_surface_variant.hsla())
                             .child(icon("search", FOOTER_ICON_PX, palette.on_surface_variant))
                             .child(tf("+{count} more — refine the search", &[("count", &more)])),
@@ -1551,7 +1597,7 @@ pub fn register(r: &mut PluginRegistry) {
         let bar_model = m.clone();
         let bar = model_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
         // The first open reserves the loading height (see View::render).
-        let initial_h = FIXED_H + LIST_MAX_H;
+        let initial_h = fixed_h() + LIST_MAX_H;
         let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(initial_h))));
         let view = View { p: panel_cx.clone(), m, field, size_cell: size_cell.clone(), cache: Rc::default(), watching: Rc::default(), refreshing: Rc::default(), last_h: Cell::new(initial_h) };
         let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);

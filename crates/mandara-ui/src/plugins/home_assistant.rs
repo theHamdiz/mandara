@@ -28,7 +28,6 @@ use std::time::Duration;
 
 use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px, size};
 use mandara_config::ShellConfig;
-use mandara_core::ToGpui;
 use mandara_i18n::{t, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_services::credentials::{Access, Key, Keyring, Provider, Secret, Store as _};
@@ -39,6 +38,7 @@ use super::model_view;
 use super::settings_cache::{ConfigSettings, SettingsCache};
 use super::integration::{self, Data};
 use super::panel_fx::{EXPIRY_MARGIN, glass_card, header, pill_button, readable, redraw_in};
+use crate::components::notice::{Level, notice};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{text, tokens};
@@ -50,6 +50,7 @@ const PANEL_H: f32 = 480.0;
 const BAR_ICON_PX: f32 = 16.0;
 const ENTITY_ICON_PX: f32 = 24.0;
 const TILE_MIN_W: f32 = 180.0;
+const EMPTY_H: f32 = 300.0;
 pub const DEFAULT_REFRESH_SECS: i64 = 30;
 pub const MIN_REFRESH_SECS: i64 = 5;
 pub const MAX_REFRESH_SECS: i64 = 300;
@@ -175,7 +176,7 @@ fn panel(context: &PanelCx, p: &MandaraPalette, window: &mut Window, cx: &mut Ap
         .child(header("home", accent, t("Home Assistant"), t("A little closer to home"), p, Some(setup)));
     let error = model.error.clone().or_else(|| actions.error_for(&settings).map(str::to_owned));
     if let Some(error) = error {
-        column = column.child(glass_card(p).p(px(tokens::SM)).text_size(px(text::BODY_S)).text_color(readable(p.warning_amber, p).hsla()).child(crate::bidi::paragraph(error)));
+        column = column.child(notice(Level::Error, error).draw(p));
     }
     let mut content = div().id("home-entities").flex_1().min_h_0().overflow_y_scroll().row().flex_wrap().items_start().content_start().gap(px(tokens::SM));
     match model.value.as_deref() {
@@ -185,20 +186,22 @@ fn panel(context: &PanelCx, p: &MandaraPalette, window: &mut Window, cx: &mut Ap
             let tone = if entity.state == "on" { accent } else { p.on_surface_variant };
             let mut card = glass_card(p).min_w(px(TILE_MIN_W)).flex_1().p(px(tokens::MD)).row().flex_col().gap(px(tokens::SM))
                 .child(div().row().items_center().gap(px(tokens::SM)).child(div().flex_none().child(icon(glyph, ENTITY_ICON_PX, tone)))
-                    .child(div().flex_1().min_w_0().text_end().truncate().text_size(px(text::BODY)).font_features(crate::fonts::tabular_nums()).child(state)))
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).clamp_text(2).child(crate::bidi::paragraph(entity.name.clone())));
+                    .child(div().flex_1().min_w_0().text_end().truncate().text_size(px(text::body())).font_features(crate::fonts::tabular_nums()).child(state)))
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).clamp_text(2).child(crate::bidi::paragraph(entity.name.clone())));
             if let Some(action) = entity.action() {
                 let settings = settings.clone();
                 let id = entity.id.clone();
-                if actions.busy() { card = card.child(div().text_size(px(text::LABEL)).child(t("Working…"))); }
+                if actions.busy() { card = card.child(div().text_size(px(text::label())).child(t("Working…"))); }
                 else { card = card.child(pill_button(gpui::SharedString::from(format!("home-{}", entity.id)), None,
                     if action == ha::Action::Activate { t("Run") } else if entity.state == "on" { t("Turn off") } else { t("Turn on") }, accent, p,
                     move |_, cx| { drop(act(settings.clone(), id.clone(), action, cx)); }).focusable().tab_index(0)); }
             }
             content = content.child(card);
         },
-        _ => { content = content.child(div().size_full().row().flex_col().items_center().justify_center().gap(px(tokens::SM))
-            .child(icon("home", ENTITY_ICON_PX, p.on_surface_variant)).child(if settings.server.is_empty() { t("Connect your home in Studio") } else if model.busy() { t("Reading your home…") } else { t("No entities to show") })); }
+        _ => {
+            let waiting = if settings.server.is_empty() { t("Connect your home in Studio") } else if model.busy() { t("Reading your home…") } else { t("No entities to show") };
+            content = content.child(super::panel_fx::empty_state("home", waiting, "", EMPTY_H, p).w_full());
+        }
     }
     let refresh_settings = settings.clone();
     column.child(content).child(div().row().child(pill_button("home-refresh", Some("refresh"), t("Refresh"), accent, p, move |_, cx| {

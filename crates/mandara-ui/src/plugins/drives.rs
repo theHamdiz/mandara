@@ -50,9 +50,10 @@ use serde_json::json;
 
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, PanelShape, SECTION_H_PX, SMALL_ICON_PX, ViewSet, alpha, dot_ring, empty_state, scroll_list,
+    ANGLE_RIGHT_DEG, EXPIRY_MARGIN, header_h, pill_h_px, PanelShape, section_h_px, SMALL_ICON_PX, ViewSet, alpha, dot_ring, empty_state, scroll_list,
     glass_card, glow, header, icon_chip, partner, percent_text, readable, redraw_in, section,
 };
+use crate::components::notice::{Level, height, notice};
 use crate::bidi::{Bidi as _, ltr_isolate};
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
@@ -64,7 +65,9 @@ pub const ID: &str = "drives";
 const PANEL_W: f32 = 470.0;
 const PAD: f32 = 14.0;
 const GAP: f32 = tokens::MD;
-const SECTION_H: f32 = SECTION_H_PX;
+fn section_h() -> f32 {
+    section_h_px()
+}
 const SECTION_GAP: f32 = 6.0;
 const CARD_PAD: f32 = 10.0;
 const CARD_GAP: f32 = 10.0;
@@ -141,7 +144,9 @@ const BADGE_FILL: (f32, f32) = (0.14, 0.1);
 const ACTION_PAD_X_PX: f32 = 11.0;
 const ACTION_GAP_PX: f32 = 5.0;
 /// Action label: half a step above the label size.
-const ACTION_TEXT_PX: f32 = text::LABEL + 0.5;
+fn action_text_px() -> f32 {
+    text::label() + 0.5
+}
 /// Soft / hover fill alphas of a secondary action `(dark, light)`.
 const ACTION_SOFT: (f32, f32) = (0.16, 0.11);
 const ACTION_HOVER: (f32, f32) = (0.26, 0.18);
@@ -485,7 +490,7 @@ impl Drop for PassField {
 
 impl Render for PassField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
         let focused = self.focus.is_focused(window);
         let count = self.value.chars().count();
         let accent = readable(palette.primary, &palette);
@@ -516,7 +521,7 @@ impl Render for PassField {
                     .flex_1()
                     .min_w(px(0.0))
                     .truncate()
-                    .text_size(px(if count == 0 { text::BODY } else { text::TITLE }))
+                    .text_size(px(if count == 0 { text::body() } else { text::title() }))
                     .text_color(if count == 0 { palette.on_surface_variant.with_alpha(FIELD_PLACEHOLDER_ALPHA).hsla() } else { palette.on_surface.hsla() })
                     .child(shown),
             )
@@ -596,7 +601,7 @@ fn action(
     let (glow_alpha, glow_blur, glow_dy) = ACTION_GLOW;
     div()
         .id(id)
-        .h(px(PILL_H_PX))
+        .h(px(pill_h_px()))
         .px(px(ACTION_PAD_X_PX))
         .flex_none()
         .rounded_full()
@@ -604,7 +609,7 @@ fn action(
         .items_center()
         .gap(px(ACTION_GAP_PX))
         .cursor_pointer()
-        .text_size(px(ACTION_TEXT_PX))
+        .text_size(px(action_text_px()))
         .font_weight(FontWeight::SEMIBOLD)
         .when(primary, |el| {
             el.bg(oklab_gradient(ANGLE_RIGHT_DEG, tint, partner(tint).with_lightness(tint.lightness())))
@@ -623,7 +628,7 @@ fn action(
 
 fn working(palette: &MandaraPalette) -> AnyElement {
     div()
-        .h(px(PILL_H_PX))
+        .h(px(pill_h_px()))
         .px(px(ACTION_PAD_X_PX))
         .flex_none()
         .rounded_full()
@@ -631,7 +636,7 @@ fn working(palette: &MandaraPalette) -> AnyElement {
         .items_center()
         .gap(px(ACTION_GAP_PX))
         .bg(palette.on_surface.with_alpha(WORKING_FILL_ALPHA).hsla())
-        .text_size(px(ACTION_TEXT_PX))
+        .text_size(px(action_text_px()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.on_surface_variant.hsla())
         .child(icon("timer", SMALL_ICON_PX, palette.on_surface_variant))
@@ -787,7 +792,7 @@ fn volume_row(v: &Volume, m: &Shared, palette: &MandaraPalette, radius: f32, war
                         .items_center()
                         .gap(px(ROW_TITLE_GAP_PX))
                         .min_w(px(0.0))
-                        .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).child(volume_name(v)))
+                        .child(div().min_w(px(0.0)).truncate().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).child(volume_name(v)))
                         .when(!fs.is_empty() && fs != "crypto_LUKS", |el| el.child(badge(SharedString::from(fs.to_string()), accent, None, palette)))
                         .when(v.encrypted, |el| el.child(badge(t("Encrypted"), tertiary, Some("lock"), palette)))
                         .when(inner.read_only, |el| el.child(badge(t("Read-only"), palette.on_surface_variant, None, palette))),
@@ -795,7 +800,7 @@ fn volume_row(v: &Volume, m: &Shared, palette: &MandaraPalette, radius: f32, war
                 .child(
                     div()
                         .font_features(tabular_nums())
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(palette.on_surface_variant.with_alpha(ROW_DETAIL_ALPHA).hsla())
                         .truncate()
                         .child(crate::bidi::rtl_line(format!("{} · {detail}", v.device_name()))),
@@ -848,8 +853,8 @@ fn drive_card(d: &Drive, m: &Shared, palette: &MandaraPalette, radius: f32, show
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(d.display_name()))
-                .child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(sub.join(" · "))),
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).truncate().child(d.display_name()))
+                .child(div().font_features(tabular_nums()).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(sub.join(" · "))),
         )
         .when_some(trailing, |el, t| el.child(t));
     let row_r = (radius - CARD_PAD + ROW_RADIUS_EXTRA_PX).max(ROW_MIN_RADIUS_PX);
@@ -860,7 +865,7 @@ fn drive_card(d: &Drive, m: &Shared, palette: &MandaraPalette, radius: f32, show
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .text_color(palette.on_surface_variant.hsla())
                 .child(if removable { t("No readable volumes — insert media or format the drive") } else { t("No visible volumes") })
                 .into_any_element(),
@@ -884,10 +889,14 @@ fn drive_card(d: &Drive, m: &Shared, palette: &MandaraPalette, radius: f32, show
     (card, height)
 }
 
+/// The sheet's height, with what went wrong.
+fn unlock_h(sheet: &UnlockSheet) -> f32 {
+    UNLOCK_H + if sheet.error.is_some() { ROW_GAP_PX + height(1) } else { 0.0 }
+}
+
 fn unlock_card(sheet: &UnlockSheet, field: &Entity<PassField>, m: &Shared, palette: &MandaraPalette, radius: f32) -> AnyElement {
     let tertiary = readable(palette.tertiary, palette);
     let accent = readable(palette.primary, palette);
-    let coral = readable(palette.urgent_coral, palette);
     let (m_cancel, f_cancel) = (m.clone(), field.clone());
     let (m_ok, f_ok) = (m.clone(), field.clone());
     let cancel = div()
@@ -900,7 +909,7 @@ fn unlock_card(sheet: &UnlockSheet, field: &Entity<PassField>, m: &Shared, palet
         .cursor_pointer()
         .bg(palette.on_surface.with_alpha(BUTTON_FILL_ALPHA).hsla())
         .hover(|s| s.opacity(CANCEL_HOVER_OPACITY))
-        .text_size(px(text::BODY_S))
+        .text_size(px(text::body_s()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.on_surface_variant.hsla())
         .child(t("Cancel"))
@@ -926,7 +935,7 @@ fn unlock_card(sheet: &UnlockSheet, field: &Entity<PassField>, m: &Shared, palet
         .cursor_pointer()
         .bg(oklab_gradient(ANGLE_RIGHT_DEG, accent, partner(accent).with_lightness(accent.lightness())))
         .shadow(vec![glow(accent.with_alpha(glow_alpha), glow_blur, 0.0, glow_dy)])
-        .text_size(px(text::BODY_S))
+        .text_size(px(text::body_s()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(ink.hsla())
         .when(sheet.busy, |el| el.opacity(BUSY_OPACITY))
@@ -938,7 +947,7 @@ fn unlock_card(sheet: &UnlockSheet, field: &Entity<PassField>, m: &Shared, palet
         });
     glass_card(palette)
         .rounded(px(radius))
-        .h(px(UNLOCK_H))
+        .h(px(unlock_h(sheet)))
         .p(px(SHEET_PAD_PX))
         .flex()
         .flex_col()
@@ -955,11 +964,12 @@ fn unlock_card(sheet: &UnlockSheet, field: &Entity<PassField>, m: &Shared, palet
                         .min_w(px(0.0))
                         .flex()
                         .flex_col()
-                        .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(tf("Unlock {name}", &[("name", &sheet.name)])))
-                        .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("This volume is encrypted. Enter its passphrase to open it.")))),
+                        .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).truncate().child(tf("Unlock {name}", &[("name", &sheet.name)])))
+                        .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("This volume is encrypted. Enter its passphrase to open it.")))),
                 ),
         )
         .child(field.clone())
+        .children(sheet.error.clone().map(|error| notice(Level::Error, error).fixed(1).draw(palette)))
         .child(
             div()
                 .row()
@@ -970,9 +980,9 @@ fn unlock_card(sheet: &UnlockSheet, field: &Entity<PassField>, m: &Shared, palet
                         .flex_1()
                         .min_w(px(0.0))
                         .truncate()
-                        .text_size(px(text::LABEL))
-                        .text_color(if sheet.error.is_some() { coral.hsla() } else { palette.on_surface_variant.hsla() })
-                        .child(sheet.error.as_ref().map_or_else(|| SharedString::new_static(t("Enter unlocks · Esc cancels")), |e| SharedString::from(e.clone()))),
+                        .text_size(px(text::label()))
+                        .text_color(palette.on_surface_variant.hsla())
+                        .child(t("Enter unlocks · Esc cancels")),
                 )
                 .child(cancel)
                 .child(unlock),
@@ -1012,7 +1022,7 @@ fn toast(ok: bool, msg: SharedString, palette: &MandaraPalette) -> AnyElement {
                         .justify_center()
                         .child(icon(if ok { "check" } else { "close" }, SMALL_ICON_PX, tint)),
                 )
-                .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(msg)),
+                .child(div().min_w(px(0.0)).truncate().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).child(msg)),
         )
         .into_any_element()
 }
@@ -1127,9 +1137,9 @@ impl View {
             let removable = state.drives.iter().filter(|d| d.is_removable());
             let internal = state.drives.iter().filter(|d| !d.is_removable());
             let (n_removable, n_internal) = (removable.clone().count(), internal.clone().count());
-            let count = |n: usize| div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(n.to_string()).into_any_element();
+            let count = |n: usize| div().font_features(tabular_nums()).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(n.to_string()).into_any_element();
             blocks.push(section(t("Removable"), palette, (n_removable > 0).then(|| count(n_removable))).into_any_element());
-            list_h += SECTION_H + SECTION_GAP;
+            list_h += section_h() + SECTION_GAP;
             if n_removable == 0 {
                 blocks.push(empty_state("usb", t("No removable drives"), t("Plug in a USB drive or SD card to see it here"), SMALL_EMPTY_H, palette).into_any_element());
                 list_h += SMALL_EMPTY_H + SECTION_GAP;
@@ -1143,7 +1153,7 @@ impl View {
             if n_internal > 0 {
                 blocks.push(div().h(px(CARD_GAP - SECTION_GAP)).into_any_element());
                 blocks.push(section(t("This computer"), palette, Some(count(n_internal))).into_any_element());
-                list_h += CARD_GAP - SECTION_GAP + SECTION_H + SECTION_GAP;
+                list_h += CARD_GAP - SECTION_GAP + section_h() + SECTION_GAP;
                 for d in internal {
                     let (card, h) = drive_card(d, m, palette, card_r, show_system, warn);
                     blocks.push(card);
@@ -1155,9 +1165,9 @@ impl View {
         let list_h = list_h.min(LIST_MAX_H);
 
         let sheet = mb.unlock.as_ref().map(|s| unlock_card(s, &self.field, m, palette, card_r));
+        let sheet_h = mb.unlock.as_ref().map_or(0.0, |s| unlock_h(s) + GAP);
         drop(mb);
-        let sheet_h = if sheet.is_some() { UNLOCK_H + GAP } else { 0.0 };
-        let height = PAD * 2.0 + HEADER_H + GAP + sheet_h + list_h;
+        let height = PAD * 2.0 + header_h() + GAP + sheet_h + list_h;
         if (f32::from(self.size_cell.get().height) - height).abs() > RESIZE_EPSILON_PX {
             self.size_cell.set(size(px(PANEL_W), px(height)));
         }
@@ -1211,7 +1221,7 @@ fn chip(m: &Shared, palette: &MandaraPalette, window: &mut Window, cx: &mut App)
                 })
                 .child(icon(if count > 0 { "usb" } else { "disk" }, crate::style::bar_icon(CHIP_GLYPH_PX), tint)),
         )
-        .when(count > 0, |el| el.child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(tint.hsla()).child(count.to_string())))
+        .when(count > 0, |el| el.child(div().font_features(tabular_nums()).text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(tint.hsla()).child(count.to_string())))
         .into_any_element()
 }
 
@@ -1247,7 +1257,7 @@ pub fn register(r: &mut PluginRegistry) {
                 cx,
             )
         });
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(EMPTY_H + HEADER_H + PAD * 2.0 + GAP))));
+        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(EMPTY_H + header_h() + PAD * 2.0 + GAP))));
         let view = View { p: panel_cx.clone(), m, field, size_cell: size_cell.clone(), focused_sheet: RefCell::new(None) };
         let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }

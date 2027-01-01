@@ -44,8 +44,8 @@ pub(super) fn empty(p: &MandaraPalette, busy: bool, frameless: bool, active: boo
             .border_color(if frameless && active { p.primary.with_alpha(ACTIVE_ALPHA) } else { p.on_surface_variant.with_alpha(BORDER_ALPHA) }.hsla())
             .flex().flex_col().items_center().justify_center().gap(px(tokens::SM))
             .child(div().size(px(BADGE_SIZE)).rounded_full().bg(p.primary.with_alpha(BADGE_ALPHA).hsla()).flex().items_center().justify_center().child(crate::icons::icon("download", ICON_SIZE, p.primary)))
-            .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface.hsla()).child(if busy { t("Adding…") } else { t("Drop anything here") }))
-            .child(div().w_full().min_w(px(0.0)).px(px(tokens::MD)).text_center().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::editable_paragraph(t("Files, pictures, text and links wait here until you drag them out"), layout))),
+            .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface.hsla()).child(if busy { t("Adding…") } else { t("Drop anything here") }))
+            .child(div().w_full().min_w(px(0.0)).px(px(tokens::MD)).text_center().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::editable_paragraph(t("Files, pictures, text and links wait here until you drag them out"), layout))),
     )
 }
 

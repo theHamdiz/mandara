@@ -26,6 +26,9 @@ pub struct WgpuContext {
     /// Render pipelines built on this device, shared by every renderer that
     /// draws to the same kind of target (Mandara patch 10).
     pipelines: Arc<Mutex<Vec<crate::wgpu_renderer::SharedPipelines>>>,
+    /// Large images on this device, shared by every window that shows them
+    /// (Mandara patch 36).
+    pub(crate) images: crate::wgpu_atlas::SharedImages,
 }
 
 /// Errors reported by wgpu's device-wide callbacks.
@@ -323,6 +326,7 @@ impl WgpuContext {
             color_texture_format,
             errors,
             pipelines: Arc::default(),
+            images: Default::default(),
         }
     }
 
@@ -423,6 +427,7 @@ impl WgpuContext {
             color_texture_format,
             errors,
             pipelines: Arc::default(),
+            images: Default::default(),
         };
         Ok(PreparedWebGraphics { context, surface })
     }
@@ -460,27 +465,33 @@ impl WgpuContext {
             adapter.get_downlevel_capabilities().flags,
         );
 
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor {
-                label: Some("gpui_device"),
-                required_features,
-                required_limits,
-                // Mandara patch: `MemoryUsage` suballocates from blocks that
-                // grow to 64 MiB, and the allocator keeps its last block even
-                // when empty, so a shell that briefly needed a large path or
-                // image texture kept up to 64 MiB of VRAM forever. Smaller
-                // blocks cap that; larger resources get their own allocation,
-                // returned to the driver as soon as they are dropped.
-                memory_hints: wgpu::MemoryHints::Manual {
-                    suballocated_device_memory_block_size: MIN_DEVICE_MEMORY_BLOCK_BYTES
-                        ..MAX_DEVICE_MEMORY_BLOCK_BYTES,
-                },
-                trace: wgpu::Trace::Off,
-                experimental_features: wgpu::ExperimentalFeatures::disabled(),
-                default_queue: wgpu::QueueDescriptor::default(),
-            })
-            .await
-            .map_err(|e| anyhow::anyhow!("Failed to create wgpu device: {e}"))?;
+        let descriptor = wgpu::DeviceDescriptor {
+            label: Some("gpui_device"),
+            required_features,
+            required_limits,
+            // Mandara patch: `MemoryUsage` suballocates from blocks that
+            // grow to 64 MiB, and the allocator keeps its last block even
+            // when empty, so a shell that briefly needed a large path or
+            // image texture kept up to 64 MiB of VRAM forever. Smaller
+            // blocks cap that; larger resources get their own allocation,
+            // returned to the driver as soon as they are dropped.
+            memory_hints: wgpu::MemoryHints::Manual {
+                suballocated_device_memory_block_size: MIN_DEVICE_MEMORY_BLOCK_BYTES
+                    ..MAX_DEVICE_MEMORY_BLOCK_BYTES,
+            },
+            trace: wgpu::Trace::Off,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            default_queue: wgpu::QueueDescriptor::default(),
+        };
+        // Mandara patch 37: with present regions where the driver has them.
+        #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "vulkan"))]
+        let opened = crate::damage::open_device(adapter, &descriptor);
+        #[cfg(not(all(any(target_os = "linux", target_os = "freebsd"), feature = "vulkan")))]
+        let opened = None;
+        let (device, queue) = match opened {
+            Some(opened) => opened,
+            None => adapter.request_device(&descriptor).await.map_err(|e| anyhow::anyhow!("Failed to create wgpu device: {e}"))?,
+        };
 
         Ok((
             device,

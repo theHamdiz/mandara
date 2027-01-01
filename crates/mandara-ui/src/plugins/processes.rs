@@ -53,10 +53,11 @@ use serde_json::json;
 
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, History, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, rows_list,
+    ANGLE_RIGHT_DEG, EXPIRY_MARGIN, header_h, History, pill_h_px, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, rows_list,
     glow, header, meter, partner, percent_text, readable, redraw_in, sparkline,
 };
 use super::resources::demo;
+use crate::components::glass;
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
@@ -70,7 +71,9 @@ const PANEL_W: f32 = 560.0;
 const PAD: f32 = 14.0;
 const GAP: f32 = tokens::MD;
 const TILE_H: f32 = 80.0;
-const SEARCH_H: f32 = 36.0;
+fn search_h() -> f32 {
+    crate::m3::or(36.0, 40.0)
+}
 const COLS_H: f32 = 18.0;
 const ROW_H: f32 = 52.0;
 const CHILD_H: f32 = 44.0;
@@ -185,7 +188,9 @@ const COLUMN_LABEL_ALPHA: f32 = 0.85;
 const ACTION_PAD_X_PX: f32 = 11.0;
 const ACTION_GAP_PX: f32 = 5.0;
 /// Action label: half a step above the label size.
-const ACTION_TEXT_PX: f32 = text::LABEL + 0.5;
+fn action_text_px() -> f32 {
+    text::label() + 0.5
+}
 const PENDING_FILL_ALPHA: f32 = 0.06;
 const ACTION_SOFT: (f32, f32) = (0.16, 0.11);
 const ACTION_HOVER: (f32, f32) = (0.26, 0.18);
@@ -734,7 +739,7 @@ fn cpu_cell(cpu: f32, scale: CpuScale, primed: bool, palette: &MandaraPalette) -
         .child(
             div()
                 .font_features(tabular_nums())
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if hot { readable(palette.urgent_coral, palette).hsla() } else { palette.on_surface.hsla() })
                 .child(if primed { SharedString::from(format!("{cpu:.1}%")) } else { SharedString::new_static("–") }),
@@ -750,7 +755,7 @@ fn mem_cell(rss: u64, palette: &MandaraPalette) -> AnyElement {
         .row()
         .justify_end()
         .font_features(tabular_nums())
-        .text_size(px(text::BODY_S))
+        .text_size(px(text::body_s()))
         .text_color(palette.on_surface_variant.hsla())
         .child(format_bytes(rss))
         .into_any_element()
@@ -781,14 +786,14 @@ fn action(key: Key, name: &str, pids: Vec<u32>, h: &Shared, palette: &MandaraPal
     };
     let base = div()
         .id(id)
-        .h(px(PILL_H_PX))
+        .h(px(pill_h_px()))
         .px(px(ACTION_PAD_X_PX))
         .flex_none()
         .rounded_full()
         .row()
         .items_center()
         .gap(px(ACTION_GAP_PX))
-        .text_size(px(ACTION_TEXT_PX))
+        .text_size(px(action_text_px()))
         .font_weight(FontWeight::SEMIBOLD);
     if pending {
         return base
@@ -891,17 +896,17 @@ fn title_line(name: &str, count: usize, owner: Option<&str>, pid: Option<u32>, p
         .items_center()
         .gap(px(TITLE_GAP_PX))
         .min_w(px(0.0))
-        .child(div().min_w(px(0.0)).text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).truncate().child(name.to_string()))
+        .child(div().min_w(px(0.0)).text_size(px(text::body())).font_weight(FontWeight::MEDIUM).truncate().child(name.to_string()))
         .when(count > 1, |el| el.child(badge(format!("×{count}"), readable(palette.primary, palette), palette)))
         .when_some(owner, |el, u| el.child(badge(u.to_string(), readable(palette.tertiary, palette), palette)))
         .when_some(pid, |el, pid| {
-            el.child(div().flex_none().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(pid.to_string()))
+            el.child(div().flex_none().font_features(tabular_nums()).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(pid.to_string()))
         })
         .into_any_element()
 }
 
 fn sub_line(s: &str, palette: &MandaraPalette) -> AnyElement {
-    div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.with_alpha(SUB_LINE_ALPHA).hsla()).truncate().child(s.to_string()).into_any_element()
+    div().text_size(px(text::label())).text_color(palette.on_surface_variant.with_alpha(SUB_LINE_ALPHA).hsla()).truncate().child(s.to_string()).into_any_element()
 }
 
 fn single_row(p: &Process, h: &Shared, palette: &MandaraPalette, scale: CpuScale, primed: bool, radius: f32, child: bool) -> AnyElement {
@@ -941,7 +946,7 @@ fn single_row(p: &Process, h: &Shared, palette: &MandaraPalette, scale: CpuScale
                         .row()
                         .items_center()
                         .gap(px(TITLE_GAP_PX))
-                        .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(tf("PID {pid}", &[("pid", &p.pid)])))
+                        .child(div().font_features(tabular_nums()).text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).child(tf("PID {pid}", &[("pid", &p.pid)])))
                         .when_some(owner, |el, u| el.child(badge(u.to_string(), readable(palette.tertiary, palette), palette)))
                         .when_some(state_dot(p.state, palette), |el, c| el.child(div().size(px(CHILD_DOT_PX)).rounded_full().bg(c.hsla())))
                         .into_any_element()
@@ -1036,7 +1041,7 @@ fn tile(icon_name: &'static str, label: &'static str, value: SharedString, detai
                         .items_center()
                         .gap(px(TILE_LABEL_GAP_PX))
                         .child(icon(icon_name, TILE_ICON_PX, from))
-                        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(label)),
+                        .child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(label)),
                 )
                 .child(div().font_features(tabular_nums()).text_size(px(TILE_VALUE_PX)).line_height(px(TILE_VALUE_LINE_PX)).font_weight(FontWeight::MEDIUM).child(value))
                 .child(div().font_features(tabular_nums()).text_size(px(TILE_DETAIL_PX)).text_color(palette.on_surface_variant.hsla()).whitespace_nowrap().truncate().child(detail)),
@@ -1045,40 +1050,53 @@ fn tile(icon_name: &'static str, label: &'static str, value: SharedString, detai
         .into_any_element()
 }
 
+fn sort_by(h: &Shared, which: SortBy, cx: &mut App) {
+    let views = {
+        let mut hb = h.borrow_mut();
+        hb.sort = which;
+        hb.views.clone()
+    };
+    views.notify(cx);
+}
+
 fn segmented(h: &Shared, palette: &MandaraPalette) -> AnyElement {
     let current = h.borrow().sort;
+    if crate::m3::on() {
+        let choices = [(tk("CPU"), "cpu", SortBy::Cpu), (tk("Memory"), "memory", SortBy::Memory), (tk("Name"), "list-check", SortBy::Name)].map(|(label, icon, which)| {
+            let h = h.clone();
+            crate::m3::Choice { label: tr(label).into(), icon: Some(icon), chosen: current == which, on_click: Rc::new(move |_, cx| sort_by(&h, which, cx)) }
+        });
+        return crate::m3::choices("proc-sort", choices, false, palette).into_any_element();
+    }
     let accent = readable(palette.primary, palette);
     let active_fill = alpha(SEG_ACTIVE, palette);
+    let (under, over) = glass::mark(|| glass::mark_id("proc-sort"), Some(crate::style::radius(SEG_RADIUS_PX)), || glass::mark_fill(palette)).unzip();
+    let glassy = under.is_some();
     let seg = |label: &'static str, icon_name: &'static str, which: SortBy| {
         let active = current == which;
         let h = h.clone();
         let hover = palette.on_surface.with_alpha(SEG_HOVER_ALPHA);
         div()
             .id(label)
-            .h(px(SEARCH_H - SEG_INSET_PX * 2.0))
+            .h(px(search_h() - SEG_INSET_PX * 2.0))
             .px(px(SEG_PAD_X_PX))
             .rounded(px(crate::style::radius(SEG_RADIUS_PX)))
             .row()
             .items_center()
             .gap(px(SEG_GAP_PX))
             .cursor_pointer()
-            .text_size(px(ACTION_TEXT_PX))
+            .text_size(px(action_text_px()))
             .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-            .when(active, |el| el.bg(accent.with_alpha(active_fill).hsla()).text_color(accent.hsla()))
+            .when(active, |el| el.text_color(accent.hsla()))
+            .when(active && !glassy, |el| el.bg(accent.with_alpha(active_fill).hsla()))
+            .when(active && glassy, |el| el.relative().child(glass::Chosen(which as usize)))
             .when(!active, |el| el.text_color(palette.on_surface_variant.hsla()).hover(move |s| s.bg(hover.hsla())))
             .child(icon(icon_name, SMALL_ICON_PX, if active { accent } else { palette.on_surface_variant }))
             .child(crate::bidi::paragraph(tr(label)))
-            .on_click(move |_, _, cx| {
-                let views = {
-                    let mut hb = h.borrow_mut();
-                    hb.sort = which;
-                    hb.views.clone()
-                };
-                views.notify(cx);
-            })
+            .on_click(move |_, _, cx| sort_by(&h, which, cx))
     };
     div()
-        .h(px(SEARCH_H))
+        .h(px(search_h()))
         .flex_none()
         .p(px(SEG_INSET_PX))
         .rounded(px(crate::style::radius(CONTROL_RADIUS_PX)))
@@ -1086,9 +1104,12 @@ fn segmented(h: &Shared, palette: &MandaraPalette) -> AnyElement {
         .row()
         .items_center()
         .gap(px(SEG_TRACK_GAP_PX))
+        .when(glassy, |el| el.relative())
+        .children(under)
         .child(seg(tk("CPU"), "cpu", SortBy::Cpu))
         .child(seg(tk("Memory"), "memory", SortBy::Memory))
         .child(seg(tk("Name"), "list-check", SortBy::Name))
+        .children(over)
         .into_any_element()
 }
 
@@ -1098,7 +1119,7 @@ fn search_box(field: &Entity<TextField>, query: &str, views: &ViewSet, palette: 
     crate::components::inputs::search_frame(div(), CONTROL_RADIUS_PX, focused, palette)
         .flex_1()
         .min_w(px(0.0))
-        .h(px(SEARCH_H))
+        .h(px(search_h()))
         .pad_start(px(SEARCH_PAD_START_PX))
         .pad_end(px(SEARCH_PAD_END_PX))
         .row()
@@ -1147,7 +1168,7 @@ fn toast(ok: bool, msg: SharedString, palette: &MandaraPalette) -> AnyElement {
                         .justify_center()
                         .child(icon(if ok { "check" } else { "close" }, SMALL_ICON_PX, tint)),
                 )
-                .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(msg)),
+                .child(div().min_w(px(0.0)).truncate().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).child(msg)),
         )
         .into_any_element()
 }
@@ -1247,7 +1268,7 @@ impl View {
         let placeholder_h = hb.placeholder_h;
         let list_h = if !primed { placeholder_h } else if empty { EMPTY_H } else { list_h.min(LIST_MAX_H) };
         let block_h = if primed { list_h + footer_h } else { placeholder_h };
-        let height = PAD * 2.0 + HEADER_H + GAP + TILE_H + GAP + SEARCH_H + CONTROLS_GAP_PX + COLS_H + COLUMNS_GAP_PX + block_h;
+        let height = PAD * 2.0 + header_h() + GAP + TILE_H + GAP + search_h() + CONTROLS_GAP_PX + COLS_H + COLUMNS_GAP_PX + block_h;
         if (f32::from(self.size_cell.get().height) - height).abs() > RESIZE_EPSILON_PX {
             self.size_cell.set(size(px(PANEL_W), px(height)));
         }
@@ -1269,7 +1290,7 @@ impl View {
             let hover = palette.on_surface.with_alpha(GROUP_TOGGLE_HOVER_ALPHA);
             div()
                 .id("proc-group")
-                .h(px(PILL_H_PX))
+                .h(px(pill_h_px()))
                 .px(px(ACTION_PAD_X_PX))
                 .flex_none()
                 .rounded_full()
@@ -1277,7 +1298,7 @@ impl View {
                 .items_center()
                 .gap(px(ACTION_GAP_PX))
                 .cursor_pointer()
-                .text_size(px(ACTION_TEXT_PX))
+                .text_size(px(action_text_px()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .when(on, |el| el.bg(accent.with_alpha(alpha(SEG_ACTIVE, palette)).hsla()).text_color(accent.hsla()))
                 .when(!on, |el| el.bg(palette.on_surface.with_alpha(GROUP_TOGGLE_OFF_ALPHA).hsla()).text_color(palette.on_surface_variant.hsla()).hover(move |s| s.bg(hover.hsla())))
@@ -1321,7 +1342,7 @@ impl View {
         // ── Search + sort ────────────────────────────────────────────────
         let controls = div().row().items_center().gap(px(tokens::SM)).child(search_box(&self.field, &query, &views, palette, cx)).child(segmented(h, palette));
 
-        let label = |s: &'static str| div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.with_alpha(COLUMN_LABEL_ALPHA).hsla()).child(s);
+        let label = |s: SharedString| div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.with_alpha(COLUMN_LABEL_ALPHA).hsla()).child(s);
         let columns = div()
             .h(px(COLS_H))
             .row()
@@ -1329,9 +1350,9 @@ impl View {
             .gap(px(ROW_INNER_GAP_PX))
             .px(px(ROW_PAD_X_PX))
             .child(div().w(px(AVATAR_PX)).flex_none())
-            .child(div().flex_1().child(label(if grouping { t("APP") } else { t("PROCESS") })))
-            .child(div().w(px(CPU_COL_W_PX)).row().justify_end().child(label(t("CPU"))))
-            .child(div().w(px(MEM_COL_W_PX)).row().justify_end().child(label(t("MEMORY"))))
+            .child(div().flex_1().child(label(if grouping { crate::m3::label(t("APP")) } else { crate::m3::label(t("PROCESS")) })))
+            .child(div().w(px(CPU_COL_W_PX)).row().justify_end().child(label(crate::m3::label(t("CPU")))))
+            .child(div().w(px(MEM_COL_W_PX)).row().justify_end().child(label(crate::m3::label(t("MEMORY")))))
             .child(div().w(px(ACTION_COL_W_PX)).flex_none());
 
         let list: AnyElement = if empty {
@@ -1374,7 +1395,7 @@ impl View {
                                 .items_center()
                                 .justify_center()
                                 .gap(px(FOOTER_GAP_PX))
-                                .text_size(px(text::LABEL))
+                                .text_size(px(text::label()))
                                 .text_color(palette.on_surface_variant.hsla())
                                 .child(icon("search", FOOTER_ICON_PX, palette.on_surface_variant))
                                 .child(tf("+{count} more — refine the search", &[("count", &more)])),

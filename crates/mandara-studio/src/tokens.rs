@@ -352,6 +352,8 @@ pub const NAV_W_PX: f32 = 240.0;
 /// a section row, the gap between rows, a group header and the space
 /// above it.
 pub const NAV_ITEM_H_PX: f32 = 30.0;
+/// The same in Material.
+pub const MATERIAL_NAV_ITEM_H_PX: f32 = 36.0;
 pub const NAV_ITEM_GAP_PX: f32 = 1.0;
 pub const NAV_HEADER_H_PX: f32 = 24.0;
 pub const NAV_GROUP_GAP_PX: f32 = 10.0;
@@ -471,6 +473,9 @@ pub const MIXER_NAME_MAX_W_PX: f32 = 200.0;
 pub const GROUP_RADIUS_PX: f32 = 16.0;
 /// A grouped row: its least height…
 pub const GROUP_ROW_MIN_H_PX: f32 = 52.0;
+/// …in Material, with the padding above and below it…
+pub const MATERIAL_ROW_MIN_H_PX: f32 = 56.0;
+pub const MATERIAL_ROW_PAD_Y_PX: f32 = 12.0;
 /// …side padding…
 pub const GROUP_ROW_PAD_X_PX: f32 = 16.0;
 /// …top and bottom padding…
@@ -491,6 +496,10 @@ pub const GROUP_SECTION_GAP_PX: f32 = 28.0;
 /// (light surfaces need a little more to read).
 pub const GROUP_HAIRLINE_DARK_ALPHA: f32 = 0.07;
 pub const GROUP_HAIRLINE_LIGHT_ALPHA: f32 = 0.09;
+
+/// Material's buttons and their icons.
+pub const MATERIAL_BUTTON_H_PX: f32 = 40.0;
+pub const MATERIAL_BUTTON_ICON_PX: f32 = 18.0;
 
 // ── Page headers ──────────────────────────────────────────────────────
 /// A page's large title (smaller with the narrow gutter).

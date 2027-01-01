@@ -423,8 +423,8 @@ fn marks(s: &Sudoku, g: &Game) -> Marks {
 
 impl Render for SudokuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = mandara_core::frame_palette(window, cx);
         let (u, style) = self.geometry(cx);
+        let palette = sidebar_card::palette(&self.surface, style, window, cx);
         let (w, h) = size(u);
         if let Surface::Panel(p) = &self.surface {
             // Take the keyboard as the panel opens.
@@ -580,7 +580,7 @@ impl SudokuView {
         let m = marks(model, g);
         let set = model.settings;
         let origin = m.selected.unwrap_or(40);
-        let base = p.surface_container_high;
+        let base = crate::glass::opaque(p.surface_container_high, p);
         let cell_el = |i: usize| {
             let v = g.values[i];
             let given = g.is_given(i);

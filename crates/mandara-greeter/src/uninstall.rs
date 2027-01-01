@@ -31,6 +31,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use mandara_config::admin::{ADMIN_EXE, BOOT_LOOK_EXE};
 use mandara_i18n::{t, tf};
 
 use crate::console_unit;
@@ -46,6 +47,8 @@ use crate::power_rule::{self, PowerRulePlan};
 pub const BACKUP_TARGET: &str = "uninstall";
 /// What systemd removes at the next boot.
 pub const AT_BOOT: &str = "/etc/tmpfiles.d/mandara-login-uninstalled.conf";
+/// Where the root-owned copies of Mandara are.
+const ROOT_COPIES: &str = "/usr/local/lib/mandara";
 /// The unit that reads [`AT_BOOT`].
 const TMPFILES_UNIT: &str = "systemd-tmpfiles-setup.service";
 /// Says that files wait for the next restart where nothing removes them
@@ -325,12 +328,16 @@ pub fn choose_another() -> String {
     tf("The login screen couldn't be changed back. Choose another one before you restart: {link}", &[("link", &HELP)])
 }
 
-/// [`AT_BOOT`]'s text for `files`: `!` rules run only while booting, and
+/// [`AT_BOOT`]'s text for `files` and the folder they leave empty: `!`
+/// rules run only while booting, and
 /// the last one removes the file itself.
-fn at_boot(files: &[String]) -> String {
+fn at_boot(files: &[String], emptied: Option<&str>) -> String {
     let mut text = String::from("# Written by `mandara greeter uninstall`: Mandara Login's files, kept until now\n# because the login screen that was still running needed them.\n");
     for file in files {
         let _ = writeln!(text, "R! {file}");
+    }
+    if let Some(folder) = emptied {
+        let _ = writeln!(text, "r! {folder}");
     }
     let _ = writeln!(text, "r! {AT_BOOT}");
     text
@@ -739,6 +746,13 @@ impl UninstallPlan {
         }
     }
 
+    /// Mandara's folder of root-owned copies, when the login screen's is
+    /// the last one: those Studio runs go with the shell's uninstall.
+    fn emptied(&self, root: &SysRoot) -> Option<&'static str> {
+        let going = |name: &std::ffi::OsStr| [INSTALLED_EXE, ADMIN_EXE, BOOT_LOOK_EXE].iter().any(|f| Path::new(f).file_name() == Some(name));
+        std::fs::read_dir(root.path(ROOT_COPIES)).is_ok_and(|all| all.flatten().all(|f| going(&f.file_name()))).then_some(ROOT_COPIES)
+    }
+
     /// Removes Mandara Login's files, now or at the next boot. Returns the
     /// ones that have to be removed by hand later.
     fn remove_files(&self, root: &SysRoot, log: &mut Vec<String>, problems: &mut Vec<String>) -> Vec<String> {
@@ -753,7 +767,7 @@ impl UninstallPlan {
                 }
                 write_atomic(&path, text)
             };
-            if !root.freebsd() && root.has_unit(TMPFILES_UNIT) && write(AT_BOOT, &at_boot(&self.files)).is_ok() {
+            if !root.freebsd() && root.has_unit(TMPFILES_UNIT) && write(AT_BOOT, &at_boot(&self.files, self.emptied(root))).is_ok() {
                 log.push(t("Mandara Login's files are removed at the next restart").into());
                 return Vec::new();
             }
@@ -771,6 +785,8 @@ impl UninstallPlan {
                 Err(e) => problems.push(not_removed(f, &e.to_string())),
             }
         }
+        // Only when nothing else is in it.
+        let _ = std::fs::remove_dir(root.path(ROOT_COPIES));
         // Nothing is left for the boot to do.
         let _ = keep_files(root.base());
         Vec::new()

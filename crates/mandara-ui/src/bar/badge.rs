@@ -236,15 +236,12 @@ pub fn inline(n: usize, badge: Badge) -> Option<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::components::shapes::{Shape, unit};
+    use crate::components::shapes::Shape;
 
     /// Whether a point (from the shape's centre, y down) is inside `shape`
     /// drawn `square` across.
     fn in_shape(shape: Shape, square: f32, x: f32, y: f32) -> bool {
-        let r = square / 2.0;
-        unit(shape)
-            .iter()
-            .any(|d| (x / r - d.x).hypot(y / r - d.y) <= d.r + 1e-3)
+        shape.holds(x / square * 2.0, y / square * 2.0)
     }
 
     #[test]

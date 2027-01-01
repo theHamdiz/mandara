@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AnyElement, App, AppContext as _, Entity, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px};
+use gpui::{AnyElement, App, AppContext as _, Entity, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px};
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf};
 use mandara_plugins::PanelCx;
@@ -15,7 +15,10 @@ use mandara_theme::MandaraPalette;
 
 use super::{Preferences, settings};
 use crate::bidi::Bidi as _;
+use crate::components::notice::{Level, notice};
+use crate::icons::icon;
 use crate::kit::{text, tokens};
+use crate::plugins::extras::{choice_gap, choice_row};
 use crate::plugins::integration::{self, Data};
 use crate::plugins::panel_fx::{glass_card, header, pill_button, readable};
 use crate::text_field::TextField;
@@ -64,7 +67,7 @@ impl State {
         let change = model.clone();
         let submit = model.clone();
         // Enter translates, Shift+Enter starts a new line.
-        let input = cx.new(|cx| TextField::new(String::new(), t("Text to translate"), true, Rc::new(move |_, _, cx| notify(&change, cx)), cx).multiline().submits_on_enter(Rc::new(move |_, cx| {
+        let input = cx.new(|cx| TextField::new(String::new(), t("Text to translate"), true, Rc::new(move |_, _, cx| notify(&change, cx)), cx).multiline().in_card().submits_on_enter(Rc::new(move |_, cx| {
             submit.borrow_mut().submit = true;
             notify(&submit, cx);
         })));
@@ -72,7 +75,7 @@ impl State {
         let search = cx.new(|cx| TextField::new(String::new(), t("Search languages"), true, Rc::new(move |value, _, cx| {
             change.borrow_mut().query = value;
             notify(&change, cx);
-        }), cx));
+        }), cx).search());
         Self { model, input, search, focused: Cell::new(0), picking: Cell::new(false) }
     }
 }
@@ -128,12 +131,16 @@ fn picker(state: &State, side: Side, languages: &[Language], p: &MandaraPalette)
             notify(&model, cx);
         }
     };
-    let mut rows = div().id("translator-languages").flex_1().min_h_0().overflow_y_scroll().row().flex_col().gap(px(tokens::XS));
-    if matches!(side, Side::Source) { rows = rows.child(pill_button("translation-auto", None, t("Detect automatically"), accent, p, choose(None)).focusable().tab_index(0)); }
-    for language in matching.iter().take(VISIBLE_LANGUAGES) {
-        rows = rows.child(pill_button(SharedString::from(format!("translation-language-{}", language.code)), None, language.name.clone(), accent, p, choose(Some(language.code.clone()))).w_full().min_w_0().truncate().focusable().tab_index(0));
+    let mut rows = div().id("translator-languages").flex_1().min_h_0().overflow_y_scroll().row().flex_col().gap(px(choice_gap()));
+    let current = match side { Side::Source => model.source.as_deref(), Side::Target => Some(model.target.as_str()) };
+    let first = usize::from(matches!(side, Side::Source));
+    let count = first + matching.len().min(VISIBLE_LANGUAGES);
+    if first == 1 { rows = rows.child(choice_row("translation-auto", t("Detect automatically"), current.is_none(), (0, count), p, choose(None))); }
+    for (at, language) in matching.iter().take(VISIBLE_LANGUAGES).enumerate() {
+        let chosen = current.is_some_and(|current| current.eq_ignore_ascii_case(&language.code));
+        rows = rows.child(choice_row(("translation-language", at), language.name.clone(), chosen, (first + at, count), p, choose(Some(language.code.clone()))));
     }
-    if matching.len() > VISIBLE_LANGUAGES { rows = rows.child(div().text_size(px(text::BODY_S)).child(t("Search to find more languages"))); }
+    if matching.len() > VISIBLE_LANGUAGES { rows = rows.child(div().text_size(px(text::body_s())).child(t("Search to find more languages"))); }
     let close = state.model.clone();
     div().flex_1().min_h_0().row().flex_col().gap(px(tokens::SM)).child(state.search.clone()).child(rows)
         .child(pill_button("translation-picker-close", Some("close"), t("Back"), accent, p, move |_, cx| { close.borrow_mut().picker = None; notify(&close, cx); }).focusable().tab_index(0)).into_any_element()
@@ -201,38 +208,39 @@ pub(super) fn render(state: &State, context: &PanelCx, p: &MandaraPalette, windo
     if let Some(side) = model.picker { return column.child(picker(state, side, &languages, p)).into_any_element(); }
     let choices = [(Side::Source, "translation-source", name(&languages, model.source.as_deref())), (Side::Target, "translation-target", name(&languages, Some(&model.target)))];
     drop(model);
-    let mut selectors = div().row().gap(px(tokens::SM));
+    let mut selectors = div().row().items_center().gap(px(tokens::SM));
     for (side, id, label) in choices {
+        if matches!(side, Side::Target) { selectors = selectors.child(icon(crate::bidi::dir_icon("chevron-right"), text::title(), p.on_surface_variant)); }
         let model = state.model.clone(); let search = state.search.clone();
-        selectors = selectors.child(pill_button(id, Some(crate::bidi::dir_icon("chevron-right")), label, accent, p, move |window, cx| {
+        selectors = selectors.child(pill_button(id, None, "", accent, p, move |window, cx| {
             { let mut model = model.borrow_mut(); model.picker = Some(side); model.query.clear(); }
             search.update(cx, |field, cx| { field.set(""); field.focus(window, cx); cx.notify(); });
             notify(&model, cx);
-        }).flex_1().min_w_0().truncate().focusable().tab_index(0));
+        }).flex_1().min_w_0().child(div().flex_1().min_w_0().truncate().child(label)).child(icon("chevron-down", text::body(), accent)).focusable().tab_index(0));
     }
     column = column.child(selectors);
     if let Some(error) = catalog.borrow().error.clone() {
         let model = state.model.clone(); let preferences = preferences.clone();
-        column = column.child(div().text_size(px(text::BODY_S)).text_color(readable(p.warning_amber, p).hsla()).child(crate::bidi::paragraph(error)))
-            .child(pill_button("translator-reload", Some("refresh"), t("Reload languages"), accent, p, move |_, cx| load_languages(&model, preferences.clone(), true, cx)).focusable().tab_index(0));
+        column = column.child(notice(Level::Error, error).title(t("Couldn't load the languages"))
+            .action("translator-reload", t("Try again"), move |_, cx| load_languages(&model, preferences.clone(), true, cx)).draw(p));
     }
-    column = column.child(glass_card(p).id("translation-input").h(px(INPUT_H)).flex_none().p(px(tokens::SM)).overflow_y_scroll().child(state.input.clone()));
+    column = column.child(glass_card(p).id("translation-input").h(px(INPUT_H)).flex_none().px(px(tokens::MD)).py(px(tokens::XS)).overflow_y_scroll().child(state.input.clone()));
     let input = state.input.clone();
     let paste = pill_button("translation-paste", Some("clipboard"), t("Paste"), accent, p, move |_, cx| {
         if let Some(value) = cx.read_from_clipboard().and_then(|item| item.text()) { input.update(cx, |field, cx| { field.set(&value); cx.notify(); }); }
     }).focusable().tab_index(0);
     let send = output.clone(); let request = work.clone();
     let translate = pill_button("translation-submit", Some("translate"), if output.borrow().busy() { t("Translating…") } else { t("Translate") }, accent, p, move |_, cx| translate(&send, request.clone(), cx)).focusable().tab_index(0);
-    column = column.child(div().row().items_center().justify_between().child(paste).child(div().text_size(px(text::LABEL)).child(counter(&work.text))).child(translate));
+    column = column.child(div().flex_none().row().items_center().justify_between().child(paste).child(div().text_size(px(text::label())).child(counter(&work.text))).child(translate));
     let result = output.borrow();
-    if let Some(error) = &result.error { column = column.child(div().text_size(px(text::BODY_S)).text_color(readable(p.warning_amber, p).hsla()).child(crate::bidi::paragraph(error.clone()))); }
-    let mut translated = glass_card(p).id("translation-result").flex_1().min_h_0().overflow_y_scroll().p(px(tokens::MD)).text_size(px(text::BODY));
+    if let Some(error) = &result.error { column = column.child(notice(Level::Error, error.clone()).title(t("Couldn't translate this")).draw(p)); }
+    let mut translated = glass_card(p).id("translation-result").flex_1().min_h_0().overflow_y_scroll().p(px(tokens::MD)).text_size(px(text::body()));
     if let Some(value) = &result.value {
         let text = value.text.clone();
         translated = translated.child(crate::bidi::paragraph(text.clone()));
         column = column.child(translated).child(pill_button("translation-copy", Some("copy"), t("Copy translation"), accent, p, move |_, cx| copy(&text, cx)).focusable().tab_index(0));
-    } else { column = column.child(translated.child(t("Your translation appears here"))); }
-    column.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Text is sent only when you press Translate or Enter. Shift+Enter starts a new line.")))).into_any_element()
+    } else { column = column.child(translated.text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Your translation appears here")))); }
+    column.child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Text is sent only when you press Translate or Enter. Shift+Enter starts a new line.")))).into_any_element()
 }
 
 #[cfg(test)]

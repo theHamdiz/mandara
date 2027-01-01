@@ -6,7 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ShellConfig;
 use crate::desktop_menu::{CustomError, MenuItem, split_argv};
+use crate::surfaces::BarRightClick;
 
 /// Bounds of the bar menu.
 pub mod ranges {
@@ -27,6 +29,11 @@ pub enum BarMenuItemId {
     Wallpaper,
     NextWallpaper,
     Profiles,
+    /// These three are tiles of the main menu; a menu has them only when
+    /// they are written into it.
+    Sidebar,
+    EditDesktop,
+    ReloadConfig,
     Custom,
     #[serde(other)]
     Unknown,
@@ -118,7 +125,7 @@ impl BarMenuItem {
 
     /// The custom command as one line, for Studio.
     pub fn command_line(&self) -> String {
-        self.command.join(" ")
+        crate::desktop_menu::join_argv(&self.command)
     }
 }
 
@@ -166,6 +173,20 @@ impl BarMenuConfig {
             }
         }
         out
+    }
+
+    /// Whether the menu shows any row. One that doesn't opens nothing.
+    pub fn has_rows(&self) -> bool {
+        self.items().iter().any(|item| item.enabled)
+    }
+
+    /// Turns the built-in rows back on.
+    fn restore_rows(&mut self) {
+        let mut items = self.items();
+        for item in items.iter_mut().filter(|i| i.id != BarMenuItemId::Custom && i.profile.is_empty()) {
+            item.enabled = true;
+        }
+        self.items = items;
     }
 
     pub fn set_enabled(&mut self, at: usize, on: bool) {
@@ -240,6 +261,57 @@ impl BarMenuConfig {
     }
 }
 
+/// Keeps what opens a shortcuts menu in step with its rows after an edit of
+/// `before`: with every row off, the bar's right-click is set to *Nothing*
+/// (and a hover menu is switched off), so the switch says what happens.
+/// Choosing such a menu again brings its built-in rows back.
+pub(crate) fn settle(before: &ShellConfig, next: &mut ShellConfig) {
+    let was_menu = |id: &str| before.bars.bars.get(id).is_some_and(|bar| bar.right_click == BarRightClick::Menu);
+    if !next.bar_menu.has_rows() && next.bars.bars.iter().any(|(id, bar)| bar.right_click == BarRightClick::Menu && !was_menu(id)) {
+        next.bar_menu.restore_rows();
+    }
+    for (at, menu) in next.edges.menus.iter_mut().enumerate() {
+        let opened = |menu: &EdgeMenu| menu.enabled && menu.open == EdgeOpen::Menu;
+        if opened(menu) && !menu.as_bar_menu().has_rows() && !before.edges.menus.get(at).is_some_and(opened) {
+            let mut rows = menu.as_bar_menu();
+            rows.restore_rows();
+            menu.set_items(rows);
+        }
+    }
+    close_empty(next);
+}
+
+/// Switches off what would open a menu without rows. Returns whether
+/// anything did.
+pub(crate) fn close_empty(cfg: &mut ShellConfig) -> bool {
+    let mut changed = false;
+    if cfg.bars.bars.values().any(|bar| bar.right_click == BarRightClick::Menu) && !cfg.bar_menu.has_rows() {
+        for bar in cfg.bars.bars.values_mut().filter(|bar| bar.right_click == BarRightClick::Menu) {
+            bar.right_click = BarRightClick::None;
+        }
+        changed = true;
+    }
+    for menu in cfg.edges.menus.iter_mut().filter(|menu| menu.enabled && menu.open == EdgeOpen::Menu) {
+        if !menu.as_bar_menu().has_rows() {
+            menu.enabled = false;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// [`close_empty`] for settings put together from two edits, each of which
+/// left a row: copied only when something opens nothing.
+pub(crate) fn close_empty_shared(cfg: &mut std::sync::Arc<ShellConfig>) {
+    let nothing = |cfg: &ShellConfig| {
+        cfg.bars.bars.values().any(|bar| bar.right_click == BarRightClick::Menu) && !cfg.bar_menu.has_rows()
+            || cfg.edges.menus.iter().any(|menu| menu.enabled && menu.open == EdgeOpen::Menu && !menu.as_bar_menu().has_rows())
+    };
+    if nothing(cfg) {
+        close_empty(std::sync::Arc::make_mut(cfg));
+    }
+}
+
 /// Which screen edge a hover menu uses.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -309,6 +381,50 @@ mod tests {
         assert_eq!(items[0].id, BarMenuItemId::Studio);
         assert!(items.iter().any(|i| i.id == BarMenuItemId::Launcher));
         assert_eq!(items.len(), BarMenuItemId::BUILTIN.len());
+    }
+
+    /// Every row off is the same as *Nothing*, and says so.
+    #[test]
+    fn a_menu_without_rows_switches_its_right_click_off() {
+        let edit = |before: &ShellConfig, edit: &dyn Fn(&mut ShellConfig)| {
+            let mut next = before.clone();
+            edit(&mut next);
+            settle(before, &mut next);
+            next
+        };
+        let all_off = |menu: &mut BarMenuConfig| (0..menu.items().len()).for_each(|at| menu.set_enabled(at, false));
+        let cfg = edit(&ShellConfig::default(), &|c| c.bar_mut().right_click = BarRightClick::Menu);
+        let one_left = edit(&cfg, &|c| (1..c.bar_menu.items().len()).for_each(|at| c.bar_menu.set_enabled(at, false)));
+        assert_eq!(one_left.bar().right_click, BarRightClick::Menu);
+        let off = edit(&one_left, &|c| c.bar_menu.set_enabled(0, false));
+        assert_eq!(off.bar().right_click, BarRightClick::None);
+        // A row turned on again opens nothing by itself.
+        let row = edit(&off, &|c| c.bar_menu.set_enabled(2, true));
+        assert_eq!(row.bar().right_click, BarRightClick::None);
+        // Choosing the empty menu brings its rows back.
+        let again = edit(&off, &|c| c.bar_mut().right_click = BarRightClick::Menu);
+        assert!(again.bar().right_click == BarRightClick::Menu && again.bar_menu.items().iter().all(|i| i.enabled));
+        // Another choice isn't touched by the rows.
+        let main = edit(&ShellConfig::default(), &|c| all_off(&mut c.bar_menu));
+        assert_eq!(main.bar().right_click, BarRightClick::MainMenu);
+
+        // A hover menu the same way, with its own switch.
+        let hover = edit(&ShellConfig::default(), &|c| c.edges.menus.push(EdgeMenu::default()));
+        assert!(hover.edges.menus[0].enabled);
+        let empty = edit(&hover, &|c| {
+            let mut rows = c.edges.menus[0].as_bar_menu();
+            all_off(&mut rows);
+            c.edges.menus[0].set_items(rows);
+        });
+        assert!(!empty.edges.menus[0].enabled);
+        let on = edit(&empty, &|c| c.edges.menus[0].enabled = true);
+        assert!(on.edges.menus[0].enabled && on.edges.menus[0].as_bar_menu().has_rows());
+
+        // Saved that way by an earlier version.
+        let mut old = cfg.clone();
+        all_off(&mut old.bar_menu);
+        assert!(crate::upgrade::upgrade(&mut old) && old.bar().right_click == BarRightClick::None);
+        assert!(!crate::upgrade::upgrade(&mut old));
     }
 
     #[test]

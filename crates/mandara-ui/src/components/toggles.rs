@@ -154,6 +154,9 @@ pub fn switch_radii_at(design: ToggleDesign, thumb_side: f32, scale: f32) -> (f3
 
 fn switch_at(el: Div, t: f32, design: ToggleDesign, p: &MandaraPalette) -> Div {
     use crate::plugins::panel_fx::{WASH_STRONG, glow, wash};
+    // As glass the classic switch is the round one: they are the same size.
+    let glass = crate::style::glass_controls();
+    let design = if glass && design == ToggleDesign::Classic { ToggleDesign::Round } else { design };
     let s = t.clamp(0.0, 1.0);
     let th = thumb(design, t);
     let (track_r, thumb_r) = switch_radii(design, th.h);
@@ -185,8 +188,11 @@ fn switch_at(el: Div, t: f32, design: ToggleDesign, p: &MandaraPalette) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .bg(off_thumb.mix(on_thumb, s).hsla())
-        .when(raised, |el| el.shadow(vec![glow(p.surface_dim.with_alpha(ROUND_SHADOW.0), ROUND_SHADOW.1, 0.0, 1.0)]))
+        // Glass lifts off the track on its way across and is solid at
+        // either end.
+        .when(glass, |el| el.child(super::glass::thumb(off_thumb.mix(on_thumb, s).hsla(), 4.0 * s * (1.0 - s)).stretch(2.0 * s * (1.0 - s)).radius(px(thumb_r)).absolute().top_0().left_0().size_full()))
+        .when(!glass, |el| el.bg(off_thumb.mix(on_thumb, s).hsla()))
+        .when(raised && !glass, |el| el.shadow(vec![glow(p.surface_dim.with_alpha(ROUND_SHADOW.0), ROUND_SHADOW.1, 0.0, 1.0)]))
         .children(icon);
     let track = off_track.mix(on_track, s);
     let el = el.rounded(px(track_r));

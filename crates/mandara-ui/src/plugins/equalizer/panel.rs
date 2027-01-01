@@ -23,11 +23,11 @@ use mandara_plugins::PanelCx;
 use mandara_services::equalizer::Status;
 use mandara_theme::{Color, MandaraPalette};
 
-use super::super::panel_fx::{HEADER_H, PanelShape, TINT_FILL, WASH_SOFT, WASH_TRACK, alpha, glass_card, header, partner, readable, switch, wash};
+use super::super::panel_fx::{header_h, PanelShape, TINT_FILL, WASH_SOFT, WASH_TRACK, alpha, glass_card, header, partner, readable, switch, wash};
 use super::{choose, existing, settings, toggle, update_settings};
+use crate::components::notice::{Level, height, notice};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
-use crate::icons::icon;
 use crate::kit::{reveal, text};
 use crate::slider_model::{self, Track};
 
@@ -40,7 +40,8 @@ const ROW_GAP: f32 = 8.0;
 /// The cards' inner width.
 const INNER_W: f32 = PANEL_W - PAD * 2.0 - CARD_PAD * 2.0;
 
-const NOTICE_H: f32 = 34.0;
+/// Lines of what keeps the equalizer from playing.
+const NOTICE_LINES: usize = 2;
 const CHIP_H: f32 = 26.0;
 const CHIP_GAP: f32 = 6.0;
 const CHIP_PAD_X: f32 = 10.0;
@@ -73,7 +74,9 @@ const PREAMP_SLIDER_H: f32 = 24.0;
 const OFF_OPACITY: f32 = 0.6;
 
 /// The panel's height with nothing but the header (before the first frame).
-pub const MIN_H: f32 = PAD * 2.0 + HEADER_H;
+pub fn min_h() -> f32 {
+    PAD * 2.0 + header_h()
+}
 
 /// Band labels, Hz.
 const HZ_LABELS: [&str; BAND_COUNT] = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
@@ -158,8 +161,8 @@ pub fn view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl F
         let presets_h = CARD_PAD * 2.0 + rows as f32 * CHIP_H + (rows - 1) as f32 * CHIP_GAP + if device.is_some() { ROW_GAP + DEVICE_ROW_H } else { 0.0 };
         let manual = !s.auto_preamp;
         let bands_h = CARD_PAD * 2.0 + CURVE_H + ROW_GAP + BANDS_H + ROW_GAP + PREAMP_ROW_H + if manual { PREAMP_SLIDER_H } else { 0.0 };
-        let notice = status.problem.as_ref().map(|p| p.message());
-        let h = PAD * 2.0 + HEADER_H + HEADER_GAP + notice.as_ref().map_or(0.0, |_| NOTICE_H + GAP) + presets_h + GAP + bands_h;
+        let problem = status.problem.as_ref().map(|p| p.message());
+        let h = PAD * 2.0 + header_h() + HEADER_GAP + problem.as_ref().map_or(0.0, |_| height(NOTICE_LINES) + GAP) + presets_h + GAP + bands_h;
         size_cell.set(size(px(PANEL_W), px(h)));
         if p.progress() <= 0.0 {
             return div().into_any_element();
@@ -180,23 +183,12 @@ pub fn view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl F
             .flex_col()
             .child(reveal(&p, 0, header("equalizer", accent, t("Equalizer"), subtitle, palette, Some(trailing))))
             .child(div().h(px(HEADER_GAP)))
-            .when_some(notice, |el, message| el.child(reveal(&p, 1, notice_row(message, palette))).child(div().h(px(GAP))))
+            .when_some(problem, |el, message| el.child(reveal(&p, 1, notice(Level::Error, message).fixed(NOTICE_LINES).draw(palette))).child(div().h(px(GAP))))
             .child(reveal(&p, 2, presets_card(&s, &status, preset.key(), palette, r)))
             .child(div().h(px(GAP)))
             .child(reveal(&p, 3, bands_card(&s, &gains, preamp, points, palette, r)))
             .into_any_element()
     }
-}
-
-fn notice_row(message: String, palette: &MandaraPalette) -> impl IntoElement {
-    let coral = readable(palette.urgent_coral, palette);
-    div()
-        .min_h(px(NOTICE_H))
-        .row()
-        .items_center()
-        .gap(px(ROW_GAP))
-        .child(icon("alert", text::BODY, coral))
-        .child(div().flex_1().min_w(px(0.0)).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(message))
 }
 
 fn presets_card(s: &EqualizerSettings, status: &Status, selected: &str, palette: &MandaraPalette, r: f32) -> impl IntoElement {
@@ -229,7 +221,7 @@ fn presets_card(s: &EqualizerSettings, status: &Status, selected: &str, palette:
             .row()
             .items_center()
             .gap(px(ROW_GAP))
-            .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(tf("Own preset for {device}", &[("device", &name)])))
+            .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(tf("Own preset for {device}", &[("device", &name)])))
             .child(div().id("eq-own").cursor_pointer().child(switch(own, palette)).on_click(move |_, _, cx| {
                 let device = device.clone();
                 update_settings(cx, move |s| {
@@ -328,7 +320,7 @@ fn band(i: usize, gain: f32, from: Color, to: Color, palette: &MandaraPalette) -
         });
         slider_model::next_frame(window)
     });
-    let label = |content: SharedString, color: Color| div().h(px(VALUE_H)).text_size(px(text::CAPTION)).font_features(tabular_nums()).text_color(color.hsla()).child(content);
+    let label = |content: SharedString, color: Color| div().h(px(VALUE_H)).text_size(px(text::caption())).font_features(tabular_nums()).text_color(color.hsla()).child(content);
     div()
         .flex_1()
         .min_w(px(0.0))
@@ -354,8 +346,8 @@ fn preamp_row(s: &EqualizerSettings, preamp: f32, palette: &MandaraPalette) -> i
                 .row()
                 .items_center()
                 .gap(px(ROW_GAP))
-                .child(div().flex_1().min_w(px(0.0)).flex().flex_col().child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(t("Preamp"))).child(div().text_size(px(text::CAPTION)).text_color(palette.on_surface_variant.hsla()).truncate().child(detail)))
-                .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(tf("{value} dB", &[("value", &db_text(shown))])))
+                .child(div().flex_1().min_w(px(0.0)).flex().flex_col().child(div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).child(t("Preamp"))).child(div().text_size(px(text::caption())).text_color(palette.on_surface_variant.hsla()).truncate().child(detail)))
+                .child(div().font_features(tabular_nums()).text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(tf("{value} dB", &[("value", &db_text(shown))])))
                 .child(div().id("eq-auto").cursor_pointer().child(switch(auto, palette)).on_click(|_, _, cx| update_settings(cx, |s| s.auto_preamp = !s.auto_preamp))),
         )
         .when(!auto, |el| {

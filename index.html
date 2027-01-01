@@ -87,7 +87,7 @@
     <section class="hero" aria-labelledby="hero-title">
       <p class="hero-arabic" lang="ar" dir="rtl" aria-hidden="true">المندرة</p>
       <div class="hero-copy">
-        <p class="eyebrow"><span class="dot" aria-hidden="true"></span> <span><span class="eyebrow-detail">A </span>Wayland desktop<span class="eyebrow-detail">, written</span> in Rust</span> <a class="eyebrow-version" href="https://github.com/theHamdiz/mandara/releases/latest" aria-label="Latest release: v0.85.0">v0.85.0</a></p>
+        <p class="eyebrow"><span class="dot" aria-hidden="true"></span> <span><span class="eyebrow-detail">A </span>Wayland desktop<span class="eyebrow-detail">, written</span> in Rust</span> <a class="eyebrow-version" href="https://github.com/theHamdiz/mandara/releases/latest" aria-label="Latest release: v0.86.0">v0.86.0</a></p>
         <h1 id="hero-title" class="display">
           <span>The last</span>
           <span>shell <span class="d-thin">you’ll</span></span>
@@ -304,6 +304,42 @@
       </div>
     </section>
     </div>
+
+    <!-- The same desktop in each design language. -->
+    <section class="section designs" id="design" aria-labelledby="design-title">
+      <header class="section-head">
+        <h2 id="design-title" class="display-2"><span class="d-heavy">Three</span> <em>design languages.</em></h2>
+        <p>One switch in Studio → Themes redraws the whole shell: bar, panels, launcher, sidebar, dock, desktop menu and widgets, and every plugin with them. Your colours and your layout stay.</p>
+      </header>
+      <fieldset class="design-picker">
+        <legend class="visually-hidden">Design languages</legend>
+        <div class="design-tabs">
+          <label class="design-tab" for="design-mandara"><input class="design-input" type="radio" name="design" id="design-mandara" value="mandara" checked="checked" /><b>Mandara</b><span>The shell’s own look: fine edges, soft cards and a living sky over the weather.</span></label>
+          <label class="design-tab" for="design-glass"><input class="design-input" type="radio" name="design" id="design-glass" value="glass" /><b>Liquid glass</b><span>Clear panes that bend your wallpaper at their edges and keep every word readable.</span></label>
+          <label class="design-tab" for="design-material"><input class="design-input" type="radio" name="design" id="design-material" value="material" /><b>Material 3</b><span>Tonal surfaces, big round shapes and controls that change shape as you press them.</span></label>
+        </div>
+        <div class="design-stage">
+          <figure class="design design-mandara">
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/design-mandara-light.webp" />
+              <img src="docs/screenshots/design-mandara.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="The sidebar and the calendar in Mandara’s own design: soft cards with fine edges and a sky over the weather." />
+            </picture>
+          </figure>
+          <figure class="design design-glass">
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/design-glass-light.webp" />
+              <img src="docs/screenshots/design-glass.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="The same desktop in liquid glass: the sidebar, the calendar and the dock are clear, and the wallpaper’s waves bend through them." />
+            </picture>
+          </figure>
+          <figure class="design design-material">
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/design-material-light.webp" />
+              <img src="docs/screenshots/design-material.webp" width="1920" height="1200" loading="lazy" decoding="async" alt="The same desktop in Material 3: flat tonal cards, round tiles, a flower-shaped date badge and a bar in connected segments." />
+            </picture>
+          </figure>
+        </div>
+      </fieldset>
+    </section>
 
     <!-- The live thing: pick a Look, see its desktop, and the page takes its palette. -->
     <section class="section looks" id="looks" aria-labelledby="looks-title">

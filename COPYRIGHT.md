@@ -30,7 +30,12 @@ Fonts. The icons of the apps Mandara works with are their projects' own:
 in `assets/apps/skwir.LICENSE`), [Playhead](https://github.com/edinabazi/playhead),
 the Music app (MIT, `assets/apps/playhead.LICENSE`), and
 [con](https://github.com/nowledge-co/con-terminal), a terminal (MIT,
-`assets/apps/con.LICENSE`).
+`assets/apps/con.LICENSE`). The Material 3 design language uses Google Sans Flex
+(SIL Open Font License 1.1, its text in `crates/mandara-ui/assets/fonts/OFL.txt`)
+and Material Symbols (Apache-2.0, `crates/mandara-ui/assets/symbols/LICENSE`),
+and the geometry of some of its components is ported from
+[gpui-m3](https://crates.io/crates/gpui-m3) (MIT,
+`crates/mandara-ui/assets/licenses/gpui-m3.txt`).
 Mandara's icon set is Colloid by Vince Liuice
 (GPL-3.0, <https://github.com/vinceliuice/Colloid-icon-theme>), downloaded
 unchanged from its release or taken from your distribution.

@@ -11,7 +11,8 @@ use mandara_config::{
     ShellConfig,
     studio::{FrameDesign, StudioFrame},
 };
-use mandara_core::{ToGpui as _, legible};
+use mandara_core::ToGpui as _;
+use mandara_ui::glass::legible_on;
 use mandara_theme::MandaraPalette;
 use mandara_ui::{
     bidi::Bidi as _,
@@ -26,6 +27,15 @@ use crate::tokens::*;
 
 /// The chassis's corner reach and title accent use the existing card geometry.
 const CHASSIS_RADIUS_SCALE: f32 = 6.0;
+/// The ground that shows round Material's sheet.
+const SHEET_EDGE_PX: f32 = 8.0;
+
+/// The width Material's sheet leaves beside itself, in a window without a
+/// frame of its own.
+pub(super) fn sheet_edge() -> f32 {
+    mandara_ui::m3::or(0.0, SHEET_EDGE_PX)
+}
+
 /// A paper window alternates generous and tight corners.
 const PAPER_SMALL_CORNER: f32 = 6.0;
 
@@ -84,7 +94,8 @@ fn sidebar_fill(f: &StudioFrame, p: &MandaraPalette) -> gpui::Hsla {
         _ => p.surface_container_low.hsla(),
     };
     gpui::Hsla {
-        a: f.sidebar_opacity,
+        // (On glass the tone itself lets it through.)
+        a: f.sidebar_opacity * tone.a,
         ..tone
     }
 }
@@ -158,8 +169,9 @@ pub(super) fn window(
     title: Option<AnyElement>,
     p: &MandaraPalette,
     blur: &mandara_core::BlurRegistry,
+    behind: Option<&mandara_ui::glass::Behind>,
 ) -> Div {
-    window_with(frame, nav, content, title, p, Err(blur))
+    window_with(frame, nav, content, title, p, Err(blur), behind)
 }
 
 pub(super) fn preview(
@@ -170,7 +182,7 @@ pub(super) fn preview(
     p: &MandaraPalette,
     ink: mandara_config::desktop::InkStyle,
 ) -> Div {
-    window_with(Some(frame), nav, content, Some(title), p, Ok(ink))
+    window_with(Some(frame), nav, content, Some(title), p, Ok(ink), None)
 }
 
 fn window_with(
@@ -181,13 +193,36 @@ fn window_with(
     p: &MandaraPalette,
     // A preview's own ink, or where the real window's glass is registered.
     ink: Result<mandara_config::desktop::InkStyle, &mandara_core::BlurRegistry>,
+    // The wallpaper, of which a window of liquid glass is made.
+    behind: Option<&mandara_ui::glass::Behind>,
 ) -> Div {
     let Some(f) = frame else {
+        // Material: the pages are a sheet with round corners, on the ground
+        // the navigation stands on.
+        if mandara_ui::m3::on() {
+            let sheet = div()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_h(px(0.0))
+                .row()
+                .flex_col()
+                .rounded(mandara_ui::m3::corner(mandara_ui::m3::CORNER_XL))
+                .clip_rounded()
+                .bg(p.surface_base.hsla())
+                .pt(px(SPACE_16_PX))
+                .child(content);
+            let titled = title.is_some();
+            let column = div().flex_1().min_w(px(0.0)).h_full().row().flex_col().pad_end(px(SHEET_EDGE_PX)).pb(px(SHEET_EDGE_PX)).when(!titled, |el| el.pt(px(SHEET_EDGE_PX)));
+            return div().size_full().relative().row().bg(p.surface_container_low.hsla()).child(nav).child(column.children(title).child(sheet));
+        }
         return div()
             .size_full()
             .relative()
             .row()
-            .bg(p.surface_base.hsla())
+            .map(|el| match behind {
+                Some(behind) => el.child(behind.body(0.0)),
+                None => el.bg(p.surface_base.hsla()),
+            })
             .child(nav)
             .child(
                 div()
@@ -213,12 +248,15 @@ fn window_with(
     let fill = if f.design == FrameDesign::Glass {
         Fill(
             p.surface_base.with_alpha(f.opacity),
-            Some(p.surface_container_low.with_alpha(f.opacity)),
+            Some(p.surface_container_low.fade(f.opacity)),
         )
     } else {
         Fill(p.surface_base.with_alpha(f.opacity), None)
     };
     let corner = shaped(family, radius);
+    // (A cut window keeps its fill: glass has round corners.)
+    let behind = behind.filter(|_| corner.is_none());
+    let fill = if behind.is_some() { Fill(p.surface_base.with_alpha(0.0), None) } else { fill };
     let header = title.as_ref().and_then(|_| header_fill(f, p));
     let glass = Glass::new(
         f,
@@ -231,10 +269,10 @@ fn window_with(
             _ => corners(family, radius, mandara_ui::bidi::rtl()),
         },
         corner,
-        ink.err(),
+        ink.err().filter(|_| behind.is_none()),
         if ink.is_ok() { 0.0 } else { f.sidebar_inset },
     );
-    let fill_under = fill.0;
+    let fill_under = if behind.is_some() { p.surface_base } else { fill.0 };
     // The glass draws the fill around a see-through sidebar or a header itself.
     let fill = if glass.draws_fill() {
         Fill(p.surface_base.with_alpha(0.0), None)
@@ -249,6 +287,7 @@ fn window_with(
         .min_w(px(0.0))
         .row()
         .flex_col()
+        .children(behind.map(|behind| behind.body((radius - f.border).max(0.0))))
         .children(glass.layer());
     let rim = if f.design == FrameDesign::Glass {
         mandara_core::material::glass_rim_width(
@@ -307,9 +346,9 @@ fn window_with(
     }
     // Each part's text is kept readable at that part's own opacity.
     let pages = fill_under.hsla();
-    let nav = legible(sidebar_fill(f, p), None, nav);
-    let content = legible(pages, None, content);
-    let title = title.map(|title| glass.watch_title(legible(header.map_or(pages, |c| c.hsla()), None, title)));
+    let nav = legible_on(behind, sidebar_fill(f, p), nav);
+    let content = legible_on(behind, pages, content);
+    let title = title.map(|title| glass.watch_title(legible_on(behind, header.map_or(pages, |c| c.hsla()), title)));
     let (title, content) = if title_beside_nav(f) {
         let column = div().flex_1().min_w(px(0.0)).h_full().row().flex_col();
         (None, column.children(title).child(content).into_any_element())
@@ -357,6 +396,7 @@ mod tests {
                 None,
                 &palette,
                 &mandara_core::BlurRegistry::new(),
+                None,
             );
             let overflow = &surface.style().overflow;
             assert_eq!(

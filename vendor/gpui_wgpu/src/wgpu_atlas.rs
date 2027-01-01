@@ -2,10 +2,14 @@ use anyhow::{Context as _, Result};
 use etagere::{AtlasAllocator, size2};
 use gpui::{
     AtlasBackend, AtlasInvalidationFlag, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind, AtlasTextureList,
-    AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size,
+    AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, RenderImageParams, Size,
 };
 use parking_lot::Mutex;
-use std::{borrow::Cow, ops, sync::Arc};
+use std::{
+    borrow::Cow,
+    ops,
+    sync::{Arc, Weak},
+};
 
 use crate::WgpuContext;
 
@@ -37,6 +41,24 @@ fn is_dedicated_size(size: Size<DevicePixels>) -> bool {
     size.width.0 > DEDICATED_TEXTURE_THRESHOLD || size.height.0 > DEDICATED_TEXTURE_THRESHOLD
 }
 
+/// The textures of large images in use on a device (Mandara patch 36): a
+/// picture several windows show is uploaded and held once. The windows' own
+/// references keep it; it goes with the last of them.
+#[derive(Clone, Default)]
+pub(crate) struct SharedImages(Arc<Mutex<Vec<(RenderImageParams, Weak<wgpu::Texture>)>>>);
+
+impl SharedImages {
+    fn get(&self, image: &RenderImageParams) -> Option<Arc<wgpu::Texture>> {
+        self.0.lock().iter().find(|(of, _)| of == image)?.1.upgrade()
+    }
+
+    fn put(&self, image: &RenderImageParams, texture: &Arc<wgpu::Texture>) {
+        let mut images = self.0.lock();
+        images.retain(|(of, texture)| of != image && texture.strong_count() > 0);
+        images.push((*image, Arc::downgrade(texture)));
+    }
+}
+
 /// The textures, and whether glyph tiles went: read every frame, so without
 /// taking the lock.
 pub struct WgpuAtlas(Mutex<AtlasState<WgpuAtlasTextures>>, AtlasInvalidationFlag);
@@ -46,6 +68,7 @@ struct WgpuAtlasTextures {
     queue: Arc<wgpu::Queue>,
     max_texture_size: u32,
     color_texture_format: wgpu::TextureFormat,
+    images: SharedImages,
     storage: WgpuAtlasStorage,
     next_texture_generation: u64,
     /// Textures were dropped that work sent to the GPU may still use, so
@@ -69,12 +92,22 @@ impl WgpuAtlas {
         queue: Arc<wgpu::Queue>,
         color_texture_format: wgpu::TextureFormat,
     ) -> Self {
+        Self::sharing(device, queue, color_texture_format, SharedImages::default())
+    }
+
+    fn sharing(
+        device: Arc<wgpu::Device>,
+        queue: Arc<wgpu::Queue>,
+        color_texture_format: wgpu::TextureFormat,
+        images: SharedImages,
+    ) -> Self {
         let max_texture_size = device.limits().max_texture_dimension_2d;
         let state = AtlasState::new(WgpuAtlasTextures {
             device,
             queue,
             max_texture_size,
             color_texture_format,
+            images,
             storage: WgpuAtlasStorage::default(),
             next_texture_generation: 0,
             reclaim_pending: false,
@@ -84,10 +117,11 @@ impl WgpuAtlas {
     }
 
     pub fn from_context(context: &WgpuContext) -> Self {
-        Self::new(
+        Self::sharing(
             context.device.clone(),
             context.queue.clone(),
             context.color_texture_format(),
+            context.images.clone(),
         )
     }
 
@@ -153,6 +187,7 @@ impl WgpuAtlas {
             textures.device = context.device.clone();
             textures.queue = context.queue.clone();
             textures.color_texture_format = context.color_texture_format();
+            textures.images = context.images.clone();
             textures.storage = WgpuAtlasStorage::default();
             textures.reclaim_pending = false;
         });
@@ -191,12 +226,21 @@ impl AtlasBackend for WgpuAtlasTextures {
     fn insert(
         &mut self,
         kind: AtlasTextureKind,
-        is_image: bool,
+        image: Option<&RenderImageParams>,
         size: Size<DevicePixels>,
         bytes: &[u8],
     ) -> Result<AtlasTile> {
-        let tile = self.allocate(size, kind, is_image).context("failed to allocate")?;
-        self.upload_texture(tile.texture_id, tile.bounds, bytes);
+        // Mandara patch 36: another window may hold this picture already.
+        let shared = image.filter(|_| is_dedicated_size(size));
+        let there = shared.and_then(|image| self.images.get(image));
+        let uploaded = there.is_some();
+        let tile = self.allocate(size, kind, image.is_some(), there).context("failed to allocate")?;
+        if !uploaded {
+            self.upload_texture(tile.texture_id, tile.bounds, bytes);
+            if let Some((image, texture)) = shared.zip(self.storage.get(tile.texture_id)) {
+                self.images.put(image, &texture.texture);
+            }
+        }
         Ok(tile)
     }
 
@@ -232,6 +276,7 @@ impl WgpuAtlasTextures {
         size: Size<DevicePixels>,
         texture_kind: AtlasTextureKind,
         is_image: bool,
+        there: Option<Arc<wgpu::Texture>>,
     ) -> Option<AtlasTile> {
         let max_texture_size = self.max_texture_size as i32;
         if size.width.0 <= 0
@@ -255,7 +300,7 @@ impl WgpuAtlasTextures {
             }
         }
 
-        let texture = self.push_texture(size, texture_kind, dedicated, is_image);
+        let texture = self.push_texture(size, texture_kind, dedicated, is_image, there);
         texture.allocate(size)
     }
 
@@ -265,6 +310,7 @@ impl WgpuAtlasTextures {
         kind: AtlasTextureKind,
         dedicated: bool,
         is_image: bool,
+        there: Option<Arc<wgpu::Texture>>,
     ) -> &mut WgpuAtlasTexture {
         let max_texture_size = self.max_texture_size as i32;
         let max_atlas_size = Size {
@@ -298,7 +344,7 @@ impl WgpuAtlasTextures {
             AtlasTextureKind::Subpixel | AtlasTextureKind::Polychrome => self.color_texture_format,
         };
 
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+        let texture = there.unwrap_or_else(|| Arc::new(self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("atlas"),
             size: wgpu::Extent3d {
                 width: size.width.0 as u32,
@@ -311,7 +357,7 @@ impl WgpuAtlasTextures {
             format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
-        });
+        })));
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
@@ -428,7 +474,7 @@ struct WgpuAtlasTexture {
     /// whose images are gone.
     is_image: bool,
     allocator: AtlasAllocator,
-    texture: wgpu::Texture,
+    texture: Arc<wgpu::Texture>,
     view: wgpu::TextureView,
     format: wgpu::TextureFormat,
     live_atlas_keys: u32,
@@ -713,6 +759,35 @@ mod tests {
         // Whether or not the GPU was still at it, nothing stays pending.
         atlas.reclaim(true);
         assert!(!atlas.reclaim_pending());
+        Ok(())
+    }
+
+    /// Mandara patch 36: windows showing one large picture share its texture,
+    /// which goes with the last of them.
+    #[test]
+    fn windows_share_a_large_picture() -> anyhow::Result<()> {
+        let (device, queue) = test_device_and_queue()?;
+        let images = SharedImages::default();
+        let atlas = || WgpuAtlas::sharing(device.clone(), queue.clone(), wgpu::TextureFormat::Bgra8Unorm, images.clone());
+        let (one, two) = (atlas(), atlas());
+        let image = RenderImageParams { image_id: ImageId(7), frame_index: 0 };
+        let insert = |atlas: &WgpuAtlas, side: i32| -> anyhow::Result<Arc<wgpu::Texture>> {
+            let size = Size { width: DevicePixels(side), height: DevicePixels(side) };
+            let tile = atlas
+                .get_or_insert_with(AtlasKey::Image(image), &mut || Ok(Some((size, Cow::Owned(vec![9; (side * side * 4) as usize])))))?
+                .expect("a tile");
+            Ok(atlas.0.lock().backend.storage.get(tile.texture_id).expect("its texture").texture.clone())
+        };
+        let (first, second) = (insert(&one, 600)?, insert(&two, 600)?);
+        assert!(Arc::ptr_eq(&first, &second));
+        drop((first, second));
+        one.remove(&AtlasKey::Image(image));
+        assert!(images.get(&image).is_some(), "the other window still shows it");
+        two.remove(&AtlasKey::Image(image));
+        assert!(images.get(&image).is_none());
+        // Small ones are packed with others in each window's own pages.
+        let (first, second) = (insert(&one, 32)?, insert(&two, 32)?);
+        assert!(!Arc::ptr_eq(&first, &second));
         Ok(())
     }
 

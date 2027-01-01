@@ -15,13 +15,21 @@ use mandara_core::{SurfaceRole, ToGpui};
 use mandara_i18n::t;
 use mandara_theme::MandaraPalette;
 
+use crate::glass::Bodied as _;
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 
 /// Card width, logical px.
-const MENU_W: f32 = 220.0;
+fn menu_w() -> f32 {
+    crate::m3::or(220.0, 260.0)
+}
 /// One row height.
-const ROW_H: f32 = 36.0;
+fn row_h() -> f32 {
+    crate::m3::or(36.0, 44.0)
+}
+fn card_radius() -> f32 {
+    crate::m3::or(crate::kit::tokens::LG, crate::m3::CORNER_L_PLUS)
+}
 /// Card padding.
 const PAD: f32 = 8.0;
 /// Least gap from the screen edge.
@@ -99,7 +107,7 @@ pub fn open_edge(output: &str, which: usize, cx: &mut App) {
 }
 
 /// Opens `rows` as a menu under the bar item just clicked in `window` (a
-/// bar), at the pointer.
+/// bar), beside the bars of that edge.
 pub(crate) fn open_from_chip(rows: Vec<BarMenuItem>, window: &Window, cx: &mut App) {
     let Some(output) = crate::outputs::output_of(window, cx).or_else(|| crate::outputs::focused_monitor(cx)) else {
         return;
@@ -107,12 +115,22 @@ pub(crate) fn open_from_chip(rows: Vec<BarMenuItem>, window: &Window, cx: &mut A
     let pointer = window.mouse_position();
     let bar = window.viewport_size();
     let cfg = crate::state::config(cx).read(cx).snapshot();
-    let at = on_output(
-        (f32::from(pointer.x), f32::from(pointer.y)),
-        (f32::from(bar.width), f32::from(bar.height)),
-        crate::plugins::dock::output_size(&output, cx),
-        cfg.bar().position,
-    );
+    let size = crate::plugins::dock::output_size(&output, cx);
+    let position = cfg.bar().position;
+    let at = on_output((f32::from(pointer.x), f32::from(pointer.y)), (f32::from(bar.width), f32::from(bar.height)), size, position);
+    let live = crate::bar::gaps::Live::on(&cfg, &output, cx);
+    let depth = crate::bar::layout::exclusive_zone;
+    let radius_scale = 1.0; // (Corners take no room.)
+    let bars = cfg.bars_on_output(&output).map(|(id, bar)| {
+        let zone = if Some(id) == cfg.bars.primary_id() { live.main_metrics(&cfg, radius_scale) } else { live.metrics_of(&cfg, id, bar, false, radius_scale) };
+        (bar.position, depth(&zone), if crate::bar::autohide::reserves(bar) { bar.window_gap() } else { -depth(&zone) })
+    });
+    let mut at = reaches(bars).into_iter().fold(at, |at, (edge, depth)| beside(at, depth, size, edge));
+    for (right, edge) in [(false, mandara_config::BarPosition::Left), (true, mandara_config::BarPosition::Right)] {
+        if cfg.side_bar_on(right) {
+            at = beside(at, depth(&live.side_metrics(&cfg, right, radius_scale)), size, edge);
+        }
+    }
     let vertical = cfg.bar().position.is_vertical();
     open(&output, at, vertical, rows, KeyboardInteractivity::Exclusive, cx);
 }
@@ -123,6 +141,34 @@ fn on_output(at: (f32, f32), bar: (f32, f32), output: (f32, f32), position: mand
     match position {
         mandara_config::BarPosition::Bottom => (at.0, at.1 + output.1 - bar.1),
         mandara_config::BarPosition::Right => (at.0 + output.0 - bar.0, at.1),
+        _ => at,
+    }
+}
+
+/// How far the bars reach in from each edge: `bars` are their edge, their
+/// depth and what lies between them and the next one, from the edge inwards.
+/// One that reserves nothing leaves its own room to the next one too.
+fn reaches(bars: impl Iterator<Item = (mandara_config::BarPosition, f32, f32)>) -> [(mandara_config::BarPosition, f32); 4] {
+    use mandara_config::BarPosition::{Bottom, Left, Right, Top};
+    let mut edges = [Top, Bottom, Left, Right].map(|edge| (edge, 0.0, 0.0));
+    for (edge, depth, gap) in bars {
+        for (_, used, reach) in edges.iter_mut().filter(|(e, ..)| *e == edge) {
+            *reach = (*used + depth).max(*reach);
+            *used += depth + gap;
+        }
+    }
+    edges.map(|(edge, _, reach)| (edge, reach))
+}
+
+/// `at`, moved out of a bar that takes `depth` of the output's edge, so that
+/// a menu opened there covers none of it.
+fn beside(at: (f32, f32), depth: f32, output: (f32, f32), edge: mandara_config::BarPosition) -> (f32, f32) {
+    let across = depth + EDGE + menu_w() * 0.5;
+    match edge {
+        mandara_config::BarPosition::Top if at.1 < depth => (at.0, depth),
+        mandara_config::BarPosition::Bottom if at.1 > output.1 - depth => (at.0, output.1 - depth),
+        mandara_config::BarPosition::Left if at.0 < depth => (across, at.1),
+        mandara_config::BarPosition::Right if at.0 > output.0 - depth => (output.0 - across, at.1),
         _ => at,
     }
 }
@@ -194,7 +240,8 @@ pub fn close(cx: &mut App) {
     mark_shown(cx, false);
 }
 
-fn label_of(item: &BarMenuItem) -> String {
+/// The words of `item`, its own if it has any.
+pub fn label_of(item: &BarMenuItem) -> String {
     if !item.label.trim().is_empty() {
         return item.label.trim().to_string();
     }
@@ -210,6 +257,9 @@ fn label_of(item: &BarMenuItem) -> String {
         BarMenuItemId::Wallpaper => t("Wallpaper").into(),
         BarMenuItemId::NextWallpaper => t("Next wallpaper").into(),
         BarMenuItemId::Profiles => t("Profiles").into(),
+        BarMenuItemId::Sidebar => t("Sidebar").into(),
+        BarMenuItemId::EditDesktop => t("Edit desktop").into(),
+        BarMenuItemId::ReloadConfig => t("Reload config").into(),
         BarMenuItemId::Custom | BarMenuItemId::Unknown => t("Action").into(),
     }
 }
@@ -227,6 +277,9 @@ pub fn glyph(item: &BarMenuItem) -> &'static str {
         BarMenuItemId::Clipboard => "clipboard",
         BarMenuItemId::Wallpaper | BarMenuItemId::NextWallpaper => "image",
         BarMenuItemId::Profiles => "layers",
+        BarMenuItemId::Sidebar => "sidebar",
+        BarMenuItemId::EditDesktop => "pencil",
+        BarMenuItemId::ReloadConfig => "refresh",
         BarMenuItemId::Custom | BarMenuItemId::Unknown => "package",
     }
 }
@@ -255,15 +308,26 @@ fn run_item(item: &BarMenuItem, output: &str, at: (f32, f32), vertical: bool, cx
         BarMenuItemId::NextWallpaper => crate::slideshow::advance_logged(cx),
         BarMenuItemId::Profiles if !item.profile.is_empty() => crate::plugins::profiles::apply(&item.profile, cx),
         BarMenuItemId::Profiles => crate::state::open_studio_at(Some("profiles".into()), cx),
+        BarMenuItemId::Sidebar => crate::state::shell(cx).update(cx, |s, cx| {
+            let open = !s.sidebar_visible();
+            s.set_sidebar(open, cx);
+        }),
+        BarMenuItemId::EditDesktop => crate::desktop_edit::enter(cx),
+        BarMenuItemId::ReloadConfig => crate::state::reload_config_from_disk(cx).detach(),
         BarMenuItemId::Custom => spawn(item),
         BarMenuItemId::Unknown => {}
     }
 }
 
-fn spawn(item: &BarMenuItem) {
-    let Some((program, args)) = item.argv() else {
-        return;
-    };
+/// Starts the program of `item`, if it has one.
+pub(crate) fn spawn(item: &BarMenuItem) {
+    if let Some((program, args)) = item.argv() {
+        run_program(program, args);
+    }
+}
+
+/// Starts `program` from the home folder, never through a shell.
+pub(crate) fn run_program(program: &str, args: &[String]) {
     use std::os::unix::process::CommandExt as _;
     let mut c = std::process::Command::new(program);
     c.args(args).process_group(0);
@@ -271,7 +335,7 @@ fn spawn(item: &BarMenuItem) {
         c.current_dir(home);
     }
     if let Err(err) = mandara_services::reaper::spawn(&mut c) {
-        tracing::warn!("bar menu: starting {program}: {err}");
+        tracing::warn!("bar: starting {program}: {err}");
     }
 }
 
@@ -308,11 +372,12 @@ impl BarMenu {
 }
 
 impl Render for BarMenu {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = mandara_core::frame_palette(_window, cx);
-        let full_h = PAD * 2.0 + ROW_H * self.rows.len() as f32;
-        let h = full_h.min((self.size.1 - EDGE * 2.0).max(ROW_H));
-        let x = (self.at.0 - MENU_W * 0.5).clamp(EDGE, (self.size.0 - MENU_W - EDGE).max(EDGE));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = crate::glass::surface_palette(window, cx);
+        let behind = crate::glass::behind_whole(&palette, window, cx);
+        let full_h = PAD * 2.0 + row_h() * self.rows.len() as f32;
+        let h = full_h.min((self.size.1 - EDGE * 2.0).max(row_h()));
+        let x = (self.at.0 - menu_w() * 0.5).clamp(EDGE, (self.size.0 - menu_w() - EDGE).max(EDGE));
         let y = card_top(self.at.1, h, self.size.1);
         let hover = self.hover;
         div()
@@ -362,7 +427,7 @@ impl Render for BarMenu {
                     ),
             )
             .child(
-                card(&self.rows, hover, h, &self.scroll, &palette, cx)
+                card(&self.rows, hover, h, &self.scroll, &palette, behind.as_ref(), cx)
                     .absolute()
                     .left(px(x))
                     .top(px(y))
@@ -377,24 +442,15 @@ fn card(
     height: f32,
     scroll: &gpui::ScrollHandle,
     p: &MandaraPalette,
+    behind: Option<&crate::glass::Behind>,
     cx: &mut Context<BarMenu>,
 ) -> gpui::Stateful<gpui::Div> {
     let mut list = div()
-        .id("bar-menu-card")
-        .w(px(MENU_W))
-        .h(px(height))
+        .id("bar-menu-rows")
+        .size_full()
         .overflow_y_scroll()
         .track_scroll(scroll)
         .p(px(PAD))
-        .rounded(px(crate::kit::tokens::LG))
-        .bg(crate::shell::frame_color(p).hsla())
-        .when(crate::style::borders(), |el| {
-            el.border_1().border_color(
-                p.specular_rim_light
-                    .with_alpha(crate::kit::alpha::SECONDARY_TEXT)
-                    .hsla(),
-            )
-        })
         .flex()
         .flex_col();
     for (i, item) in rows.iter().enumerate() {
@@ -403,9 +459,9 @@ fn card(
         list = list.child(
             div()
                 .id(SharedString::from(format!("bar-menu-{i}")))
-                .h(px(ROW_H))
+                .h(px(row_h()))
                 .px(px(PAD))
-                .rounded(px(crate::kit::tokens::SM))
+                .rounded(px(crate::m3::or(crate::kit::tokens::SM, crate::m3::CORNER_M)))
                 .row()
                 .items_center()
                 .gap(px(PAD))
@@ -438,7 +494,20 @@ fn card(
                 .child(div().text_size(px(LABEL)).child(label)),
         );
     }
-    list
+    div()
+        .id("bar-menu-card")
+        .w(px(menu_w()))
+        .h(px(height))
+        .rounded(px(card_radius()))
+        .bodied(behind, card_radius(), if crate::m3::on() { crate::m3::menu_fill(p) } else { crate::shell::frame_color(p) }.hsla())
+        .when(crate::style::borders() && behind.is_none(), |el| {
+            el.border_1().border_color(
+                p.specular_rim_light
+                    .with_alpha(crate::kit::alpha::SECONDARY_TEXT)
+                    .hsla(),
+            )
+        })
+        .child(list)
 }
 
 #[cfg(test)]
@@ -460,6 +529,28 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_of_an_item_covers_none_of_its_bar() {
+        use mandara_config::BarPosition::{Bottom, Left, Right, Top};
+        let screen = (1920.0, 1080.0);
+        let half = menu_w() * 0.5;
+        assert_eq!(card_top(beside((900.0, 12.0), 30.0, screen, Top).1, 200.0, screen.1), 30.0 + EDGE);
+        assert_eq!(card_top(beside((900.0, 1070.0), 44.0, screen, Bottom).1, 200.0, screen.1), 1080.0 - 44.0 - EDGE - 200.0);
+        assert_eq!(beside((10.0, 400.0), 48.0, screen, Left).0 - half, 48.0 + EDGE);
+        assert_eq!(beside((1910.0, 400.0), 48.0, screen, Right).0 + half, 1920.0 - 48.0 - EDGE);
+        for edge in [Top, Bottom, Left, Right] {
+            assert_eq!(beside((900.0, 500.0), 48.0, screen, edge), (900.0, 500.0), "a bar elsewhere leaves it");
+        }
+        // Two bars at the top, a gap between them, and an extra one at the left.
+        let stacked = reaches([(Top, 30.0, 4.0), (Left, 48.0, 0.0), (Top, 20.0, 4.0)].into_iter());
+        assert_eq!(stacked, [(Top, 54.0), (Bottom, 0.0), (Left, 48.0), (Right, 0.0)]);
+        // One that hides lies over the next one.
+        assert_eq!(reaches([(Top, 30.0, -30.0), (Top, 20.0, 4.0)].into_iter())[0], (Top, 30.0));
+        let at = |from| stacked.into_iter().fold(from, |at, (edge, depth)| beside(at, depth, screen, edge));
+        assert_eq!(at((900.0, 40.0)), (900.0, 54.0));
+        assert_eq!(at((20.0, 400.0)).0 - half, 48.0 + EDGE);
+    }
+
+    #[test]
     fn default_menu_keeps_every_shortcut() {
         let items = BarMenuConfig::default().items();
         assert_eq!(items.len(), BarMenuItemId::BUILTIN.len());
@@ -468,7 +559,7 @@ mod tests {
 
     #[test]
     fn every_shortcut_has_an_icon_that_exists() {
-        for item in BarMenuConfig::default().items() {
+        for item in BarMenuConfig::default().items().into_iter().chain(mandara_config::main_menu::MainMenuConfig::default().rows()) {
             let glyph = glyph(&item);
             assert!(crate::icons::ICON_NAMES.contains(&glyph), "{glyph}");
         }

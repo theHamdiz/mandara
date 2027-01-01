@@ -65,6 +65,10 @@ pub struct Paths {
     pub data_dir: PathBuf,
     /// `$XDG_CONFIG_HOME` (`~/.config`).
     pub config_dir: PathBuf,
+    /// `$XDG_CACHE_HOME` (`~/.cache`).
+    pub cache_dir: PathBuf,
+    /// `$XDG_STATE_HOME` (`~/.local/state`).
+    pub state_dir: PathBuf,
 }
 
 impl Paths {
@@ -72,7 +76,7 @@ impl Paths {
     pub fn new(prefix: Option<&Path>, home: &Path, env: impl Fn(&str) -> Option<String>) -> Paths {
         let xdg = |key: &str, fallback: &str| env(key).filter(|v| v.starts_with('/')).map(PathBuf::from).unwrap_or_else(|| home.join(fallback));
         let prefix = prefix.map(Path::to_path_buf).unwrap_or_else(|| home.join(".local"));
-        Paths { bin_dir: prefix.join("bin"), data_dir: xdg("XDG_DATA_HOME", ".local/share"), config_dir: xdg("XDG_CONFIG_HOME", ".config") }
+        Paths { bin_dir: prefix.join("bin"), data_dir: xdg("XDG_DATA_HOME", ".local/share"), config_dir: xdg("XDG_CONFIG_HOME", ".config"), cache_dir: xdg("XDG_CACHE_HOME", ".cache"), state_dir: xdg("XDG_STATE_HOME", ".local/state") }
     }
 
     pub fn binary(&self) -> PathBuf {

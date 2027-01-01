@@ -2,10 +2,9 @@
 //! frame of every style preset (Expressive, Tile dock, Rail, Segmented,
 //! System monitor, Stanley Bridge, Pharos Beam, Raml Tram and the shipped
 //! bar) fits its zones, places every item's tile and every workspace / tag
-//! button in the bar's shapes, walks the discs of its round shapes and its
-//! screen frame from fixed arrays, iterators and plain numbers. The shapes'
-//! unit discs are worked out once and kept, so only the first frame builds
-//! them.
+//! button in the bar's shapes and walks its screen frame from fixed arrays,
+//! iterators and plain numbers. The wavy shapes' outlines are written once
+//! and kept.
 
 use std::hint::black_box;
 
@@ -60,9 +59,7 @@ fn frame(
             sum += f32::from(items::wash_corners(&placed).top_left)
                 + f32::from(placed.bounds.size.width);
             if let Tile::Shape(shape) = placed.tile {
-                for disc in shapes::discs(shape, 0.0, 0.0, f32::from(placed.bounds.size.width)) {
-                    sum += disc.x + disc.y + disc.r;
-                }
+                sum += shape.frame().map_or(1.0, |f| f.w);
             }
         }
     }
@@ -92,22 +89,14 @@ fn frame(
             let placed = items::tile(look, r, k, count);
             sum += f32::from(items::wash_corners(&placed).top_left) + m.content_inset(w);
             if let Tile::Shape(shape) = placed.tile {
-                for disc in shapes::discs(
-                    shape,
-                    f32::from(placed.bounds.origin.x),
-                    f32::from(placed.bounds.origin.y),
-                    f32::from(placed.bounds.size.width),
-                ) {
-                    sum += disc.x + disc.y + disc.r;
-                }
+                sum += shape.frame().map_or(1.0, |f| f.w);
             }
             let fill = items::icon_color(
                 mandara_config::surfaces::BarIconFill::Accent,
                 palette.surface_container_high,
                 palette,
             );
-            sum += items::opaque(fill.with_alpha(0.5), palette.surface_base)
-                .map_or(0.0, |c| c.lightness());
+            sum += fill.with_alpha(0.5).lightness();
         }
     }
     let g = layout::compute(m, along, widths);
@@ -214,13 +203,12 @@ fn every_bar_style_lays_out_and_shapes_its_frames_without_allocating() {
         },
         None,
     ));
-    // Every shape's unit discs, worked out once (as the first frame does).
-    for shape in shapes::Shape::ALL {
-        black_box(shapes::unit(shape));
-    }
+    // The wavy shapes' outlines, written once (as the first frame does).
+    let outline = shapes::svg("shapes/cookie.svg").expect("served");
     for (name, m, look, tags) in &setups {
         let counted = allocations(|| {
             for i in 0..FRAMES {
+                black_box(shapes::svg("shapes/burst.svg"));
                 black_box(frame(m, look, tags.as_ref(), &palette, (i % 2) as f32));
             }
         });
@@ -230,9 +218,9 @@ fn every_bar_style_lays_out_and_shapes_its_frames_without_allocating() {
             "{name}: no allocation over {FRAMES} frames"
         );
     }
-    // A positive control: collecting the same discs does allocate.
+    // A positive control: copying an outline does allocate.
     let control = allocations(|| {
-        black_box(shapes::discs(shapes::Shape::Burst, 0.0, 0.0, 40.0).collect::<Vec<_>>());
+        black_box(outline.to_owned());
         black_box(Color::hex("#ffffff").to_hex());
     });
     assert!(control.0 >= 2, "the counter sees allocations ({control:?})");

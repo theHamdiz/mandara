@@ -77,7 +77,7 @@ pub(super) fn get(agent: &ureq::Agent, url: &str, accept: &str, validators: Opti
             if let Some(etag) = v.etag { request = request.header("If-None-Match", etag); }
             if let Some(modified) = v.modified { request = request.header("If-Modified-Since", modified); }
         }
-        let mut response = request.call().map_err(|error| Failure::from(tf("Could not reach the server: {error}", &[("error", &error)]).to_string()))?;
+        let mut response = request.call().map_err(|error| Failure::from(crate::web_api::unanswered(&error)))?;
         let status = response.status();
         let header = |name: &str| response.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
         if status == ureq::http::StatusCode::NOT_MODIFIED { return Ok(Fetched::NotModified); }

@@ -36,6 +36,7 @@ use mandara_ui::bidi::Bidi as _;
 
 use mandara_ui::components::ChipDesign;
 use mandara_ui::components::chips::Place;
+use mandara_ui::components::glass;
 use mandara_ui::components::surfaces::Surface as _;
 use mandara_ui::style::ClipRounded as _;
 
@@ -61,6 +62,17 @@ pub struct ChoiceStyle {
     pub gap: f32,
     /// Padding of the track around the pills.
     pub inset: f32,
+}
+
+impl ChoiceStyle {
+    /// The style as drawn: Material's groups are taller, their options a
+    /// hair apart.
+    fn drawn(&self) -> Self {
+        if !mandara_ui::m3::on() {
+            return Self { ..*self };
+        }
+        Self { pad_x: self.pad_x + 2.0, text_px: mandara_ui::m3::LABEL_LARGE.px, pill_h: mandara_ui::m3::GROUP_H, gap: mandara_ui::m3::group_gap(), inset: self.inset }
+    }
 }
 
 /// A setting row's choice (`Control::Choice`), in pages and the plugin
@@ -192,6 +204,7 @@ pub fn lock_notes(items: &[ChoiceItem]) -> Vec<SharedString> {
 /// Whether options labelled `labels` fit on one line in `avail` logical px
 /// (true until the first frame recorded a text system).
 pub fn fits_line(labels: &[SharedString], avail: f32, style: &ChoiceStyle) -> bool {
+    let style = &style.drawn();
     let widths: Option<Vec<f32>> = labels.iter().map(|l| label_width(l, style.text_px)).collect();
     widths.is_none_or(|w| shape(&w, avail, style) == Shape::Line)
 }
@@ -217,6 +230,7 @@ pub fn segmented(room: Room, style: &ChoiceStyle, items: Vec<ChoiceItem>, p: &Ma
 /// Connected's separate buttons with small inner corners, or Tabs' labels
 /// over a hairline with a bar under the chosen one.
 pub fn segmented_as(design: ChipDesign, room: Room, style: &ChoiceStyle, items: Vec<ChoiceItem>, p: &MandaraPalette) -> AnyElement {
+    let style = &style.drawn();
     let avail = room.width;
     let widths: Option<Vec<f32>> = items.iter().map(|i| label_width(&i.label, style.text_px)).collect();
     let shape = widths.map_or(Shape::Line, |w| shape(&w, avail, style));
@@ -236,12 +250,19 @@ pub fn segmented_as(design: ChipDesign, room: Room, style: &ChoiceStyle, items: 
         ChipDesign::Connected => div(),
         ChipDesign::Tabs => div().border_b_1().border_color(mandara_ui::components::chips::tab_line(p).hsla()),
     };
-    let look = Look { design, style, p };
+    // As glass the chosen option's fill is a drop that flows to the next.
+    let mark = (design != ChipDesign::Tabs).then(|| {
+        let radius = if design == ChipDesign::Classic { RADIUS_9_PX } else { style.pill_h / 2.0 };
+        glass::mark(|| mark_id(&items), Some(radius), || glass::mark_fill(p))
+    });
+    let (under, over) = mark.flatten().unzip();
+    let look = Look { design, style, p, glass: under.is_some() };
+    let track = if look.glass { track.relative().children(under) } else { track };
     let control = match shape {
         // A row that wraps only if a font changed under a cached width.
         Shape::Line => {
             let n = items.len();
-            track.row().flex_wrap().gap(px(gap)).children(items.into_iter().enumerate().map(|(i, item)| pill(item, None, Place::in_reading_order(i, n, rtl), &look))).into_any_element()
+            track.row().flex_wrap().gap(px(gap)).children(items.into_iter().enumerate().map(|(i, item)| pill(i, item, None, Place::in_reading_order(i, n, rtl), &look))).children(over).into_any_element()
         }
         Shape::Grid(fit) => {
             let n = items.len();
@@ -263,8 +284,9 @@ pub fn segmented_as(design: ChipDesign, room: Room, style: &ChoiceStyle, items: 
                         .when(offset > 0.0, |el| el.ml(px(offset)))
                         // Material: a divider between rows.
                         .when(design == ChipDesign::Material && r + 1 < row_count, |el| el.border_b_1().border_color(mandara_ui::components::chips::outline(p).hsla()))
-                        .children(row.into_iter().filter_map(|i| items[i].take()).enumerate().map(|(j, i)| pill(i, Some(fit.card_w), Place::visual(j, len), &look)))
+                        .children(row.into_iter().filter_map(|i| Some((i, items[i].take()?))).enumerate().map(|(j, (i, item))| pill(i, item, Some(fit.card_w), Place::visual(j, len), &look)))
                 }))
+                .children(over)
                 .into_any_element()
         }
     };
@@ -289,29 +311,46 @@ struct Look<'a> {
     design: ChipDesign,
     style: &'a ChoiceStyle,
     p: &'a MandaraPalette,
+    /// The chosen option is marked by glass ([`glass::mark`]).
+    glass: bool,
 }
 
-/// One pill: its natural width on a line, `cell` wide (label centred) in a
+/// The id of the glass mark of these options, told from other choices by
+/// its first option's.
+fn mark_id(items: &[ChoiceItem]) -> ElementId {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::hash::DefaultHasher::new();
+    items.first().map(|item| &item.id).hash(&mut hasher);
+    ("choice-mark", hasher.finish()).into()
+}
+
+/// Option `at` as a pill: its natural width on a line, `cell` wide (label centred) in a
 /// grid, at `place` in its row. A disabled one is dimmed and ignores the
 /// pointer.
-fn pill(item: ChoiceItem, cell: Option<f32>, place: Place, look: &Look) -> AnyElement {
-    let Look { design, style, p } = *look;
+fn pill(at: usize, item: ChoiceItem, cell: Option<f32>, place: Place, look: &Look) -> AnyElement {
+    let Look { design, style, p, glass } = *look;
     let ChoiceItem { id, label, active, locked, on_click } = item;
     let pill = div().id(id).px(px(style.pad_x)).h(px(style.pill_h));
+    // Under glass the chosen option has no fill of its own, and its label
+    // the plain ink, which reads on any accent.
+    let marked = active && glass;
+    let choose = |el: gpui::Stateful<gpui::Div>, fill: mandara_theme::Color, ink: mandara_theme::Color| {
+        if marked { el.relative().child(glass::Chosen(at)).text_color(p.on_surface.hsla()) } else { el.bg(fill.hsla()).text_color(ink.hsla()) }.font_weight(FontWeight::MEDIUM)
+    };
     let pill = match design {
         ChipDesign::Classic => pill
             .rounded(px(RADIUS_9_PX))
-            .when(active, |el| el.bg(p.primary.hsla()).text_color(p.on_primary.hsla()).font_weight(FontWeight::MEDIUM))
+            .when(active, |el| choose(el, p.primary, p.on_primary))
             .when(!active, |el| el.text_color(p.on_surface_variant.hsla())),
         // Square options in the outlined group (it clips their corners), a
         // divider before the next one on screen.
         ChipDesign::Material => pill
             .when(!place.right_end, |el| el.border_r_1().border_color(mandara_ui::components::chips::outline(p).hsla()))
-            .when(active, |el| el.bg(mandara_ui::components::chips::chosen(p).hsla()).text_color(p.primary.hsla()).font_weight(FontWeight::MEDIUM))
+            .when(active, |el| choose(el, mandara_ui::components::chips::chosen(p), p.primary))
             .when(!active, |el| el.text_color(p.on_surface_variant.hsla())),
         ChipDesign::Connected => pill
             .with_corners(mandara_ui::components::chips::connected_corners(place, active, style.pill_h))
-            .when(active, |el| el.bg(p.primary.hsla()).text_color(p.on_primary.hsla()).font_weight(FontWeight::MEDIUM))
+            .when(active, |el| choose(el, p.primary, p.on_primary))
             .when(!active, |el| el.bg(p.surface_container_high.hsla()).text_color(p.on_surface_variant.hsla())),
         // Labels; the chosen one in the accent over its bar.
         ChipDesign::Tabs => pill
@@ -330,7 +369,7 @@ fn pill(item: ChoiceItem, cell: Option<f32>, place: Place, look: &Look) -> AnyEl
         Some(_) => pill.opacity(super::LOCKED_OPACITY).into_any_element(),
         None => {
             // On an accent-filled pill the ring takes the colour drawn on it.
-            let ring = if active && design != ChipDesign::Material { p.on_primary } else { p.primary };
+            let ring = if active && !glass && design != ChipDesign::Material { p.on_primary } else { p.primary };
             super::keyboard::key_target_in(pill, ring).cursor_pointer().when(!active, |el| el.hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla()))).on_click(on_click).into_any_element()
         }
     }

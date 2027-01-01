@@ -132,7 +132,7 @@ fn pair(glyph: &'static str, value: SharedString, hot: bool, vertical: bool, pal
         .items_center()
         .gap(px(PAIR_GAP_PX))
         .child(icon(glyph, crate::style::bar_icon(ICON_PX), palette.on_surface_variant))
-        .child(if vertical { crate::bar::column_figure(value, text::LABEL, window) } else { div().child(value) }.text_color(ink.hsla()))
+        .child(if vertical { crate::bar::column_figure(value, text::label(), window) } else { div().child(value) }.text_color(ink.hsla()))
         .into_any_element()
 }
 

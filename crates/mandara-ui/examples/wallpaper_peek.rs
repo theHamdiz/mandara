@@ -42,7 +42,7 @@ fn main() {
             hijri_latin: String::new(),
             weather: Some(("cloud-sun", "23°".into(), "Partly cloudy".into())),
         };
-        let input = DecorInput { logical: (2560.0, 1440.0), scale120: 180, cfg: &cfg.wallpaper, lines: &lines, date: Some(&date), ink, fonts: &fonts, safe: Default::default() };
+        let input = DecorInput { logical: (2560.0, 1440.0), scale120: 180, cfg: &cfg.wallpaper, lines: &lines, date: Some(&date), ink, fonts: &fonts, safe: Default::default(), pill: mandara_ui::backdrop::paint::Pill::Own };
         let mut text = mandara_ui::lock::paint::TextPainter::new();
         let geo = DecorGeometry::new(&input, &mut text);
         let mut pm = tiny_skia::Pixmap::new(geo.ring.w, geo.ring.h).expect("ring plane");

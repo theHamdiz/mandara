@@ -138,6 +138,9 @@ pub struct PaletteAdjustments {
     pub contrast: Contrast,
     /// Render flat solid colors everywhere instead of accent/surface gradients.
     pub flat_colors: bool,
+    /// Draw the palette in Material 3's roles. Decided by the design
+    /// language, so it is neither read from a file nor written to one.
+    pub material: bool,
 }
 
 impl Default for PaletteAdjustments {
@@ -150,6 +153,7 @@ impl Default for PaletteAdjustments {
             rim_intensity: 1.0,
             contrast: Contrast::Standard,
             flat_colors: false,
+            material: false,
         }
     }
 }
@@ -183,13 +187,13 @@ impl From<SavedAdjustments> for PaletteAdjustments {
     fn from(s: SavedAdjustments) -> Self {
         let SavedAdjustments { chroma_scale, lightness_shift, hue_shift, glass_opacity, rim_intensity, contrast, high_contrast, flat_colors } = s;
         let contrast = contrast.unwrap_or(if high_contrast { Contrast::High } else { Contrast::Standard });
-        Self { chroma_scale, lightness_shift, hue_shift, glass_opacity, rim_intensity, contrast, flat_colors }
+        Self { chroma_scale, lightness_shift, hue_shift, glass_opacity, rim_intensity, contrast, flat_colors, material: false }
     }
 }
 
 impl From<PaletteAdjustments> for SavedAdjustments {
     fn from(a: PaletteAdjustments) -> Self {
-        let PaletteAdjustments { chroma_scale, lightness_shift, hue_shift, glass_opacity, rim_intensity, contrast, flat_colors } = a;
+        let PaletteAdjustments { chroma_scale, lightness_shift, hue_shift, glass_opacity, rim_intensity, contrast, flat_colors, material: _ } = a;
         Self { chroma_scale, lightness_shift, hue_shift, glass_opacity, rim_intensity, contrast: Some(contrast), high_contrast: contrast == Contrast::High, flat_colors }
     }
 }
@@ -220,6 +224,20 @@ pub const MC_MIN_CONTRAST: f32 = 7.0;
 pub const MC_VARIANT_CONTRAST: f32 = 5.5;
 /// Outlines on the base surface (WCAG's 3:1 for shapes).
 const MC_OUTLINE_CONTRAST: f32 = 3.0;
+/// How far Material's low, default and high containers lie from its surface
+/// (tones 10, 12 and 17 over 6; 96, 94 and 92 under 98), in OKLCH lightness:
+/// a neutral of tone `t` has `(t + 16) / 116`.
+const M3_STEPS_DARK: [f32; 3] = [4.0 / 116.0, 6.0 / 116.0, 11.0 / 116.0];
+const M3_STEPS_LIGHT: [f32; 3] = [-2.0 / 116.0, -4.0 / 116.0, -6.0 / 116.0];
+/// Container lightness on dark and light themes (Material's tones 30 / 90).
+const CONTAINER_L: (f32, f32) = (0.34, 0.92);
+/// Content on a container (tones 90 / 10).
+const ON_CONTAINER_L: (f32, f32) = (0.93, 0.22);
+/// Share of the accent's chroma a container keeps, and its content.
+const CONTAINER_CHROMA: f32 = 0.7;
+const ON_CONTAINER_CHROMA: f32 = 0.45;
+/// What text reaches on every step (WCAG AA).
+const M3_TEXT_CONTRAST: f32 = 4.5;
 /// Lightness step used when nudging a token toward the contrast target.
 const HC_STEP: f32 = 0.02;
 
@@ -249,6 +267,13 @@ pub fn accent_gradient_end_for(primary: Color) -> Color {
 pub fn glow_for(primary: Color, is_dark: bool) -> Color {
     let l = if is_dark { GLOW_LIFT_DARK } else { GLOW_LIFT_LIGHT };
     primary.lighten(l).scale_chroma(GLOW_CHROMA_BOOST).with_alpha(GLOW_ALPHA)
+}
+
+/// The container of `accent` on a dark or light theme, and its content.
+pub fn container(accent: Color, is_dark: bool) -> (Color, Color) {
+    let pick = |(dark, light): (f32, f32)| if is_dark { dark } else { light };
+    let tone = |l: f32, chroma: f32| Color::oklch(l, accent.chroma() * chroma, accent.hue()).gamut_mapped();
+    (tone(pick(CONTAINER_L), CONTAINER_CHROMA), tone(pick(ON_CONTAINER_L), ON_CONTAINER_CHROMA))
 }
 
 impl MandaraPalette {
@@ -324,12 +349,54 @@ impl MandaraPalette {
         out.specular_rim_shadow = out
             .specular_rim_shadow
             .with_alpha((self.specular_rim_shadow.alpha() * adj.rim_intensity).clamp(0.0, 1.0));
+        if adj.material {
+            out.apply_material(adj.glass_opacity.is_none());
+        }
         match adj.contrast {
             Contrast::Standard => {}
             Contrast::Medium => out.apply_medium_contrast(),
             Contrast::High => out.apply_high_contrast(),
         }
+        if adj.material {
+            out.without_light();
+        }
         out
+    }
+
+    /// Material 3's tonal ladder instead of glass. Surfaces keep the theme's own base and hue and step away
+    /// from it as Material's tones do. `solid`: they are opaque too.
+    fn apply_material(&mut self, solid: bool) {
+        let (base, steps) = (self.surface_base, if self.is_dark { M3_STEPS_DARK } else { M3_STEPS_LIGHT });
+        // A theme that already steps further keeps its own step.
+        let step = |own: Color, by: f32| {
+            let l = base.lightness() + by;
+            let l = if by >= 0.0 { l.max(own.lightness()) } else { l.min(own.lightness()) };
+            Color::oklcha(l.clamp(0.0, 1.0), own.chroma(), own.hue(), own.alpha()).gamut_mapped()
+        };
+        self.surface_container_low = step(self.surface_container_low, steps[0]);
+        self.surface_container = step(self.surface_container, steps[1]);
+        self.surface_container_high = step(self.surface_container_high, steps[2]);
+        self.primary_container = container(self.primary, self.is_dark).0;
+        if solid {
+            self.surface_glass_tint = self.surface_glass_tint.with_alpha(1.0);
+        }
+        let ladder = self.ladder();
+        self.on_surface = self.stepped(self.on_surface, &ladder, M3_TEXT_CONTRAST);
+        self.on_surface_variant = self.stepped(self.on_surface_variant, &ladder, M3_TEXT_CONTRAST);
+        self.keep_on_primary_readable();
+    }
+
+    /// No rim, no glow, no gradient: what Material's flat roles leave out.
+    fn without_light(&mut self) {
+        self.specular_rim_light = self.specular_rim_light.with_alpha(0.0);
+        self.specular_rim_shadow = self.specular_rim_shadow.with_alpha(0.0);
+        self.primary_glow = self.primary_glow.with_alpha(0.0);
+        (self.accent_gradient_start, self.accent_gradient_end) = (self.primary, self.primary);
+    }
+
+    /// This palette as the Material 3 design language draws it.
+    pub fn in_material(&self) -> MandaraPalette {
+        self.adjusted(&PaletteAdjustments { material: true, ..Default::default() })
     }
 
     /// The surfaces of the ladder, darkest or lightest first.
@@ -459,6 +526,41 @@ mod tests {
 
     use super::*;
     use crate::catalog;
+
+    /// Material's palette: steps at least as far apart as its tones, flat
+    /// accents, no light, readable text, in every theme and contrast.
+    #[test]
+    fn material_is_tonal_flat_and_readable_in_every_theme() {
+        for def in catalog::all() {
+            for dark in [true, false] {
+                let own = def.palette(dark);
+                for contrast in Contrast::ALL {
+                    let p = own.adjusted(&PaletteAdjustments { material: true, contrast, ..Default::default() });
+                    let what = format!("{} (dark {dark}, {contrast:?})", p.name);
+                    assert_eq!([p.specular_rim_light.alpha(), p.specular_rim_shadow.alpha(), p.primary_glow.alpha()], [0.0; 3], "{what}: unlit");
+                    assert_eq!((p.accent_gradient_start, p.accent_gradient_end), (p.primary, p.primary), "{what}: flat");
+                    for (name, surface) in ["surface", "low", "container", "high"].into_iter().zip([p.surface_base, p.surface_container_low, p.surface_container, p.surface_container_high]) {
+                        for text in [p.on_surface, p.on_surface_variant] {
+                            assert!(text.contrast_ratio(surface) >= M3_TEXT_CONTRAST - 0.05, "{what}: text on {name}: {}", text.contrast_ratio(surface));
+                        }
+                    }
+                    if contrast == Contrast::Standard {
+                        assert_eq!(p.surface_base.hue(), own.surface_base.hue(), "{what}: the theme's own surface");
+                        let step = (p.surface_container_high.lightness() - p.surface_base.lightness()).abs();
+                        assert!(step >= 5.5 / 116.0 || p.surface_base.lightness() > 0.99, "{what}: {step}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn material_is_never_written_to_a_file() {
+        let a = PaletteAdjustments { material: true, hue_shift: 4.0, ..Default::default() };
+        let text = serde_json::to_string(&a).unwrap();
+        assert!(!text.contains("material"), "{text}");
+        assert_eq!(serde_json::from_str::<PaletteAdjustments>(&text).unwrap(), PaletteAdjustments { material: false, ..a });
+    }
 
     #[test]
     fn surface_ladder_is_monotonic_for_dark_themes() {

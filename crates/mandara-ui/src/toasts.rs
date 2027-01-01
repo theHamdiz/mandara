@@ -54,7 +54,9 @@ const STACK_GAP_PX: f32 = 10.0;
 const SHADOW_ROOM_PX: f32 = 16.0;
 /// Height reserved per toast when sizing the surface (the tallest card:
 /// title, two body lines, progress and an action row), before scaling.
-const TOAST_MAX_H_PX: f32 = 168.0;
+fn toast_max_h_px() -> f32 {
+    crate::m3::or(168.0, 212.0)
+}
 /// Height assumed for a toast before its first layout.
 const TOAST_GUESS_H_PX: f32 = 84.0;
 /// The surface never exceeds this share of the output's height.
@@ -67,13 +69,19 @@ const SLIDE_PX: f32 = 44.0;
 /// trails the card by up to this many px.
 const TOAST_ENTRANCE_SCALE: f32 = 0.75;
 const TOAST_PARALLAX_PX: f32 = 10.0;
-const TOAST_RADIUS_PX: f32 = 16.0;
+fn toast_radius_px() -> f32 {
+    crate::m3::or(16.0, 24.0)
+}
 const SHADOW_ALPHA: f32 = 0.22;
 const SHADOW_Y_PX: f32 = 3.0;
 const SHADOW_BLUR_PX: f32 = 10.0;
 /// Countdown line.
-const PROGRESS_H_PX: f32 = 2.5;
-const PROGRESS_INSET_PX: f32 = 14.0;
+fn progress_h_px() -> f32 {
+    crate::m3::or(2.5, 4.0)
+}
+fn progress_inset_px() -> f32 {
+    crate::m3::or(14.0, 24.0)
+}
 const PROGRESS_ALPHA: f32 = 0.7;
 const ANGLE_RIGHT_DEG: f32 = 90.0;
 /// Presence below which a leaving toast is dropped.
@@ -314,7 +322,7 @@ impl SurfaceKey {
     }
 
     /// Size the visible stack against its own output, including joined-bar
-    /// geometry. `extra`: the room each popup needs beyond [`TOAST_MAX_H_PX`],
+    /// geometry. `extra`: the room each popup needs beyond [`toast_max_h_px()`],
     /// before scaling.
     fn of(shell: &ShellConfig, output: Option<&PopupOutput>, extra: &[f32], cx: &App) -> Self {
         let cfg = &shell.notifications;
@@ -333,7 +341,7 @@ impl SurfaceKey {
                 .unwrap_or(FALLBACK_OUTPUT_H)
         };
         let output_h = output.map_or_else(first_h, |o| o.height);
-        let card_h = (TOAST_MAX_H_PX + crate::plugins::notifications::strip_extra(cfg.design)) * scale + STACK_GAP_PX;
+        let card_h = (toast_max_h_px() + crate::plugins::notifications::strip_extra(cfg.design)) * scale + STACK_GAP_PX;
         let extra: SmallVec<[f32; 8]> = extra.iter().map(|room| (room * scale).ceil()).collect();
         let (cards, stack_h) = cards_that_fit(cfg.max_visible, card_h, &extra, output_h * MAX_SURFACE_SHARE);
         let display = surface_display(
@@ -958,7 +966,9 @@ impl Render for ToastView {
             return div().into_any_element();
         }
 
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
+        let spec = cx.try_global::<GlobalToasts>().and_then(|toasts| toasts.0.read(cx).key.as_ref()).filter(|_| crate::style::glass_panels()).map(SurfaceKey::spec);
+        let behind = spec.and_then(|spec| crate::glass::behind_spec(&spec, &palette, window, cx));
         let frame = crate::shell::frame_color(&palette);
         let fill = match &joined {
             // The bar's own material (tint, opacity), so the join is seamless.
@@ -1064,7 +1074,7 @@ impl Render for ToastView {
             let measured = self.heights.clone();
             let entity = cx.entity().clone();
             let countdown = ncfg.progress_bar.then(|| item.countdown()).flatten();
-            let card = mandara_core::legible(fill, None, notification_card_styled(&item.n, &palette, &style));
+            let card = crate::glass::legible_on(behind.as_ref(), fill, notification_card_styled(&item.n, &palette, &style));
             let hover_view = this.clone();
             let press_view = this.clone();
             let move_view = this.clone();
@@ -1117,7 +1127,7 @@ impl Render for ToastView {
                     // inside the corners (a bubble's card clips its own, and
                     // its tail reaches outside).
                     .when(!bubble, |el| el.clip_rounded())
-                    .rounded(px(crate::style::radius(TOAST_RADIUS_PX * scale)))
+                    .rounded(px(crate::style::radius(toast_radius_px() * scale)))
                     // Joined, the drawer is the backdrop.
                     .when(drawer.is_none(), |el| {
                         // Inked (`[style.ink]`): the card inside is the comic
@@ -1125,10 +1135,15 @@ impl Render for ToastView {
                         if bubble {
                             return el;
                         }
+                        let radius = px(crate::style::radius(toast_radius_px() * scale));
+                        let el = match &behind {
+                            Some(behind) => el.child(behind.pane(radius)),
+                            None => el.bg(fill),
+                        };
                         if crate::style::ink_outline() > 0.0 || crate::style::ink_shadow() > 0.0 {
-                            return el.bg(fill);
+                            return el;
                         }
-                        el.bg(fill).shadow(vec![BoxShadow {
+                        el.shadow(vec![BoxShadow {
                             color: gpui::black().opacity(SHADOW_ALPHA),
                             offset: point(px(0.0), px(SHADOW_Y_PX)),
                             blur_radius: px(SHADOW_BLUR_PX),
@@ -1213,9 +1228,9 @@ impl Render for ToastView {
                                 )
                                 .absolute()
                                 .bottom(px(0.0))
-                                .left(px(PROGRESS_INSET_PX * scale))
-                                .right(px(PROGRESS_INSET_PX * scale))
-                                .h(px(PROGRESS_H_PX)),
+                                .left(px(progress_inset_px() * scale))
+                                .right(px(progress_inset_px() * scale))
+                                .h(px(progress_h_px())),
                         )
                     })
                     // Measure the laid-out height for the stack.
@@ -1252,23 +1267,16 @@ impl Render for ToastView {
                     } else {
                         0.0
                     };
-                let radius = crate::style::radius(TOAST_RADIUS_PX * scale) + pad;
+                let radius = crate::style::radius(toast_radius_px() * scale) + pad;
                 let (edge, shape_y) = if bottom {
                     (Edge::Bottom, y)
                 } else {
                     (Edge::Top, y - seam)
                 };
-                let shape = edge_drawer_snapped(
-                    edge,
-                    x,
-                    shape_y,
-                    dw,
-                    reach + seam,
-                    radius,
-                    d.flare,
-                    fill,
-                    window.scale_factor(),
-                );
+                let shape = match &behind {
+                    Some(behind) => behind.drawer((x, y, dw, reach), edge, radius, d.flare.min(reach)).into_any_element(),
+                    None => edge_drawer_snapped(edge, x, shape_y, dw, reach + seam, radius, d.flare, fill, window.scale_factor()),
+                };
                 // The popups are clipped to the drawer, so they come out
                 // of the bar's edge and swipe out of the drawer's side.
                 let body = div()

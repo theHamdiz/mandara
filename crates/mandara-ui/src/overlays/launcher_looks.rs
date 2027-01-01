@@ -41,6 +41,7 @@ use mandara_theme::{Color, MandaraPalette};
 
 use super::{Item, LauncherView, Run, format_number};
 use crate::bidi::Bidi as _;
+use crate::components::glass;
 use crate::icons::icon;
 use crate::kit::text;
 use crate::launcher_place::{BEACON_BAR_H, BEACON_GAP, Rect};
@@ -56,7 +57,9 @@ const NAME_GAP: f32 = 8.0;
 const NAME_LINE_H: f32 = 15.0;
 const NAME_LINES: usize = 2;
 const TILE_PAD_BOTTOM: f32 = 8.0;
-const TILE_RADIUS: f32 = 16.0;
+fn tile_radius() -> f32 {
+    crate::m3::or(16.0, 20.0)
+}
 /// Column bounds of the grid.
 pub(super) const GRID_COLUMNS_MIN: usize = 3;
 pub(super) const GRID_COLUMNS_MAX: usize = 10;
@@ -66,11 +69,17 @@ const REFLOW_MAX_ROWS: f32 = 1.5;
 /// The reflow: quick, a hint of overshoot.
 pub(super) const REFLOW_SPRING: SpringConfig = SpringConfig::new(420.0, 32.0, 1.0);
 /// Category chips row.
-pub(super) const CHIPS_H: f32 = 30.0;
+pub(super) fn chips_h() -> f32 {
+    crate::m3::or(30.0, 32.0)
+}
 const CHIP_PAD: f32 = 12.0;
-const CHIP_GAP: f32 = 6.0;
+fn chip_gap() -> f32 {
+    crate::m3::or(6.0, 8.0)
+}
 /// Section headings of grouped results.
-pub(super) const HEADER_H: f32 = 28.0;
+pub(super) fn header_h() -> f32 {
+    crate::m3::or(28.0, 36.0)
+}
 const HEADER_PAD_X: f32 = 12.0;
 const HEADER_PAD_BOTTOM: f32 = 4.0;
 /// Keyboard hints strip.
@@ -92,8 +101,12 @@ const TOKEN_GAP: f32 = 6.0;
 const BAR_GAP: f32 = 12.0;
 /// Base type size before the typography scale (as the Classic launcher).
 const BASE_TEXT: f32 = 13.0;
-const CARD_PAD: f32 = 8.0;
-const CARD_RADIUS: f32 = 24.0;
+fn card_pad() -> f32 {
+    crate::m3::or(8.0, 12.0)
+}
+fn card_radius() -> f32 {
+    crate::m3::or(24.0, 28.0)
+}
 const ROW_RADIUS: f32 = 12.0;
 /// Beacon open: the bar starts at this scale and this far above its rest.
 const POP_SCALE: f32 = 0.94;
@@ -498,7 +511,7 @@ fn hint_list(grid: bool, chips: bool, beacon: bool, file: bool) -> Vec<(&'static
 
 /// The keyboard hints strip for this state ([`hint_list`]).
 fn hints(grid: bool, chips: bool, beacon: bool, file: bool, palette: &MandaraPalette) -> AnyElement {
-    let row = div().h(px(HINTS_H)).w_full().row().items_center().justify_center().gap(px(HINT_GAP)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla());
+    let row = div().h(px(HINTS_H)).w_full().row().items_center().justify_center().gap(px(HINT_GAP)).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla());
     row.children(hint_list(grid, chips, beacon, file).into_iter().map(|(keys, what)| hint(keys, what, palette))).into_any_element()
 }
 
@@ -509,11 +522,15 @@ fn pill_radius(h: f32, roundness: f32) -> f32 {
 }
 
 /// A glass surface: the panels' fill (its opacity setting), an even
-/// hairline edge, the specular rim and the panels' elevation.
-fn glass(cfg: &mandara_config::ShellConfig, palette: &MandaraPalette, progress: f32, radius: f32) -> gpui::Div {
+/// hairline edge, the specular rim and the panels' elevation. With something
+/// `behind` it, a pane of liquid glass over that.
+fn glass(cfg: &mandara_config::ShellConfig, palette: &MandaraPalette, behind: Option<&crate::glass::Behind>, progress: f32, radius: f32) -> gpui::Div {
     let frame = crate::shell::frame_color(palette);
     let alpha = mandara_config::surfaces::ranges::OPACITY.clamp(cfg.panels.opacity, 1.0);
     let mut shadow = crate::plugins::panel_fx::elevation_scaled(palette, progress, cfg.panels.shadow_strength);
+    if let Some(behind) = behind {
+        return div().rounded(px(radius)).shadow(shadow).child(behind.pane(px(radius)));
+    }
     shadow.extend(crate::plugins::panel_fx::rim(palette));
     div()
         .rounded(px(radius))
@@ -529,7 +546,7 @@ impl LauncherView {
 
     /// The grid's rows `range` (the `uniform_list` asks for visible ones).
     fn grid_rows(&mut self, range: Range<usize>, g: GridGeom, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
         let rtl = crate::bidi::rtl();
         let t = self.reflow.value();
         let accent = readable(palette.primary, &palette);
@@ -537,6 +554,8 @@ impl LauncherView {
         let mut out = Vec::with_capacity(range.len());
         let choreo = mandara_core::choreo::choreography();
         let (opened, origin) = self.cascade;
+        let glassy = crate::style::glass_controls();
+        let (material, tone) = (crate::m3::on(), crate::m3::Tone::secondary_container(&palette));
         for r in range {
             let mut row = div().row().w_full().h(px(g.tile_h));
             for i in r * g.cols..((r + 1) * g.cols).min(self.results.len()) {
@@ -572,23 +591,24 @@ impl LauncherView {
                     .items_center()
                     .pt(px(TILE_PAD_TOP))
                     .gap(px(NAME_GAP))
-                    .rounded(px(crate::style::radius(TILE_RADIUS)))
+                    .rounded(px(crate::style::radius(tile_radius())))
                     .cursor_pointer()
-                    .when(selected, |el| el.bg(accent.with_alpha(SELECTED_ALPHA).hsla()))
+                    .when(selected && !glassy, |el| el.bg(if material { tone.bg } else { accent.with_alpha(SELECTED_ALPHA) }.hsla()))
+                    .when(selected && glassy, |el| el.child(glass::Chosen(i)))
                     .when(!selected && self.app_menu.is_none(), |el| el.hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())))
                     .child(lead)
                     .child(
                         div()
                             .w_full()
-                            .px(px(CHIP_GAP))
+                            .px(px(chip_gap()))
                             // Arabic letters reach below the tight
                             // last line, where the clamp cuts them.
                             .pb(px(TILE_PAD_BOTTOM))
                             .text_center()
                             .clamp_text(NAME_LINES)
-                            .text_size(px(text::BODY_S))
+                            .text_size(px(text::body_s()))
                             .line_height(px(NAME_LINE_H))
-                            .when(selected, |el| el.text_color(accent.hsla()))
+                            .when(selected, |el| el.text_color(if material { tone.fg } else { accent }.hsla()))
                             .child(super::result_line(title_of(&item))),
                     )
                     .on_hover(hover)
@@ -608,11 +628,17 @@ impl LauncherView {
             return div().h(px(height)).flex().items_center().justify_center().text_color(palette.on_surface_variant.hsla()).child(t("No results")).into_any_element();
         }
         let rows = self.results.len().div_ceil(g.cols);
-        uniform_list("launcher-grid", rows, cx.processor(move |this, range: Range<usize>, window, cx| this.grid_rows(range, g, window, cx)))
+        let mark = glass::mark(|| "launcher-tile-mark".into(), Some(crate::style::radius(tile_radius())), || readable(palette.primary, palette).with_alpha(SELECTED_ALPHA).hsla());
+        let grid = uniform_list("launcher-grid", rows, cx.processor(move |this, range: Range<usize>, window, cx| this.grid_rows(range, g, window, cx)))
             .track_scroll(&self.grid_scroll)
             .h(px(height))
-            .w_full()
-            .into_any_element()
+            .w_full();
+        // The chosen tile fades in with the others as it opens.
+        let shown = mandara_core::choreo::choreography().item(self.cascade.0, self.selected, self.cascade.1, crate::bidi::rtl(), TILE_CASCADE_PX).map_or(1.0, |(_, _, alpha)| alpha);
+        match mark {
+            Some((under, over)) => div().relative().h(px(height)).w_full().child(under.clipped().opacity(shown)).child(grid).child(over.clipped()).into_any_element(),
+            None => grid.into_any_element(),
+        }
     }
 
     /// The category chips above the grid.
@@ -627,19 +653,37 @@ impl LauncherView {
         let design = crate::style::chip_design();
         let outline = crate::components::chips::outline(palette);
         let chosen = crate::components::chips::chosen(palette);
+        let material = crate::m3::on();
         let chip = |id: SharedString, label: SharedString, on: bool, index: usize| {
             use crate::components::chips::{ChipFill, filter_chip};
+            if material {
+                return crate::m3::filter_chip(div().id(id), on, palette)
+                    .px(px(CHIP_PAD))
+                    .row()
+                    .items_center()
+                    .gap(px(chip_gap()))
+                    .flex_none()
+                    .cursor_pointer()
+                    .when_some(focus.as_ref(), |el, (_, handles)| el
+                        .role(gpui::Role::RadioButton)
+                        .aria_label(label.clone())
+                        .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
+                        .track_focus(&handles[index])
+                        .focus_visible(move |style| style.border_color(accent.hsla())))
+                    .when(on, |el| el.child(icon("check", 18.0, crate::m3::Tone::secondary_container(palette).fg)))
+                    .child(label);
+            }
             let look = filter_chip(design, on);
             div()
                 .id(id)
-                .h(px(CHIPS_H))
+                .h(px(chips_h()))
                 .px(px(CHIP_PAD))
-                .rounded(px(crate::components::chips::chip_radius(design, CHIPS_H)))
-                .flex()
+                .rounded(px(crate::components::chips::chip_radius(design, chips_h())))
+                .row()
                 .items_center()
                 .flex_none()
                 .cursor_pointer()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .when_some(focus.as_ref(), |el, (_, handles)| el
                     .role(gpui::Role::RadioButton)
                     .aria_label(label.clone())
@@ -664,7 +708,8 @@ impl LauncherView {
                 .when(!on, |el| el.hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())))
                 .child(label)
         };
-        let mut row = div().id("launcher-chips").h(px(CHIPS_H)).flex_none().row().gap(px(CHIP_GAP)).overflow_x_scroll()
+        let row = if modes.is_some() { div().id("launcher-chips").row().overflow_x_scroll() } else { self.chip_strip.row("launcher-chips") };
+        let mut row = row.h(px(chips_h())).flex_none().gap(px(chip_gap()))
             .when(crate::components::chips::filter_chip(design, false).row_line, |el| el.border_b_1().border_color(crate::components::chips::tab_line(palette).hsla()))
             .when(modes.is_some(), |el| el.flex_row())
             .when_some(focus.as_ref(), |el, (scroll, _)| el.track_scroll(scroll));
@@ -673,12 +718,19 @@ impl LauncherView {
         for child in 0..count {
             let index = super::beacon_keyboard::category_child(child, count, rtl);
             if index == 0 {
-                row = row.child(chip("launcher-chip-all".into(), t("All").into(), self.page().is_none(), 0).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_category(None, cx))));
+                row = row.child(chip("launcher-chip-all".into(), t("All").into(), self.page().is_none(), 0).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    if !this.chip_strip.dragged() {
+                        this.set_category(None, cx);
+                    }
+                })));
                 continue;
             }
             let n = index - 1;
             let f = self.categories[n];
             row = row.child(chip(SharedString::from(format!("launcher-chip-{n}")), f.label(), self.page() == Some(f), n + 1).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if this.chip_strip.dragged() {
+                    return;
+                }
                 let next = if this.page() == Some(f) { None } else { Some(f) };
                 this.set_category(next, cx);
             })));
@@ -728,9 +780,22 @@ impl LauncherView {
         }
         // The highlight springs between rows.
         let fill = if beacon { readable(palette.primary, palette).with_alpha(ROW_SELECTED_ALPHA) } else { palette.on_surface.with_alpha(0.08) };
-        list = list.child(div().absolute().left_0().right_0().top(px(self.highlight.value() - scroll)).h(px(row_h)).rounded(px(crate::style::radius(ROW_RADIUS))).bg(fill.hsla()));
+        // (As glass it is a drop that flows there itself.)
+        let radius = crate::style::radius(ROW_RADIUS);
+        let mark = glass::mark(|| "launcher-row-mark".into(), Some(radius), || fill.hsla());
+        let (glassy, (under, over)) = (mark.is_some(), mark.unzip());
+        let material = crate::m3::on() && !glassy;
+        if material {
+            let chosen = self.highlight.value() - scroll;
+            list = list.children(self.segments(lay, row_h, scroll, view_h, chosen, palette)).child(super::launcher_material::chosen(chosen, row_h, palette));
+        }
+        list = match under {
+            _ if material => list,
+            Some(under) => list.child(under.clipped()),
+            None => list.child(div().absolute().left_0().right_0().top(px(self.highlight.value() - scroll)).h(px(row_h)).rounded(px(radius)).bg(fill.hsla())),
+        };
         for (y, label) in lay.headers.iter().copied() {
-            if y + HEADER_H < scroll || y > scroll + view_h {
+            if y + header_h() < scroll || y > scroll + view_h {
                 continue;
             }
             list = list.child(
@@ -739,25 +804,34 @@ impl LauncherView {
                     .left_0()
                     .right_0()
                     .top(px(y - scroll))
-                    .h(px(HEADER_H))
+                    .h(px(header_h()))
                     .px(px(HEADER_PAD_X))
-                    .flex()
+                    .row()
                     .items_end()
                     .pb(px(HEADER_PAD_BOTTOM))
-                    .text_size(px(text::LABEL))
+                    .text_size(px(text::label()))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(palette.on_surface_variant.hsla())
+                    .when(material, |el| crate::m3::set(el, crate::m3::TITLE_SMALL).px(px(crate::kit::tokens::XS)).pb(px(crate::kit::tokens::SM)).text_color(palette.primary.hsla()))
                     .child(div().w_full().text_start().child(t(label))),
             );
         }
         let visible: Vec<usize> = (0..self.results.len()).filter(|i| lay.item_y.get(*i).is_some_and(|y| y + row_h > scroll && *y < scroll + view_h)).collect();
         for i in visible {
             let item = self.results[i].clone();
-            let selected = beacon && i == self.selected;
+            let selected = beacon && !material && i == self.selected;
             let row = self.list_row(i, &item, row_h, lead_px, &look, selected, palette, cx);
-            list = list.child(div().absolute().left_0().right_0().top(px(lay.item_y[i] - scroll)).child(row));
+            list = list.child(div().absolute().left_0().right_0().top(px(lay.item_y[i] - scroll)).when(glassy && i == self.selected, |el| el.child(glass::Chosen(i))).child(row));
         }
-        list.into_any_element()
+        list.children(over.map(glass::Over::clipped)).into_any_element()
+    }
+
+    /// Material's segments of every group on screen.
+    fn segments<'a>(&'a self, lay: &'a ListLayout, row_h: f32, scroll: f32, view_h: f32, chosen: f32, palette: &'a MandaraPalette) -> impl Iterator<Item = gpui::Div> + 'a {
+        let n = self.results.len().min(lay.item_y.len());
+        let end = move |from: usize| self.sections.iter().map(|(at, _)| *at).find(|at| *at > from).unwrap_or(n).min(n);
+        std::iter::successors((n > 0).then(|| (0, end(0))), move |(_, from)| (*from < n).then(|| (*from, end(*from))))
+            .flat_map(move |(from, to)| super::launcher_material::segments(lay.item_y[from] - scroll, to - from, row_h, view_h, chosen, palette))
     }
 
     // ── Beacon ──────────────────────────────────────────────────────────
@@ -784,7 +858,7 @@ impl LauncherView {
 
     pub(super) fn render_beacon(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use mandara_config::surfaces::PanelAnimation;
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
         let f = crate::fonts::fonts(cx);
         let cfg = crate::state::config(cx).read(cx).snapshot();
         let look = self.look.clone();
@@ -803,28 +877,29 @@ impl LauncherView {
             &crate::bar::gaps::Live::on_any(&cfg, self.output.as_deref(), cx),
         );
         let accent = readable(palette.primary, &palette);
+        let behind = crate::glass::behind(self.output.as_deref().unwrap_or_default(), (0.0, 0.0), &palette, window, cx);
 
         // What the card holds and how tall it is.
         let show = self.beacon_open_results();
         let grid = self.grid_active();
-        let row_h = if look.compact { super::ROW_H_COMPACT } else { super::ROW_H };
-        let lead_px = if look.compact { super::ROW_LEAD_COMPACT_PX } else { super::ROW_LEAD_PX };
+        let row_h = if look.compact { super::row_h_compact() } else { super::row_h() };
+        let lead_px = if look.compact { super::row_lead_compact_px() } else { super::row_lead_px() };
         let hints_h = if look.hints { HINTS_H } else { 0.0 };
         let chips = grid && look.grid_categories && !self.categories.is_empty();
-        let room = (place.card.h - CARD_PAD * 2.0 - hints_h).max(row_h);
-        let inner_w = place.card.w - CARD_PAD * 2.0;
+        let room = (place.card.h - card_pad() * 2.0 - hints_h).max(row_h);
+        let inner_w = place.card.w - card_pad() * 2.0;
         let g = grid_geom(inner_w, look.grid_icon(), look.grid_columns);
         self.grid_cols = g.cols;
-        let lay = list_layout(self.results.len(), &self.sections, row_h, HEADER_H);
+        let lay = list_layout(self.results.len(), &self.sections, row_h, header_h());
         let content_h = if grid {
-            let chips_h = if chips { CHIPS_H + CARD_PAD } else { 0.0 };
+            let chips_h = if chips { chips_h() + card_pad() } else { 0.0 };
             let rows = self.results.len().div_ceil(g.cols).max(1);
             chips_h + ((((room - chips_h) / g.tile_h).floor() as usize).max(1).min(rows)) as f32 * g.tile_h
         } else {
             lay.total.max(row_h).min(room)
         };
-        let list_h = if grid { content_h - if chips { CHIPS_H + CARD_PAD } else { 0.0 } } else { content_h };
-        let card_target = if show { CARD_PAD * 2.0 + content_h + hints_h } else { 0.0 };
+        let list_h = if grid { content_h - if chips { chips_h() + card_pad() } else { 0.0 } } else { content_h };
+        let card_target = if show { card_pad() * 2.0 + content_h + hints_h } else { 0.0 };
 
         // Springs.
         let (spring, custom) = crate::shell::spring_for(super::DRAWER_SPRING, &cfg.panels.spring);
@@ -844,7 +919,7 @@ impl LauncherView {
         if !grid
             && let Some(&top) = lay.item_y.get(self.selected)
         {
-            let above = if lay.headers.iter().any(|(y, _)| (top - HEADER_H - y).abs() < 0.5) { HEADER_H } else { 0.0 };
+            let above = if lay.headers.iter().any(|(y, _)| (top - header_h() - y).abs() < 0.5) { header_h() } else { 0.0 };
             let target = follow(self.list_scroll.target(), top, row_h, above, list_h, lay.total);
             self.list_scroll.set_target(target);
             self.highlight.set_target(top);
@@ -892,13 +967,13 @@ impl LauncherView {
                 .gap(px(TOKEN_GAP))
                 .bg(accent.with_alpha(SELECTED_ALPHA).hsla())
                 .text_color(accent.hsla())
-                .text_size(px(text::BODY))
+                .text_size(px(text::body()))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(icon(m.glyph(), text::BODY, accent))
+                .child(icon(m.glyph(), text::body(), accent))
                 .child(t(m.label()))
         });
         let field = self.query_field(BAR_TEXT, placeholder, &palette, self.focus.is_focused(window), cx);
-        let bar_el = glass(&cfg, &palette, progress, pill_radius(bar.h, crate::style::radius_scale()))
+        let bar_el = glass(&cfg, &palette, behind.as_ref(), progress, pill_radius(bar.h, crate::style::radius_scale()))
             .id("beacon-bar")
             .absolute()
             .left(px(bar.x))
@@ -939,7 +1014,12 @@ impl LauncherView {
             let r = grow(Rect::new(x, rest.y, rest.w, rest.h));
             let on = self.mode == Some(m);
             let (fill_fg, label) = (if on { accent.best_on(Color::hex("#ffffff"), Color::hex("#101010")) } else { palette.on_surface }, m.label());
-            let el = glass(&cfg, &palette, progress, pill_radius(r.h, crate::style::radius_scale()))
+            let radius = pill_radius(r.h, crate::style::radius_scale());
+            // (A pane covers its button: what shows a state is part of it, or
+            // lies on it.)
+            let pane = behind.as_ref().map(|behind| if on { behind.clone().coloured(accent) } else { behind.clone() });
+            let el = glass(&cfg, &palette, pane.as_ref(), progress, radius)
+                .when(pane.is_some() && !on, |el| el.child(div().absolute().inset_0().rounded(px(radius)).hover(|s| s.bg(palette.surface_container_high.hsla()))))
                 .id(SharedString::from(format!("beacon-mode-{}", label.to_lowercase())))
                 .role(gpui::Role::Button)
                 .aria_label(t(label))
@@ -955,10 +1035,10 @@ impl LauncherView {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .focus_visible(|style| style.border_color(accent.hsla()))
-                .when(on, |el| el.bg(accent.hsla()))
-                .when(!on, |el| el.hover(|s| s.bg(palette.surface_container_high.hsla())))
-                .child(icon(m.glyph(), MODE_ICON, fill_fg))
+                .focus_visible(|style| style.border_2().border_color(accent.hsla()))
+                .when(on && pane.is_none(), |el| el.bg(accent.hsla()))
+                .when(!on && pane.is_none(), |el| el.hover(|s| s.bg(palette.surface_container_high.hsla())))
+                .child(icon(m.glyph(), crate::m3::or(MODE_ICON, 24.0), fill_fg))
                 .occlude()
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_mode(m, cx)));
             buttons.push(el.into_any_element());
@@ -967,16 +1047,16 @@ impl LauncherView {
         // ── The results card ──
         let card_h = self.card_h.value().max(0.0);
         let card_el = (card_h > 0.5).then(|| {
-            let reveal = if card_target > 0.0 { (card_h / card_target).clamp(0.0, 1.0) } else { (card_h / (CARD_PAD * 2.0 + row_h)).clamp(0.0, 1.0) };
+            let reveal = if card_target > 0.0 { (card_h / card_target).clamp(0.0, 1.0) } else { (card_h / (card_pad() * 2.0 + row_h)).clamp(0.0, 1.0) };
             let body = if grid {
                 let grid_el = self.grid_element(g, list_h, &palette, cx);
-                div().flex().flex_col().gap(px(CARD_PAD)).when(chips, |el| el.child(self.chips_element(&palette, Some(modes.len()), window, cx))).child(grid_el).into_any_element()
+                div().flex().flex_col().gap(px(card_pad())).when(chips, |el| el.child(self.chips_element(&palette, Some(modes.len()), window, cx))).child(grid_el).into_any_element()
             } else {
                 self.grouped_element(&lay, list_h, row_h, lead_px, true, &palette, cx)
             };
             let wheel_row = row_h;
             let card = place.card;
-            glass(&cfg, &palette, progress, crate::style::radius(CARD_RADIUS))
+            glass(&cfg, &palette, behind.as_ref(), progress, crate::style::radius(card_radius()))
                 .id("beacon-card")
                 .absolute()
                 .left(px(card.x))
@@ -1004,7 +1084,7 @@ impl LauncherView {
                         .top_0()
                         .w(px(card.w))
                         .h(px(card_target.max(card_h)))
-                        .p(px(CARD_PAD))
+                        .p(px(card_pad()))
                         .flex()
                         .flex_col()
                         .opacity(reveal)
@@ -1195,18 +1275,18 @@ mod tests {
     #[test]
     fn grouped_rows_lay_out_under_their_headings_and_scroll_into_view() {
         let sections = [(0, TOP_HIT), (1, tk("Files")), (3, tk("Applications"))];
-        let lay = list_layout(5, &sections, 48.0, HEADER_H);
-        assert_eq!(lay.item_y, vec![HEADER_H, 2.0 * HEADER_H + 48.0, 2.0 * HEADER_H + 96.0, 3.0 * HEADER_H + 144.0, 3.0 * HEADER_H + 192.0]);
+        let lay = list_layout(5, &sections, 48.0, header_h());
+        assert_eq!(lay.item_y, vec![header_h(), 2.0 * header_h() + 48.0, 2.0 * header_h() + 96.0, 3.0 * header_h() + 144.0, 3.0 * header_h() + 192.0]);
         assert_eq!(lay.headers.len(), 3);
-        assert_eq!(lay.total, 3.0 * HEADER_H + 240.0);
+        assert_eq!(lay.total, 3.0 * header_h() + 240.0);
         // Moving down past the view scrolls just enough; back up shows the heading.
         let view = 150.0;
         let s = follow(0.0, lay.item_y[4], 48.0, 0.0, view, lay.total);
         assert!((s - (lay.item_y[4] + 48.0 - view)).abs() < 0.01);
-        let back = follow(s, lay.item_y[1], 48.0, HEADER_H, view, lay.total);
-        assert!((back - (lay.item_y[1] - HEADER_H)).abs() < 0.01);
-        assert_eq!(follow(s, lay.item_y[3], 48.0, HEADER_H, view, lay.total), s, "already in view: no scroll");
-        assert_eq!(follow(40.0, lay.item_y[0], 48.0, HEADER_H, view, lay.total), 0.0);
+        let back = follow(s, lay.item_y[1], 48.0, header_h(), view, lay.total);
+        assert!((back - (lay.item_y[1] - header_h())).abs() < 0.01);
+        assert_eq!(follow(s, lay.item_y[3], 48.0, header_h(), view, lay.total), s, "already in view: no scroll");
+        assert_eq!(follow(40.0, lay.item_y[0], 48.0, header_h(), view, lay.total), 0.0);
     }
 
     #[test]

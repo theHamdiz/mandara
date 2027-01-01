@@ -916,11 +916,12 @@ pub fn sync_theme_from_config(cx: &mut App) {
     let dark = cfg.theme.mode.is_dark();
 
     theme.update(cx, |engine, cx| {
-        mandara_core::material::set_flat_colors(cfg.theme.adjustments.flat_colors);
+        let adjustments = cfg.palette_adjustments();
+        mandara_core::material::set_flat_colors(adjustments.flat_colors || adjustments.material);
         engine.set_duration(theme_transition(&cfg));
-        if *engine.adjustments() != cfg.theme.adjustments {
+        if *engine.adjustments() != adjustments {
             // Live slider edits track the pointer without tween lag.
-            engine.set_adjustments(cfg.theme.adjustments, false, now);
+            engine.set_adjustments(adjustments, false, now);
             cx.notify();
         }
     });
@@ -979,9 +980,11 @@ pub fn init_state(config_store: ConfigStore, cx: &mut App) -> (Entity<ConfigStor
     cx.set_global(GlobalConfig(config.clone()));
     let shell = cx.new(|_| ShellState::default());
     cx.set_global(GlobalShell(shell.clone()));
-    mandara_core::material::set_flat_colors(cfg.theme.adjustments.flat_colors);
-    let theme = mandara_core::init_theme(cfg.theme.source.clone(), cfg.theme.mode.is_dark(), cfg.theme.adjustments, cx);
+    let adjustments = cfg.palette_adjustments();
+    mandara_core::material::set_flat_colors(adjustments.flat_colors || adjustments.material);
+    let theme = mandara_core::init_theme(cfg.theme.source.clone(), cfg.theme.mode.is_dark(), adjustments, cx);
     theme.update(cx, |engine, _| engine.set_duration(theme_transition(&cfg)));
+    crate::bar_buttons::init(&config, cx);
     (config, shell)
 }
 

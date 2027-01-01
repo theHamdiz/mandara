@@ -24,7 +24,7 @@ use mandara_ui::icons::icon;
 use super::super::compositor_page::{card_radius, tip};
 use super::super::designer::{DragChip, Lane, place};
 use super::super::plugin_pool::{Menu, MenuFor, zone_title};
-use super::super::{StudioView, grouped, keyboard, plugin_icon};
+use super::super::{StudioView, grouped, keyboard};
 use super::{ManagerAct, bar_name};
 use crate::registry::{self, bars::BarsTab};
 use crate::tokens::*;
@@ -264,7 +264,7 @@ impl StudioView {
         let standing = bar.position.is_vertical();
         let (w, h) = (self.page.column_w - 2.0 * SPACE_14_PX, if standing { STAGE_STANDING_H_PX } else { STAGE_LYING_H_PX });
         let item = item_px([bar.left.len(), bar.center.len(), bar.right.len()], if standing { h } else { w });
-        let thumb = cfg.wallpaper.path.clone().and_then(|path| self.wallpaper_assets(&path, cx).0);
+        let thumb = self.wallpaper_thumb_now(cfg, cx);
         let mut stage = div()
             .relative()
             .w_full()
@@ -401,7 +401,7 @@ impl StudioView {
         let registry = cx.global::<PluginRegistry>();
         let shows = registry.is_enabled(id, &cfg.plugins) && !lane.hides(cfg, id);
         let name = registry.manifest(id).map_or_else(|| id.to_string(), |m| m.display_name());
-        let glyph = plugin_icon(id);
+        let glyph = super::item_icon(id, cx);
         let drag = DragChip::new(id.to_string(), lane, name.clone().into(), glyph, p.primary, p.on_primary);
         let (menu_id, menu_name, own) = (id.to_string(), name.clone(), id.to_string());
         div()

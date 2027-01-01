@@ -45,9 +45,10 @@ use serde_json::{Value, json};
 use super::extras::{Flash, caption, toast};
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, SECTION_H_PX, SMALL_ICON_PX, ViewSet, WASH_SOFT, alpha, duration_short, empty_state, glass_card, glow, header, icon_chip, partner,
+    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, header_h, section_h_px, SMALL_ICON_PX, ViewSet, WASH_SOFT, alpha, duration_short, empty_state, glass_card, glow, header, icon_chip, partner,
     pill_button, readable, redraw_in, section, wash,
 };
+use crate::components::notice::{Level, height, notice};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
@@ -70,12 +71,9 @@ const HERO_CHIP_PX: f32 = 44.0;
 const HERO_NAME_PX: f32 = 17.0;
 const HERO_LINE_GAP_PX: f32 = 3.0;
 const HERO_FILL: (f32, f32) = (0.2, 0.06);
-/// Problem note under the hero: height without and with the operator hint.
-const NOTE_H: f32 = 52.0;
-const NOTE_HINT_H: f32 = 84.0;
-const NOTE_PAD_PX: f32 = 12.0;
-const NOTE_RADIUS_PX: f32 = 14.0;
-const NOTE_FILL_ALPHA: f32 = 0.12;
+/// Lines of a problem, and the height of the command under them.
+const NOTE_LINES: usize = 2;
+const NOTE_HINT_H: f32 = 52.0;
 const HINT_H_PX: f32 = 26.0;
 const HINT_PAD_X_PX: f32 = 10.0;
 /// Exit-node chips: height, padding, gap, rows assumed per this many chips.
@@ -114,9 +112,8 @@ const CHIP_IDLE_ALPHA: f32 = 0.6;
 const SIZE_EPSILON_PX: f32 = 0.5;
 /// Gradient partners fade to this share of the accent's alpha.
 const PARTNER_FADE: f32 = 0.4;
-/// Small glyphs: the copy mark beside addresses, the problem note's alert.
+/// The copy mark beside addresses.
 const COPY_ICON_PX: f32 = 10.0;
-const ALERT_ICON_PX: f32 = 14.0;
 /// Exit-node chip: dot-to-label gap and label size.
 const EXIT_INNER_GAP_PX: f32 = 5.0;
 const EXIT_TEXT_PX: f32 = 11.5;
@@ -305,7 +302,7 @@ fn address(id: impl Into<gpui::ElementId>, ip: &str, palette: &MandaraPalette, c
         .hover(move |s| s.bg(hover.hsla()))
         .font_family(fonts(cx).mono)
         .font_features(tabular_nums())
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .text_color(palette.on_surface_variant.hsla())
         .child(ip.to_string())
         .child(icon("copy", COPY_ICON_PX, palette.on_surface_variant))
@@ -325,14 +322,19 @@ fn hero(s: &Status, busy: Option<&Busy>, palette: &MandaraPalette, cx: &App) -> 
     };
     let (button_label, button_icon, go) = if connected { (t("Disconnect"), "power", Busy::Down) } else if s.backend == Backend::NeedsLogin { (t("Log in"), "user", Busy::Up) } else { (t("Connect"), "power", Busy::Up) };
     let button = if busy.is_some() {
-        div().h(px(super::panel_fx::PILL_H_PX)).px(px(EXIT_CHIP_PAD_X_PX)).row().items_center().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(t("Working…")).into_any_element()
+        div().h(px(super::panel_fx::pill_h_px())).px(px(EXIT_CHIP_PAD_X_PX)).row().items_center().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(t("Working…")).into_any_element()
     } else {
         pill_button("ts-toggle", Some(button_icon), button_label, readable(if connected { palette.urgent_coral } else { palette.primary }, palette), palette, move |_, cx| drop(act(go.clone(), cx))).into_any_element()
     };
     glass_card(palette)
         .h(px(HERO_H))
         .p(px(HERO_PAD_PX))
-        .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, accent.with_alpha(alpha(HERO_FILL, palette)), partner(accent).with_alpha(alpha(HERO_FILL, palette) * PARTNER_FADE)))
+        // Material: a container of its own once it is connected, else a card.
+        .map(|el| match (crate::m3::on(), connected) {
+            (true, true) => el.bg(crate::m3::Tone::primary_container(palette).bg.hsla()),
+            (true, false) => el,
+            _ => el.bg(oklab_gradient(ANGLE_DIAGONAL_DEG, accent.with_alpha(alpha(HERO_FILL, palette)), partner(accent).with_alpha(alpha(HERO_FILL, palette) * PARTNER_FADE))),
+        })
         .row()
         .items_center()
         .gap(px(tokens::MD))
@@ -351,7 +353,7 @@ fn hero(s: &Status, busy: Option<&Busy>, palette: &MandaraPalette, cx: &App) -> 
                         .items_center()
                         .gap(px(tokens::SM))
                         .child(div().size(px(CHIP_DOT_PX)).rounded_full().bg(accent.hsla()).when(connected, |el| el.shadow(vec![glow(accent.with_alpha(DOT_GLOW.0), DOT_GLOW.1, 0.0, 0.0)])))
-                        .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(accent.hsla()).child(state)),
+                        .child(div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(accent.hsla()).child(state)),
                 )
                 // On its own line: beside the state it ran under the button.
                 .when_some(me.and_then(Node::ip), |el, ip| el.child(div().row().child(address("ts-self-ip", ip, palette, cx)))),
@@ -361,43 +363,35 @@ fn hero(s: &Status, busy: Option<&Busy>, palette: &MandaraPalette, cx: &App) -> 
 }
 
 fn problem_note(p: &Problem, palette: &MandaraPalette, cx: &App) -> AnyElement {
-    let coral = readable(palette.urgent_coral, palette);
-    let mono = fonts(cx).mono;
-    div()
-        .p(px(NOTE_PAD_PX))
-        .rounded(px(crate::style::radius(NOTE_RADIUS_PX)))
-        .bg(coral.with_alpha(NOTE_FILL_ALPHA).hsla())
+    let said = notice(Level::Error, p.message.clone()).fixed(NOTE_LINES);
+    if !p.operator {
+        return said.draw(palette).into_any_element();
+    }
+    let command = div()
         .flex()
         .flex_col()
-        .gap(px(tokens::SM))
-        .child(div().row().items_start().gap(px(tokens::SM)).child(icon("alert", ALERT_ICON_PX, coral)).child(div().flex_1().min_w(px(0.0)).text_size(px(text::BODY_S)).clamp_text(2).child(crate::bidi::paragraph(p.message.clone()))))
-        .when(p.operator, |el| {
-            el.child(
-                div()
-                    .row()
-                    .items_center()
-                    .gap(px(tokens::SM))
-                    .child(caption(t("Allow your user once:"), palette))
-                    .child(
-                        div()
-                            .id("ts-operator-hint")
-                            .h(px(HINT_H_PX))
-                            .px(px(HINT_PAD_X_PX))
-                            .rounded_full()
-                            .bg(palette.surface_container_high.hsla())
-                            .row()
-                            .items_center()
-                            .gap(px(tokens::XS))
-                            .cursor_pointer()
-                            .font_family(mono)
-                            .text_size(px(text::LABEL))
-                            .child(ts::OPERATOR_HINT)
-                            .child(icon("copy", COPY_ICON_PX, palette.on_surface_variant))
-                            .on_click(|_, _, cx| copy(ts::OPERATOR_HINT, cx)),
-                    ),
-            )
-        })
-        .into_any_element()
+        .items_start()
+        .gap(px(tokens::XS))
+        .child(caption(t("Allow your user once:"), palette))
+        .child(
+            div()
+                .id("ts-operator-hint")
+                .h(px(HINT_H_PX))
+                .px(px(HINT_PAD_X_PX))
+                .rounded_full()
+                .bg(palette.surface_container_high.hsla())
+                .text_color(palette.on_surface.hsla())
+                .row()
+                .items_center()
+                .gap(px(tokens::XS))
+                .cursor_pointer()
+                .font_family(fonts(cx).mono)
+                .text_size(px(text::label()))
+                .child(ts::OPERATOR_HINT)
+                .child(icon("copy", COPY_ICON_PX, palette.on_surface_variant))
+                .on_click(|_, _, cx| copy(ts::OPERATOR_HINT, cx)),
+        );
+    said.below(command, NOTE_HINT_H).draw(palette).into_any_element()
 }
 
 fn exit_chip(id: usize, label: SharedString, online: bool, active: bool, target: String, palette: &MandaraPalette) -> AnyElement {
@@ -492,7 +486,7 @@ fn peer_row(i: usize, n: &Node, palette: &MandaraPalette, cx: &App) -> AnyElemen
                         .row()
                         .items_center()
                         .gap(px(SECTION_GAP_PX))
-                        .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(n.name.clone()))
+                        .child(div().min_w(px(0.0)).truncate().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(n.name.clone()))
                         .when(n.exit_node, |el| el.child(icon("external", SMALL_ICON_PX, readable(palette.primary, palette)))),
                 )
                 .when_some(n.ip(), |el, ip| el.child(div().row().child(address(("ts-peer-ip", i), ip, palette, cx)))),
@@ -566,7 +560,7 @@ impl View {
         let flash = flash.current(window, cx);
         let p = &self.p;
         let accent = readable(palette.primary, palette);
-        let mut h = PAD * 2.0 + HEADER_H;
+        let mut h = PAD * 2.0 + header_h();
         let (subtitle, body): (String, Vec<AnyElement>) = match status.as_deref() {
             None => {
                 h += GAP + EMPTY_H;
@@ -581,7 +575,7 @@ impl View {
                 };
                 let mut blocks = vec![empty_state(glyph, title.clone(), hint, EMPTY_H, palette).into_any_element()];
                 if matches!(e, Error::NotInstalled) {
-                    h += GAP + super::panel_fx::PILL_H_PX;
+                    h += GAP + super::panel_fx::pill_h_px();
                     blocks.push(pill_button("ts-download", Some("download"), t("Download"), accent, palette, |_, cx| {
                         cx.spawn(async move |cx| {
                             let result = mandara_services::runtime::unblock(|| mandara_services::session::open_uri(DOWNLOAD_URL)).await;
@@ -598,7 +592,7 @@ impl View {
                 let mut blocks = vec![hero(s, busy.as_ref(), palette, cx)];
                 h += GAP + HERO_H;
                 if let Some(pr) = &problem {
-                    h += GAP + if pr.operator { NOTE_HINT_H } else { NOTE_H };
+                    h += GAP + height(NOTE_LINES) + if pr.operator { NOTE_HINT_H } else { 0.0 };
                     blocks.push(problem_note(pr, palette, cx));
                 }
                 let subtitle = match &s.tailnet {
@@ -612,7 +606,7 @@ impl View {
                     let options = s.exit_options().count();
                     if options > 0 {
                         let rows = (options + 1).div_ceil(EXIT_PER_ROW) as f32;
-                        h += GAP + SECTION_H_PX + SECTION_GAP_PX + rows * EXIT_CHIP_H + (rows - 1.0) * EXIT_GAP_PX;
+                        h += GAP + section_h_px() + SECTION_GAP_PX + rows * EXIT_CHIP_H + (rows - 1.0) * EXIT_GAP_PX;
                         blocks.push(div().flex().flex_col().gap(px(SECTION_GAP_PX)).child(section(t("Exit node"), palette, None)).child(exit_picker(s, busy.as_ref(), palette)).into_any_element());
                     }
                     let n = s.peers.len();
@@ -621,7 +615,7 @@ impl View {
                         blocks.push(empty_state("globe", t("No other devices yet"), t("Devices you add to your tailnet appear here"), EMPTY_H, palette).into_any_element());
                     } else {
                         let list_h = (n as f32).min(VISIBLE_ROWS) * (ROW_H + ROW_GAP_PX) - ROW_GAP_PX;
-                        h += GAP + SECTION_H_PX + SECTION_GAP_PX + list_h;
+                        h += GAP + section_h_px() + SECTION_GAP_PX + list_h;
                         let label = tf("Devices · {online} of {total} online", &[("online", &s.online_count()), ("total", &n)]);
                         let rows = s.peers.iter().enumerate().map(|(i, peer)| peer_row(i, peer, palette, cx));
                         let rows = crate::components::lists::items(palette, ROW_GAP_PX, rows);
@@ -651,10 +645,10 @@ impl View {
 /// [`section`] for a formatted label.
 fn section_owned(label: String, palette: &MandaraPalette) -> gpui::Div {
     div()
-        .h(px(SECTION_H_PX))
+        .h(px(section_h_px()))
         .row()
         .items_center()
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.on_surface_variant.hsla())
         .font_features(tabular_nums())
@@ -684,7 +678,7 @@ fn status_json(s: &Status) -> Value {
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Tailscale"), tk("Your tailnet: this device, exit node and peers with their paths"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
         let bar = model_view(None, bar_view, window, cx);
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + EMPTY_H))));
+        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + header_h() + GAP + EMPTY_H))));
         let view = View { p: panel_cx.clone(), size_cell: size_cell.clone() };
         let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }

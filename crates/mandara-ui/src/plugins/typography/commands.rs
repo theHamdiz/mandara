@@ -96,7 +96,7 @@ fn answer(result: Answer, reply: Reply, _: &mut App) {
 /// Answers once the shell draws with the fonts as they are now: what was
 /// done before an error or a stop counts too.
 fn answer_reloaded(result: Answer, reply: Reply, cx: &mut App) {
-    crate::font_library::reload(|c| &c.typography, move |_, cx| answer(result, reply, cx), cx);
+    crate::font_library::reload(|c| c.drawn_typography(), move |_, cx| answer(result, reply, cx), cx);
 }
 
 fn env(cx: &App) -> Env {
@@ -459,7 +459,7 @@ pub(super) fn register(r: &mut PluginRegistry) {
         id,
         CommandSpec::new_output("fonts reload", tk("Use the library's fonts as they are on disk now (Studio does this after installing or removing one)"), |_, cx| {
             let (reply, out) = async_channel::bounded(1);
-            crate::font_library::reload(|c| &c.typography, move |changed, cx| answer(Ok(json!({ "changed": changed })), reply, cx), cx);
+            crate::font_library::reload(|c| c.drawn_typography(), move |changed, cx| answer(Ok(json!({ "changed": changed })), reply, cx), cx);
             Ok(Output::Pending(out))
         })
         // Fonts installed just before the plugin went off are still used.

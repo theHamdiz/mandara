@@ -108,6 +108,13 @@ pub struct ShellConfig {
     /// The bar's customizable right-click menu (`[bar_menu]`).
     #[serde(default)]
     pub bar_menu: crate::bar_menu::BarMenuConfig,
+    /// What the main menu's pages hold (`[main_menu]`).
+    #[serde(default)]
+    pub main_menu: crate::main_menu::MainMenuConfig,
+    /// Buttons of your own (`[bar_buttons.<id>]`). Also kept while there are
+    /// none, so that `mandara msg config set` finds it.
+    #[serde(default)]
+    pub bar_buttons: crate::bar_buttons::BarButtons,
     pub compositor: crate::compositor::CompositorConfig,
     /// Screen colour temperature (`crate::outputs`).
     pub night_light: crate::outputs::NightLightConfig,
@@ -223,6 +230,7 @@ impl ShellConfig {
     pub fn dock_sanitized(&self) -> crate::dock::DockConfig {
         let mut d = self.dock.sanitized();
         d.position = self.dock_position();
+        self.material_dock(&mut d);
         d
     }
 
@@ -1689,8 +1697,8 @@ pub struct BarConfig {
     /// Clicks on empty bar space reach the windows below (no main menu on
     /// right-click there).
     pub click_through: bool,
-    /// What right-clicking empty bar space opens (the main menu, or the
-    /// desktop's menu).
+    /// What right-clicking empty bar space opens (the main menu, the
+    /// desktop's menu, the shortcuts menu, or nothing).
     pub right_click: crate::surfaces::BarRightClick,
     /// A right-click in the gaps of a split bar (between and around its
     /// pills, island or tiles, anywhere in the strip the bar takes along
@@ -1756,6 +1764,9 @@ pub struct BarConfig {
     /// off. Ignored for an id that is not on the bar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub item_capsule: Vec<String>,
+    /// How single items differ from the rest (`[bars.<bar>.item_looks.<id>]`).
+    #[serde(default)]
+    pub item_looks: crate::bar_item_look::ItemLooks,
     /// Colour of the group and item capsules.
     pub capsule_fill: crate::surfaces::BarCapsuleFill,
     /// Strength of the capsule fill (multiplier of its shipped alpha).
@@ -1803,6 +1814,10 @@ pub struct BarConfig {
     /// Items that don't show for now: they stay in their zone, so showing
     /// one again puts it back where it was.
     pub hidden_items: Vec<String>,
+    /// Its form before Material ([`crate::language::BarForm`]), given back
+    /// with another design language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_form: Option<crate::language::BarForm>,
 }
 
 impl BarConfig {
@@ -1904,11 +1919,6 @@ impl BarConfig {
             .clamp(self.item_inset, surfaces::defaults::BAR_ITEM_INSET_PX)
     }
 
-    /// Whether `id` wears a capsule of its own: every item, or just this id.
-    pub fn item_has_capsule(&self, id: &str) -> bool {
-        self.item_capsules || self.item_capsule.iter().any(|c| c == id)
-    }
-
     /// Thickness of the screen frame (0 when it is off). A side bar frames
     /// the other three edges; a flush top or bottom edge frame frames the
     /// edges it doesn't cover (drawn only by the full-width styles).
@@ -1983,6 +1993,7 @@ impl Default for BarConfig {
             font_weight: 0,
             item_capsules: false,
             item_capsule: Vec::new(),
+            item_looks: Default::default(),
             capsule_fill: crate::surfaces::BarCapsuleFill::default(),
             capsule_strength: 1.0,
             capsule_outline: false,
@@ -1990,6 +2001,7 @@ impl Default for BarConfig {
             scroll: crate::surfaces::BarScrollAction::default(),
             middle_click: crate::desktop::Corner::default(),
             item_shape: crate::surfaces::BarItemShape::default(),
+            own_form: None,
             icon_shape: crate::surfaces::BarIconShape::default(),
             icon_fill: crate::surfaces::BarIconFill::default(),
             item_inset: surfaces::defaults::BAR_ITEM_INSET_PX,

@@ -25,8 +25,8 @@ use mandara_i18n::{t, tf, tr};
 use mandara_plugins::PluginManifest;
 use mandara_plugins::extension::{self, Capability};
 use mandara_theme::MandaraPalette;
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
-use mandara_ui::icons::icon;
 use mandara_ui::state::update_config;
 
 use super::StudioView;
@@ -143,14 +143,7 @@ impl StudioView {
         let sees_shell = granted.iter().any(|g| matches!(Capability::parse(g), Ok(Capability::ShellRead(_) | Capability::ShellControl(_))));
         if online && (sees_shell || reads.iter().any(has)) {
             list = list.child(
-                div()
-                    .row()
-                    .items_center()
-                    .gap(px(SPACE_8_PX))
-                    .text_size(px(TEXT_12_PX))
-                    .text_color(p.warning_amber.hsla())
-                    .child(icon("alert", ICON_12_PX, p.warning_amber))
-                    .child(mandara_ui::bidi::paragraph(t("It can also send what it sees to the sites it connects to. Keep both on only for plugins you trust."))),
+                notice(Level::Warning, t("It can also send what it sees to the sites it connects to. Keep both on only for plugins you trust.")).draw(p),
             );
         }
         Some(list.into_any_element())

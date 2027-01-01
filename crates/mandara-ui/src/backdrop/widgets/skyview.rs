@@ -251,7 +251,7 @@ fn globe(w: &SkyWidget, (lat, lon): (f64, f64), has_place: bool, now: &DateTime<
     let key = super::key(("globe", side, t / SECONDS_PER_MINUTE, (lat * PERCENT_F).round() as i64, (lon * PERCENT_F).round() as i64));
     let mut marks = Vec::new();
     let draw = |m: Option<Picture>, ink: InkRole, alpha: f32| m.map(|mask| Mark::new(MarkKind::Mask { x: 0.0, y: 0.0, w: size, h: size, mask }, ink).dim(alpha));
-    marks.extend(draw(sphere_mask(side, key ^ 1, |_, _| 1.0), InkRole::Plate, 1.0));
+    marks.extend(draw(sphere_mask(side, key ^ 1, |_, _| 1.0), InkRole::Ground, 1.0));
     marks.extend(draw(
         sphere_mask(side, key ^ 2, |u, v| {
             let p = to_world(u, v);

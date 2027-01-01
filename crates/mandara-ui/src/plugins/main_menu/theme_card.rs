@@ -299,7 +299,7 @@ pub(super) fn card(
                 .flex_1()
                 .min_w_0()
                 .text_start()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .line_height(px(LABEL_LINE_H))
                 .font_weight(if selected {
                     FontWeight::SEMIBOLD

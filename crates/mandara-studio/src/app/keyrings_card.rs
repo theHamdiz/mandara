@@ -192,6 +192,9 @@ impl KeyringsCard {
     }
 
     fn button(p: &MandaraPalette, id: &'static str, label: String, ic: &'static str, primary: bool) -> gpui::Stateful<gpui::Div> {
+        if mandara_ui::m3::on() {
+            return super::compositor_page::button(id, ic, label, primary, p);
+        }
         use mandara_ui::components::buttons::{Ink, designed};
         // The classic primary fades on hover; the designs deepen its fill.
         let ink = if primary { Ink { bg: Some(p.primary), hover: p.primary.mix(p.on_primary, ALPHA_8), outline: None } } else { Ink { bg: Some(p.surface_container_high), hover: p.surface_container, outline: None } };
@@ -287,7 +290,7 @@ impl KeyringsCard {
 
 impl Render for KeyringsCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = mandara_core::frame_palette(window, cx);
+        let p = mandara_ui::glass::surface_palette(window, cx);
         let mut rows: Vec<AnyElement> = Vec::new();
         match &self.plan {
             None => rows.push(Self::entry(&p, "key", t("Unlock at login").to_string(), t("Checking…").to_string(), false, None)),

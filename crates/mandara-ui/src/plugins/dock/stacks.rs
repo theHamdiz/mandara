@@ -42,6 +42,7 @@ use mandara_core::{SpringConfig, ToGpui};
 use mandara_i18n::{t, tf};
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::glass::Bodied as _;
 use super::sheet::{self, MenuRow, PREVIEW_MAX_BYTES, Sheet, Thumbs};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
@@ -922,7 +923,7 @@ impl StackPopover {
                 .flex()
                 .items_center()
                 .opacity(label_alpha)
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .font_weight(FontWeight::MEDIUM)
                 .truncate()
                 .when(hot, |el| el.bg(accent.hsla()).text_color(on_accent.hsla()))
@@ -988,7 +989,7 @@ impl StackPopover {
             .hover(|s| s.bg(hover))
             .child(icon_el)
             .when(self.names, |el| {
-                el.child(div().w_full().px(px(GRID_NAME_PAD)).text_center().clamp_text(GRID_NAME_LINES).text_size(px(text::LABEL)).line_height(px(GRID_NAME_LINE_H)).when(selected, |el| el.text_color(accent.hsla())).child(crate::bidi::name(name)))
+                el.child(div().w_full().px(px(GRID_NAME_PAD)).text_center().clamp_text(GRID_NAME_LINES).text_size(px(text::label())).line_height(px(GRID_NAME_LINE_H)).when(selected, |el| el.text_color(accent.hsla())).child(crate::bidi::name(name)))
             })
             .on_click(cx.listener(move |this, _, _, cx| this.open_file(i, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -1008,7 +1009,8 @@ pub fn grid_columns(n: usize) -> usize {
 
 impl Render for StackPopover {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
+        let behind = crate::glass::behind_whole(&palette, window, cx);
         let f = crate::fonts::fonts(cx);
         let vp = window.viewport_size();
         let screen = (f32::from(vp.width), f32::from(vp.height));
@@ -1083,7 +1085,7 @@ impl Render for StackPopover {
                                 .when(selected, |el| el.bg(accent.with_alpha(SELECTED_ALPHA).hsla()))
                                 .hover(|s| s.bg(hover))
                                 .child(icon_el)
-                                .child(div().flex_1().min_w(px(0.0)).text_start().truncate().text_size(px(text::BODY_S)).child(e.name.clone()))
+                                .child(div().flex_1().min_w(px(0.0)).text_start().truncate().text_size(px(text::body_s())).child(e.name.clone()))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_file(i, cx)))
                                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                                     cx.stop_propagation();
@@ -1097,7 +1099,7 @@ impl Render for StackPopover {
             }
             if shown.is_empty() {
                 let msg = if self.files.is_empty() { t("This folder is empty").to_string() } else { tf("No files match “{query}”", &[("query", &self.filter)]) };
-                body = body.child(div().p(px(ROW_PAD)).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(msg));
+                body = body.child(div().p(px(ROW_PAD)).text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(msg));
             }
             // A thin scrollbar once the files overflow.
             let (offset, max) = (f32::from(self.scroll.offset().y).abs(), f32::from(self.scroll.max_offset().y));
@@ -1114,9 +1116,9 @@ impl Render for StackPopover {
                 .row()
                 .items_center()
                 .gap(px(ROW_GAP))
-                .child(icon("folder", text::TITLE, accent))
-                .child(div().flex_1().min_w(px(0.0)).text_start().truncate().font_weight(FontWeight::SEMIBOLD).text_size(px(text::TITLE)).child(title))
-                .when(!self.filter.is_empty(), |el| el.child(div().px(px(FILTER_PAD)).h(px(FILTER_H)).rounded_full().row().items_center().gap(px(FILTER_GAP)).bg(accent.with_alpha(SELECTED_ALPHA).hsla()).text_size(px(text::LABEL)).child(icon("search", text::LABEL, accent)).child(self.filter.clone())))
+                .child(icon("folder", text::title(), accent))
+                .child(div().flex_1().min_w(px(0.0)).text_start().truncate().font_weight(FontWeight::SEMIBOLD).text_size(px(text::title())).child(title))
+                .when(!self.filter.is_empty(), |el| el.child(div().px(px(FILTER_PAD)).h(px(FILTER_H)).rounded_full().row().items_center().gap(px(FILTER_GAP)).bg(accent.with_alpha(SELECTED_ALPHA).hsla()).text_size(px(text::label())).child(icon("search", text::label(), accent)).child(self.filter.clone())))
                 .child(
                     div()
                         .id("stack-open-folder")
@@ -1130,9 +1132,9 @@ impl Render for StackPopover {
                         .bg(wash(WASH_SOFT, &palette).hsla())
                         .hover(|s| s.bg(hover))
                         .text_color(accent.hsla())
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(icon(crate::bidi::dir_icon("external"), text::BODY_S, accent))
+                        .child(icon(crate::bidi::dir_icon("external"), text::body_s(), accent))
                         .child(t("Open in Files"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             open_path(&dir, cx);
@@ -1165,7 +1167,7 @@ impl Render for StackPopover {
                     .opacity(p.clamp(0.0, 1.0).sqrt())
                     .rounded(px(crate::style::radius(radius)))
                     .overflow_hidden()
-                    .bg(fill.hsla())
+                    .bodied(behind.as_ref(), crate::style::radius(radius), fill.hsla())
                     .shadow(sheet::panel_shadow(&palette, p))
                     .on_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                         if this.menu.take().is_some() {
@@ -1177,7 +1179,7 @@ impl Render for StackPopover {
         }
         if let Some((_, at)) = self.menu {
             let on: sheet::MenuHandler<Self> = Rc::new(|this, row, _, cx| this.run_menu(row, cx));
-            root = root.child(sheet::item_menu(Self::menu_rows(), at, screen, &palette, fill, on, cx));
+            root = root.child(sheet::item_menu(Self::menu_rows(), at, screen, &palette, behind.as_ref(), fill, on, cx));
         }
         root
     }

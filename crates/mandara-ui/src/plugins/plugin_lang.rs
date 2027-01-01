@@ -23,7 +23,7 @@ use mandara_plugins::{ArgKind, ArgSpec, CommandSpec};
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
-use super::panel_fx::{PILL_H_PX, pill_button, readable};
+use super::panel_fx::{pill_h_px, pill_button, readable};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{text, tokens};
@@ -144,7 +144,7 @@ pub fn peek_bar(id: &'static str, offset: i64, here: SharedString, away: Option<
         let step = step.clone();
         div()
             .id(key)
-            .h(px(PILL_H_PX))
+            .h(px(pill_h_px()))
             .px(px(tokens::SM))
             .flex_none()
             .rounded_full()
@@ -153,15 +153,15 @@ pub fn peek_bar(id: &'static str, offset: i64, here: SharedString, away: Option<
             .gap(px(tokens::XS))
             .cursor_pointer()
             .hover(move |s| s.bg(ink.with_alpha(crate::kit::alpha::HOVER).hsla()))
-            .text_size(px(text::LABEL))
+            .text_size(px(text::label()))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(ink.hsla())
-            .when(start, |el| el.child(icon(crate::bidi::dir_icon(glyph), text::LABEL + 1.0, ink)).child(t(label)))
-            .when(!start, |el| el.child(t(label)).child(icon(crate::bidi::dir_icon(glyph), text::LABEL + 1.0, ink)))
+            .when(start, |el| el.child(icon(crate::bidi::dir_icon(glyph), text::label() + 1.0, ink)).child(t(label)))
+            .when(!start, |el| el.child(t(label)).child(icon(crate::bidi::dir_icon(glyph), text::label() + 1.0, ink)))
             .on_click(move |_, _, cx| step(by, cx))
     };
     let middle: AnyElement = if offset == 0 {
-        div().flex_1().min_w(px(0.0)).flex().justify_center().text_size(px(text::LABEL)).text_color(ink.hsla()).child(div().min_w(px(0.0)).truncate().child(here)).into_any_element()
+        div().flex_1().min_w(px(0.0)).flex().justify_center().text_size(px(text::label())).text_color(ink.hsla()).child(div().min_w(px(0.0)).truncate().child(here)).into_any_element()
     } else {
         let step = step.clone();
         let back = pill_button((id, 2usize), Some("undo"), t(back), readable(tint, palette), palette, move |_, cx| step(-offset, cx));
@@ -172,7 +172,7 @@ pub fn peek_bar(id: &'static str, offset: i64, here: SharedString, away: Option<
             .items_center()
             .justify_center()
             .gap(px(tokens::SM))
-            .when_some(away, |el, a| el.child(div().min_w(px(0.0)).truncate().text_size(px(text::LABEL)).text_color(ink.hsla()).child(a)))
+            .when_some(away, |el, a| el.child(div().min_w(px(0.0)).truncate().text_size(px(text::label())).text_color(ink.hsla()).child(a)))
             .child(back)
             .into_any_element()
     };

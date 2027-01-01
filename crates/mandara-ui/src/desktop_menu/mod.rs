@@ -30,7 +30,7 @@ use std::time::Duration;
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
 use gpui::{
-    App, AppContext as _, Context, Div, FocusHandle, FontWeight, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render, SharedString,
+    App, AppContext as _, Context, Div, FocusHandle, FontWeight, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Window, WindowHandle, div, prelude::FluentBuilder as _, px,
 };
 use mandara_config::ShellConfig;
@@ -40,6 +40,7 @@ use mandara_core::{FrameClock, SpringConfig, SpringValue, SurfaceRole, ToGpui};
 use mandara_i18n::{t, tf, tk};
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::glass::Bodied as _;
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::text;
@@ -53,18 +54,38 @@ pub mod ring_geom;
 // ── Metrics ──────────────────────────────────────────────────────────────
 
 /// Main card and flyout widths.
-pub const MENU_W: f32 = 300.0;
-pub const SUB_W: f32 = 244.0;
+pub fn menu_w() -> f32 {
+    crate::m3::or(300.0, 320.0)
+}
+pub fn sub_w() -> f32 {
+    crate::m3::or(244.0, 272.0)
+}
 /// Row height, card padding, separator band and corner radii.
-const ROW_H: f32 = 32.0;
-const PAD: f32 = 6.0;
-const SEP_H: f32 = 9.0;
-const RADIUS: f32 = 14.0;
-const ROW_RADIUS: f32 = 9.0;
+fn row_h() -> f32 {
+    crate::m3::or(32.0, 44.0)
+}
+fn pad() -> f32 {
+    crate::m3::or(6.0, 8.0)
+}
+fn sep_h() -> f32 {
+    crate::m3::or(9.0, 17.0)
+}
+fn radius() -> f32 {
+    crate::m3::or(14.0, 20.0)
+}
+fn row_radius() -> f32 {
+    crate::m3::or(9.0, 12.0)
+}
 /// Inner row padding, icon-label gap and glyph size.
-const ROW_PAD: f32 = 10.0;
-const ROW_GAP: f32 = 10.0;
-const GLYPH: f32 = 15.0;
+fn row_pad() -> f32 {
+    crate::m3::or(10.0, 12.0)
+}
+fn row_gap() -> f32 {
+    crate::m3::or(10.0, 12.0)
+}
+fn glyph_px() -> f32 {
+    crate::m3::or(15.0, 20.0)
+}
 /// Distance from the pointer, and least distance from the screen edges.
 const POINTER_GAP: f32 = 2.0;
 const EDGE: f32 = 8.0;
@@ -454,13 +475,26 @@ pub fn add_tree(cx: &App) -> Vec<(Entry, Vec<Entry>)> {
 /// Card height of `entries`.
 pub fn height(entries: &[Entry]) -> f32 {
     let seps = entries.windows(2).filter(|w| w[0].group != w[1].group).count() as f32;
-    PAD * 2.0 + entries.len() as f32 * ROW_H + seps * SEP_H
+    pad() * 2.0 + entries.len() as f32 * row_h() + seps * sep_h()
+}
+
+/// The most of a menu a display `screen_h` high has room for; the rest
+/// scrolls.
+pub fn room(screen_h: f32) -> f32 {
+    (screen_h - 2.0 * EDGE).max(row_h())
+}
+
+/// Scrolls row `i` of a menu into view.
+fn reveal(scroll: &ScrollHandle, entries: &[Entry], i: Option<usize>) {
+    if let Some(i) = i {
+        scroll.scroll_to_item(i + entries.windows(2).take(i).filter(|w| w[0].group != w[1].group).count());
+    }
 }
 
 /// Top of row `i` inside its card.
 pub fn row_top(entries: &[Entry], i: usize) -> f32 {
     let seps = entries.windows(2).take(i).filter(|w| w[0].group != w[1].group).count() as f32;
-    PAD + i as f32 * ROW_H + seps * SEP_H
+    pad() + i as f32 * row_h() + seps * sep_h()
 }
 
 /// Where a `w × h` card opens for a pointer at `at` on a `screen`: below
@@ -489,7 +523,7 @@ pub fn place(at: (f32, f32), (w, h): (f32, f32), screen: (f32, f32), rtl: bool, 
 /// Where the flyout of the row at `row_y` (screen px) of a card at `card_x`
 /// sits: beside the card on the reading side, flipped near an edge.
 pub fn place_sub(card_x: f32, row_y: f32, (w, h): (f32, f32), screen: (f32, f32), rtl: bool) -> (f32, f32) {
-    let right = card_x + MENU_W + SUB_GAP;
+    let right = card_x + menu_w() + SUB_GAP;
     let left = card_x - SUB_GAP - w;
     let x = if rtl {
         if left >= EDGE { left } else { right }
@@ -498,7 +532,7 @@ pub fn place_sub(card_x: f32, row_y: f32, (w, h): (f32, f32), screen: (f32, f32)
     } else {
         left
     };
-    let y = (row_y - PAD).min(screen.1 - EDGE - h).max(EDGE);
+    let y = (row_y - pad()).min(screen.1 - EDGE - h).max(EDGE);
     (x.min(screen.0 - EDGE - w).max(EDGE), y)
 }
 
@@ -510,58 +544,71 @@ pub type OnHover<V> = Rc<dyn Fn(&mut V, usize, &mut Context<V>)>;
 
 /// The glass a menu card sits on.
 pub fn glass(palette: &MandaraPalette) -> Color {
+    if crate::m3::on() {
+        return crate::m3::menu_fill(palette);
+    }
     crate::shell::frame_color(palette).with_alpha(GLASS_ALPHA)
 }
 
 /// A menu card (glass, sheen, specular rim, elevation at openness `p`)
 /// with its rows; the caller positions it. `key` keeps element ids apart
-/// when two cards are shown (a flyout).
+/// when two cards are shown (a flyout). One taller than `most` scrolls.
 #[allow(clippy::too_many_arguments)]
-pub fn card<V: 'static>(key: &'static str, entries: &[Entry], hover: Option<usize>, width: f32, p: f32, palette: &MandaraPalette, cx: &mut Context<V>, on_pick: OnRow<V>, on_hover: OnHover<V>) -> Div {
+pub fn card<V: 'static>(key: &'static str, entries: &[Entry], hover: Option<usize>, (width, most): (f32, f32), scroll: &ScrollHandle, p: f32, palette: &MandaraPalette, behind: Option<&crate::glass::Behind>, cx: &mut Context<V>, on_pick: OnRow<V>, on_hover: OnHover<V>) -> Div {
     let base = glass(palette);
-    let (lift, drop) = SHEEN;
+    let (lift, drop) = if crate::m3::on() { (0.0, 0.0) } else { SHEEN };
     let mut shadow = elevation(palette, p);
-    shadow.extend(rim(palette));
-    let mut list = div().flex().flex_col();
+    if behind.is_none() && !crate::m3::on() {
+        shadow.extend(rim(palette));
+    }
+    let whole = height(entries);
+    let mut list = div().id((key, usize::MAX)).size_full().flex().flex_col().when(whole > most, |el| el.overflow_y_scroll().track_scroll(scroll).scroll_fade(px(row_h() / 2.0)));
     for (i, e) in entries.iter().enumerate() {
         if i > 0 && entries[i - 1].group != e.group {
-            list = list.child(div().h(px(SEP_H)).flex().items_center().px(px(ROW_PAD)).child(div().w_full().h(px(1.0)).bg(palette.on_surface.with_alpha(DIVIDER_ALPHA).hsla())));
+            list = list.child(div().flex_none().h(px(sep_h())).flex().items_center().px(px(row_pad())).child(div().w_full().h(px(1.0)).bg(palette.on_surface.with_alpha(DIVIDER_ALPHA).hsla())));
         }
-        list = list.child(row(key, i, e, hover == Some(i), palette, cx, on_pick.clone(), on_hover.clone()));
+        list = list.child(row(key, i, e, hover == Some(i), behind.is_some(), palette, cx, on_pick.clone(), on_hover.clone()));
     }
     div()
         .w(px(width))
-        .h(px(height(entries)))
-        .p(px(PAD))
-        .rounded(px(crate::style::radius(RADIUS)))
-        .bg(mandara_core::oklab_gradient(ANGLE_DOWN_DEG, base.lighten(lift), base.lighten(drop)))
+        .h(px(whole.min(most)))
+        .p(px(pad()))
+        .rounded(px(crate::style::radius(radius())))
+        .bodied(behind, crate::style::radius(radius()), mandara_core::oklab_gradient(ANGLE_DOWN_DEG, base.lighten(lift), base.lighten(drop)))
         .shadow(shadow)
         .overflow_hidden()
         .child(list)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn row<V: 'static>(key: &'static str, i: usize, e: &Entry, hovered: bool, palette: &MandaraPalette, cx: &mut Context<V>, on_pick: OnRow<V>, on_hover: OnHover<V>) -> impl IntoElement {
+fn row<V: 'static>(key: &'static str, i: usize, e: &Entry, hovered: bool, clear: bool, palette: &MandaraPalette, cx: &mut Context<V>, on_pick: OnRow<V>, on_hover: OnHover<V>) -> impl IntoElement {
     let accent = readable(palette.primary, palette);
     let fg = if e.danger { palette.urgent_coral } else { palette.on_surface };
+    let material = crate::m3::on();
     let glyph = if e.danger {
         palette.urgent_coral
+    } else if material {
+        palette.on_surface_variant
     } else if hovered && e.enabled {
         accent
     } else {
         palette.on_surface_variant
     };
     let hot = hovered && e.enabled;
-    let tint = glass(palette).mix(if e.danger { palette.urgent_coral } else { accent }, HOVER_TINT).with_alpha(1.0);
+    let wash = if e.danger { palette.urgent_coral } else { accent };
+    let tint = if material {
+        crate::m3::menu_hover(palette, fg)
+    } else if clear { wash.with_alpha(HOVER_TINT) } else { glass(palette).mix(wash, HOVER_TINT).with_alpha(1.0) };
     let hint = e.hint.as_ref().map(|h| hint_el(h, palette));
     div()
         .id((key, i))
-        .h(px(ROW_H))
-        .px(px(ROW_PAD))
-        .rounded(px(crate::style::radius(ROW_RADIUS)))
+        .flex_none()
+        .h(px(row_h()))
+        .px(px(row_pad()))
+        .rounded(px(crate::style::radius(row_radius())))
         .row()
         .items_center()
-        .gap(px(ROW_GAP))
+        .gap(px(row_gap()))
         .when(hot, |el| el.bg(tint.hsla()))
         .when(!e.enabled, |el| el.opacity(DISABLED_ALPHA))
         .when(e.enabled, |el| el.cursor_pointer())
@@ -571,16 +618,16 @@ fn row<V: 'static>(key: &'static str, i: usize, e: &Entry, hovered: bool, palett
             }
         }))
         .when(e.enabled, |el| el.on_click(cx.listener(move |this, _, window, cx| on_pick(this, i, window, cx))))
-        .child(icon(e.icon, GLYPH, glyph))
-        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY)).text_color(fg.hsla()).when(hot, |el| el.font_weight(FontWeight::MEDIUM)).child(e.label.clone()))
+        .child(icon(e.icon, glyph_px(), glyph))
+        .child(div().flex_1().min_w(px(0.0)).truncate().text_color(fg.hsla()).map(|el| if material { crate::m3::menu_text(el) } else { el.text_size(px(text::body())).when(hot, |el| el.font_weight(FontWeight::MEDIUM)) }).child(e.label.clone()))
         .children(hint)
-        .when(e.submenu, |el| el.child(icon(crate::bidi::dir_icon("chevron-right"), GLYPH, if hot { accent } else { palette.on_surface_variant })))
+        .when(e.submenu, |el| el.child(icon(crate::bidi::dir_icon("chevron-right"), glyph_px(), if hot && !material { accent } else { palette.on_surface_variant })))
 }
 
 pub(super) fn hint_el(h: &Hint, palette: &MandaraPalette) -> gpui::AnyElement {
     let dim = palette.on_surface_variant.with_alpha(HINT_ALPHA);
     match h {
-        Hint::Text(s) => div().flex_none().text_size(px(text::LABEL)).text_color(dim.hsla()).font_features(crate::fonts::tabular_nums()).child(s.clone()).into_any_element(),
+        Hint::Text(s) => div().flex_none().text_size(px(text::label())).text_color(dim.hsla()).font_features(crate::fonts::tabular_nums()).child(s.clone()).into_any_element(),
         Hint::Keys(keys) => div()
             .flex_none()
             .ltr_row()
@@ -593,7 +640,7 @@ pub(super) fn hint_el(h: &Hint, palette: &MandaraPalette) -> gpui::AnyElement {
                     .bg(palette.on_surface.with_alpha(KEY_ALPHA).hsla())
                     .flex()
                     .items_center()
-                    .text_size(px(text::LABEL))
+                    .text_size(px(text::label()))
                     .text_color(dim.hsla())
                     .child(k)
             }))
@@ -685,6 +732,9 @@ pub struct DesktopMenu {
     sub_hover: Option<usize>,
     sub_open: SpringValue<f32>,
     sub_clock: FrameClock,
+    /// Where menus taller than the display are scrolled to.
+    scroll: ScrollHandle,
+    sub_scroll: ScrollHandle,
     focus: FocusHandle,
     sheet: Sheet,
 }
@@ -756,9 +806,14 @@ impl DesktopMenu {
                 self.sub_hover = None;
             }
             "escape" => self.sheet.close(),
-            "up" | "down" if self.sub && self.sub_hover.is_some() => self.sub_hover = step(self.sub_hover, add_entries(cx).len(), key == "up"),
+            "up" | "down" if self.sub && self.sub_hover.is_some() => {
+                let rows = add_entries(cx);
+                self.sub_hover = step(self.sub_hover, rows.len(), key == "up");
+                reveal(&self.sub_scroll, &rows, self.sub_hover);
+            }
             "up" | "down" => {
                 self.hover = step(self.hover, self.entries.len(), key == "up");
+                reveal(&self.scroll, &self.entries, self.hover);
                 self.sub = false;
             }
             k if k == open_key && self.hover.is_some() && self.hover == self.add_row() => {
@@ -782,7 +837,8 @@ impl DesktopMenu {
 
 impl Render for DesktopMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
+        let behind = crate::glass::behind_whole(&palette, window, cx);
         let f = crate::fonts::fonts(cx);
         let rtl = crate::bidi::rtl();
         let vp = window.viewport_size();
@@ -791,12 +847,13 @@ impl Render for DesktopMenu {
         if self.sheet.gone() {
             return div().into_any_element();
         }
-        let h = height(&self.entries);
-        let ((x, y), down) = place(self.at, (MENU_W, h), screen, rtl, false);
+        let most = room(screen.1);
+        let h = height(&self.entries).min(most);
+        let ((x, y), down) = place(self.at, (menu_w(), h), screen, rtl, false);
         let slide = (1.0 - p.clamp(0.0, 1.0)) * OPEN_SLIDE * if down { -1.0 } else { 1.0 };
         let on_pick: OnRow<Self> = Rc::new(|this, i, window, cx| this.pick(i, window, cx));
         let on_hover: OnHover<Self> = Rc::new(|this, i, cx| this.hover_main(i, cx));
-        let main = card("desktop-menu-row", &self.entries, self.hover, MENU_W, p, &palette, cx, on_pick, on_hover);
+        let main = card("desktop-menu-row", &self.entries, self.hover, (menu_w(), most), &self.scroll, p, &palette, behind.as_ref(), cx, on_pick, on_hover);
 
         // The flyout follows its own (quicker) spring.
         let reduce = mandara_core::spring::motion_profile().reduce;
@@ -809,11 +866,14 @@ impl Render for DesktopMenu {
             self.sub_clock.idle();
         }
         let q = self.sub_open.value().clamp(0.0, 1.0);
+        if q == 0.0 {
+            self.sub_scroll.set_offset(Default::default());
+        }
         let sub = (q > 0.0).then(|| {
             let rows = add_entries(cx);
-            let sh = height(&rows);
-            let row_y = y + self.add_row().map_or(0.0, |i| row_top(&self.entries, i));
-            let (sx, sy) = place_sub(x, row_y, (SUB_W, sh), screen, rtl);
+            let sh = height(&rows).min(most);
+            let row_y = y + self.add_row().map_or(0.0, |i| row_top(&self.entries, i)) + f32::from(self.scroll.offset().y);
+            let (sx, sy) = place_sub(x, row_y, (sub_w(), sh), screen, rtl);
             let toward = if sx < x { 1.0 } else { -1.0 };
             let pick: OnRow<Self> = Rc::new(|this, i, window, cx| this.pick_sub(i, window, cx));
             let hover: OnHover<Self> = Rc::new(|this, i, cx| {
@@ -822,7 +882,7 @@ impl Render for DesktopMenu {
                     cx.notify();
                 }
             });
-            card("desktop-menu-sub", &rows, self.sub_hover, SUB_W, q, &palette, cx, pick, hover)
+            card("desktop-menu-sub", &rows, self.sub_hover, (sub_w(), most), &self.sub_scroll, q, &palette, behind.as_ref(), cx, pick, hover)
                 .id("desktop-menu-sub")
                 .occlude()
                 .absolute()
@@ -941,7 +1001,7 @@ fn open_with(output: &str, at: (f32, f32), known: Option<(f32, f32)>, held: bool
             cx.new(|cx| {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
-                DesktopMenu { output, at, size, entries, hover: None, sub: false, sub_hover: None, sub_open: SpringValue::new(0.0, SUB_SPRING), sub_clock: FrameClock::new(), focus, sheet: Sheet::new(OPEN_SPRING) }
+                DesktopMenu { output, at, size, entries, hover: None, sub: false, sub_hover: None, sub_open: SpringValue::new(0.0, SUB_SPRING), sub_clock: FrameClock::new(), scroll: ScrollHandle::new(), sub_scroll: ScrollHandle::new(), focus, sheet: Sheet::new(OPEN_SPRING) }
             })
         })
         .map(Shown::Classic)
@@ -1023,7 +1083,7 @@ mod tests {
         // Groups are contiguous: one hairline per change.
         let changes = e.windows(2).filter(|w| w[0].group != w[1].group).count();
         assert_eq!(changes, 4);
-        assert!(height(&e) > e.len() as f32 * ROW_H);
+        assert!(height(&e) > e.len() as f32 * row_h());
     }
 
     /// Every built-in "Add widget" kind (all plugins on). Third-party or
@@ -1107,6 +1167,17 @@ mod tests {
         assert_eq!(menu_surface_size(None, || (0.0, 0.0)), (MIN_SURFACE_SIDE, MIN_SURFACE_SIDE));
     }
 
+    /// However many rows, a menu ends above the display's edge.
+    #[test]
+    fn a_menu_never_leaves_the_display() {
+        let long = 2000.0_f32;
+        for h in [480.0, 720.0, 1080.0] {
+            let most = long.min(room(h));
+            let ((_, y), _) = place((300.0, h - 20.0), (200.0, most), (1280.0, h), false, false);
+            assert!(y >= EDGE && y + most <= h - EDGE, "{h}: {y} + {most}");
+        }
+    }
+
     #[test]
     fn the_card_stays_on_screen_and_mirrors() {
         let screen = (1000.0, 800.0);
@@ -1118,7 +1189,7 @@ mod tests {
         // Right to left: it opens to the left of the pointer.
         let ((x, _), _) = place((500.0, 100.0), (200.0, 300.0), screen, true, false);
         assert!(x + 200.0 <= 500.0);
-        let (sx, _) = place_sub(700.0, 100.0, (SUB_W, 200.0), screen, false);
-        assert!(sx + SUB_W <= 700.0, "no room on the right: the flyout goes left");
+        let (sx, _) = place_sub(700.0, 100.0, (sub_w(), 200.0), screen, false);
+        assert!(sx + sub_w() <= 700.0, "no room on the right: the flyout goes left");
     }
 }

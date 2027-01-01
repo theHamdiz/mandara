@@ -32,7 +32,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::SharedString;
-use gpui::{AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled, UniformListScrollHandle, div, prelude::FluentBuilder as _, px, size, uniform_list};
+use gpui::{AnyElement, App, Bounds, FontWeight, InteractiveElement as _, IntoElement, ParentElement, StatefulInteractiveElement as _, Styled, UniformListScrollHandle, div, prelude::FluentBuilder as _, px, size, uniform_list};
 use mandara_config::ShellConfig;
 use mandara_config::bar_display::{BarDisplay, NETWORK_BAR_WIDTH, NETWORK_BAR_WIDTH_RANGE, NetworkBar};
 use mandara_core::{ToGpui, oklab_gradient};
@@ -45,7 +45,7 @@ use serde_json::json;
 
 use super::bar_chip;
 use super::panel_fx::{
-    self, ANGLE_DIAGONAL_DEG, Cached, HEADER_H, PanelShape, SECTION_H_PX, WASH_SOFT, empty_state, header, partner, percent_text, pill_button, readable, section,
+    self, ANGLE_DIAGONAL_DEG, Cached, header_h, PanelShape, section_h_px, WASH_SOFT, empty_state, header, partner, percent_text, pill_button, readable, section,
     signal_bars, wash,
 };
 use super::settings_cache::{ConfigSettings, SettingsCache};
@@ -58,6 +58,8 @@ use crate::icons::icon;
 use crate::kit::{icon_button, reveal, reveal_box, text};
 use crate::state::update_config;
 use crate::widgets::system::format_bytes;
+
+mod material;
 
 pub const ID: &str = "network";
 
@@ -133,6 +135,10 @@ const RATE_ARROW_GAP_PX: f32 = 4.0;
 
 // Access point rows.
 const ROW_PAD_X_PX: f32 = 10.0;
+/// End padding on rows: keeps the trailing Connect control and VPN switch
+/// clear of the scrollbar beside them. One lane: the sections' own bar takes
+/// its room from the list's width.
+const ROW_END_PAD_PX: f32 = ROW_PAD_X_PX.max(crate::scrollbar::HIT_W_PX + crate::kit::tokens::XS);
 const ROW_RADIUS_PX: f32 = 12.0;
 const ROW_GAP_PX: f32 = 12.0;
 const ROW_BARS_W_PX: f32 = 18.0;
@@ -183,6 +189,21 @@ fn send(cx: &mut App, command: NetworkCommand) {
     if let Some(s) = hub(cx).read(cx).network_service.clone() {
         s.send(command);
     }
+}
+
+/// Joins `ssid`, and says so when that fails.
+fn join(ssid: String, cx: &mut App) {
+    let Some(service) = hub(cx).read(cx).network_service.clone() else { return };
+    let answer = service.request(NetworkCommand::Connect { ssid: ssid.clone(), password: None });
+    cx.spawn(async move |cx| {
+        if let Ok(Err(why)) = answer.recv().await {
+            cx.update(|cx| {
+                let summary = tf("Couldn't connect to {host}", &[("host", &ssid)]);
+                super::notifications::send(cx, mandara_services::NotificationCommand::Post { app: t("Network").into(), icon: "wifi-off".into(), summary, body: why });
+            });
+        }
+    })
+    .detach();
 }
 
 /// A small pill switch (shared with other plugins).
@@ -421,8 +442,10 @@ fn vpn_row(i: usize, vpn: &VpnInfo, vpns: &Rc<RefCell<Vpns>>, view: gpui::Entity
     let (vpn, vpns) = (vpn.clone(), vpns.clone());
     div()
         .id(("vpn", i))
+        .w_full()
         .h(px(ROW_H))
-        .px(px(ROW_PAD_X_PX))
+        .pad_start(px(ROW_PAD_X_PX))
+        .pad_end(px(ROW_END_PAD_PX))
         .rounded(px(crate::components::lists::radius(crate::style::radius(ROW_RADIUS_PX))))
         .row()
         .items_center()
@@ -436,10 +459,10 @@ fn vpn_row(i: usize, vpn: &VpnInfo, vpns: &Rc<RefCell<Vpns>>, view: gpui::Entity
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).truncate().child(vpn.name.clone()))
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).truncate().child(vpn.name.clone()))
                 .child(
                     div()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(if error.is_some() { palette.urgent_coral.hsla() } else { palette.on_surface_variant.hsla() })
                         .truncate()
                         .child(format!("{} · {status}", vpn_kind_label(&vpn.kind))),
@@ -462,15 +485,8 @@ fn subtitle(state: &NetworkState) -> &'static str {
     }
 }
 
-fn hero(state: &NetworkState, rates: &mut Rates, palette: &MandaraPalette, radius: f32) -> AnyElement {
-    let accent = readable(palette.primary, palette);
-    let connected = matches!(state.connectivity, Connectivity::Wifi | Connectivity::Ethernet);
-    let tone = |c: mandara_theme::Color, l: f32, (share, cap): (f32, f32)| c.with_lightness(l).with_chroma((c.chroma() * share).min(cap));
-    let (bg_a, bg_b) = if palette.is_dark {
-        (tone(palette.primary, HERO_DARK_L.0, HERO_DARK_CHROMA.0), tone(palette.tertiary, HERO_DARK_L.1, HERO_DARK_CHROMA.1))
-    } else {
-        (tone(palette.primary, HERO_LIGHT_L.0, HERO_LIGHT_CHROMA.0), tone(palette.tertiary, HERO_LIGHT_L.1, HERO_LIGHT_CHROMA.1))
-    };
+/// The connection's name, and what there is to say about it.
+fn connection_words(state: &NetworkState) -> (SharedString, SharedString) {
     let active_ap = state.access_points.iter().find(|a| a.active);
     let (title, detail): (SharedString, SharedString) = match state.connectivity {
         Connectivity::Wifi => (
@@ -499,6 +515,19 @@ fn hero(state: &NetworkState, rates: &mut Rates, palette: &MandaraPalette, radiu
             parts.join(" · ").into()
         }
     };
+    (title, detail)
+}
+
+fn hero(state: &NetworkState, rates: &mut Rates, palette: &MandaraPalette, radius: f32) -> AnyElement {
+    let accent = readable(palette.primary, palette);
+    let connected = matches!(state.connectivity, Connectivity::Wifi | Connectivity::Ethernet);
+    let tone = |c: mandara_theme::Color, l: f32, (share, cap): (f32, f32)| c.with_lightness(l).with_chroma((c.chroma() * share).min(cap));
+    let (bg_a, bg_b) = if palette.is_dark {
+        (tone(palette.primary, HERO_DARK_L.0, HERO_DARK_CHROMA.0), tone(palette.tertiary, HERO_DARK_L.1, HERO_DARK_CHROMA.1))
+    } else {
+        (tone(palette.primary, HERO_LIGHT_L.0, HERO_LIGHT_CHROMA.0), tone(palette.tertiary, HERO_LIGHT_L.1, HERO_LIGHT_CHROMA.1))
+    };
+    let (title, detail) = connection_words(state);
     let glyph = div()
         .size(px(HERO_GLYPH_PX))
         .flex_none()
@@ -545,7 +574,7 @@ fn hero(state: &NetworkState, rates: &mut Rates, palette: &MandaraPalette, radiu
                 .flex_col()
                 .gap(px(HERO_LINE_GAP_PX))
                 .child(div().text_size(px(HERO_TITLE_PX)).font_weight(FontWeight::SEMIBOLD).truncate().child(title))
-                .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).truncate().child(detail))
+                .child(div().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).truncate().child(detail))
                 .when(show_rates, |el| {
                     el.child(
                         div()
@@ -553,7 +582,7 @@ fn hero(state: &NetworkState, rates: &mut Rates, palette: &MandaraPalette, radiu
                             .row()
                             .gap(px(RATES_GAP_PX))
                             .font_features(tabular_nums())
-                            .text_size(px(text::LABEL))
+                            .text_size(px(text::label()))
                             .text_color(palette.on_surface_variant.hsla())
                             .child(div().row().items_center().gap(px(RATE_ARROW_GAP_PX)).child(div().text_color(accent.hsla()).child("↓")).child(down))
                             .child(div().row().items_center().gap(px(RATE_ARROW_GAP_PX)).child(div().text_color(readable(palette.tertiary, palette).hsla()).child("↑")).child(up)),
@@ -564,41 +593,53 @@ fn hero(state: &NetworkState, rates: &mut Rates, palette: &MandaraPalette, radiu
         .into_any_element()
 }
 
-fn ap_row(i: usize, ap: &AccessPoint, palette: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+/// `on_children` lets a test read the laid-out Connect child's bounds without
+/// adding a flex child to the row.
+fn ap_row(
+    i: usize,
+    ap: &AccessPoint,
+    palette: &MandaraPalette,
+    on_children: Option<Box<dyn Fn(Vec<Bounds<gpui::Pixels>>, &mut gpui::Window, &mut App) + 'static>>,
+) -> gpui::Stateful<gpui::Div> {
     let accent = readable(palette.primary, palette);
     let ssid = ap.ssid.clone();
     let hover = wash(WASH_SOFT, palette);
     div()
+        .when_some(on_children, |el, f| el.on_children_prepainted(f))
         .id(("ap", i))
+        .w_full()
         .h(px(ROW_H))
-        .px(px(ROW_PAD_X_PX))
+        .pad_start(px(ROW_PAD_X_PX))
+        .pad_end(px(ROW_END_PAD_PX))
         .rounded(px(crate::components::lists::radius(crate::style::radius(ROW_RADIUS_PX))))
         .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
         .cursor_pointer()
         .hover(move |s| s.bg(hover.hsla()))
-        .child(div().w(px(ROW_BARS_W_PX)).flex().justify_center().child(signal_bars(ap.strength, accent, palette)))
+        .child(div().w(px(ROW_BARS_W_PX)).flex_none().flex().justify_center().child(signal_bars(ap.strength, accent, palette)))
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).truncate().child(ap.ssid.clone()))
+                .child(div().min_w(px(0.0)).text_size(px(text::body())).font_weight(FontWeight::MEDIUM).truncate().child(ap.ssid.clone()))
                 .child(
                     div()
+                        .min_w(px(0.0))
                         .row()
                         .items_center()
                         .gap(px(ROW_DETAIL_GAP_PX))
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(palette.on_surface_variant.hsla())
+                        .truncate()
                         .when(ap.secured, |el| el.child(icon("lock", LOCK_ICON_PX, palette.on_surface_variant)))
                         .child(crate::bidi::paragraph(format!("{} · {}", if ap.secured { t("Secured") } else { t("Open network") }, band(ap)))),
                 ),
         )
-        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(t("Connect")))
-        .on_click(move |_, _, cx| send(cx, NetworkCommand::Connect { ssid: ssid.clone(), password: None }))
+        .child(div().flex_none().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(t("Connect")))
+        .on_click(move |_, _, cx| join(ssid.clone(), cx))
 }
 
 /// Height of the networks scroller: at most `visible` rows, or all of them
@@ -635,7 +676,11 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
     let sections_bar = crate::scrollbar::ScrollbarState::new();
     let list_scroll = UniformListScrollHandle::new();
     let list_bar = crate::scrollbar::ScrollbarState::new();
+    let material = material::Panel::new(size_cell.clone());
     move |palette, window, cx| {
+        if crate::m3::on() {
+            return material.draw(&p, &rates, &vpns, palette, window, cx);
+        }
         let shape = PanelShape::of(cx);
         // Borrow this frame's hub state instead of cloning its lists.
         let hub = hub(cx);
@@ -650,10 +695,10 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
         let vpn_limit: i64 = plugins.setting(ID, "vpns_shown", DEFAULT_VPNS_SHOWN);
         let vpn_limit = vpn_limit.clamp(VPNS_SHOWN_RANGE.0, VPNS_SHOWN_RANGE.1) as usize;
         let vpn_rows = vpns.borrow().list.len().min(vpn_limit);
-        let vpn_block = if vpn_rows > 0 { GAP + SECTION_H_PX + LIST_LABEL_GAP_PX + vpn_rows as f32 * ROW_H } else { 0.0 };
+        let vpn_block = if vpn_rows > 0 { GAP + section_h_px() + LIST_LABEL_GAP_PX + vpn_rows as f32 * ROW_H } else { 0.0 };
         let count = state.access_points.iter().filter(|a| !a.active).count();
         let list_h = if state.wifi_enabled { list_view_h(visible, count) } else { 0.0 };
-        let list_block = if state.wifi_enabled { GAP + SECTION_H_PX + LIST_LABEL_GAP_PX + list_h } else { 0.0 };
+        let list_block = if state.wifi_enabled { GAP + section_h_px() + LIST_LABEL_GAP_PX + list_h } else { 0.0 };
         size_cell.set(size(px(PANEL_W), px(panel_height(vpn_block + list_block))));
         let accent = readable(palette.primary, palette);
         let controls = div()
@@ -710,7 +755,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
                             .filter(|a| !a.active)
                             .enumerate()
                             .filter(|(i, _)| range.contains(i))
-                            .map(|(i, ap)| crate::components::lists::item(i, count, &row_palette, ap_row(i, ap, &row_palette)))
+                            .map(|(i, ap)| crate::components::lists::item(i, count, &row_palette, ap_row(i, ap, &row_palette, None)))
                             .collect()
                     },
                     &list_scroll,
@@ -727,7 +772,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
                     .child(div().flex_none().child(section(
                         t("NETWORKS"),
                         palette,
-                        (count > 0).then(|| div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(count.to_string()).into_any_element()),
+                        (count > 0).then(|| div().text_size(px(text::label())).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(count.to_string()).into_any_element()),
                     )))
                     .child(list),
             );
@@ -748,7 +793,7 @@ fn sections_view(body: gpui::Div, least: f32, scroll: &gpui::ScrollHandle, bar: 
 
 /// The panel with nothing left out; the bar keeps it within the screen.
 fn panel_height(body_h: f32) -> f32 {
-    PAD * 2.0 + HEADER_H + GAP + HERO_H + body_h
+    PAD * 2.0 + header_h() + GAP + HERO_H + body_h
 }
 
 // ── Bar item: the glyph, or a chip with the name and / or the signal ─────
@@ -897,9 +942,9 @@ mod tests {
     fn panel_height_keeps_the_fixed_chrome_and_seven_visible_rows() {
         let visible = DEFAULT_NETWORKS_SHOWN as usize;
         let rows_h = visible as f32 * ROW_H;
-        let vpn_block = GAP + SECTION_H_PX + LIST_LABEL_GAP_PX + DEFAULT_VPNS_SHOWN as f32 * ROW_H;
-        let list_block = GAP + SECTION_H_PX + LIST_LABEL_GAP_PX + rows_h;
-        let chrome_h = PAD * 2.0 + HEADER_H + GAP + HERO_H;
+        let vpn_block = GAP + section_h_px() + LIST_LABEL_GAP_PX + DEFAULT_VPNS_SHOWN as f32 * ROW_H;
+        let list_block = GAP + section_h_px() + LIST_LABEL_GAP_PX + rows_h;
+        let chrome_h = PAD * 2.0 + header_h() + GAP + HERO_H;
 
         assert_eq!(visible, 7);
         assert_eq!(panel_height(vpn_block + list_block), chrome_h + vpn_block + list_block);
@@ -939,7 +984,7 @@ mod tests {
                 range
                     .filter_map(|i| aps.get(i).map(|ap| (i, ap)))
                     .map(|(i, ap)| {
-                        let mut row = ap_row(i, ap, &palette);
+                        let mut row = ap_row(i, ap, &palette, None);
                         if i == last {
                             let seen = row_seen.clone();
                             row = row.child(canvas(move |bounds, _, _| seen.borrow_mut().last_row = Some(bounds), |_, _, _, _| {}).w(px(0.0)).h(px(ROW_H)));
@@ -958,7 +1003,7 @@ mod tests {
                 .child(
                     div()
                         .flex_none()
-                        .h(px(HEADER_H))
+                        .h(px(header_h()))
                         .child(canvas(move |bounds, _, _| header_seen.borrow_mut().header = Some(bounds), |_, _, _, _| {}).size_full()),
                 )
                 .child(div().flex_none().h(px(GAP)))
@@ -990,7 +1035,7 @@ mod tests {
         let aps = networks();
         let visible = DEFAULT_NETWORKS_SHOWN as usize;
         let view_h = list_view_h(visible, aps.len());
-        let height = panel_height(GAP + SECTION_H_PX + LIST_LABEL_GAP_PX + view_h);
+        let height = panel_height(GAP + section_h_px() + LIST_LABEL_GAP_PX + view_h);
         let seen = Rc::new(RefCell::new(Seen::default()));
         let scroll = UniformListScrollHandle::new();
         let bar = crate::scrollbar::ScrollbarState::new();
@@ -1039,7 +1084,7 @@ mod tests {
     /// scroll bar then stands clear of theirs.
     #[gpui::test]
     fn a_low_screen_shortens_the_list_before_the_sections_scroll(cx: &mut gpui::TestAppContext) {
-        let chrome = PAD * 2.0 + HEADER_H + GAP;
+        let chrome = PAD * 2.0 + header_h() + GAP;
         for (above, room, view, sections_scroll) in [(100.0, 400.0, 300.0, 0.0), (400.0, 300.0, 3.0 * ROW_H, 400.0 + 3.0 * ROW_H - 300.0)] {
             let scroll = UniformListScrollHandle::new();
             let sections = gpui::ScrollHandle::new();
@@ -1071,7 +1116,8 @@ mod tests {
 
     /// With both the sections and the network list overflowing, the list's
     /// scrollbar stands beside the sections' one, so dragging it moves the
-    /// list alone.
+    /// list alone, and every row's Connect control lines up on the same edge,
+    /// clear of the list's own.
     #[gpui::test]
     fn nested_scrollbars_can_each_be_dragged(cx: &mut gpui::TestAppContext) {
         use crate::scrollbar::{HIT_W_PX, INSET_PX, THUMB_MIN_PX, ScrollbarState, thumb};
@@ -1084,18 +1130,30 @@ mod tests {
             list_scroll: UniformListScrollHandle,
             list_bar: Rc<ScrollbarState>,
             aps: Rc<Vec<AccessPoint>>,
+            /// Bounds of the existing Connect child of each visible row, by
+            /// row index, recorded without adding a child to the row.
+            trailing: Rc<RefCell<Vec<(usize, Bounds<gpui::Pixels>)>>>,
         }
 
         impl Render for Nested {
             fn render(&mut self, _window: &mut gpui::Window, _cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {
                 let palette = self.palette.clone();
                 let aps = self.aps.clone();
+                let trailing = self.trailing.clone();
                 let lang = mandara_i18n::language();
                 let rows = move |range: std::ops::Range<usize>, _: &mut gpui::Window, _: &mut App| {
                     let _lang = mandara_i18n::scoped(Some(lang));
                     range
                         .filter_map(|i| aps.get(i).map(|ap| (i, ap)))
-                        .map(|(i, ap)| ap_row(i, ap, &palette).into_any_element())
+                        .map(|(i, ap)| {
+                            let seen = trailing.clone();
+                            ap_row(i, ap, &palette, Some(Box::new(move |bounds, _, _| {
+                                if let Some(connect) = bounds.last() {
+                                    seen.borrow_mut().push((i, *connect));
+                                }
+                            })))
+                            .into_any_element()
+                        })
                         .collect::<Vec<_>>()
                 };
                 let list = network_list(self.aps.len(), list_view_h(DEFAULT_NETWORKS_SHOWN as usize, self.aps.len()), rows, &self.list_scroll, &self.list_bar, &self.palette);
@@ -1108,17 +1166,33 @@ mod tests {
                     .p(px(PAD))
                     .flex()
                     .flex_col()
-                    .child(div().flex_none().h(px(HEADER_H)))
+                    .child(div().flex_none().h(px(header_h())))
                     .child(div().flex_none().h(px(GAP)))
                     .child(div().flex_none().h(px(HERO_H)))
                     .child(sections_view(body, least, &self.sections_scroll, &self.sections_bar, &self.palette))
             }
         }
 
-        let aps = networks();
-        let short_h = PAD * 2.0 + HEADER_H + GAP + HERO_H + GAP + 2.0 * ROW_H;
+        // Vary the SSID length: the trailing control must not shift with it.
+        let template = networks();
+        let aps: Rc<Vec<AccessPoint>> = Rc::new(
+            template
+                .iter()
+                .enumerate()
+                .map(|(i, ap)| AccessPoint {
+                    ssid: match i % 3 {
+                        0 => "A".into(),
+                        1 => "A very long nearby network name that fills the row".into(),
+                        _ => ap.ssid.clone(),
+                    },
+                    ..ap.clone()
+                })
+                .collect(),
+        );
+        let short_h = PAD * 2.0 + header_h() + GAP + HERO_H + GAP + 2.0 * ROW_H;
         let sections_scroll = gpui::ScrollHandle::new();
         let list_scroll = UniformListScrollHandle::new();
+        let trailing = Rc::new(RefCell::new(Vec::new()));
         let window = cx
             .open_window(gpui::size(px(PANEL_W), px(short_h)), |_, _| Nested {
                 palette: mandara_theme::engine::default_palette(true),
@@ -1127,6 +1201,7 @@ mod tests {
                 list_scroll: list_scroll.clone(),
                 list_bar: ScrollbarState::new(),
                 aps,
+                trailing: trailing.clone(),
             })
             .into();
         let mut win = gpui::VisualTestContext::from_window(window, cx);
@@ -1134,6 +1209,7 @@ mod tests {
         // The room for the sections' bar is known once they were laid out.
         draw(&mut win);
         win.update(|window, cx| window.root::<Nested>().flatten().unwrap().update(cx, |_, cx| cx.notify()));
+        trailing.borrow_mut().clear();
         draw(&mut win);
 
         let list_handle = list_scroll.0.borrow().base_handle.clone();
@@ -1142,6 +1218,19 @@ mod tests {
         assert!(sections_scroll.max_offset().y > px(0.0), "the outer sections scroller overflows");
         assert!(list_max > 0.0, "the inner network list overflows");
         assert_eq!(sections_scroll.bounds().right() - list_viewport.right(), px(HIT_W_PX), "one bar beside the other");
+        let edges = trailing.borrow();
+        assert!(edges.len() >= 3, "several rows are visible: {}", edges.len());
+        let edge = edges[0].1.right();
+        assert!(
+            edges.iter().all(|(_, b)| b.right() == edge),
+            "every row's Connect control aligns to the same trailing edge: {edges:?}"
+        );
+        assert!(
+            edge <= list_viewport.right() - px(HIT_W_PX),
+            "the Connect control stays clear of the scrollbar's hit lane: {edge:?} vs {:?}",
+            list_viewport.right()
+        );
+        drop(edges);
 
         let track = f32::from(list_viewport.size.height) - 2.0 * INSET_PX;
         let (top, len) = thumb(track, f32::from(list_viewport.size.height), list_max, 0.0, THUMB_MIN_PX).unwrap();

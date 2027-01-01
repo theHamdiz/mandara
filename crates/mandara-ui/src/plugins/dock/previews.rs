@@ -553,18 +553,20 @@ impl Render for PreviewPopover {
                 } else {
                     schedule_close(cx);
                 }
-            })
-            .child(body);
+            });
         let panel = crate::components::materials::dress(
             panel,
             &material,
+            // (The popover's surface covers the whole display.)
+            crate::glass::behind_bar(&self.target.monitor, (0.0, 0.0), &palette, scale, cx),
             ph,
             radius,
             &palette,
             scale,
             Some(window.window_handle()),
             cx,
-        );
+        )
+        .child(body);
 
         div()
             .id("dock-preview-backdrop")

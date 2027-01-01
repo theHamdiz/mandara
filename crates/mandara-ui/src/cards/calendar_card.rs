@@ -122,7 +122,7 @@ fn nav_button(id: &'static str, glyph: &'static str, k: f32, palette: &MandaraPa
 
 impl Render for CalendarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
         let (opts, k) = self.options(cx);
         let (w, h) = card_size(&opts, k);
         card_input(&mut self.input, w, h, window);

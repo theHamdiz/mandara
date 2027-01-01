@@ -379,6 +379,28 @@ pub struct DecorInput<'a> {
     pub fonts: &'a FontNames,
     /// Edges the clock keeps clear of (the bar), logical px.
     pub safe: mandara_config::desktop_widgets::Insets,
+    pub pill: Pill<'a>,
+}
+
+/// What the date pill is made of, and the colour of what stands on it.
+#[derive(Copy, Clone, Debug)]
+pub enum Pill<'a> {
+    /// The clock's own ink, thinned.
+    Own,
+    Glass(&'a mandara_glass::Plate, Color),
+    /// One solid colour.
+    Flat(Color, Color),
+}
+
+impl Pill<'_> {
+    /// Changes with how it looks.
+    pub fn key(&self) -> ([u64; 12], [[u8; 4]; 2]) {
+        match self {
+            Self::Own => Default::default(),
+            Self::Glass(glass, ink) => (glass.key(), [ink.to_rgba8(); 2]),
+            Self::Flat(fill, ink) => (Default::default(), [fill.to_rgba8(), ink.to_rgba8()]),
+        }
+    }
 }
 
 impl DecorInput<'_> {
@@ -719,12 +741,25 @@ pub fn icon_pixmap(name: &str, size: u32, color: Color) -> Option<Pixmap> {
 pub fn paint_pill(pm: &mut PixmapMut<'_>, text: &mut TextPainter, geo: &DecorGeometry, input: &DecorInput<'_>) {
     let Some(rect) = geo.pill else { return };
     let (s, k) = (geo.scale, geo.layout.k);
-    let ink = &input.ink;
+    let mut ink = input.ink;
     let (ox, oy) = (rect.x as f32, rect.y as f32);
     let (x, y, w, h) = (geo.pill_box.0 - ox, geo.pill_box.1 - oy, geo.pill_box.2, geo.pill_box.3);
-    lp::fill(pm, &lp::rounded_rect(x, y, w, h, h / 2.0), &lp::solid(pill_surface(ink), 1.0));
     let bw = PILL_BORDER * s;
-    lp::stroke(pm, &lp::rounded_rect(x + bw / 2.0, y + bw / 2.0, w - bw, h - bw, (h - bw) / 2.0), &lp::solid(ink.fg.with_alpha(PILL_BORDER_ALPHA), 1.0), bw);
+    let body = lp::rounded_rect(x, y, w, h, h / 2.0);
+    match input.pill {
+        Pill::Glass(glass, text) => {
+            super::glass_plate::paint(pm, glass, (ox, oy), &body, 1.0);
+            ink.fg = text;
+        }
+        Pill::Flat(fill, text) => {
+            lp::fill(pm, &body, &lp::solid(fill, 1.0));
+            ink.fg = text;
+        }
+        Pill::Own => {
+            lp::fill(pm, &body, &lp::solid(pill_surface(&ink), 1.0));
+            lp::stroke(pm, &lp::rounded_rect(x + bw / 2.0, y + bw / 2.0, w - bw, h - bw, (h - bw) / 2.0), &lp::solid(ink.fg.with_alpha(PILL_BORDER_ALPHA), 1.0), bw);
+        }
+    }
     let size = PILL_TEXT * k * s;
     let mid = y + h / 2.0;
     let mut cx = x + PILL_PAD * k * s;
@@ -1046,7 +1081,7 @@ mod tests {
         let date = DateLine { gregorian: "Tuesday, 27 October".into(), hijri_ar: ("٥".into(), "جمادى الأولى".into(), "١٤٤٨".into()), hijri_arabic: true, rtl: true, hijri_latin: String::new(), weather: Some(("sun", "23°".into(), "Clear".into())) };
         let lines = vec!["21".to_string(), "05".to_string()];
         let ink = desktop::ink_for(None, Color::oklch(0.6, 0.1, 200.0));
-        let input = DecorInput { logical: (2560.0, 1440.0), scale120: 180, cfg: &cfg, lines: &lines, date: Some(&date), ink, fonts: &fonts, safe: Default::default() };
+        let input = DecorInput { logical: (2560.0, 1440.0), scale120: 180, cfg: &cfg, lines: &lines, date: Some(&date), ink, fonts: &fonts, safe: Default::default(), pill: Pill::Own };
         let mut text = TextPainter::new();
         let geo = DecorGeometry::new(&input, &mut text);
         assert_eq!(geo.output, Rect::new(0, 0, 3840, 2160));
@@ -1077,7 +1112,7 @@ mod tests {
         // The pill's parts as they stand on the screen, from left to right.
         let mut on_screen = |hijri_arabic: bool, rtl: bool| {
             let date = DateLine { gregorian: "date".into(), hijri_ar: ("day".into(), "month".into(), "year".into()), hijri_arabic, rtl, hijri_latin: String::new(), weather: Some(("sun", "23°".into(), "Clear".into())) };
-            let input = DecorInput { logical: (2560.0, 1440.0), scale120: 180, cfg: &cfg, lines: &[], date: Some(&date), ink, fonts: &fonts, safe: Default::default() };
+            let input = DecorInput { logical: (2560.0, 1440.0), scale120: 180, cfg: &cfg, lines: &[], date: Some(&date), ink, fonts: &fonts, safe: Default::default(), pill: Pill::Own };
             let geo = DecorGeometry::new(&input, &mut text);
             let gaps: Vec<f32> = geo.pill_items.iter().filter_map(|i| if let PillItem::Gap(g) = i { Some(*g) } else { None }).collect();
             let parts = geo.pill_items.iter().filter_map(|i| match i {
@@ -1123,7 +1158,7 @@ mod tests {
         for (clock_scale, scale120) in [(1.0, 120), (1.0, 180), (0.6, 120), (1.6, 240)] {
             let cfg = WallpaperConfig { clock_scale, ..WallpaperConfig::default() };
             let mut ring = |date: Option<&DateLine>, bands: &[f32]| {
-                let input = DecorInput { logical: (1920.0, 1080.0), scale120, cfg: &cfg, lines: &[], date, ink, fonts: &fonts, safe: Default::default() };
+                let input = DecorInput { logical: (1920.0, 1080.0), scale120, cfg: &cfg, lines: &[], date, ink, fonts: &fonts, safe: Default::default(), pill: Pill::Own };
                 let geo = DecorGeometry::new(&input, &mut text);
                 let mut pm = Pixmap::new(geo.ring.w, geo.ring.h).unwrap();
                 paint_ring(&mut pm.as_mut(), &geo, bands, 1.0, accent);

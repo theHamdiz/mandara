@@ -208,7 +208,7 @@ impl StudioView {
             .when(enabled, |el| el.cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())))
             .child(icon(glyph, ICON_14_PX, if enabled { p.on_surface_variant } else { p.on_surface_variant.with_alpha(ALPHA_30) }));
         let (up, down, edit_url, remove) = (url.clone(), url.clone(), url.clone(), url.clone());
-        let mut row = div().row().flex_col().gap(px(SPACE_10_PX)).p(px(SPACE_10_PX)).rounded(px(RADIUS_14_PX)).bg(p.surface_container_high.with_alpha(ALPHA_50).hsla())
+        let mut row = div().row().flex_col().gap(px(SPACE_10_PX)).p(px(SPACE_10_PX)).rounded(px(RADIUS_14_PX)).bg(p.surface_container_high.fade(ALPHA_50).hsla())
             .child(div().row().items_center().gap(px(SPACE_10_PX))
                 .child(div().size(px(DOT_PX)).flex_none().rounded_full().bg(color_of(sub, p).hsla()))
                 .child(div().flex_1().min_w(px(0.0)).row().flex_col()
@@ -257,7 +257,7 @@ impl StudioView {
         for (n, starter) in catalog::STARTERS.iter().filter(|s| s.topic == key).enumerate() {
             let added = list.iter().any(|sub| sub.url == starter.url);
             let starter = *starter;
-            rows = rows.child(div().row().items_center().gap(px(SPACE_10_PX)).px(px(SPACE_10_PX)).py(px(SPACE_6_PX)).rounded(px(RADIUS_12_PX)).bg(p.surface_container_high.with_alpha(ALPHA_40).hsla())
+            rows = rows.child(div().row().items_center().gap(px(SPACE_10_PX)).px(px(SPACE_10_PX)).py(px(SPACE_6_PX)).rounded(px(RADIUS_12_PX)).bg(p.surface_container_high.fade(ALPHA_40).hsla())
                 .child(icon("rss", ICON_14_PX, p.primary))
                 .child(div().flex_1().min_w(px(0.0)).row().flex_col()
                     .child(div().text_size(px(TEXT_13_PX)).font_weight(FontWeight::MEDIUM).child(starter.title))

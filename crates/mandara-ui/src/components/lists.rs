@@ -45,7 +45,7 @@ pub fn radius(classic: f32) -> f32 {
 /// Corners of the `index`th of `count` rows.
 pub fn corners(design: ListDesign, index: usize, count: usize, scale: f32) -> Corners<Pixels> {
     let scale = scale.max(0.0);
-    let (outer, inner) = (px(OUTER_PX * scale), px(INNER_PX * scale));
+    let (outer, inner) = (px(OUTER_PX * scale), px(crate::m3::or(INNER_PX, crate::m3::CORNER_S) * scale));
     match design {
         ListDesign::Classic => Corners::all(px(0.0)),
         ListDesign::Separated => Corners::all(px(SEPARATED_PX * scale)),

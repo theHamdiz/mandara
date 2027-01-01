@@ -80,7 +80,7 @@ colours) to its own files in `~/.config/mandara/generated/`. Each change is
 checked with the compositor's own validator (`mango -p`, `niri validate`,
 `Hyprland --verify-config`, `umbriel config validate`, `sway --validate`, `scroll --validate`)
 and rolled back if the validator objects. `mandara uninstall` empties those files, brings back the login screen you used before
-Mandara Login and keeps your settings. [Install](install.md)
+Mandara Login, puts other apps' colors, icons and fonts back, and asks before it deletes your settings. [Install](install.md#uninstalling)
 
 ## How do I install Mandara?
 

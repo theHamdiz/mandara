@@ -28,7 +28,7 @@ use mandara_services::MediaCommand;
 use mandara_services::audio::{AudioCommand, Device, Stream};
 use mandara_theme::MandaraPalette;
 
-use super::super::panel_fx::{PILL_H_PX, Readout, TINT_FILL, TINT_HOVER, ViewSet, alpha, big_slider, pill_button, readable};
+use super::super::panel_fx::{pill_h_px, Readout, TINT_FILL, TINT_HOVER, ViewSet, alpha, big_slider, pill_button, readable};
 use super::{send, volume_icon, volume_text};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -370,9 +370,13 @@ const SLIDER_H: f32 = 40.0;
 pub(super) const ROW_H: f32 = ROW_HEAD_H + ROW_SLIDER_GAP + SLIDER_H;
 const APP_ICON_PX: f32 = 28.0;
 const ROW_HEAD_GAP_PX: f32 = 8.0;
-const NAME_TEXT_PX: f32 = text::BODY_S + 0.5;
+fn name_text_px() -> f32 {
+    text::body_s() + 0.5
+}
 const COUNT_GAP_PX: f32 = 6.0;
-const PERCENT_TEXT_PX: f32 = text::BODY;
+fn percent_text_px() -> f32 {
+    text::body()
+}
 /// The output picker: a round icon button the height of a pill.
 const OUTPUT_ICON_PX: f32 = 13.0;
 /// Joins a row's title and the output it plays on.
@@ -414,9 +418,9 @@ fn name_line(g: &AppGroup, palette: &MandaraPalette) -> impl IntoElement {
         .items_center()
         .gap(px(COUNT_GAP_PX))
         .min_w(px(0.0))
-        .child(div().min_w(px(0.0)).text_size(px(NAME_TEXT_PX)).font_weight(FontWeight::MEDIUM).truncate().child(g.name.clone()))
+        .child(div().min_w(px(0.0)).text_size(px(name_text_px())).font_weight(FontWeight::MEDIUM).truncate().child(g.name.clone()))
         .when(g.count() > 1, |el| {
-            el.child(div().flex_none().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(tf("{n} streams", &[("n", &g.count())])))
+            el.child(div().flex_none().text_size(px(text::label())).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(tf("{n} streams", &[("n", &g.count())])))
         })
 }
 
@@ -500,8 +504,14 @@ pub(super) fn mute_pill(g: &AppGroup, rc: &RowCx<'_>) -> AnyElement {
     let muted = rc.tap.borrow().muted(g);
     let (tap, key, indices) = (rc.tap.clone(), g.key.clone(), g.indices.clone());
     let p = rc.palette;
+    let id = SharedString::from(format!("{}-mute-{}", rc.id_prefix, g.key));
+    if crate::m3::on() {
+        use crate::m3::{Tone, icon_button};
+        let (glyph, tone) = if muted { ("volume-mute", Tone::error_container(p)) } else { ("volume-high", Tone::surface_highest(p)) };
+        return icon_button(id, glyph, ROW_HEAD_H, Some(tone), p, move |_, cx| toggle_mute(&tap, &key, indices.clone(), !muted, cx)).into_any_element();
+    }
     pill_button(
-        SharedString::from(format!("{}-mute-{}", rc.id_prefix, g.key)),
+        id,
         Some(if muted { "volume-mute" } else { "volume-high" }),
         if muted { t("Muted") } else { t("Mute") },
         if muted { p.urgent_coral } else { p.on_surface_variant },
@@ -520,7 +530,7 @@ pub(super) fn percent(volume: f32, muted: bool, palette: &MandaraPalette) -> imp
     } else {
         palette.on_surface
     };
-    div().flex_none().font_features(tabular_nums()).text_size(px(PERCENT_TEXT_PX)).font_weight(FontWeight::MEDIUM).text_color(color.hsla()).child(volume_text(volume))
+    div().flex_none().font_features(tabular_nums()).text_size(px(percent_text_px())).font_weight(FontWeight::MEDIUM).text_color(color.hsla()).child(volume_text(volume))
 }
 
 /// The output picker: a click sends the app to the next output (shown only
@@ -534,9 +544,9 @@ fn output_button(g: &AppGroup, rc: &RowCx<'_>) -> Option<AnyElement> {
     use crate::components::buttons::{Ink, designed};
     let (fill, hover) = (tint.with_alpha(alpha(TINT_FILL, p)), tint.with_alpha(alpha(TINT_HOVER, p)));
     let id = SharedString::from(format!("{}-out-{}", rc.id_prefix, g.key));
-    let el = div().id(id.clone()).size(px(PILL_H_PX)).flex_none();
+    let el = div().id(id.clone()).size(px(pill_h_px())).flex_none();
     Some(
-        designed(el, id, PILL_H_PX, true, Ink { bg: Some(fill), hover, outline: None }, Some(p), |el| el.rounded_full().bg(fill.hsla()).hover(move |st| st.bg(hover.hsla())))
+        designed(el, id, pill_h_px(), true, Ink { bg: Some(fill), hover, outline: None }, Some(p), |el| el.rounded_full().bg(fill.hsla()).hover(move |st| st.bg(hover.hsla())))
             .flex()
             .items_center()
             .justify_center()
@@ -583,7 +593,7 @@ pub(super) fn panel_row(g: &AppGroup, rc: &RowCx<'_>, cx: &App) -> AnyElement {
                         .flex()
                         .flex_col()
                         .child(name_line(g, p))
-                        .when(!subtitle.is_empty(), |el| el.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).truncate().child(subtitle))),
+                        .when(!subtitle.is_empty(), |el| el.child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).truncate().child(subtitle))),
                 )
                 .child(percent(volume, muted || rc.all_muted, p))
                 .when_some(output, |el, o| el.child(o))

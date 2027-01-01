@@ -626,7 +626,7 @@ pub fn register(r: &mut PluginRegistry) {
                                     div()
                                         .min_w(px(0.0))
                                         .truncate()
-                                        .text_size(px(text::BODY_S))
+                                        .text_size(px(text::body_s()))
                                         .font_weight(if slot.focused {
                                             FontWeight::MEDIUM
                                         } else {
@@ -716,6 +716,10 @@ pub fn register(r: &mut PluginRegistry) {
                     if !tray {
                         return row.children(buttons).into_any_element();
                     }
+                    // On a bar of glass it is a raised part of it.
+                    if let Some(veil) = crate::glass::on_bar(palette, window, cx) {
+                        return row.p(px(TRAY_PAD_PX)).rounded(px(tray_r)).bg(veil.hsla()).children(buttons).into_any_element();
+                    }
                     // A tray of the dock's glass (classic or liquid) under the buttons.
                     let d = &cfg.dock;
                     let material = crate::components::materials::Material {
@@ -737,6 +741,7 @@ pub fn register(r: &mut PluginRegistry) {
                     let plate = crate::components::materials::dress(
                         row.relative().p(px(TRAY_PAD_PX)),
                         &material,
+                        None,
                         tray_h,
                         tray_r,
                         palette,

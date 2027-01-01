@@ -39,6 +39,7 @@ use mandara_theme::MandaraPalette;
 use serde_json::json;
 use smallvec::SmallVec;
 
+use crate::components::glass;
 use crate::bidi::Bidi as _;
 use crate::icons::{any_icon, icon};
 use crate::kit::{text, tokens};
@@ -183,18 +184,34 @@ const SLIDE_PX: f32 = 28.0;
 const SETTLED: f32 = 0.999;
 const TAB_SPRING: SpringConfig = SpringConfig::GENTLE;
 // Strip.
-const TAB_PAD_X_PX: f32 = 12.0;
-const TAB_COMPACT_PAD_X_PX: f32 = 9.0;
+/// A tab's name.
+fn tab_text_px() -> f32 {
+    if crate::m3::on() { crate::m3::LABEL_LARGE.px } else { text::body_s() }
+}
+fn tab_pad_x_px() -> f32 {
+    crate::m3::or(12.0, 16.0)
+}
+fn tab_compact_pad_x_px() -> f32 {
+    crate::m3::or(9.0, 14.0)
+}
 /// The least an icon-only tab keeps beside its icon in a narrow strip.
 const TAB_MIN_PAD_X_PX: f32 = 5.0;
 /// The least of its name the active tab keeps there.
 const TAB_MIN_LABEL_PX: f32 = 28.0;
-const TAB_ICON_PX: f32 = 15.0;
+fn tab_icon_px() -> f32 {
+    crate::m3::or(15.0, 20.0)
+}
 const TAB_GAP_PX: f32 = 2.0;
-const STRIP_PAD_PX: f32 = 3.0;
-const TRACK_ALPHA: f32 = 0.05;
+fn strip_pad_px() -> f32 {
+    crate::m3::or(3.0, 0.0)
+}
+fn track_alpha() -> f32 {
+    crate::m3::or(0.05, 0.0)
+}
 const HOVER_ALPHA: f32 = 0.06;
-const BADGE_PX: f32 = 17.0;
+fn badge_px() -> f32 {
+    crate::m3::or(17.0, 16.0)
+}
 const BADGE_PAD_PX: f32 = 5.0;
 const BADGE_TEXT_PX: f32 = 10.0;
 const BADGE_MAX: usize = 99;
@@ -212,18 +229,34 @@ const STRIP_SPRING: SpringConfig = SpringConfig::new(300.0, 30.0, 1.0);
 /// (rounding of measured text).
 const LABEL_SLACK_PX: f32 = 2.0;
 // Menu.
-const MENU_PAD_PX: f32 = 12.0;
-const MENU_RADIUS_PX: f32 = 16.0;
-const MENU_ITEM_H_PX: f32 = 32.0;
-const MENU_ITEM_PAD_X_PX: f32 = 10.0;
-const MENU_ITEM_RADIUS_PX: f32 = 9.0;
-const MENU_ICON_PX: f32 = 14.0;
+fn menu_pad_px() -> f32 {
+    crate::m3::or(12.0, 12.0)
+}
+fn menu_radius_px() -> f32 {
+    crate::m3::or(16.0, 20.0)
+}
+fn menu_item_h_px() -> f32 {
+    crate::m3::or(32.0, 44.0)
+}
+fn menu_item_pad_x_px() -> f32 {
+    crate::m3::or(10.0, 12.0)
+}
+fn menu_item_radius_px() -> f32 {
+    crate::m3::or(9.0, 12.0)
+}
+fn menu_icon_px() -> f32 {
+    crate::m3::or(14.0, 20.0)
+}
 const ICON_TILE_PX: f32 = 34.0;
 const ICON_TILE_GLYPH_PX: f32 = 17.0;
 const SCRIM_ALPHA: f32 = 0.18;
 // Empty tab.
-const EMPTY_ICON_PX: f32 = 28.0;
+fn empty_icon_px() -> f32 {
+    crate::m3::or(28.0, 40.0)
+}
 const EMPTY_PAD_Y_PX: f32 = 28.0;
+/// The shape an empty tab's icon sits on in Material.
+const EMPTY_SEAT_PX: f32 = 72.0;
 const EMPTY_BUTTON_H_PX: f32 = 30.0;
 const EMPTY_BUTTON_PAD_X_PX: f32 = 14.0;
 const SELECTED_ALPHA: f32 = 0.14;
@@ -698,7 +731,7 @@ impl SidebarTabs {
         let full_w = strip_width(widths, badge_at, active_ix);
         let avail = strip_viewport(row_w, tab_h, sc.add_tab_button);
         let compact = total > 1 && full_w > avail;
-        let (compact_pad, label_max) = if compact { squeeze(widths, badge_at, active_ix, avail) } else { (TAB_COMPACT_PAD_X_PX, None) };
+        let (compact_pad, label_max) = if compact { squeeze(widths, badge_at, active_ix, avail) } else { (tab_compact_pad_x_px(), None) };
         // Too many tabs for the strip even so: one cut off by its end fades
         // away with what is left of it.
         let too_many = compact && squeezed_width(widths, badge_at, active_ix, compact_pad, label_max) > avail;
@@ -708,42 +741,74 @@ impl SidebarTabs {
             (0..total).map(shown).collect()
         });
         let mut items: Vec<AnyElement> = Vec::with_capacity(total);
-        let tab_button = |key: Sel, ic: &str, label: String, badge: usize, ix: usize, cx: &mut Context<V>| -> AnyElement {
+        // Held by the first tab drawn, so that it scrolls with them; tabs that
+        // fade at the strip's ends carry a still one of their own.
+        // (A tab being renamed is a field and holds nothing.)
+        let renamed = self.renaming.as_ref().and_then(|(id, _)| sc.tabs.iter().position(|tab| tab.id == *id));
+        let first = first_held(total, renamed, rtl);
+        let mut bar = (crate::m3::on() && !too_many).then(|| glass::underline(glass::mark_id("sidebar-tabs"), palette.primary.hsla(), px(crate::m3::BAR)));
+        let mut tab_button = |key: Sel, ic: &str, label: String, badge: usize, ix: usize, cx: &mut Context<V>| -> AnyElement {
             let active = *sel == key;
             let show_label = !compact || (active && label_max != Some(0.0));
-            let (fg, bg) = if active { (palette.on_primary, Some(palette.primary)) } else { (palette.on_surface_variant, None) };
+            let material = crate::m3::on();
+            let (fg, bg) = match (active, material) {
+                (true, true) => (palette.primary, None),
+                (true, false) => (palette.on_primary, Some(palette.primary)),
+                (false, _) => (palette.on_surface_variant, None),
+            };
             let menu_key = key.clone();
             let share = shown.get(if rtl { total.saturating_sub(1).saturating_sub(ix) } else { ix }).copied().unwrap_or(1.0);
             let seen = takes_clicks(share);
+            let pad = if show_label { tab_pad_x_px() } else { compact_pad };
             div()
                 .id(("sidebar-tab", ix))
                 .h(px(tab_h))
-                .px(px(if show_label { TAB_PAD_X_PX } else { compact_pad }))
+                .px(px(pad))
                 .opacity(share)
                 .flex_none()
-                .rounded_full()
                 .row()
                 .items_center()
-                .gap(px(tokens::XS + TAB_GAP_PX))
                 .when(seen, |el| el.cursor_pointer())
-                .text_size(px(text::BODY_S))
-                .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                .when_some(bg, |el, bg| el.bg(bg.hsla()).text_color(fg.hsla()))
-                .when(!active, |el| el.text_color(fg.hsla()).when(seen, |el| el.hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla()))))
-                .child(any_icon(ic, TAB_ICON_PX, fg))
+                // Material's are primary tabs: the chosen one in the accent
+                // over a bar as wide as what it holds.
+                .when(material, |el| {
+                    crate::m3::set(el, crate::m3::TITLE_SMALL)
+                        .relative()
+                        .rounded_t(crate::m3::corner(crate::m3::CORNER_S))
+                        .gap(px(tokens::XS + TAB_GAP_PX))
+                        .text_color(fg.hsla())
+                        .when(seen, |el| el.hover(|s| s.bg(fg.with_alpha(crate::m3::HOVER).hsla())))
+                        .children((ix == first).then(|| bar.take()).flatten())
+                        .when(active, |el| {
+                            let under = div().absolute().left(px(pad)).right(px(pad)).bottom_0();
+                            el.child(match too_many {
+                                true => under.h(px(crate::m3::BAR)).rounded_t(px(crate::m3::BAR)).bg(palette.primary.hsla()),
+                                false => under.top_0().child(glass::Chosen(ix)),
+                            })
+                        })
+                })
+                .when(!material, |el| {
+                    el.rounded_full()
+                        .gap(px(tokens::XS + TAB_GAP_PX))
+                        .text_size(px(text::body_s()))
+                        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                        .when_some(bg, |el, bg| el.bg(bg.hsla()).text_color(fg.hsla()))
+                        .when(!active, |el| el.text_color(fg.hsla()).when(seen, |el| el.hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla()))))
+                })
+                .child(any_icon(ic, tab_icon_px(), fg))
                 .when(show_label, |el| el.child(div().when_some(label_max, |el, w| el.max_w(px(w)).truncate()).child(label)))
                 .when(badge > 0 && !active, |el| {
                     el.child(
                         div()
-                            .min_w(px(BADGE_PX))
-                            .h(px(BADGE_PX))
+                            .min_w(px(badge_px()))
+                            .h(px(badge_px()))
                             .px(px(BADGE_PAD_PX))
                             .rounded_full()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .bg(palette.primary.hsla())
-                            .text_color(palette.on_primary.hsla())
+                            .bg(if material { crate::m3::Roles::of(palette).error_container } else { palette.primary }.hsla())
+                            .text_color(if material { crate::m3::Roles::of(palette).on_error_container } else { palette.on_primary }.hsla())
                             .text_size(px(BADGE_TEXT_PX))
                             .font_weight(FontWeight::BOLD)
                             .font_features(crate::fonts::tabular_nums())
@@ -840,9 +905,9 @@ impl SidebarTabs {
         let track = div()
             .id("sidebar-tabs-track")
             .min_w(px(0.0))
-            .p(px(STRIP_PAD_PX))
+            .p(px(strip_pad_px()))
             .rounded_full()
-            .bg(palette.on_surface.with_alpha(TRACK_ALPHA).hsla())
+            .bg(palette.on_surface.with_alpha(track_alpha()).hsla())
             .flex()
             .child(scroller)
             // The tabs' own scroll maps the wheel sideways; while they
@@ -916,6 +981,7 @@ impl SidebarTabs {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         labels.hash(&mut h);
         family.hash(&mut h);
+        tab_text_px().to_bits().hash(&mut h);
         let key = h.finish();
         if self.label_widths.0 != key || self.label_widths.1.len() != labels.len() {
             let font = gpui::Font { weight: FontWeight::SEMIBOLD, ..gpui::font(family.clone()) };
@@ -924,7 +990,7 @@ impl SidebarTabs {
                 .iter()
                 .map(|l| {
                     let run = gpui::TextRun { len: l.len(), font: font.clone(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
-                    f32::from(system.layout_line(l, px(text::BODY_S), &[run], None).width)
+                    f32::from(system.layout_line(l, px(tab_text_px()), &[run], None).width)
                 })
                 .collect();
             self.label_widths.0 = key;
@@ -994,17 +1060,17 @@ impl SidebarTabs {
         let item = |eid: &'static str, ic: &'static str, label: &'static str, color: mandara_theme::Color, on: MenuAction<V>, cx: &mut Context<V>| {
             div()
                 .id(eid)
-                .h(px(MENU_ITEM_H_PX))
-                .px(px(MENU_ITEM_PAD_X_PX))
-                .rounded(px(crate::style::radius(MENU_ITEM_RADIUS_PX)))
+                .h(px(menu_item_h_px()))
+                .px(px(menu_item_pad_x_px()))
+                .rounded(px(crate::style::radius(menu_item_radius_px())))
                 .row()
                 .items_center()
                 .gap(px(tokens::SM))
                 .cursor_pointer()
-                .text_size(px(text::BODY_S))
+                .map(|el| if crate::m3::on() { crate::m3::menu_text(el) } else { el.text_size(px(text::body_s())) })
                 .text_color(color.hsla())
                 .hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla()))
-                .child(icon(ic, MENU_ICON_PX, color))
+                .child(icon(ic, menu_icon_px(), color))
                 .child(mandara_i18n::t(label))
                 .on_click(cx.listener(move |v, _: &gpui::ClickEvent, window, cx| {
                     on(v, window, cx);
@@ -1025,7 +1091,7 @@ impl SidebarTabs {
                 get(v).menu = None;
             })
         };
-        let title = div().px(px(MENU_ITEM_PAD_X_PX)).pb(px(tokens::XS)).text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(tab_label(tab));
+        let title = div().px(px(menu_item_pad_x_px())).pb(px(tokens::XS)).text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(tab_label(tab));
         let body: Vec<AnyElement> = match menu {
             TabMenu::Actions(_) => {
                 let (rid, rname) = (tab.id.clone(), tab.name.clone());
@@ -1060,7 +1126,7 @@ impl SidebarTabs {
                     div()
                         .id(("tab-icon", n))
                         .size(px(ICON_TILE_PX))
-                        .rounded(px(crate::style::radius(MENU_ITEM_RADIUS_PX)))
+                        .rounded(px(crate::style::radius(menu_item_radius_px())))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1079,7 +1145,7 @@ impl SidebarTabs {
             TabMenu::Confirm(_) => {
                 let cancel_id = tab.id.clone();
                 vec![
-                    div().px(px(MENU_ITEM_PAD_X_PX)).pb(px(tokens::XS)).text_size(px(text::BODY_S)).child(mandara_i18n::tf("Delete the tab “{name}”? Its widgets stay available in Studio.", &[("name", &tab_label(tab))])).into_any_element(),
+                    div().px(px(menu_item_pad_x_px())).pb(px(tokens::XS)).text_size(px(text::body_s())).child(mandara_i18n::tf("Delete the tab “{name}”? Its widgets stay available in Studio.", &[("name", &tab_label(tab))])).into_any_element(),
                     item("tab-menu-confirm", "trash", mandara_i18n::tk("Delete tab"), palette.urgent_coral, edit(Box::new(|s, i| { let _ = s.remove_tab(i); })), cx),
                     item("tab-menu-cancel", "close", mandara_i18n::tk("Cancel"), palette.on_surface, Box::new(move |v, _, _| get(v).menu = Some(TabMenu::Actions(cancel_id.clone()))), cx),
                 ]
@@ -1110,11 +1176,11 @@ impl SidebarTabs {
             .id("tab-menu")
             .absolute()
             .top(px(top))
-            .left(px(MENU_PAD_PX))
-            .right(px(MENU_PAD_PX))
-            .p(px(MENU_PAD_PX))
-            .rounded(px(crate::style::radius(MENU_RADIUS_PX)))
-            .bg(palette.surface_container_high.hsla())
+            .left(px(menu_pad_px()))
+            .right(px(menu_pad_px()))
+            .p(px(menu_pad_px()))
+            .rounded(px(crate::style::radius(menu_radius_px())))
+            .bg(if crate::m3::on() { crate::m3::menu_fill(palette) } else { crate::glass::opaque(palette.surface_container_high, palette) }.hsla())
             .shadow_lg()
             .occlude()
             .flex()
@@ -1133,8 +1199,8 @@ pub(crate) fn strip_width(labels: &[f32], badge_at: Option<usize>, active: Optio
         .iter()
         .enumerate()
         .map(|(i, w)| {
-            let badge = if badge_at == Some(i) && active != Some(i) { BADGE_PX + tokens::XS + TAB_GAP_PX } else { 0.0 };
-            TAB_PAD_X_PX * 2.0 + TAB_ICON_PX + tokens::XS + TAB_GAP_PX + w + badge
+            let badge = if badge_at == Some(i) && active != Some(i) { badge_px() + tokens::XS + TAB_GAP_PX } else { 0.0 };
+            tab_pad_x_px() * 2.0 + tab_icon_px() + tokens::XS + TAB_GAP_PX + w + badge
         })
         .sum();
     tabs + TAB_GAP_PX * labels.len().saturating_sub(1) as f32 + LABEL_SLACK_PX
@@ -1144,20 +1210,20 @@ pub(crate) fn strip_width(labels: &[f32], badge_at: Option<usize>, active: Optio
 /// ones keep beside their icon, and how wide the active one's name may be
 /// (`None`: as wide as it is; nothing: its icon alone, no room to read it).
 fn squeeze(labels: &[f32], badge_at: Option<usize>, active: Option<usize>, avail: f32) -> (f32, Option<f32>) {
-    let badge = if badge_at.is_some() && badge_at != active { BADGE_PX + tokens::XS + TAB_GAP_PX } else { 0.0 };
+    let badge = if badge_at.is_some() && badge_at != active { badge_px() + tokens::XS + TAB_GAP_PX } else { 0.0 };
     // All but the tabs that are icons only.
     let bare = badge + TAB_GAP_PX * labels.len().saturating_sub(1) as f32 + LABEL_SLACK_PX;
-    let pad = |icons: usize, rest: f32| ((avail - rest) / icons.max(1) as f32 - TAB_ICON_PX) / 2.0;
+    let pad = |icons: usize, rest: f32| ((avail - rest) / icons.max(1) as f32 - tab_icon_px()) / 2.0;
     // Whole px: the layout would round a part of one up, on every side of
     // every tab.
-    let fits = |pad: f32| pad.floor().clamp(TAB_MIN_PAD_X_PX, TAB_COMPACT_PAD_X_PX);
+    let fits = |pad: f32| pad.floor().clamp(TAB_MIN_PAD_X_PX, tab_compact_pad_x_px());
     let Some(name) = active.map(|i| labels[i]) else {
         return (fits(pad(labels.len(), bare)), None);
     };
     let idle = labels.len() - 1;
-    let lead = bare + TAB_PAD_X_PX * 2.0 + TAB_ICON_PX + tokens::XS + TAB_GAP_PX;
+    let lead = bare + tab_pad_x_px() * 2.0 + tab_icon_px() + tokens::XS + TAB_GAP_PX;
     let beside = fits(pad(idle, lead + name));
-    let room = avail - lead - idle as f32 * (TAB_ICON_PX + 2.0 * beside);
+    let room = avail - lead - idle as f32 * (tab_icon_px() + 2.0 * beside);
     if room >= name {
         (beside, None)
     } else if room >= TAB_MIN_LABEL_PX {
@@ -1169,10 +1235,10 @@ fn squeeze(labels: &[f32], badge_at: Option<usize>, active: Option<usize>, avail
 
 /// The width of a strip whose tabs are [`squeeze`]d.
 fn squeezed_width(labels: &[f32], badge_at: Option<usize>, active: Option<usize>, pad: f32, label_max: Option<f32>) -> f32 {
-    let icon_only = TAB_ICON_PX + 2.0 * pad;
-    let badge = if badge_at.is_some() && badge_at != active { BADGE_PX + tokens::XS + TAB_GAP_PX } else { 0.0 };
+    let icon_only = tab_icon_px() + 2.0 * pad;
+    let badge = if badge_at.is_some() && badge_at != active { badge_px() + tokens::XS + TAB_GAP_PX } else { 0.0 };
     let tabs: f32 = (0..labels.len())
-        .map(|i| if active == Some(i) && label_max != Some(0.0) { TAB_PAD_X_PX * 2.0 + TAB_ICON_PX + tokens::XS + TAB_GAP_PX + labels[i].min(label_max.unwrap_or(f32::MAX)) } else { icon_only })
+        .map(|i| if active == Some(i) && label_max != Some(0.0) { tab_pad_x_px() * 2.0 + tab_icon_px() + tokens::XS + TAB_GAP_PX + labels[i].min(label_max.unwrap_or(f32::MAX)) } else { icon_only })
         .sum();
     tabs + badge + TAB_GAP_PX * labels.len().saturating_sub(1) as f32
 }
@@ -1202,7 +1268,7 @@ fn takes_clicks(share: f32) -> bool {
 /// track's padding).
 pub(crate) fn strip_viewport(row_w: f32, tab_h: f32, add_button: bool) -> f32 {
     let plus = if add_button { tab_h + tokens::XS } else { 0.0 };
-    (row_w - plus - STRIP_PAD_PX * 2.0).max(0.0)
+    (row_w - plus - strip_pad_px() * 2.0).max(0.0)
 }
 
 /// The scroll position (0 ..= `max`, from the left) that shows the span
@@ -1224,6 +1290,23 @@ pub(crate) fn scroll_into_view(start: f32, end: f32, view: f32, current: f32, ma
 
 /// The body of a tab without cards: what to do next.
 pub fn empty_tab(palette: &MandaraPalette) -> AnyElement {
+    if crate::m3::on() {
+        use crate::m3::{self, Button, ButtonKind, Tone};
+        return div()
+            .pt(px(EMPTY_PAD_Y_PX * 2.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(tokens::SM))
+            .text_center()
+            .child(m3::badge(crate::components::shapes::Shape::Cookie, EMPTY_SEAT_PX, Tone::secondary_container(palette), "tiles"))
+            .child(m3::set(div(), m3::TITLE_LARGE).pt(px(tokens::SM)).child(mandara_i18n::t("This tab is empty")))
+            .child(m3::set(div(), m3::BODY_MEDIUM).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Add any widget to it in Studio → Bars → Sidebars.")))
+            .child(div().pt(px(tokens::SM)).child(m3::button("sidebar-empty-studio", Button::new(ButtonKind::Filled, Some("plus"), mandara_i18n::t("Add widgets")), palette, |_, cx| {
+                crate::state::open_studio_at(Some("bars/sidebars/sidebar".into()), cx)
+            })))
+            .into_any_element();
+    }
     div()
         .py(px(EMPTY_PAD_Y_PX))
         .flex()
@@ -1231,9 +1314,9 @@ pub fn empty_tab(palette: &MandaraPalette) -> AnyElement {
         .items_center()
         .gap(px(tokens::SM))
         .text_center()
-        .child(icon("tiles", EMPTY_ICON_PX, palette.on_surface_variant))
-        .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).child(mandara_i18n::t("This tab is empty")))
-        .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Add any widget to it in Studio → Bars → Sidebars.")))
+        .child(icon("tiles", empty_icon_px(), palette.on_surface_variant))
+        .child(div().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).child(mandara_i18n::t("This tab is empty")))
+        .child(div().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Add any widget to it in Studio → Bars → Sidebars.")))
         .child(
             div()
                 .id("sidebar-empty-studio")
@@ -1245,7 +1328,7 @@ pub fn empty_tab(palette: &MandaraPalette) -> AnyElement {
                 .cursor_pointer()
                 .bg(palette.primary.hsla())
                 .text_color(palette.on_primary.hsla())
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(mandara_i18n::t("Add widgets"))
                 .on_click(|_, _, cx| crate::state::open_studio_at(Some("bars/sidebars/sidebar".into()), cx)),
@@ -1422,9 +1505,21 @@ pub fn register(r: &mut PluginRegistry) {
     );
 }
 
+/// The tab drawn first of `total` that is one: `renamed` is a field.
+fn first_held(total: usize, renamed: Option<usize>, rtl: bool) -> usize {
+    let (first, next) = if rtl { (total.saturating_sub(1), total.saturating_sub(2)) } else { (0, 1) };
+    if renamed == Some(first) { next } else { first }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_line_under_the_tabs_stays_while_one_is_renamed() {
+        assert_eq!([None, Some(0), Some(2)].map(|renamed| first_held(3, renamed, false)), [0, 1, 0]);
+        assert_eq!([None, Some(0), Some(2)].map(|renamed| first_held(3, renamed, true)), [2, 2, 1]);
+    }
 
     fn layout(tabs: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
         tabs.iter().map(|(t, ids)| ((*t).to_string(), ids.iter().map(|i| (*i).to_string()).collect())).collect()
@@ -1583,14 +1678,14 @@ mod tests {
                 for badge in [None, Some(3)] {
                     let fit = squeeze(&labels, badge, Some(active), avail as f32);
                     assert!(squeezed_width(&labels, badge, Some(active), fit.0, fit.1) <= avail as f32, "{active} in {avail}: {fit:?}");
-                    assert!((TAB_MIN_PAD_X_PX..=TAB_COMPACT_PAD_X_PX).contains(&fit.0));
+                    assert!((TAB_MIN_PAD_X_PX..=tab_compact_pad_x_px()).contains(&fit.0));
                     assert_eq!((fit.0.fract(), fit.1.unwrap_or(0.0).fract()), (0.0, 0.0), "rounded up by the layout: {fit:?}");
                     assert!(fit.1.is_none_or(|w| w == 0.0 || w >= TAB_MIN_LABEL_PX), "a name nobody can read: {fit:?}");
                 }
             }
         }
         // Room for them all: nothing changes.
-        assert_eq!(squeeze(&labels, None, Some(0), 300.0), (TAB_COMPACT_PAD_X_PX, None));
+        assert_eq!(squeeze(&labels, None, Some(0), 300.0), (tab_compact_pad_x_px(), None));
     }
 
     #[test]
@@ -1609,7 +1704,7 @@ mod tests {
     fn compacting_follows_the_width() {
         let labels = [52.0, 74.0];
         let full = strip_width(&labels, None, Some(0));
-        let one = TAB_PAD_X_PX * 2.0 + TAB_ICON_PX + tokens::XS + TAB_GAP_PX;
+        let one = tab_pad_x_px() * 2.0 + tab_icon_px() + tokens::XS + TAB_GAP_PX;
         assert_eq!(full, one * 2.0 + 52.0 + 74.0 + TAB_GAP_PX + LABEL_SLACK_PX);
         // An unread badge on an idle tab widens it; on the active one it hides.
         assert!(strip_width(&labels, Some(1), Some(0)) > full);

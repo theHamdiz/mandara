@@ -354,7 +354,7 @@ impl FontLibrary {
                 let field = Rc::new(move |text: String, _: &mut Window, cx: &mut App| {
                     let _ = me.update(cx, |this, cx| this.ask(|asked| asked.text = text, cx));
                 });
-                TextField::new(kept.asked.text.clone(), t("Search fonts and designers"), true, field, cx)
+                TextField::new(kept.asked.text.clone(), t("Search fonts and designers"), true, field, cx).search()
             })
         };
         installs::watch(me.clone(), cx);
@@ -501,7 +501,7 @@ impl FontLibrary {
             // A font replaced or put there by hand changes no receipt.
             let me = cx.entity().downgrade();
             mandara_ui::font_library::reload(
-                |c| c.studio_typography(),
+                |c| c.drawn_studio_typography(),
                 move |changed, cx| {
                     if changed {
                         installs::tell_shell(cx);

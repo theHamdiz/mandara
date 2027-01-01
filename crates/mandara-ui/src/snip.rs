@@ -972,7 +972,7 @@ impl Render for SnipView {
             .track_focus(&self.focus)
             .cursor(self.cursor())
             .font_family(f.ui.clone())
-            .text_size(px(text::BODY))
+            .text_size(px(text::body()))
             .text_color(palette.on_surface.hsla())
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| match e.keystroke.key.as_str() {
                 // Fading out (paused, counting down, done): keys are no longer ours.
@@ -1066,11 +1066,11 @@ impl Render for SnipView {
                     .px(px(BADGE_PAD_X_PX))
                     .h(px(BADGE_H_PX))
                     .rounded_full()
-                    .bg(palette.surface_container_high.with_alpha(0.92).hsla())
+                    .bg(palette.surface_container_high.fade(0.92).hsla())
                     .flex()
                     .items_center()
                     .font_features(tabular_nums())
-                    .text_size(px(text::BODY_S))
+                    .text_size(px(text::body_s()))
                     .child(label),
             );
         }
@@ -1418,7 +1418,7 @@ impl Render for SnipView {
                         .rounded_full()
                         .bg(if error.is_some() { palette.urgent_coral.with_alpha(0.9).hsla() } else { gpui::black().opacity(0.45) })
                         .text_color(gpui::white())
-                        .text_size(z(text::LABEL))
+                        .text_size(z(text::label()))
                         .flex()
                         .items_center()
                         .child(hint),

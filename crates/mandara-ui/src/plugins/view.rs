@@ -90,7 +90,7 @@ impl Render for FnView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui::{ParentElement as _, Styled as _};
         use mandara_core::ToGpui as _;
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
         if !self.failed {
             let started = std::time::Instant::now();
             let rendered = mandara_plugins::guard("plugin view", || (self.render)(&palette, window, cx));
@@ -105,9 +105,9 @@ impl Render for FnView {
             .flex()
             .items_center()
             .gap(gpui::px(crate::kit::tokens::XS))
-            .text_size(gpui::px(crate::kit::text::LABEL))
+            .text_size(gpui::px(crate::kit::text::label()))
             .text_color(palette.urgent_coral.hsla())
-            .child(crate::icons::icon("close", crate::kit::text::BODY_S, palette.urgent_coral))
+            .child(crate::icons::icon("close", crate::kit::text::body_s(), palette.urgent_coral))
             .child(mandara_i18n::t("plugin error"))
             .into_any_element()
     }

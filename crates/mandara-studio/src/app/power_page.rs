@@ -1295,7 +1295,7 @@ impl StudioView {
                     .self_center()
                     .py(px(SPACE_10_PX))
                     .px(px(SPACE_8_PX))
-                    .bg(p.surface_dim.hsla())
+                    .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla())
                     .map(|el| {
                         if on_left {
                             el.ml(px(-pad)).rounded_r(px(RADIUS_16_PX))
@@ -1316,7 +1316,7 @@ impl StudioView {
                         .w_full()
                         .py(px(SPACE_14_PX))
                         .rounded(px(RADIUS_16_PX))
-                        .bg(p.surface_dim.hsla())
+                        .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla())
                         .row()
                         .justify_center()
                         .child(menu),
@@ -1656,7 +1656,7 @@ impl StudioView {
             .gap(px(SPACE_8_PX))
             .p(px(SPACE_10_PX))
             .rounded(px(RADIUS_14_PX))
-            .bg(p.surface_dim.hsla());
+            .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla());
         for (group, events) in EVENT_GROUPS {
             let mut chips = div().row().flex_wrap().gap(px(SPACE_4_PX));
             for e in events.iter().copied() {

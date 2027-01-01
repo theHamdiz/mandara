@@ -32,6 +32,7 @@ use mandara_core::ToGpui as _;
 use mandara_theme::{Color, MandaraPalette};
 
 use super::InputDesign;
+use super::glass::Lit as _;
 use crate::bidi::Bidi as _;
 
 /// Material's field corner (`CornerExtraSmall`), px before the corner scale.
@@ -81,7 +82,7 @@ pub fn look(design: InputDesign, focused: bool, palette: &MandaraPalette) -> Loo
     let edge_ink = if focused { palette.primary } else { palette.outline.with_alpha(EDGE_ALPHA) };
     match design {
         InputDesign::Classic => Look { fill: Some(palette.surface_container_high), edge: None },
-        InputDesign::Filled => Look { fill: Some(palette.surface_container_high.mix(palette.on_surface, FILLED_TINT)), edge: Some((if focused { palette.primary } else { palette.on_surface_variant }, edge_px)) },
+        InputDesign::Filled => Look { fill: Some(palette.surface_container_high.tinted(palette.on_surface, FILLED_TINT)), edge: Some((if focused { palette.primary } else { palette.on_surface_variant }, edge_px)) },
         InputDesign::Outlined => Look { fill: None, edge: Some((edge_ink, edge_px)) },
         InputDesign::Pill => Look { fill: Some(palette.surface_container_high), edge: focused.then_some((palette.primary, RING_PX)) },
         InputDesign::Underline => Look { fill: None, edge: Some((edge_ink, edge_px)) },
@@ -146,20 +147,34 @@ pub fn dress_labelled<E: Styled + ParentElement + FluentBuilder>(el: E, design: 
 /// the focus edge round all of it; the other designs draw the field's own
 /// shape, `focused` or not.
 pub fn search_frame(el: gpui::Div, classic_radius: f32, focused: bool, palette: &MandaraPalette) -> gpui::Div {
-    field_frame(el, classic_radius, focused, None, palette)
+    frame(el, search_design(), classic_radius, focused, None, palette)
 }
 
 /// [`search_frame`] for a field that says what it is for: the outlined
 /// design floats `label` into its edge (see
 /// [`crate::text_field::TextField::floating_label`]).
 pub fn field_frame(el: gpui::Div, classic_radius: f32, focused: bool, label: Option<SharedString>, palette: &MandaraPalette) -> gpui::Div {
-    match crate::style::input_design() {
+    frame(el, crate::style::input_design(), classic_radius, focused, label, palette)
+}
+
+fn frame(el: gpui::Div, design: InputDesign, classic_radius: f32, focused: bool, label: Option<SharedString>, palette: &MandaraPalette) -> gpui::Div {
+    match design {
         InputDesign::Classic => el
             .rounded(px(crate::style::radius(classic_radius)))
             .bg(palette.surface_container_high.hsla())
             .border_1()
-            .border_color(if focused { palette.primary } else { palette.surface_container_high }.hsla()),
+            .border_color(if focused { palette.primary } else { palette.surface_container_high }.hsla())
+            .when(crate::style::glass_controls(), |el| el.relative().lit(px(crate::style::radius(classic_radius)))),
         design => dress_labelled(el.relative(), design, focused, false, label, palette),
+    }
+}
+
+/// The design of a search box: Material's search bars are fully round, its
+/// filled fields are for forms.
+pub fn search_design() -> InputDesign {
+    match crate::style::input_design() {
+        InputDesign::Filled if crate::style::material() => InputDesign::Pill,
+        design => design,
     }
 }
 

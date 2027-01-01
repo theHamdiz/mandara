@@ -3,6 +3,9 @@
 //! chromatic glass and layered liquid glass, either one with the shared
 //! surface grain ([`super::grain`]) on top.
 //!
+//! While the bars are liquid glass ([`crate::glass`]) either one is a pane of
+//! it instead.
+//!
 //! Liquid glass is built from what GPUI draws natively, so it needs no blur
 //! from the compositor and looks the same everywhere:
 //!
@@ -22,6 +25,7 @@ use mandara_config::grain::Grain;
 use mandara_core::{ToGpui as _, oklab_gradient};
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::glass::Behind;
 use crate::plugins::panel_fx::{ANGLE_DOWN_DEG, elevation, rim, shadow_ink};
 
 /// Gradient angle (degrees) for bottom → top fills.
@@ -199,14 +203,21 @@ pub fn shadows(m: &Material, h: f32, palette: &MandaraPalette) -> Vec<BoxShadow>
 /// lens and caustic, the grain, each inside its rounded shape). Call it
 /// before adding the surface's own children, which then paint over the
 /// layers. `scale_factor` and `redraw` are the window's (the grain tile is
-/// drawn for it, and the window redraws when it is ready).
-pub fn dress<E: Styled + ParentElement>(el: E, m: &Material, h: f32, r: f32, palette: &MandaraPalette, scale_factor: f32, redraw: Option<AnyWindowHandle>, cx: &mut App) -> E {
+/// drawn for it, and the window redraws when it is ready). With something
+/// `behind` it, it is a pane of glass over that.
+pub fn dress<E: Styled + ParentElement>(el: E, m: &Material, behind: Option<Behind>, h: f32, r: f32, palette: &MandaraPalette, scale_factor: f32, redraw: Option<AnyWindowHandle>, cx: &mut App) -> E {
     let base = m.base(palette);
-    let el = el.rounded(px(r)).shadow(shadows(m, h, palette));
+    let mut around = shadows(m, h, palette);
+    if behind.is_some() {
+        // The pane lights its own rim.
+        around.retain(|shadow| !shadow.inset);
+    }
+    let el = el.rounded(px(r)).shadow(around);
     // Inked (`[style.ink]`): an ink outline, unless it has a border itself.
     let ink = if m.border.is_some() { 0.0 } else { crate::style::ink_outline() };
     let el = if ink > 0.0 { el.border(px(ink)).border_color(crate::plugins::panel_fx::ink(palette).hsla()) } else { el };
     let el = match m.kind {
+        _ if behind.is_some() => el.children(behind.map(|b| b.coloured(base).pane(px(r)))),
         DockMaterial::Classic => el.bg(base.with_alpha(m.opacity).hsla()),
         DockMaterial::Liquid => {
             let (top, bottom) = if palette.is_dark { LIQUID_BODY_DARK } else { LIQUID_BODY_LIGHT };

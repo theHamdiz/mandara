@@ -439,6 +439,11 @@ impl Liquid {
                 )
                 .corner_radii(px(r)),
             );
+            if crate::style::glass_controls() {
+                // Clear of its neighbours: a piece of glass over the strip.
+                let body = Bounds::new(at([if mirrored.is_some() { b } else { a }, -r]), size);
+                mandara_glass::light_at(window, body, px(r));
+            }
         }
         // Each merged piece is a band |v| < e(u), built from raw triangles
         // (no tessellator, no overlap): a solid strip between its edges inset
@@ -753,7 +758,7 @@ fn label_span(label: &str) -> f32 {
     for grapheme in label.graphemes(true) {
         chars += 1;
         width += if grapheme.chars().any(wide_letter) {
-            text::LABEL
+            text::label()
         } else {
             LABEL_CHAR_W_PX
         };
@@ -1333,7 +1338,7 @@ fn shaped_strip(
             .justify_center()
             .gap(px(ICON_GAP))
             .cursor_pointer()
-            .text_size(px(text::LABEL))
+            .text_size(px(text::label()))
             .font_weight(if p.active || p.occupied {
                 gpui::FontWeight::SEMIBOLD
             } else {
@@ -1344,7 +1349,6 @@ fn shaped_strip(
             .child(crate::shell::item_tile(
                 &placed,
                 fill,
-                palette.surface_base,
                 None,
             ));
         let button = match face(p, square) {
@@ -1513,7 +1517,7 @@ pub fn register(r: &mut PluginRegistry) {
                                     .justify_center()
                                     .gap(px(ICON_GAP))
                                     .cursor_pointer()
-                                    .text_size(px(text::LABEL))
+                                    .text_size(px(text::label()))
                                     .font_weight(if strong {
                                         gpui::FontWeight::SEMIBOLD
                                     } else {
@@ -1622,12 +1626,18 @@ pub fn register(r: &mut PluginRegistry) {
                         }
                         l.1.value().clamp(0.0, POP_MAX)
                     };
-                    let secondary = palette.secondary;
+                    // Material: its container and the content on it, not a wash.
+                    let (fill, hover, secondary) = if crate::style::material() {
+                        let (container, content) = crate::components::badges::container(palette.secondary, palette.is_dark);
+                        (container, container.mix(content, crate::components::tonal::HOVER), content)
+                    } else {
+                        (palette.secondary.with_alpha(TINT_FILL.0), palette.secondary.with_alpha(TINT_HOVER.0), palette.secondary)
+                    };
                     // The layout pill is a button: it follows the button design
                     // picked under Themes → Components.
                     let ink = crate::components::buttons::Ink {
-                        bg: Some(secondary.with_alpha(TINT_FILL.0)),
-                        hover: secondary.with_alpha(TINT_HOVER.0),
+                        bg: Some(fill),
+                        hover,
                         outline: None,
                     };
                     let layout_pill = div()
@@ -1643,8 +1653,8 @@ pub fn register(r: &mut PluginRegistry) {
                         Some(palette),
                         |el| {
                             el.rounded_full()
-                                .bg(secondary.with_alpha(TINT_FILL.0).hsla())
-                                .hover(move |s| s.bg(secondary.with_alpha(TINT_HOVER.0).hsla()))
+                                .bg(fill.hsla())
+                                .hover(move |s| s.bg(hover.hsla()))
                         },
                     );
                     let layout_pill = layout_pill
@@ -2313,7 +2323,7 @@ mod tests {
             apps: SmallVec::new(),
             extra: 0,
         };
-        assert!(wide.width() >= 16.0 * text::LABEL + LABEL_PAD_PX);
+        assert!(wide.width() >= 16.0 * text::label() + LABEL_PAD_PX);
         let latin = Pill {
             id: mandara_compositor::UNNUMBERED_ID_BASE,
             label: "web".into(),

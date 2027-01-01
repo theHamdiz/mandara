@@ -14,6 +14,7 @@ use mandara_config::desktop::{
     SliderVisualizerRate, SliderVisualizerStyle, SurfaceCorners, TileDesign, ToggleDesign,
 };
 use mandara_config::alerts::NotificationDesign;
+use mandara_config::language::{M3_EXTRA_LARGE_PX, M3_LARGE_PX, M3_MEDIUM_WEIGHT};
 use mandara_config::surfaces;
 
 use crate::slider_visualizer::Tuning;
@@ -53,6 +54,13 @@ static INK_OUTLINE: AtomicU32 = AtomicU32::new(0);
 static INK_SHADOW: AtomicU32 = AtomicU32::new(0);
 static INK_TEXTURE: AtomicU8 = AtomicU8::new(0);
 static INK_BUBBLES: AtomicBool = AtomicBool::new(false);
+/// What is made of liquid glass (`style.glass`); what the glass is like is
+/// [`mandara_glass::material`].
+static GLASS_CONTROLS: AtomicBool = AtomicBool::new(false);
+static GLASS_BARS: AtomicBool = AtomicBool::new(false);
+static GLASS_PANELS: AtomicBool = AtomicBool::new(false);
+/// The design language is Material 3.
+static MATERIAL: AtomicBool = AtomicBool::new(false);
 /// `style.slider_handle` is `line`.
 static SLIDER_HANDLE: AtomicBool = AtomicBool::new(true);
 /// `style.slider_design`, as its index in [`SliderDesign::ALL`].
@@ -131,10 +139,8 @@ pub fn inner_radius(outer: f32, pad: f32) -> f32 {
 
 /// Corner radius of drop-down panels (`bar.panel_radius`, scaled).
 pub fn panel_radius(bar: &mandara_config::BarConfig) -> f32 {
-    radius(
-        surfaces::ranges::PANEL_RADIUS
-            .clamp(bar.panel_radius, mandara_config::defaults::PANEL_RADIUS_PX),
-    )
+    let shipped = mandara_config::defaults::PANEL_RADIUS_PX;
+    radius(or_material(surfaces::ranges::PANEL_RADIUS.clamp(bar.panel_radius, shipped), shipped, M3_EXTRA_LARGE_PX))
 }
 
 /// Concave flare radius where panels meet the edge frame (scaled).
@@ -147,10 +153,8 @@ pub fn flare_radius(bar: &mandara_config::BarConfig) -> f32 {
 
 /// Outer corner radius of the side panels (sidebar, power dock; scaled).
 pub fn side_panel_radius(look: &surfaces::SidebarLook) -> f32 {
-    radius(
-        surfaces::ranges::SIDE_PANEL_RADIUS
-            .clamp(look.radius, surfaces::defaults::SIDE_PANEL_RADIUS_PX),
-    )
+    let shipped = surfaces::defaults::SIDE_PANEL_RADIUS_PX;
+    radius(or_material(surfaces::ranges::SIDE_PANEL_RADIUS.clamp(look.radius, shipped), shipped, M3_EXTRA_LARGE_PX))
 }
 
 /// A bar icon's designed size `px` scaled by `bar.icon_scale` (the bar the
@@ -404,6 +408,21 @@ pub fn apply(cfg: &ShellConfig) {
 
 static INDEPENDENT_STUDIO: AtomicBool = AtomicBool::new(false);
 
+/// Whether buttons, switches, sliders, choices and cards are liquid glass.
+pub fn glass_controls() -> bool {
+    GLASS_CONTROLS.load(Ordering::Relaxed)
+}
+
+/// Whether the bars are liquid glass.
+pub fn glass_bars() -> bool {
+    GLASS_BARS.load(Ordering::Relaxed)
+}
+
+/// Whether the panels are liquid glass.
+pub fn glass_panels() -> bool {
+    GLASS_PANELS.load(Ordering::Relaxed)
+}
+
 /// Selected Studio Looks provide their own card measurements.
 pub fn studio_card_metrics() -> Option<(f32, f32)> {
     INDEPENDENT_STUDIO
@@ -411,11 +430,25 @@ pub fn studio_card_metrics() -> Option<(f32, f32)> {
         .then(|| (card_radius(), card_padding()))
 }
 
+/// Whether everything is drawn in Material 3.
+pub fn material() -> bool {
+    MATERIAL.load(Ordering::Relaxed)
+}
+
+/// `value`, or `material` while it is still `shipped` and the design
+/// language is Material's ([`mandara_config::language`]).
+pub fn or_material<T: PartialEq>(value: T, shipped: T, to: T) -> T {
+    if material() && value == shipped { to } else { value }
+}
+
 fn apply_from<S: StyleSource>(cfg: &ShellConfig) {
     INDEPENDENT_STUDIO.store(S::independent_studio(cfg), Ordering::Relaxed);
-    let st = S::style(cfg);
-    let motion = S::motion(cfg);
+    let language = S::style(cfg).language;
+    MATERIAL.store(language.is_material(), Ordering::Relaxed);
+    let st = &*S::style(cfg).drawn();
+    let motion = language.motion(S::motion(cfg));
     let (card_radius, card_padding) = S::cards(cfg);
+    let card_radius = or_material(card_radius, surfaces::defaults::CARD_RADIUS_PX, M3_LARGE_PX);
     let scale = if st.radius_scale.is_finite() {
         st.radius_scale.clamp(MIN_RADIUS_SCALE, MAX_RADIUS_SCALE)
     } else {
@@ -447,6 +480,13 @@ fn apply_from<S: StyleSource>(cfg: &ShellConfig) {
             .unwrap_or(0) as u8,
         Ordering::Relaxed,
     );
+    let glass = st.glass_shown();
+    let designed = st.glass.sanitized();
+    GLASS_CONTROLS.store(glass.controls, Ordering::Relaxed);
+    gpui::set_glass_controls(glass.controls);
+    GLASS_BARS.store(glass.bars, Ordering::Relaxed);
+    GLASS_PANELS.store(glass.panels, Ordering::Relaxed);
+    mandara_glass::set_material(mandara_glass::Material { bend: designed.bend, dispersion: designed.dispersion, light: designed.light, tint: designed.tint, blur: designed.blur });
     SLIDER_HANDLE.store(
         st.slider_handle == mandara_config::desktop::SliderHandle::Line,
         Ordering::Relaxed,
@@ -483,6 +523,7 @@ fn apply_from<S: StyleSource>(cfg: &ShellConfig) {
     store_design(&PRESS_FEEDBACK, &PressFeedback::ALL, &st.press_feedback);
     store_design(&NOTIFICATION_DESIGN, &NotificationDesign::ALL, &cfg.notifications.design);
     let (weight, scale) = S::typography(cfg).display();
+    let weight = or_material(weight, 0, M3_MEDIUM_WEIGHT);
     DISPLAY_WEIGHT.store(u32::from(weight), Ordering::Relaxed);
     DISPLAY_SCALE.store(scale.to_bits(), Ordering::Relaxed);
     WEIGHT.store(
@@ -637,6 +678,7 @@ fn init_from<S: StyleSource + 'static>(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use mandara_config::desktop::DesignLanguage;
     use super::*;
 
     /// The style lives in process globals: tests that set it run one at a time.
@@ -675,6 +717,18 @@ mod tests {
                 apply(&cfg);
                 assert_eq!((slider_visualizer(), slider_visualizer_style()), (visualizer, style));
             }
+        }
+        // Glass: each group by itself, whatever the others are.
+        for on in 0..8 {
+            let on = [on & 1 != 0, on & 2 != 0, on & 4 != 0];
+            cfg.style.glass = mandara_config::desktop::GlassStyle { controls: on[0], bars: on[1], panels: on[2], bend: 7.0, ..Default::default() };
+            cfg.style.language = DesignLanguage::Mandara;
+            apply(&cfg);
+            assert_eq!([glass_controls(), glass_bars(), glass_panels()], [false; 3], "another language");
+            cfg.style.language = DesignLanguage::LiquidGlass;
+            apply(&cfg);
+            assert_eq!([glass_controls(), glass_bars(), glass_panels()], on);
+            assert_eq!(mandara_glass::material().bend, 1.0, "in its range");
         }
         apply(&ShellConfig::default());
         let classic = (

@@ -105,6 +105,11 @@ impl NowPlayingView {
         Self { widget, cover: Rc::new(RefCell::new(CoverSlot::default())), lyrics: LyricsPane::new(), fade, clock: FrameClock::new(), leaving: false, input: None, last: (NowPlayingOptions::default(), 1.0) }
     }
 
+    /// How much of the card shows, 0 to 1.
+    pub(crate) fn shown(&self) -> f32 {
+        self.fade.value().clamp(0.0, 1.0)
+    }
+
     /// Fades out, then closes the surface (from a task, never inside a
     /// render: removing a window mid-draw while another closes in the same
     /// cycle spun GPUI's effect loop).
@@ -177,9 +182,16 @@ fn time(d: Duration) -> SharedString {
 /// The card's glass: opaque tonal fill with a faint sheen, the specular rim
 /// and a soft elevation (inside the shadow pad).
 pub(crate) fn glass(palette: &MandaraPalette, radius: f32, opacity: f32) -> gpui::Div {
+    // (The pane is its surface's: [`super::Root`].)
+    if crate::glass::lies_on_glass(palette) {
+        return div().rounded(px(radius));
+    }
+    if crate::m3::on() {
+        return div().rounded(px(radius)).bg(palette.surface_container.with_alpha(opacity).hsla());
+    }
     let base = crate::shell::frame_color(palette);
     let rim = mandara_core::glass_rim(palette.specular_rim_light.with_alpha(RIM_LIGHT_ALPHA), palette.specular_rim_shadow.with_alpha(RIM_SHADOW_ALPHA));
-    let shadows: Vec<_> = crate::plugins::panel_fx::elevation(palette, 1.0).into_iter().chain(rim).collect();
+    let shadows: Vec<_> = super::elevation(palette).into_iter().chain(rim).collect();
     div()
         .rounded(px(radius))
         .bg(mandara_core::oklab_gradient(crate::plugins::panel_fx::ANGLE_DOWN_DEG, base.lighten(SHEEN.0).with_alpha(opacity), base.lighten(SHEEN.1).with_alpha(opacity)))
@@ -197,7 +209,7 @@ pub(crate) fn card_input(input: &mut Option<(f32, f32)>, w: f32, h: f32, window:
 
 impl Render for NowPlayingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
         let (opts, k) = self.options(cx);
         let (w, h) = card_size(&opts, k);
         card_input(&mut self.input, w, h, window);
@@ -279,7 +291,7 @@ impl Render for NowPlayingView {
         div()
             .size_full()
             .p(px(SHADOW_PAD_PX))
-            .opacity(self.fade.value().clamp(0.0, 1.0))
+            .opacity(self.shown())
             .font_family(fonts.ui.clone())
             .text_color(palette.on_surface.hsla())
             .child(

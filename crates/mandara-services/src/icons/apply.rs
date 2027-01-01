@@ -264,14 +264,18 @@ pub fn apply(theme: &str, env: &ApplyEnv, gsettings: &dyn Gsettings) -> Result<R
 /// Puts back what [`apply`] replaced, wherever the value is still the one
 /// Mandara set, and forgets the record. Nothing to do without one.
 pub fn restore(env: &ApplyEnv, gsettings: &dyn Gsettings) -> Result<Report, String> {
-    let Some(record) = load(&env.record) else { return Ok(Report::default()) };
+    let Some(mut record) = load(&env.record) else { return Ok(Report::default()) };
     let mut report = Report::default();
+    // What couldn't be put back stays on record for the next try.
+    let mut left = Vec::new();
     for before in &record.before {
         if before.target == "gsettings" {
             match (gsettings.get(), &before.value) {
                 (Some(now), Some(old)) if now == record.theme => {
                     if gsettings.set(old) {
                         report.changed.push(before.target.clone());
+                    } else {
+                        left.push(before.clone());
                     }
                 }
                 (Some(_), _) => report.kept.push(before.target.clone()),
@@ -298,6 +302,11 @@ pub fn restore(env: &ApplyEnv, gsettings: &dyn Gsettings) -> Result<Report, Stri
         }
         report.changed.push(before.target.clone());
     }
+    if !left.is_empty() {
+        record.before = left;
+        write(&env.record, &serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?)?;
+        return Err("gsettings: icon-theme".into());
+    }
     match std::fs::remove_file(&env.record) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -322,6 +331,29 @@ mod tests {
             *self.0.borrow_mut() = Some(value.to_string());
             true
         }
+    }
+
+    /// Takes nothing any more.
+    struct Refusing(&'static str);
+
+    impl Gsettings for Refusing {
+        fn get(&self) -> Option<String> {
+            Some(self.0.into())
+        }
+        fn set(&self, _: &str) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn what_cant_be_put_back_stays_on_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(dir.path());
+        let theirs = FakeGsettings(RefCell::new(Some("Adwaita".into())));
+        apply("Papirus", &env, &theirs).unwrap();
+        assert!(restore(&env, &Refusing("Papirus")).is_err() && env.record.exists());
+        assert_eq!(restore(&env, &theirs).unwrap().changed, ["gsettings"]);
+        assert!(theirs.get().as_deref() == Some("Adwaita") && !env.record.exists());
     }
 
     #[test]

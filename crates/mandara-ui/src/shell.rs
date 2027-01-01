@@ -21,6 +21,7 @@ use gpui::{
     ParentElement, Pixels, Render, StatefulInteractiveElement, StyleRefinement, Styled, Task,
     Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
+use mandara_config::bar_item_look::{ItemCapsule, ItemLook};
 use mandara_config::surfaces::{BarSeparator, SidebarHeader, TabPosition, ranges};
 use mandara_config::{BarLayout, BarPosition, ConfigStore, ShellConfig};
 use mandara_core::{
@@ -50,7 +51,10 @@ fn bar_grain(r: Pixels) -> Option<AnyElement> {
 }
 
 pub fn frame_color(palette: &MandaraPalette) -> Color {
-    if palette.is_dark {
+    if crate::style::material() {
+        // Material's surface; cards and controls on it are its containers.
+        palette.surface_base
+    } else if palette.is_dark {
         palette
             .surface_dim
             .mix(palette.surface_base, FRAME_DARK_MIX)
@@ -87,8 +91,12 @@ struct Slot {
     limit: Cell<Option<f32>>,
     /// Built for a side bar (its chip host stacks content in a column).
     vertical: bool,
-    /// The bar's `icon_scale` when the host was built.
+    /// The size of its icons, times their designed size.
     icon_scale: f32,
+    /// Whether it wears a capsule of its own on its bar, and how the item
+    /// differs there.
+    capsule: bool,
+    look: ItemLook,
     hover: SpringValue<f32>,
     hovered: bool,
 }
@@ -122,6 +130,8 @@ pub struct ShellView {
     mask: InputMaskRegistry,
     /// The glass shapes the compositor blurs behind (`bar.blur`).
     blur: BlurRegistry,
+    /// The bar's and the panel's shapes while they are glass.
+    sheets: mandara_glass::Sheets,
     focus: FocusHandle,
     /// The bar normally receives keys only after a click.
     keyboard_exclusive: bool,
@@ -226,8 +236,6 @@ pub struct ShellView {
     /// One frame has already seen the closed menu with the shell unhovered.
     /// A second such frame means the pointer left through the input mask.
     edge_hold_wait: bool,
-    /// Plugin ids that wear their own capsule on the primary bar.
-    capsule_ids: Vec<String>,
     menu_anchor: f32,
     /// Last mouse press anywhere on this surface. Focus/activation changes
     /// shortly after one (e.g. pressing play makes the player window emit
@@ -381,10 +389,18 @@ const BRIDGE_OVERHANG_PX: f32 = 8.0;
 const CONTENT_FADE_FROM: f32 = 0.25;
 const CONTENT_FADE_TO: f32 = 0.7;
 /// Sidebar tab strip metrics, in px.
-const SIDEBAR_TAB_H_PX: f32 = 30.0;
-const SIDEBAR_TAB_STRIP_PAD_PX: f32 = 3.0;
-const SIDEBAR_PAD_PX: f32 = 14.0;
-const SIDEBAR_ICON_BUTTON_PX: f32 = 30.0;
+fn sidebar_tab_h_px() -> f32 {
+    crate::m3::or(30.0, 40.0)
+}
+fn sidebar_tab_strip_pad_px() -> f32 {
+    crate::m3::or(3.0, 0.0)
+}
+fn sidebar_pad_px() -> f32 {
+    crate::m3::or(14.0, 16.0)
+}
+fn sidebar_icon_button_px() -> f32 {
+    crate::m3::or(30.0, 40.0)
+}
 const PIN_TINT_ALPHA: f32 = 0.14;
 /// Fraction of the free height left clear above/below the sidebar trigger.
 const SIDEBAR_TRIGGER_INSET: f32 = 0.1;
@@ -600,6 +616,10 @@ pub(crate) fn panel_spring(cfg: &ShellConfig) -> (SpringConfig, bool) {
 /// how far it trails the morph, in px.
 const PANEL_ENTRANCE_PX: f32 = 18.0;
 const PANEL_PARALLAX_PX: f32 = 22.0;
+
+/// How far a glass panel goes on behind the edge it hangs from: through
+/// any bar at the screen's edge and out of sight.
+const PANEL_BEHIND_PX: f32 = 200.0;
 
 /// Whether a hover menu owns `edge` of `output`.
 fn edge_menu_owns(
@@ -861,6 +881,7 @@ impl ShellView {
             monitor,
             mask: InputMaskRegistry::new(),
             blur: BlurRegistry::new(),
+            sheets: mandara_glass::Sheets::default(),
             focus: cx.focus_handle(),
             keyboard_exclusive: false,
             keyboard_release: Default::default(),
@@ -921,7 +942,6 @@ impl ShellView {
             edge_menu_hold: false,
             edge_hold_seen: false,
             edge_hold_wait: false,
-            capsule_ids: Vec::new(),
             last_press: None,
             deactivate_task: None,
             keys_for: (None, false),
@@ -958,20 +978,17 @@ impl ShellView {
         if let Some(placement) = &self.placement
             && placement.matches(cfg, &self.monitor, generation, &self.tabs)
         {
-            // Placement membership is unchanged, but icon scale can still
-            // move — refresh retained hosts without rebuilding plugins.
-            Self::refresh_icon_scales(
-                self.zones.iter_mut().flatten(),
-                cfg.bar().icon_scale(),
-                cx,
-            );
+            // Placement membership is unchanged, but how items look can
+            // still change — refresh retained hosts without rebuilding
+            // plugins.
+            Self::refresh_looks(self.zones.iter_mut().flatten(), cfg.bar(), cx);
             return;
         }
         let placement = Placement::new(cfg, &self.monitor, generation);
         let registry_ids: Vec<(String, bool)> = {
             let registry = cx.global::<PluginRegistry>();
             registry
-                .manifests()
+                .placeable()
                 .map(|m| (m.id.clone(), registry.is_enabled(&m.id, &cfg.plugins)))
                 .collect()
         };
@@ -986,9 +1003,10 @@ impl ShellView {
             self.zones[zi] = ids
                 .iter()
                 .filter(|id| enabled(id))
-                .filter_map(|id| Self::slot_for(id, vertical, cfg.bar().icon_scale(), &mut pool, &base_cx, window, cx))
+                .filter_map(|id| Self::slot_for(id, vertical, cfg.bar().item_icon_scale(id), &mut pool, &base_cx, window, cx))
                 .collect();
         }
+        Self::refresh_looks(self.zones.iter_mut().flatten(), cfg.bar(), cx);
         // Side bar items always take their column form.
         for (k, ids) in placement.sides.iter().enumerate() {
             self.sides[k / 3].zones[k % 3] = ids
@@ -1033,11 +1051,8 @@ impl ShellView {
     }
 
     /// A capsule id that is not on the bar must not hide the group capsules.
-    fn placed_capsule<'a>(
-        bar: &mandara_config::schema::BarConfig,
-        slots: impl Iterator<Item = &'a Slot>,
-    ) -> bool {
-        slots.into_iter().any(|slot| bar.item_has_capsule(&slot.id))
+    fn placed_capsule<'a>(mut slots: impl Iterator<Item = &'a Slot>) -> bool {
+        slots.any(|slot| slot.capsule)
     }
 
     /// Whether the bar that owns zone `z` is slid away.
@@ -1077,12 +1092,16 @@ impl ShellView {
     }
 
     /// Updates retained chip hosts when only the bar's icon scale changed.
-    fn refresh_icon_scales<'a>(
+    /// Brings the items of `bar` up to how it has them now.
+    fn refresh_looks<'a>(
         slots: impl Iterator<Item = &'a mut Slot>,
-        scale: f32,
+        bar: &mandara_config::BarConfig,
         cx: &mut Context<Self>,
     ) {
         for slot in slots {
+            slot.capsule = bar.item_has_capsule(&slot.id);
+            slot.look = bar.item_look(&slot.id);
+            let scale = bar.item_icon_scale(&slot.id);
             if (slot.icon_scale - scale).abs() < f32::EPSILON {
                 continue;
             }
@@ -1121,7 +1140,8 @@ impl ShellView {
                     && s.icon_scale == icon_scale
             })
         {
-            return Some(pool.remove(pos));
+            // Its new bar says how it looks there.
+            return Some(Slot { capsule: false, look: ItemLook::default(), ..pool.remove(pos) });
         }
         let panel_cx = base_cx.fork();
         // A plugin whose builder panics is skipped, not fatal.
@@ -1158,6 +1178,8 @@ impl ShellView {
             limit: Cell::new(Some(f32::INFINITY)),
             vertical,
             icon_scale,
+            capsule: false,
+            look: ItemLook::default(),
             hover: SpringValue::new(0.0, SpringConfig::SNAPPY),
             hovered: false,
         })
@@ -1257,7 +1279,7 @@ impl ShellView {
 
     /// Whether this primary-bar slot wears its own capsule.
     fn slot_capsule(&self, slot: &Slot) -> bool {
-        self.metrics.capsule_min > 0.0 && self.capsule_ids.iter().any(|id| id == &slot.id)
+        self.metrics.capsule_min > 0.0 && slot.capsule
     }
 
     fn update_targets(&mut self, cfg: &ShellConfig) {
@@ -1949,7 +1971,7 @@ impl ShellView {
     }
 
     /// A right-click on empty bar space at `at` (surface px): the main menu
-    /// there, or the desktop's right-click menu (`bar.right_click`).
+    /// there, another menu, or nothing (`bar.right_click`).
     fn bar_right_click(
         &mut self,
         at: gpui::Point<Pixels>,
@@ -1959,6 +1981,7 @@ impl ShellView {
     ) {
         let (x, y) = (f32::from(at.x), f32::from(at.y));
         match bar.right_click {
+            mandara_config::surfaces::BarRightClick::None => {}
             mandara_config::surfaces::BarRightClick::DesktopMenu => {
                 // The bar's surface starts at the output's top, or ends at its
                 // bottom (a bottom bar).
@@ -2729,21 +2752,25 @@ impl<E: InteractiveElement> EmptyBarSpace for E {}
 
 /// Fill and outline colour of the bar's group / item capsules.
 fn capsule_colors(bar: &mandara_config::BarConfig, palette: &MandaraPalette) -> (Color, Color) {
-    use mandara_config::surfaces::BarCapsuleFill;
     let k = bar.capsule_strength();
-    let fill = match bar.capsule_fill {
-        BarCapsuleFill::Soft => palette.on_surface.with_alpha(CAPSULE_ALPHA * k),
-        BarCapsuleFill::Container => palette
-            .surface_container_high
-            .with_alpha((CAPSULE_CONTAINER_ALPHA * k).min(1.0)),
-        BarCapsuleFill::Accent => palette.primary.with_alpha(CAPSULE_ACCENT_ALPHA * k),
-    };
     (
-        fill,
+        capsule_color(bar.capsule_fill, k, palette),
         palette
             .outline
             .with_alpha((CAPSULE_OUTLINE_ALPHA * k).min(1.0)),
     )
+}
+
+/// A capsule's colour at `strength` times its shipped opacity.
+fn capsule_color(fill: mandara_config::surfaces::BarCapsuleFill, strength: f32, palette: &MandaraPalette) -> Color {
+    use mandara_config::surfaces::BarCapsuleFill;
+    match fill {
+        BarCapsuleFill::Soft => palette.on_surface.with_alpha(CAPSULE_ALPHA * strength),
+        BarCapsuleFill::Container => palette
+            .surface_container_high
+            .with_alpha((CAPSULE_CONTAINER_ALPHA * strength).min(1.0)),
+        BarCapsuleFill::Accent => palette.primary.with_alpha(CAPSULE_ACCENT_ALPHA * strength),
+    }
 }
 
 /// The outline width of a bar item's tile or capsule: the ink's when
@@ -2754,12 +2781,11 @@ fn item_edge_px() -> f32 {
 }
 
 /// One item's tile: a rounded rectangle, a squircle, or a Material 3
-/// Expressive shape painted from SDF circles ([`crate::components::shapes`]),
-/// in `color` over the bar's own `under` colour, with an optional outline.
+/// Expressive shape ([`crate::components::shapes`]), in `color`, with an
+/// optional outline.
 pub(crate) fn item_tile(
     placed: &crate::bar::items::Placed,
     color: Color,
-    under: Color,
     edge: Option<Color>,
 ) -> AnyElement {
     use crate::bar::items::Tile;
@@ -2792,25 +2818,17 @@ pub(crate) fn item_tile(
                 )
                 .into_any_element()
         }
-        Tile::Shape(shape) => match crate::bar::items::opaque(color, under) {
-            Some(solid) => place(placed.bounds)
-                .child(
-                    canvas(
-                        |_, _, _| {},
-                        move |b, _, window, _| {
-                            crate::components::shapes::paint(window, b, shape, solid)
-                        },
-                    )
-                    .size_full(),
+        Tile::Shape(shape) => place(placed.bounds)
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |b, _, window, cx| {
+                        crate::components::shapes::paint(window, b, shape, color, cx)
+                    },
                 )
-                .into_any_element(),
-            // Over a see-through bar the overlapping discs would show:
-            // a plain circle instead.
-            None => place(placed.bounds)
-                .rounded_full()
-                .bg(color.hsla())
-                .into_any_element(),
-        },
+                .size_full(),
+            )
+            .into_any_element(),
     }
 }
 
@@ -2853,7 +2871,7 @@ impl Render for ShellView {
         {
             self.panel_capture = None;
         }
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::shell_palette(window, cx);
         // Grain for this output's bars, panels and the cards inside them.
         crate::components::grain::prepare(
             crate::components::grain::Slot::Bars,
@@ -2894,7 +2912,6 @@ impl Render for ShellView {
         // Resolved once per frame: geometry, radii (global roundness) and
         // the panel / sidebar springs follow Studio edits immediately.
         self.metrics = Metrics::on_output(&cfg, &self.monitor, crate::style::radius_scale());
-        self.capsule_ids.clone_from(&cfg.bar().item_capsule);
         let (panel_spring, panel_custom) = spring_for(PANEL_SPRING, &cfg.panels.spring);
         self.panel.set_config(panel_spring);
         self.panel_custom = panel_custom;
@@ -2987,7 +3004,17 @@ impl Render for ShellView {
         // over your frosted wallpaper; until that is decoded (or without a
         // wallpaper Mandara can read) it stays solid, never see-through to
         // the desktop's widgets.
-        let menu_frost = if self.panel_slot == Some(MENU_SLOT) && cfg.panels.menu_translucent {
+        // Glass bends the wallpaper itself: nothing frosted under it.
+        let clear = if crate::style::glass_bars() || crate::style::glass_panels() {
+            let (_, out_h) = crate::plugins::dock::output_size(&self.monitor, cx);
+            let dy = if cfg.bar().position == BarPosition::Bottom { out_h - self.surface.1 } else { 0.0 };
+            crate::glass::backdrop(&self.monitor, (0.0, dy), window.scale_factor(), cx)
+        } else {
+            None
+        };
+        let clear_bars = clear.is_some() && crate::style::glass_bars();
+        let clear_panels = clear.is_some() && crate::style::glass_panels();
+        let menu_frost = if self.panel_slot == Some(MENU_SLOT) && cfg.menu_translucent() && !clear_panels {
             self.menu_frost(&cfg, window, cx)
         } else {
             None
@@ -3002,15 +3029,15 @@ impl Render for ShellView {
         let menu_behind = menu_frost.as_ref().and_then(|_| frost_behind(&self.frost));
         // Separate glass side bars show the same frosted wallpaper.
         let side_frost =
-            if cfg.side_bars.glass && !cfg.side_bars_join_on(&self.monitor) && self.sides.iter().any(|b| b.on) {
+            if cfg.side_bars.glass && !clear_bars && !cfg.side_bars_join_on(&self.monitor) && self.sides.iter().any(|b| b.on) {
                 self.menu_frost(&cfg, window, cx)
             } else {
                 None
             };
         let side_behind = side_frost.as_ref().and_then(|_| frost_behind(&self.frost));
         // No glass left to show it on.
-        if !cfg.panels.menu_translucent
-            && !cfg.side_bars.glass
+        if (clear_panels || !cfg.menu_translucent())
+            && (clear_bars || !cfg.side_bars.glass)
             && let Some(old) = self.frost.take()
         {
             crate::image_cache::evict_path(&old.path, window, cx);
@@ -3071,22 +3098,48 @@ impl Render for ShellView {
         } else {
             fill
         };
-        let bar_fill_h = bar_fill
-            .with_alpha(fill.alpha() * ranges::OPACITY.clamp(cfg.bar().opacity, 1.0))
-            .hsla();
+        let bar_fill_h = if clear_bars {
+            gpui::transparent_black()
+        } else {
+            bar_fill
+                .with_alpha(fill.alpha() * ranges::OPACITY.clamp(cfg.bar().opacity, 1.0))
+                .hsla()
+        };
         // The same shapes, for the compositor to blur behind while they let
         // the background through.
         self.blur.begin();
-        let bar_glass = self
-            .blur
-            .layer(cfg.bar().blur && bar_fill_h.a < OPAQUE_ALPHA);
+        self.sheets.begin();
+        let glass_coat = crate::glass::coat(bar_fill, &palette);
+        let ground = clear.as_ref().map(|clear| crate::glass::Ground::of(clear, &glass_coat));
+        let text_glass = |on_glass: bool| ground.filter(|_| on_glass);
+        let (sheets, blur, surface) = (self.sheets.clone(), self.blur.clone(), self.surface);
+        let clear_layer = |body: Color, opacity: f32, shadow: f32, behind: f32, alone: bool| {
+            crate::glass::Layer::Clear(crate::glass::Clear {
+                sheets: sheets.clone(),
+                tint: crate::glass::coat(body, &palette).tint,
+                opacity,
+                shadow,
+                surface,
+                behind,
+                alone,
+            })
+        };
+        let bar_cast = crate::glass::cast(cfg.bar().shadow, cfg.bar().shadow_strength);
+        let bar_layer = |opacity: f32| {
+            if clear_bars {
+                clear_layer(bar_fill, opacity, bar_cast, 0.0, false)
+            } else {
+                crate::glass::Layer::Blur(blur.layer(cfg.bar().blur && bar_fill_h.a < OPAQUE_ALPHA))
+            }
+        };
+        let bar_glass = bar_layer(1.0);
         let bar_flare = |x: f32, y: f32, r: f32, center: FlareCenter| {
             bar_glass.flare(x, y, r, center);
             concave_flare(x, y, r, center, bar_fill_h)
         };
         // Drop-down panels / side panels carry their own opacity.
         let menu_glass = menu_frost.is_some();
-        mandara_core::material::set_flat_colors(cfg.theme.adjustments.flat_colors);
+        mandara_core::material::set_flat_colors(cfg.theme.adjustments.flat_colors || crate::style::material());
         let panel_alpha = ranges::OPACITY.clamp(
             if menu_glass {
                 cfg.panels.menu_opacity.min(cfg.panels.opacity)
@@ -3124,6 +3177,10 @@ impl Render for ShellView {
             Vec::new()
         };
         let bar_depth = |rim: &[gpui::BoxShadow]| -> Vec<gpui::BoxShadow> {
+            // (Glass has its own light, and its shadow is under it.)
+            if clear_bars {
+                return Vec::new();
+            }
             bar_shadow.iter().chain(rim).cloned().collect()
         };
         // Every frame edge sits on the device pixel grid (no AA seams).
@@ -3379,6 +3436,18 @@ impl Render for ShellView {
             );
         }
 
+        // ── The sheet of glass everything below lies on ─────────────
+        if let Some(backdrop) = clear {
+            let fillet = if attached { m.flare } else { 0.0 };
+            root = root.child(self.sheets.sheet(mandara_glass::Glass {
+                backdrop,
+                merge: crate::glass::join(fillet),
+                coat: glass_coat,
+                shadows: crate::plugins::panel_fx::elevation_scaled(&palette, 1.0, 1.0),
+                thickness: m.height,
+            }));
+        }
+
         // ── Frame: bar strip, screen flares, panel drawer, sidebar ────────
         if attached && m.floating_frame {
             // A floating frame: one rounded slab clear of the screen edges.
@@ -3518,7 +3587,7 @@ impl Render for ShellView {
             };
             let fy = f32::from(frame.origin.y) + shift;
             let edge = if bottom { Edge::Bottom } else { Edge::Top };
-            if !bar_shadow.is_empty() {
+            if !bar_shadow.is_empty() && !clear_bars {
                 let shade = div()
                     .absolute()
                     .left(px(fx))
@@ -3659,7 +3728,7 @@ impl Render for ShellView {
                 );
         } else if pill_alpha < OPAQUE_ALPHA && f32::from(self.backdrop.value().size.width) >= 1.0 {
             if pill_alpha < BLUR_FROM_ALPHA {
-                bar_glass.rounded(shifted(self.backdrop.value()), Corners::all(pill_radius));
+                bar_layer(1.0 - pill_alpha).rounded(shifted(self.backdrop.value()), Corners::all(pill_radius));
             }
             root = root.child(
                 place(shifted(self.backdrop.value()))
@@ -3713,12 +3782,16 @@ impl Render for ShellView {
                 );
             }
         } else if sidebar_p > HIDDEN_EPSILON {
-            let side_fill = fill.with_alpha(fill.alpha() * side_alpha).hsla();
+            let side_fill = if clear_panels { gpui::transparent_black() } else { fill.with_alpha(fill.alpha() * side_alpha).hsla() };
             let floating_side = side_look.floats_with(cfg.bar());
             // Square along the edge it slides out of.
             let round = |on: bool| px(if on { side_radius } else { 0.0 });
-            self.blur
-                .layer(cfg.bar().blur && side_fill.a < OPAQUE_ALPHA)
+            let side_glass = if clear_panels {
+                clear_layer(fill, 1.0, crate::glass::cast(floating_side, cfg.panels.shadow_strength), 0.0, false)
+            } else {
+                crate::glass::Layer::Blur(self.blur.layer(cfg.bar().blur && side_fill.a < OPAQUE_ALPHA))
+            };
+            side_glass
                 .rounded(
                     Bounds {
                         origin: point(px(sidebar_x), px(side_top)),
@@ -3739,7 +3812,7 @@ impl Render for ShellView {
                     .w(px(sidebar_w))
                     .h(px(side_h))
                     .bg(side_fill)
-                    .when(floating_side, |el| {
+                    .when(floating_side && !clear_panels, |el| {
                         el.rounded(px(side_radius)).shadow(
                             crate::plugins::panel_fx::elevation_scaled(
                                 &palette,
@@ -3778,6 +3851,7 @@ impl Render for ShellView {
                 side_frost.as_ref(),
                 out,
                 &bar_glass,
+                clear_bars.then_some(&|body: Color, shadow: f32| clear_layer(body, 1.0, shadow, 0.0, false)),
             ));
         }
         // Hairline: a 1 px accent line along the bar's inner edge (over the
@@ -3878,7 +3952,7 @@ impl Render for ShellView {
             let (tab_h, icon_btn) = if compact {
                 (SIDEBAR_COMPACT_BUTTON_PX, SIDEBAR_COMPACT_BUTTON_PX)
             } else {
-                (SIDEBAR_TAB_H_PX, SIDEBAR_ICON_BUTTON_PX)
+                (sidebar_tab_h_px(), sidebar_icon_button_px())
             };
             let card_gap = ranges::CARD_SPACING.clamp(
                 side_look.card_spacing,
@@ -3926,7 +4000,7 @@ impl Render for ShellView {
                 0
             };
             // The header row: the strip, then the pin and close buttons.
-            let strip_w = sidebar_w - 2.0 * SIDEBAR_PAD_PX - 2.0 * (icon_btn + tokens::XS);
+            let strip_w = sidebar_w - 2.0 * sidebar_pad_px() - 2.0 * (icon_btn + tokens::XS);
             let tabs = self.tabs.strip(
                 &cfg,
                 &sel,
@@ -3940,8 +4014,8 @@ impl Render for ShellView {
                 cx,
             );
             let menu_top = match side_look.tab_position {
-                TabPosition::Top => SIDEBAR_PAD_PX + tab_h + SIDEBAR_TAB_STRIP_PAD_PX * 2.0,
-                TabPosition::Bottom => SIDEBAR_PAD_PX,
+                TabPosition::Top => sidebar_pad_px() + tab_h + sidebar_tab_strip_pad_px() * 2.0,
+                TabPosition::Bottom => sidebar_pad_px(),
             };
             let tab_menu = self.tabs.menu_overlay(
                 &cfg,
@@ -3986,7 +4060,7 @@ impl Render for ShellView {
                             this.schedule_sidebar_leave(window, cx);
                         }
                     }))
-                    .child(mandara_core::legible(fill.with_alpha(fill.alpha() * side_alpha).hsla(), None, {
+                    .child(crate::glass::legible_over(text_glass(clear_panels), fill.with_alpha(fill.alpha() * side_alpha).hsla(), None, {
                         let pinned = cfg.sidebar.pinned();
                         let header = div()
                             .row()
@@ -4003,7 +4077,10 @@ impl Render for ShellView {
                                 } else {
                                     palette.on_surface_variant
                                 },
-                                pinned.then_some(palette.primary.with_alpha(PIN_TINT_ALPHA)),
+                                pinned.then(|| match crate::m3::on() {
+                                    true => crate::m3::Tone::secondary_container(&palette).bg,
+                                    false => palette.primary.with_alpha(PIN_TINT_ALPHA),
+                                }),
                                 move |_, cx| {
                                     crate::state::update_config(cx, |c| {
                                         c.sidebar.set_pinned(!pinned)
@@ -4028,7 +4105,7 @@ impl Render for ShellView {
                             .id("sidebar-scroll")
                             .overflow_y_scroll()
                             .track_scroll(&scroll_handle)
-                            .p(px(SIDEBAR_PAD_PX))
+                            .p(px(sidebar_pad_px()))
                             .flex()
                             .flex_col()
                             .gap(px(card_gap));
@@ -4061,8 +4138,8 @@ impl Render for ShellView {
                                 )
                                 .child(
                                     div()
-                                        .px(px(SIDEBAR_PAD_PX))
-                                        .pb(px(SIDEBAR_PAD_PX))
+                                        .px(px(sidebar_pad_px()))
+                                        .pb(px(sidebar_pad_px()))
                                         .child(header),
                                 )
                                 .into_any_element(),
@@ -4109,12 +4186,15 @@ impl Render for ShellView {
             Some(Zone::Extra(e, _)) => side_bars::extra_bar_fill(&self.extras[e].bar, &palette),
             _ => bar_fill.with_alpha(fill.alpha() * ranges::OPACITY.clamp(cfg.bar().opacity, 1.0)),
         };
+        // Over the sidebar a panel is solid, whatever it is made of.
+        let clear_panel = clear_panels && !over_sidebar;
         // It is blurred like that bar, unless it carries its own frosted
         // wallpaper or is only fading in.
         let panel_blurred = match panel_zone {
             Some(Zone::Extra(e, _)) => self.extras[e].bar.blur,
             _ => cfg.bar().blur,
         } && !menu_glass
+            && !clear_panel
             && panel_fade >= BLUR_FROM_ALPHA;
         // What the panel's text stands on.
         let panel_ground = if p_attached {
@@ -4141,7 +4221,14 @@ impl Render for ShellView {
                 p_right,
                 p_bottom,
             );
-            let panel_fill = panel_ground.hsla();
+            let panel_fill = if clear_panel { gpui::transparent_black() } else { panel_ground.hsla() };
+            let panel_glass = if clear_panel {
+                // (Through the bar it came out of, to that bar's outer edge.)
+                let behind = if pm.floating_frame { pm.height } else { PANEL_BEHIND_PX };
+                clear_layer(fill, panel_fade, crate::glass::cast(!p_attached, cfg.panels.shadow_strength), behind, !clear_bars)
+            } else {
+                crate::glass::Layer::Blur(self.blur.layer(panel_blurred && panel_fill.a < OPAQUE_ALPHA))
+            };
             let panel_shape = Bounds {
                 origin: point(px(x), px(y)),
                 size: size(px(w), px(h)),
@@ -4164,17 +4251,16 @@ impl Render for ShellView {
                 let end = DrawerEnd::flared(panel_radius, pm.flare);
                 let drawer_fill =
                     attached_panel_drawer_fill(panel_fill, panel_bar_fill.hsla(), menu_glass);
-                self.blur
-                    .layer(panel_blurred && panel_fill.a < OPAQUE_ALPHA)
-                    .drawer(edge, (x, y, w, h), end, end, scale);
+                panel_glass.drawer(edge, (x, y, w, h), end, end, scale);
                 edge_drawer_ends(edge, x, y, w, h, end, end, drawer_fill, scale)
             } else {
                 let radius = px(p_pill_radius + (panel_radius - p_pill_radius) * progress);
-                self.blur
-                    .layer(panel_blurred && panel_fill.a < OPAQUE_ALPHA)
-                    .rounded(panel_shape, Corners::all(radius));
-                place(panel_shape)
-                .rounded(radius)
+                panel_glass.rounded(panel_shape, Corners::all(radius));
+                let shape = place(panel_shape).rounded(radius);
+                if clear_panel {
+                    shape.into_any_element()
+                } else {
+                shape
                 .bg(panel_fill)
                 .children(crate::components::grain::layer(
                     crate::components::grain::Slot::Panels,
@@ -4201,6 +4287,7 @@ impl Render for ShellView {
                     el.overflow_hidden().child(t)
                 })
                 .into_any_element()
+                }
             };
             // The main menu's glass shows your wallpaper, blurred, not
             // whatever sits on the desktop behind it (clipped like the
@@ -4260,7 +4347,7 @@ impl Render for ShellView {
                 drawer
             });
             // Grain over an attached drawer's body (its rounded free corners).
-            if p_attached {
+            if p_attached && !clear_panel {
                 root = root.children(
                     crate::components::grain::layer(
                         crate::components::grain::Slot::Panels,
@@ -4286,7 +4373,7 @@ impl Render for ShellView {
                     continue;
                 }
                 if pill_alpha >= BLUR_FROM_ALPHA {
-                    bar_glass.rounded(shifted(b), Corners::all(pill_radius));
+                    bar_layer(pill_alpha).rounded(shifted(b), Corners::all(pill_radius));
                 }
                 root = root.child(
                     place(shifted(b))
@@ -4312,7 +4399,8 @@ impl Render for ShellView {
                 continue;
             }
             let m = &extra.metrics;
-            let fill = side_bars::extra_bar_fill(&extra.bar, &palette).hsla();
+            let extra_fill = side_bars::extra_bar_fill(&extra.bar, &palette);
+            let fill = if clear_bars { gpui::transparent_black() } else { extra_fill.hsla() };
             let radius = extra.geometry.pill_radius;
             let rim_k = ranges::INTENSITY.clamp(extra.bar.rim_intensity, 1.0)
                 * if crate::style::borders() { 1.0 } else { 0.0 };
@@ -4333,15 +4421,17 @@ impl Render for ShellView {
             } else {
                 Vec::new()
             };
-            let depth: Vec<gpui::BoxShadow> = shadow.iter().chain(&rim).cloned().collect();
+            let depth: Vec<gpui::BoxShadow> = if clear_bars { Vec::new() } else { shadow.iter().chain(&rim).cloned().collect() };
             let shape_radius = if m.attached() {
                 m.frame_radius()
             } else {
                 f32::from(radius)
             };
-            let glass = self
-                .blur
-                .layer(extra.bar.blur && fill.a < OPAQUE_ALPHA);
+            let glass = if clear_bars {
+                clear_layer(extra_fill, 1.0, crate::glass::cast(extra.bar.shadow, extra.bar.shadow_strength), 0.0, false)
+            } else {
+                crate::glass::Layer::Blur(self.blur.layer(extra.bar.blur && fill.a < OPAQUE_ALPHA))
+            };
             let mut draw = |b: Bounds<Pixels>| {
                 glass.rounded(b, Corners::all(px(px_snap(shape_radius))));
                 place(b)
@@ -4388,9 +4478,9 @@ impl Render for ShellView {
             group_capsule: cfg.bar().capsules
                 && attached
                 && !cfg.bar().item_capsules
-                && !Self::placed_capsule(cfg.bar(), self.zones.iter().flatten()),
+                && !Self::placed_capsule(self.zones.iter().flatten()),
             item_capsules: cfg.bar().item_capsules,
-            capsule_ids: cfg.bar().item_capsule.clone(),
+            fill_strength: cfg.bar().capsule_strength(),
             fill: capsule_fill,
             edge: if crate::style::ink_outline() > 0.0 {
                 Some(crate::plugins::panel_fx::ink(&palette))
@@ -4481,7 +4571,7 @@ impl Render for ShellView {
             // Their shapes (`bar.item_shape` / `bar.icon_shape`), one per
             // visible item in screen order.
             let tiles: smallvec::SmallVec<[Option<crate::bar::items::Placed>; 16]> =
-                if look.item_capsules || !look.capsule_ids.is_empty() {
+                if self.zone(z).is_some_and(|slots| slots.iter().any(|slot| look.capsule(slot))) {
                     let item_look = crate::bar::items::ItemLook {
                         radius: chip_radius,
                         ..look.items
@@ -4493,12 +4583,8 @@ impl Render for ShellView {
                         if r.is_none() {
                             continue;
                         }
-                        let id = slots.and_then(|s| s.get(i)).map(|s| s.id.as_str());
                         visible.push(i);
-                        on.push(
-                            look.item_capsules
-                                || id.is_some_and(|id| look.capsule_ids.iter().any(|c| c == id)),
-                        );
+                        on.push(slots.and_then(|slots| slots.get(i)).is_some_and(|slot| look.capsule(slot)));
                     }
                     // A pill's second row starts a new run of capsules.
                     let row_start = if zone_vertical {
@@ -4525,13 +4611,15 @@ impl Render for ShellView {
                 } else {
                     smallvec::SmallVec::new()
                 };
-            for placed in tiles.iter().flatten() {
-                let color = if placed.icon {
-                    look.icon_fill
-                } else {
-                    look.fill
+            for (i, placed) in tiles.iter().enumerate() {
+                let Some(placed) = placed else { continue };
+                let own = self.zone(z).and_then(|slots| slots.get(i)?.look.capsule.fill());
+                let color = match own {
+                    Some(fill) => capsule_color(fill, look.fill_strength, &palette),
+                    None if placed.icon => look.icon_fill,
+                    None => look.fill,
                 };
-                root = root.child(item_tile(placed, color, look.under, look.edge));
+                root = root.child(item_tile(placed, color, look.edge));
             }
             // Separator marks centred in the gaps between visible chips.
             if look.separator != BarSeparator::None {
@@ -4697,8 +4785,7 @@ impl Render for ShellView {
                 let natural = content_length(slot, zone_vertical, look.room);
                 let clamped = rects[i].is_some() && natural >= limit - SQUEEZED_EPSILON_PX;
                 // Padded along the bar, or centred in a squared-up item.
-                let capsule = zm.capsule_min > 0.0
-                    && look.capsule_ids.iter().any(|id| id == &slot.id);
+                let capsule = zm.capsule_min > 0.0 && slot.capsule;
                 let lead = zm.content_inset_for(natural.min(limit), capsule);
                 let (x, y, w, h) = match rects[i] {
                     // A side bar's chip: content centred across, padded along.
@@ -4747,7 +4834,8 @@ impl Render for ShellView {
                         .when(active, |el| {
                             el.text_color(look.accent.lighten(ACTIVE_TEXT_LIGHTEN).hsla())
                         })
-                        .child(mandara_core::legible(
+                        .child(crate::glass::legible_over(
+                            text_glass(clear_bars),
                             look.under.hsla(),
                             slot_behind,
                             AnyView::from(host).cached(StyleRefinement::default().size_full()),
@@ -4927,7 +5015,8 @@ impl Render for ShellView {
                             // every frame (its reveal follows the progress).
                             // (Drawn for the bar it came out of: a side
                             // bar's panel is free at both ends.)
-                            .child(mandara_core::legible(
+                            .child(crate::glass::legible_over(
+                                text_glass(clear_panel),
                                 panel_ground.hsla(),
                                 menu_behind,
                                 crate::bar::oriented(
@@ -5000,10 +5089,17 @@ impl Render for ShellView {
                 Edge::Right => (t.rect.x + depth - d, t.rect.y, d + tab_seam, t.rect.h),
             };
             let end = DrawerEnd::flared(depth / 2.0, TAB_FLARE_PX);
-            self.blur
-                .layer(panel_blurred && tab_fill.alpha() < OPAQUE_ALPHA)
-                .drawer(t.edge, (dx, dy, dw, dh), end, end, scale);
-            let drawer = edge_drawer_ends(t.edge, dx, dy, dw, dh, end, end, tab_fill.hsla(), scale);
+            let tab_shown = if clear_panel {
+                // (Overlapping the panel by less than its corner.)
+                clear_layer(fill, panel_fade, crate::glass::cast(!p_attached, cfg.panels.shadow_strength), panel_radius.min(depth), false).drawer(t.edge, (dx, dy, dw, dh), end, end, scale);
+                gpui::transparent_black()
+            } else {
+                self.blur
+                    .layer(panel_blurred && tab_fill.alpha() < OPAQUE_ALPHA)
+                    .drawer(t.edge, (dx, dy, dw, dh), end, end, scale);
+                tab_fill.hsla()
+            };
+            let drawer = edge_drawer_ends(t.edge, dx, dy, dw, dh, end, end, tab_shown, scale);
             let (pin_id, float_id, monitor) = (id.clone(), id.clone(), self.monitor.clone());
             let ink = palette.on_surface_variant;
             root = root
@@ -5018,7 +5114,7 @@ impl Render for ShellView {
                     drawer
                 })
                 .child(
-                    mandara_core::legible(tab_fill.hsla(), None, place(bounds_of(t.rect))
+                    crate::glass::legible_over(text_glass(clear_panel), tab_fill.hsla(), None, place(bounds_of(t.rect))
                         .id("panel-tab")
                         .flex()
                         .when(t.vertical, |el| el.flex_col())

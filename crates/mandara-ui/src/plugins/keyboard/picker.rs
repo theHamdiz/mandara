@@ -52,7 +52,7 @@ fn ahead(names: &[&str], active: &str, index: usize) -> Option<usize> {
 
 fn panel_size(layouts: usize) -> Size<Pixels> {
     let rows = layouts.clamp(1, ROWS_SHOWN) as f32;
-    size(px(PANEL_W_PX), px(tokens::LG * 2.0 + TITLE_H_PX + tokens::SM + rows * metrics::ROW_H + (rows - 1.0) * ROW_GAP_PX))
+    size(px(PANEL_W_PX), px(tokens::LG * 2.0 + TITLE_H_PX + tokens::SM + rows * metrics::row_h() + (rows - 1.0) * ROW_GAP_PX))
 }
 
 /// Reads the layouts as the panel opens (off the UI thread) and forgets
@@ -126,7 +126,7 @@ fn badge(code: SharedString, active: bool, palette: &MandaraPalette) -> AnyEleme
         .justify_center()
         .bg(fill.hsla())
         .text_color(ink.hsla())
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .font_weight(FontWeight::BOLD)
         .child(code)
         .into_any_element()
@@ -173,7 +173,7 @@ pub(super) fn panel(panel_cx: &PanelCx, window: &mut gpui::Window, cx: &mut App)
                 })
                 .collect();
             let shown = list.len().clamp(1, ROWS_SHOWN) as f32;
-            let height = shown * metrics::ROW_H + (shown - 1.0) * ROW_GAP_PX;
+            let height = shown * metrics::row_h() + (shown - 1.0) * ROW_GAP_PX;
             div()
                 .size_full()
                 .p(px(tokens::LG))

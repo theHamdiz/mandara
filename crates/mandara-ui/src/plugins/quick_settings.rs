@@ -359,8 +359,8 @@ pub(super) fn tiles_with(
                         .gap(px(BRIGHTNESS_ROW_GAP_PX))
                         .child(brightness_head(chip, Some(shown), palette))
                         .child(super::panel_fx::big_slider(BRIGHTNESS_SLIDER, level, "sun", false, palette, |v, _, cx| crate::osd::set_brightness(v, cx)).children(marker))
-                        .children(zone.map(|z| div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(format!("{} 0–{}%", mandara_i18n::t("Software dimming"), (z * PERCENT).round()))))
-                        .when(soft, |el| el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Below the hardware floor, dimming is software-based"))))
+                        .children(zone.map(|z| div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(format!("{} 0–{}%", mandara_i18n::t("Software dimming"), (z * PERCENT).round()))))
+                        .when(soft, |el| el.child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Below the hardware floor, dimming is software-based"))))
                 }));
                 let rows = [Some(row1), Some(row2), Some(row3), row4].into_iter().flatten().map(|row| row.when(grow, |row| row.flex_grow(1.0)));
                 div().when(grow, |el| el.flex_grow(1.0)).flex().flex_col().gap(px(tokens::SM)).children(rows).children(brightness).into_any_element()
@@ -373,9 +373,9 @@ fn brightness_head(software: Option<u32>, shown: Option<f32>, palette: &MandaraP
         .row()
         .items_center()
         .gap(px(tokens::SM))
-        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(mandara_i18n::t("Brightness")))
-        .children(software.map(|amount| div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.primary.hsla()).child(format!("{} {}%", mandara_i18n::t("Software dimming"), amount))))
-        .children(shown.map(|shown| div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(format!("{}%", (shown * PERCENT).round()))))
+        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::body_s())).child(mandara_i18n::t("Brightness")))
+        .children(software.map(|amount| div().font_features(tabular_nums()).text_size(px(text::label())).text_color(palette.primary.hsla()).child(format!("{} {}%", mandara_i18n::t("Software dimming"), amount))))
+        .children(shown.map(|shown| div().font_features(tabular_nums()).text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(format!("{}%", (shown * PERCENT).round()))))
 }
 
 /// The slider of the external monitor `output` alone.
@@ -420,7 +420,7 @@ fn brightness_chip(palette: &MandaraPalette, cx: &App) -> gpui::AnyElement {
         .items_center()
         .gap(px(BAR_GAP_PX))
         .child(crate::icons::icon("sun", BAR_ICON_PX, ink))
-        .child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface.hsla()).child(brightness_chip_text(level)))
+        .child(div().font_features(tabular_nums()).text_size(px(text::label())).text_color(palette.on_surface.hsla()).child(brightness_chip_text(level)))
         .on_scroll(|e: &ScrollEvent, window, cx| {
             let notches = match e.delta {
                 ScrollDelta::Lines(l) => l.y,

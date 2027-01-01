@@ -146,7 +146,7 @@ fn document(
         doc.blocks.push(block(
             meaning.text.clone(),
             Family::Ui,
-            crate::kit::text::BODY,
+            crate::kit::text::body(),
             palette.on_surface,
             crate::kit::tokens::XS,
         ));
@@ -159,7 +159,7 @@ fn document(
             doc.blocks.push(block(
                 credit,
                 Family::Ui,
-                crate::kit::text::LABEL,
+                crate::kit::text::label(),
                 palette.on_surface_variant,
                 super::panel::SHARE_GAP,
             ));
@@ -169,7 +169,7 @@ fn document(
         doc.blocks.push(block(
             t("Chain of narrators").into(),
             Family::Ui,
-            crate::kit::text::LABEL,
+            crate::kit::text::label(),
             palette.on_surface_variant,
             crate::kit::tokens::XS,
         ));
@@ -185,7 +185,7 @@ fn document(
         doc.blocks.push(block(
             t(super::super::reading::CHAIN_NOTE).into(),
             Family::Ui,
-            crate::kit::text::LABEL,
+            crate::kit::text::label(),
             palette.on_surface_variant,
             crate::kit::tokens::XS,
         ));
@@ -193,7 +193,7 @@ fn document(
     let mut reference = block(
         catalog::citation(item, super::arabic_ui()),
         Family::Ui,
-        crate::kit::text::LABEL,
+        crate::kit::text::label(),
         accent,
         0.0,
     );

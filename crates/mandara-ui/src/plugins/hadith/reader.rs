@@ -146,7 +146,7 @@ pub(super) fn badge(class: GradeClass, words: Option<&str>, grader: Option<&str>
         .items_center()
         .gap(px(tokens::XS + 2.0))
         .child(div().size(px(BADGE_DOT)).rounded_full().bg(c.hsla()))
-        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(c.hsla()).whitespace_nowrap().child(label))
+        .child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(c.hsla()).whitespace_nowrap().child(label))
         .into_any_element()
 }
 
@@ -231,7 +231,7 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
         let centred = m.chars().count() <= CENTRED_MEANING_MAX;
         let para = div()
             .w_full()
-            .text_size(px(text::BODY))
+            .text_size(px(text::body()))
             .line_height(gpui::relative(MEANING_LINE_EM))
             .text_color(palette.on_surface.hsla())
             .when(centred, |el| el.text_center())
@@ -310,7 +310,7 @@ fn actions(c: &Ctx, s: &Shown, mode: &Mode) -> AnyElement {
         .bg(g.with_alpha(alpha(CHIP_FILL, palette)).hsla())
         .row()
         .items_center()
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .font_weight(FontWeight::SEMIBOLD)
         .font_features(tabular_nums())
         .text_color(g.hsla())

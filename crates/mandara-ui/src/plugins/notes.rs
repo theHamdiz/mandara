@@ -43,6 +43,7 @@ use serde_json::json;
 use super::{follow, model_view};
 use super::panel_fx::{EXPIRY_MARGIN, redraw_in};
 use super::todo::color_of;
+use crate::components::notice::{Level, notice};
 use crate::bidi::Bidi as _;
 use crate::card_drafts::TextDraft;
 use crate::icons::{any_icon, icon};
@@ -115,14 +116,15 @@ const CARD_IDS: Ids = Ids {
     view: "card-note-md",
 };
 
-const HEAD_ICON_PX: f32 = 16.0;
 /// Header buttons.
 const BUTTON_PX: f32 = 26.0;
 const NEW_FILL_ALPHA: f32 = 0.12;
 const EDITOR_GAP_PX: f32 = 6.0;
 const DONE_PAD_X_PX: f32 = 12.0;
 /// Done label: a half step above the label size.
-const DONE_TEXT_PX: f32 = text::LABEL + 0.5;
+fn done_text_px() -> f32 {
+    text::label() + 0.5
+}
 /// Note tiles.
 const TILE_PAD_X_PX: f32 = 10.0;
 const TILE_PAD_Y_PX: f32 = 8.0;
@@ -131,16 +133,28 @@ const TILE_ALPHA: f32 = 0.6;
 const TILE_TEXT_GAP_PX: f32 = 2.0;
 const TILE_DOT_PX: f32 = 7.0;
 const LIST_GAP_PX: f32 = 6.0;
+/// The empty panel's picture and words in Material.
+const M3_EMPTY_H_PX: f32 = 340.0;
 /// Block gap: a step above the small spacing.
-const BLOCK_GAP_PX: f32 = tokens::SM + 2.0;
+fn block_gap_px() -> f32 {
+    crate::m3::or(tokens::SM + 2.0, 12.0)
+}
 /// Topic chips (as the to-do list switcher).
-const CHIP_H_PX: f32 = 26.0;
+fn chip_h_px() -> f32 {
+    crate::m3::or(26.0, 32.0)
+}
 /// Room above and below the chips in their strip (the chevrons sit centred).
 const CHIP_STRIP_PAD_PX: f32 = 4.0;
-const CHIP_PAD_X_PX: f32 = 10.0;
-const CHIP_GAP_PX: f32 = 6.0;
+fn chip_pad_x_px() -> f32 {
+    crate::m3::or(10.0, 12.0)
+}
+fn chip_gap_px() -> f32 {
+    crate::m3::or(6.0, 8.0)
+}
 const CHIP_DOT_PX: f32 = 8.0;
-const CHIP_ICON_PX: f32 = 13.0;
+fn chip_icon_px() -> f32 {
+    crate::m3::or(13.0, 18.0)
+}
 const CHIP_IDLE_ALPHA: f32 = 0.06;
 const CHIP_ACTIVE_ALPHA: f32 = 0.2;
 const CHIP_COUNT_ALPHA: f32 = 0.75;
@@ -148,7 +162,9 @@ const CHIP_DROP_ALPHA: f32 = 0.35;
 const MENU_PAD_PX: f32 = 10.0;
 const MENU_RADIUS_PX: f32 = 12.0;
 const MENU_BG_ALPHA: f32 = 0.05;
-const MENU_BUTTON_H_PX: f32 = 26.0;
+fn menu_button_h_px() -> f32 {
+    crate::m3::or(26.0, 32.0)
+}
 const MENU_BUTTON_PAD_X_PX: f32 = 10.0;
 const SWATCH_PX: f32 = 20.0;
 const SWATCH_RING_PX: f32 = 2.0;
@@ -158,8 +174,12 @@ const VIEW_PAD_PX: f32 = 12.0;
 const VIEW_RADIUS_PX: f32 = 12.0;
 const PANEL_NOTES: usize = 8;
 const CARD_NOTES: usize = 4;
-const PANEL_W_PX: f32 = 420.0;
-const PANEL_H_PX: f32 = 560.0;
+fn panel_w_px() -> f32 {
+    crate::m3::or(420.0, 412.0)
+}
+fn panel_h_px() -> f32 {
+    crate::m3::or(560.0, 600.0)
+}
 const BAR_ICON_PX: f32 = 15.0;
 
 /// A topic's name as shown (the shipped default follows the language).
@@ -462,7 +482,7 @@ fn fields(ui: &Ui, cx: &mut App) -> Fields {
             true,
             Rc::new(move |value, _, cx| set_ui(&q, cx, |u| u.query = value)),
             cx,
-        )
+        ).search()
     });
     Fields { editor, name, search }
 }
@@ -556,7 +576,7 @@ struct DragNote {
 
 impl Render for DragNote {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().h(px(CHIP_H_PX)).px(px(CHIP_PAD_X_PX)).rounded_full().flex().items_center().bg(self.bg.hsla()).text_color(self.fg.hsla()).text_size(px(text::BODY_S)).shadow_lg().child(self.title.clone())
+        div().h(px(chip_h_px())).px(px(chip_pad_x_px())).rounded_full().flex().items_center().bg(self.bg.hsla()).text_color(self.fg.hsla()).text_size(px(text::body_s())).shadow_lg().child(self.title.clone())
     }
 }
 
@@ -569,24 +589,29 @@ fn chip(topic: Option<&Topic>, count: usize, active: bool, palette: &MandaraPale
         None => div().id(ids.chip_all),
     };
     let marker = match topic.and_then(|t| t.icon.as_deref()) {
-        Some(ic) => any_icon(ic, CHIP_ICON_PX, tint),
+        Some(ic) => any_icon(ic, chip_icon_px(), tint),
         None if topic.is_some() => div().size(px(CHIP_DOT_PX)).flex_none().rounded_full().bg(tint.hsla()).into_any_element(),
-        None => icon("note", CHIP_ICON_PX, tint).into_any_element(),
+        None => icon("note", chip_icon_px(), tint).into_any_element(),
     };
     let ui_menu = ui.clone();
-    el.h(px(CHIP_H_PX))
-        .px(px(CHIP_PAD_X_PX))
+    el.h(px(chip_h_px()))
+        .px(px(chip_pad_x_px()))
         .flex_none()
-        .rounded_full()
         .row()
         .items_center()
-        .gap(px(CHIP_GAP_PX))
+        .gap(px(chip_gap_px()))
         .cursor_pointer()
-        .text_size(px(text::BODY_S))
-        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-        .bg(if active { tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla() } else { palette.on_surface.with_alpha(CHIP_IDLE_ALPHA).hsla() })
-        .text_color(if active { palette.on_surface.hsla() } else { palette.on_surface_variant.hsla() })
-        .hover(|s| s.bg(tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla()))
+        .map(|el| {
+            if crate::m3::on() {
+                return crate::m3::filter_chip(el, active, palette);
+            }
+            el.rounded_full()
+                .text_size(px(text::body_s()))
+                .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                .bg(if active { tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla() } else { palette.on_surface.with_alpha(CHIP_IDLE_ALPHA).hsla() })
+                .text_color(if active { palette.on_surface.hsla() } else { palette.on_surface_variant.hsla() })
+                .hover(|s| s.bg(tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla()))
+        })
         .child(marker)
         .child(label)
         .when(count > 0, |el| el.child(div().font_features(crate::fonts::tabular_nums()).text_color(palette.on_surface_variant.with_alpha(CHIP_COUNT_ALPHA).hsla()).child(count.to_string())))
@@ -615,12 +640,12 @@ fn chip(topic: Option<&Topic>, count: usize, active: bool, palette: &MandaraPale
 fn menu_button(id: (&'static str, u64), label: &'static str, color: Color, palette: &MandaraPalette, on: impl Fn(&mut App) + 'static) -> AnyElement {
     use crate::components::buttons::{Ink, designed};
     let (fill, hover) = (palette.on_surface.with_alpha(CHIP_IDLE_ALPHA), color.with_alpha(CHIP_ACTIVE_ALPHA));
-    let el = div().id(id).h(px(MENU_BUTTON_H_PX)).px(px(MENU_BUTTON_PAD_X_PX));
-    designed(el, id, MENU_BUTTON_H_PX, false, Ink { bg: Some(fill), hover, outline: None }, Some(palette), |el| el.rounded_full().bg(fill.hsla()).hover(move |s| s.bg(hover.hsla())))
+    let el = div().id(id).h(px(menu_button_h_px())).px(px(MENU_BUTTON_PAD_X_PX));
+    designed(el, id, menu_button_h_px(), false, Ink { bg: Some(fill), hover, outline: None }, Some(palette), |el| el.rounded_full().bg(fill.hsla()).hover(move |s| s.bg(hover.hsla())))
         .row()
         .items_center()
         .cursor_pointer()
-        .text_size(px(text::BODY_S))
+        .text_size(px(text::body_s()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(color.hsla())
         .child(mandara_i18n::t(label))
@@ -652,7 +677,7 @@ fn menu(m: Menu, store: &NotesSnapshot, palette: &MandaraPalette, ids: &'static 
         let ui = ui.clone();
         icon_button((ids.menu, btn::CLOSE), "close", BUTTON_PX, palette.on_surface_variant, None, move |_, cx| set_ui(&ui, cx, |u| u.menu = None))
     };
-    let title = |s: String| div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).child(s);
+    let title = |s: String| div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).child(s);
     match m {
         Menu::Topic { id, confirm } => {
             let topic = store.topic(id)?;
@@ -675,11 +700,11 @@ fn menu(m: Menu, store: &NotesSnapshot, palette: &MandaraPalette, ids: &'static 
                 let buttons = div()
                     .row()
                     .flex_wrap()
-                    .gap(px(CHIP_GAP_PX))
+                    .gap(px(chip_gap_px()))
                     .when(count > 0, |el| el.child(menu_button((ids.menu, btn::TO_DEFAULT), mandara_i18n::tk("Move notes to Notes"), palette.primary, palette, del(OnDelete::MoveToInbox))))
                     .child(menu_button((ids.menu, btn::DELETE_NOTES), if count > 0 { mandara_i18n::tk("Delete notes too") } else { mandara_i18n::tk("Delete") }, palette.urgent_coral, palette, del(OnDelete::DeleteTasks)))
                     .child(menu_button((ids.menu, btn::CANCEL), mandara_i18n::tk("Cancel"), palette.on_surface_variant, palette, cancel));
-                return Some(shell.child(head).child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(ask)).child(buttons).into_any_element());
+                return Some(shell.child(head).child(div().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(ask)).child(buttons).into_any_element());
             }
             let rename = {
                 let (ui, field, name) = (ui.clone(), name_field.clone(), topic.name.clone());
@@ -695,7 +720,7 @@ fn menu(m: Menu, store: &NotesSnapshot, palette: &MandaraPalette, ids: &'static 
                 let from = store.topics.iter().position(|topic| topic.id == id).ok_or_else(|| anyhow::anyhow!("no such topic"))?;
                 store.move_topic(id, from.saturating_add_signed(delta)).map(drop)
             });
-            let mut buttons = div().row().flex_wrap().gap(px(CHIP_GAP_PX)).child(menu_button((ids.menu, btn::RENAME), mandara_i18n::tk("Rename"), palette.on_surface, palette, rename));
+            let mut buttons = div().row().flex_wrap().gap(px(chip_gap_px())).child(menu_button((ids.menu, btn::RENAME), mandara_i18n::tk("Rename"), palette.on_surface, palette, rename));
             if pos > 0 {
                 buttons = buttons.child(menu_button((ids.menu, btn::LEFT), mandara_i18n::tk("Move left"), palette.on_surface, palette, shift(-1)));
             }
@@ -722,7 +747,7 @@ fn menu(m: Menu, store: &NotesSnapshot, palette: &MandaraPalette, ids: &'static 
                         store_edit(cx, move |s| s.recolor_topic(id, &v));
                     })
             });
-            Some(shell.child(head).child(buttons).child(div().row().flex_wrap().gap(px(CHIP_GAP_PX)).children(swatches)).into_any_element())
+            Some(shell.child(head).child(buttons).child(div().row().flex_wrap().gap(px(chip_gap_px())).children(swatches)).into_any_element())
         }
         Menu::Note(note) => {
             let n = store.note(note)?;
@@ -731,14 +756,14 @@ fn menu(m: Menu, store: &NotesSnapshot, palette: &MandaraPalette, ids: &'static 
                 let (tid, tint, ui) = (t.id, color_of(palette, &t.color), ui.clone());
                 div()
                     .id((ids.move_to, tid))
-                    .h(px(CHIP_H_PX))
-                    .px(px(CHIP_PAD_X_PX))
+                    .h(px(chip_h_px()))
+                    .px(px(chip_pad_x_px()))
                     .rounded_full()
                     .row()
                     .items_center()
-                    .gap(px(CHIP_GAP_PX))
+                    .gap(px(chip_gap_px()))
                     .cursor_pointer()
-                    .text_size(px(text::BODY_S))
+                    .text_size(px(text::body_s()))
                     .bg(palette.on_surface.with_alpha(CHIP_IDLE_ALPHA).hsla())
                     .hover(|s| s.bg(tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla()))
                     .child(div().size(px(CHIP_DOT_PX)).rounded_full().bg(tint.hsla()))
@@ -748,7 +773,7 @@ fn menu(m: Menu, store: &NotesSnapshot, palette: &MandaraPalette, ids: &'static 
                         set_ui(&ui, cx, |u| u.menu = None);
                     })
             });
-            Some(shell.child(head).child(div().row().flex_wrap().gap(px(CHIP_GAP_PX)).children(targets)).into_any_element())
+            Some(shell.child(head).child(div().row().flex_wrap().gap(px(chip_gap_px())).children(targets)).into_any_element())
         }
     }
 }
@@ -807,9 +832,8 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
         .row()
         .items_center()
         .gap(px(tokens::SM))
-        .child(icon("note", HEAD_ICON_PX, palette.primary))
-        .child(div().flex_1().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Notes")))
-        .when(count > 0, |el| el.child(div().text_size(px(text::LABEL)).font_features(crate::fonts::tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(count.to_string())))
+        .children(super::todo::head_title("note", mandara_i18n::t("Notes"), palette))
+        .when(count > 0, |el| el.child(div().text_size(px(text::label())).font_features(crate::fonts::tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(count.to_string())))
         .child(icon_button(ids.search, "search", BUTTON_PX, if searching { palette.primary } else { palette.on_surface_variant }, searching.then_some(palette.primary.with_alpha(NEW_FILL_ALPHA)), {
             let search = f.search.clone();
             move |window, cx| {
@@ -842,13 +866,13 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
         }));
     let mut blocks: Vec<AnyElement> = vec![head.into_any_element()];
     if let Some(error) = store.read_errors.as_ref().and_then(|errors| errors.first()).map(|error| &error.message) {
-        blocks.push(div().text_color(palette.urgent_coral.hsla()).child(mandara_i18n::tf("Couldn't load: {error}", &[("error", error)])).into_any_element());
+        blocks.push(notice(Level::Error, mandara_i18n::tf("Couldn't load: {error}", &[("error", error)])).draw(palette).into_any_element());
     }
     if p.has_note_conflicts() {
-        blocks.push(div().text_color(palette.urgent_coral.hsla()).child(mandara_i18n::t("This item changed elsewhere. Your text is still here.")).into_any_element());
+        blocks.push(notice(Level::Warning, mandara_i18n::t("This item changed elsewhere. Your text is still here.")).draw(palette).into_any_element());
     }
     if let Some(error) = state.error.as_ref().or(p.notes_error.as_ref()) {
-        blocks.push(div().text_color(palette.urgent_coral.hsla()).child(mandara_i18n::tf("Couldn't save: {error}", &[("error", error)])).into_any_element());
+        blocks.push(notice(Level::Error, mandara_i18n::tf("Couldn't save: {error}", &[("error", error)])).draw(palette).into_any_element());
     }
     if searching {
         blocks.push(div().child(f.search.clone()).into_any_element());
@@ -864,7 +888,7 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
         chips.push(
             div()
                 .id(ids.chip_new)
-                .child(icon_button((ids.chip_new, 0u64), "plus", CHIP_H_PX, palette.on_surface_variant, Some(palette.on_surface.with_alpha(CHIP_IDLE_ALPHA)), move |window, cx| {
+                .child(icon_button((ids.chip_new, 0u64), "plus", chip_h_px(), palette.on_surface_variant, Some(palette.on_surface.with_alpha(CHIP_IDLE_ALPHA)), move |window, cx| {
                     nf.update(cx, |f, cx| {
                         f.set("");
                         f.focus(window, cx);
@@ -878,7 +902,7 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
         );
     }
     let strip = ui.borrow().chips.clone();
-    blocks.push(strip.with_chevrons(ids.chips, strip.row(ids.chips).items_center().gap(px(CHIP_GAP_PX)).children(chips), CHIP_H_PX + CHIP_STRIP_PAD_PX, palette));
+    blocks.push(strip.with_chevrons(ids.chips, strip.row(ids.chips).items_center().gap(px(chip_gap_px())).children(chips), chip_h_px() + CHIP_STRIP_PAD_PX, palette));
     if state.naming.is_some() {
         blocks.push(div().child(f.name.clone()).into_any_element());
     }
@@ -902,7 +926,7 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
                 .overflow_y_scroll()
                 .p(px(VIEW_PAD_PX))
                 .rounded(px(crate::style::radius(VIEW_RADIUS_PX)))
-                .bg(palette.surface_container_high.with_alpha(TILE_ALPHA).hsla())
+                .bg(palette.surface_container_high.fade(TILE_ALPHA).hsla())
                 .child(rendered(ui, id, &note.text, palette, ids, mono.clone()))
                 .into_any_element()
         };
@@ -928,7 +952,7 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
                                 .items_center()
                                 .gap(px(tokens::XS))
                                 .cursor_pointer()
-                                .text_size(px(text::LABEL))
+                                .text_size(px(text::label()))
                                 .text_color(palette.on_surface_variant.hsla())
                                 .child(div().size(px(TILE_DOT_PX)).rounded_full().bg(tint.hsla()))
                                 .child(div().truncate().child(topic_label))
@@ -964,7 +988,7 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
                                 .cursor_pointer()
                                 .bg(palette.primary.hsla())
                                 .text_color(palette.on_primary.hsla())
-                                .text_size(px(DONE_TEXT_PX))
+                                .text_size(px(done_text_px()))
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(mandara_i18n::t("Done"))
                                 .on_click(move |_, _, cx| close(&ui_done, cx)),
@@ -999,7 +1023,7 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
                 .px(px(TILE_PAD_X_PX))
                 .py(px(TILE_PAD_Y_PX))
                 .rounded(px(crate::style::radius(TILE_RADIUS_PX)))
-                .bg(palette.surface_container_high.with_alpha(TILE_ALPHA).hsla())
+                .bg(palette.surface_container_high.fade(TILE_ALPHA).hsla())
                 .hover(|s| s.bg(palette.surface_container_high.hsla()))
                 .cursor_pointer()
                 .flex()
@@ -1016,10 +1040,10 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
                         .items_center()
                         .gap(px(tokens::SM))
                         .when(shown.is_none(), |el| el.child(div().size(px(TILE_DOT_PX)).flex_none().rounded_full().bg(tint.hsla())))
-                        .child(div().flex_1().min_w(px(0.0)).truncate().font_weight(FontWeight::MEDIUM).text_size(px(text::BODY)).when(rtl, |el| el.text_right()).when(!rtl, |el| el.text_left()).child(title))
-                        .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(ago(n.updated))),
+                        .child(div().flex_1().min_w(px(0.0)).truncate().font_weight(FontWeight::MEDIUM).text_size(px(text::body())).when(rtl, |el| el.text_right()).when(!rtl, |el| el.text_left()).child(title))
+                        .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(ago(n.updated))),
                 )
-                .when(!preview.is_empty(), |el| el.child(div().truncate().text_size(px(text::BODY_S)).when(rtl, |el| el.text_right()).when(!rtl, |el| el.text_left()).text_color(palette.on_surface_variant.hsla()).child(preview)))
+                .when(!preview.is_empty(), |el| el.child(div().truncate().text_size(px(text::body_s())).when(rtl, |el| el.text_right()).when(!rtl, |el| el.text_left()).text_color(palette.on_surface_variant.hsla()).child(preview)))
                 .on_click(move |_, window, cx| {
                     let cfg = crate::state::config(cx).read(cx).snapshot();
                     let preview = cfg.plugins.setting(ID, PREVIEW_KEY, DEFAULT_PREVIEW);
@@ -1030,14 +1054,18 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
         .collect();
     if list.is_empty() && selected.is_none() {
         let msg = if query.is_empty() { mandara_i18n::t("No notes yet. Press + to jot something down.").to_string() } else { mandara_i18n::tf("No note matches “{query}”", &[("query", &query)]) };
-        blocks.push(div().py(px(LIST_GAP_PX)).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(msg).into_any_element());
+        blocks.push(if crate::m3::on() && reveal_cx.is_some() {
+            super::panel_fx::empty_state("note", mandara_i18n::t("Notes"), msg, M3_EMPTY_H_PX, palette).into_any_element()
+        } else {
+            div().py(px(LIST_GAP_PX)).text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(msg).into_any_element()
+        });
     } else if !list.is_empty() {
         blocks.push(div().flex().flex_col().gap(px(LIST_GAP_PX)).children(list).into_any_element());
     }
     div()
         .flex()
         .flex_col()
-        .gap(px(BLOCK_GAP_PX))
+        .gap(px(block_gap_px()))
         .children(blocks.into_iter().enumerate().map(|(i, b)| match reveal_cx {
             Some(r) => reveal(r, i, b),
             None => b,
@@ -1047,13 +1075,16 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
 
 /// One surface (card or panel). A sidebar card's build (`drafts`: its
 /// context) comes back as it was across the sidebar's close.
-fn surface(limit: usize, ids: &'static Ids, in_card: bool, reveal_cx: Option<PanelCx>, drafts: Option<PanelCx>, window: &mut Window, cx: &mut App) -> gpui::AnyView {
+fn surface(limit: usize, ids: &'static Ids, in_card: bool, reveal_cx: Option<PanelCx>, drafts: Option<PanelCx>, fitted: Option<Rc<Cell<gpui::Size<gpui::Pixels>>>>, window: &mut Window, cx: &mut App) -> gpui::AnyView {
     let ui: Ui = Rc::default();
     let f = fields(&ui, cx);
     let kept = drafts.map(|card| (card, ui.clone(), f.clone()));
     let view = model_view(
         None,
         move |palette, window, cx| {
+            if let Some(cell) = &fitted {
+                super::extras::fit(cell, panel_w_px(), panel_h_px());
+            }
             let mono = crate::fonts::fonts(cx).mono;
             let p = productivity(cx).read(cx);
             let b = body(p, &ui, &f, palette, limit, ids, reveal_cx.as_ref(), mono);
@@ -1134,11 +1165,12 @@ fn complete<T: Send + 'static>(
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Notes"), mandara_i18n::tk("Markdown notes in topics, saved as .md files"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
         let bar = model_view(None, |palette, _, _| div().flex().items_center().child(icon("note", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface)).into_any_element(), window, cx);
-        let panel = surface(PANEL_NOTES, &PANEL_IDS, false, Some(panel_cx.clone()), None, window, cx);
-        let sidebar = surface(CARD_NOTES, &CARD_IDS, true, None, panel_cx.is_card().then(|| panel_cx.clone()), window, cx);
+        let cell = Rc::new(Cell::new(size(px(panel_w_px()), px(panel_h_px()))));
+        let panel = surface(PANEL_NOTES, &PANEL_IDS, false, Some(panel_cx.clone()), None, Some(cell.clone()), window, cx);
+        let sidebar = surface(CARD_NOTES, &CARD_IDS, true, None, panel_cx.is_card().then(|| panel_cx.clone()), None, window, cx);
         PluginInstance {
             bar: Some(bar),
-            panel: Some(PanelSpec { view: panel, size: Rc::new(Cell::new(size(px(PANEL_W_PX), px(PANEL_H_PX)))) }),
+            panel: Some(PanelSpec { view: panel, size: cell }),
             sidebar: Some(sidebar),
             ..PluginInstance::empty()
         }

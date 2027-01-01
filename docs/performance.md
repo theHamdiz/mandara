@@ -144,6 +144,34 @@ and 10 or 27 for the main menu, are the same speed:
 | First search through all hadith | 1231 | 1250 |
 | Screenshot of the screen is on the clipboard | 32 | 35 |
 
+### What the compositor holds
+
+Every program's windows also cost something in the compositor: it keeps the
+pictures it is handed and puts them on the screen. Mandara's figures, in Studio
+and in `mandara msg diagnostics memory`, are Mandara's own processes, so this
+part is not in them. It was measured on Plasma 6.8 on 2027-01-01 with release
+0.84.0, at 2880 × 1800, scale 1.5, on a small integrated GPU (Radeon, two
+compute units), without a physical screen, a minute after the start, twice. The
+GPU times are those of a release build that reports which parts of a frame
+changed, which releases after 0.86 do, taken three times:
+
+| | Plasma alone | With Mandara |
+|---|---|---|
+| Fair share of everything | under 440 MiB | under 500 MiB |
+| of that, Mandara's processes | | under 65 MiB |
+| Memory the GPU uses in all | under 310 MiB | under 410 MiB |
+| GPU busy, of each second | 0 ms | under 4 ms |
+| of that, KWin | 0 ms | under 2 ms |
+
+KWin and Plasma's own shell took no more memory than before. Adding up the
+video memory of every process shows more than there is: about 92 of the 100 MiB
+listed for Mandara are the same pictures KWin lists as its own. The GPU works
+when something on the bar changes, such as a clock with seconds or a moving
+ring; with a bar that stays still it does nothing. Without that report
+(`GPUI_WHOLE_FRAMES=1`, or a graphics driver that lacks
+`VK_KHR_incremental_present`) every such change has the compositor put the whole
+screen together again, and the GPU is busy for under 12 ms of each second.
+
 To repeat the idle and start figures, run `cargo xtask resource-check`
 ([how](development.md)); it prints the fair share settled and at its highest.
 
@@ -191,9 +219,10 @@ frame builds were typically 0.10 ms and 0.22 ms at the 95th percentile.
 That is a historical result from a different build and setup, not evidence
 of an improvement or a current upper bound.
 
-Studio → Performance shows the shell's own CPU, memory, video memory and
-frame times live, so you can check these numbers on your machine (Studio
-runs as its own process and is measured separately):
+Studio → Performance shows the CPU, memory and video memory of all
+Mandara's processes and the shell's frame times live, so you can check these
+numbers on your machine (Studio itself is measured separately). Memory there is
+the fair share too; on FreeBSD, which can't tell it, the resident memory:
 
 <p align="center">
   <picture><source media="(prefers-color-scheme: light)" srcset="screenshots/studio-performance-light.webp"/><img src="screenshots/studio-performance.webp" alt="Studio Performance: the shell's CPU, memory, video memory and frame times" width="100%"/></picture>

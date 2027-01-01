@@ -206,21 +206,6 @@ pub fn icon_color(fill: BarIconFill, capsule: Color, palette: &MandaraPalette) -
     }
 }
 
-/// The opaque colour a round shape is painted in (its discs overlap, so a
-/// see-through colour would double up where they do): `color` composited
-/// over the bar's own `under` colour. `None` over a see-through bar, which
-/// then draws a plain circle.
-pub fn opaque(color: Color, under: Color) -> Option<Color> {
-    const OPAQUE: f32 = 0.999;
-    if color.alpha() >= OPAQUE {
-        Some(color)
-    } else if under.alpha() >= OPAQUE {
-        Some(color.over(under))
-    } else {
-        None
-    }
-}
-
 /// Space between a bar item's tile and the workspace / tag buttons inside
 /// it, on each side across the bar.
 pub const TAG_INSET_PX: f32 = 4.0;
@@ -529,19 +514,5 @@ mod tests {
                 cfg.bar().icon_shape
             );
         }
-    }
-
-    #[test]
-    fn round_shapes_get_an_opaque_colour_or_none() {
-        let bar = Color::hex("#1d1b20");
-        let wash = Color::hex("#ffffff").with_alpha(0.08);
-        let solid = opaque(wash, bar).expect("over an opaque bar");
-        assert!(solid.alpha() > 0.999 && solid.lightness() > bar.lightness());
-        assert_eq!(opaque(bar, wash), Some(bar), "an opaque colour stays");
-        assert_eq!(
-            opaque(wash, bar.with_alpha(0.5)),
-            None,
-            "over a see-through bar: a plain circle"
-        );
     }
 }

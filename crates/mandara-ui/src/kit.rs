@@ -45,15 +45,23 @@ pub mod alpha {
 /// Control metrics, in px.
 pub mod metrics {
     /// Quick-toggle tile height.
-    pub const TILE_H: f32 = 56.0;
+    pub fn tile_h() -> f32 {
+        if crate::m3::on() { 64.0 } else { 56.0 }
+    }
     /// Side of the plate behind a tile's icon, where it has one.
-    pub const TILE_BADGE: f32 = 34.0;
+    pub fn tile_badge() -> f32 {
+        if crate::m3::on() { 40.0 } else { 34.0 }
+    }
     /// Quick-toggle tile icon size.
     pub const TILE_ICON: f32 = 18.0;
     /// Icon glyph size as a fraction of its round button.
-    pub const ICON_BUTTON_GLYPH: f32 = 0.48;
+    pub fn icon_button_glyph() -> f32 {
+        if crate::m3::on() { 0.56 } else { 0.48 }
+    }
     /// List row height.
-    pub const ROW_H: f32 = 46.0;
+    pub fn row_h() -> f32 {
+        if crate::m3::on() { 56.0 } else { 46.0 }
+    }
     /// Extra radius / gap step on top of the spacing scale.
     pub const NUDGE: f32 = 2.0;
 }
@@ -62,16 +70,34 @@ pub mod metrics {
 const SECS_PER_MIN: u64 = 60;
 const SECS_PER_HOUR: u64 = 3600;
 
-/// Text sizes.
+/// Text sizes: Mandara's own, or the steps of Material's type scale.
 pub mod text {
+    use crate::m3::{BODY_MEDIUM, BODY_SMALL, HEADLINE_MEDIUM, LABEL_MEDIUM, LABEL_SMALL, TITLE_MEDIUM, Type};
+
+    fn step(own: f32, material: Type) -> f32 {
+        if crate::m3::on() { material.px } else { own }
+    }
+
     /// A quick-toggle tile's detail line (an SSID, a device): a touch
     /// smaller than a label, so more of it fits before it ellipsizes.
-    pub const CAPTION: f32 = 10.5;
-    pub const LABEL: f32 = 11.0;
-    pub const BODY_S: f32 = 12.0;
-    pub const BODY: f32 = 13.0;
-    pub const TITLE: f32 = 15.0;
-    pub const HEADLINE: f32 = 26.0;
+    pub fn caption() -> f32 {
+        step(10.5, LABEL_SMALL)
+    }
+    pub fn label() -> f32 {
+        step(11.0, LABEL_MEDIUM)
+    }
+    pub fn body_s() -> f32 {
+        step(12.0, BODY_SMALL)
+    }
+    pub fn body() -> f32 {
+        step(13.0, BODY_MEDIUM)
+    }
+    pub fn title() -> f32 {
+        step(15.0, TITLE_MEDIUM)
+    }
+    pub fn headline() -> f32 {
+        step(26.0, HEADLINE_MEDIUM)
+    }
 }
 
 /// A tonal card (no border).
@@ -84,7 +110,10 @@ pub fn card(palette: &MandaraPalette) -> Div {
 
 /// Section title inside a panel or card.
 pub fn title(text: impl Into<gpui::SharedString>, palette: &MandaraPalette) -> impl IntoElement {
-    div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(text.into())
+    if crate::m3::on() {
+        return crate::m3::line(text, crate::m3::TITLE_SMALL, palette.on_surface_variant);
+    }
+    div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(text.into())
 }
 
 /// Applies a staggered entrance to the `index`-th block of a panel.
@@ -139,7 +168,7 @@ pub fn toggle_tile(
 /// Corner radius of a tile, `on` of the way from off to on (a little past
 /// either while it springs): a pill, squaring off as it goes on.
 pub fn tile_radius(on: f32, scale: f32) -> f32 {
-    let pill = metrics::TILE_H / 2.0;
+    let pill = metrics::tile_h() / 2.0;
     let square = (tokens::LG * scale.max(0.0)).min(pill);
     (pill + (square - pill) * on).clamp(0.0, pill)
 }
@@ -203,13 +232,13 @@ pub fn tile_as(
         } else {
             badges::ink(badge, key, palette.secondary, palette)
         };
-        badges::plate(shape, metrics::TILE_BADGE, ink.plate, icon(icon_name, metrics::TILE_BADGE * badges::GLYPH_SHARE, ink.glyph))
+        badges::plate(shape, metrics::tile_badge(), ink.plate, icon(icon_name, metrics::tile_badge() * badges::GLYPH_SHARE, ink.glyph))
     });
     let el = div()
         .id(id)
         .flex_1()
         .min_w(px(0.0))
-        .h(px(metrics::TILE_H))
+        .h(px(metrics::tile_h()))
         // Less room past the text than before the icon: the detail line
         // (a network or device name) keeps as much width as it can.
         .pad_start(px(if badge.is_some() { tokens::MD - metrics::NUDGE } else { tokens::MD }))
@@ -234,9 +263,9 @@ pub fn tile_as(
                 .flex()
                 .flex_col()
                 .min_w(px(0.0))
-                .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(fg.hsla()).truncate().child(label.into()))
+                .child(div().text_size(px(crate::m3::or(text::body_s(), crate::m3::TITLE_SMALL.px))).font_weight(FontWeight::MEDIUM).text_color(fg.hsla()).truncate().child(label.into()))
                 .when_some(detail, |el, d| {
-                    el.child(div().text_size(px(text::CAPTION)).text_color(fg.with_alpha(alpha::SECONDARY_TEXT).hsla()).truncate().child(d))
+                    el.child(div().text_size(px(text::caption())).text_color(fg.with_alpha(alpha::SECONDARY_TEXT).hsla()).truncate().child(d))
                 }),
         )
         .on_click(move |_, window, cx| on_click(window, cx))
@@ -265,7 +294,7 @@ pub fn icon_button(
     let design = crate::style::button_design();
     let el = div().id(id.clone()).size(px(size)).flex_none();
     let el = if design == crate::components::ButtonDesign::Classic {
-        el.rounded_full().when_some(bg, |el, bg| el.bg(bg.hsla())).hover(move |s| s.bg(hover_bg.hsla()))
+        el.rounded_full().when_some(bg, |el, bg| crate::components::glass::Lit::lit(el.bg(bg.hsla()), px(size / 2.0))).hover(move |s| s.bg(hover_bg.hsla()))
     } else {
         crate::components::buttons::dress(el, id.clone(), size, true, crate::components::buttons::Ink { bg, hover: hover_bg, outline: None }, design, None)
     };
@@ -274,7 +303,7 @@ pub fn icon_button(
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .child(icon(icon_name, size * metrics::ICON_BUTTON_GLYPH, fg))
+        .child(icon(icon_name, size * metrics::icon_button_glyph(), fg))
         // A right press on a button stays there: a row's or overlay's own
         // right-click action (restore, dismiss) must not fire through it.
         .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -326,7 +355,7 @@ pub fn list_row(
     let id: ElementId = id.into();
     let radius = crate::components::lists::radius(crate::style::radius(tokens::MD + metrics::NUDGE));
     crate::components::ripple::feedback(div().id(id.clone()), id, radius, palette.on_surface)
-        .h(px(metrics::ROW_H))
+        .h(px(metrics::row_h()))
         .px(px(tokens::MD))
         .rounded(px(radius))
         .bg(bg.hsla())
@@ -342,9 +371,15 @@ pub fn list_row(
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY)).truncate().child(title.into()))
-                .when_some(subtitle, |el, s| {
-                    el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(s))
+                .map(|el| {
+                    if crate::m3::on() {
+                        return el
+                            .child(crate::m3::line(title, crate::m3::BODY_LARGE, palette.on_surface))
+                            .when_some(subtitle, |el, s| el.child(crate::m3::line(s, crate::m3::BODY_MEDIUM, palette.on_surface_variant)));
+                    }
+                    el.child(div().text_size(px(text::body())).truncate().child(title.into())).when_some(subtitle, |el, s| {
+                        el.child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(s))
+                    })
                 }),
         )
         .when_some(trailing, |el, t| el.child(t))

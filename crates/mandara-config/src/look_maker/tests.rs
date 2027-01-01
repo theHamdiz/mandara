@@ -606,7 +606,9 @@ fn other_directions_have_single_elements_now_and_then() {
             assert!(none, "fine lines hold no blocks: {made:?}");
         }
         if seed % 8 == 0 {
-            assert_eq!(made.look("Mine", false, "").format, if none { 4 } else { ul::FORMAT }, "{made:?}");
+            let look = made.look("Mine", false, "");
+            let glass = look.sets("style.language");
+            assert_eq!(look.format, if glass { ul::FORMAT } else if none { 4 } else { 5 }, "{made:?}");
         }
     }
     assert!(met.iter().all(|n| *n > 8 && *n * 6 < all), "{met:?} of {all}");
@@ -643,4 +645,21 @@ fn every_direction_makes_desktops_of_its_own() {
     }
     let nothing = Wishes { amount: Some(Amount::Nothing), ..Wishes::default() };
     assert!(seeds(200).all(|seed| make(seed, &nothing).widgets.is_empty()));
+}
+
+/// Some glass directions are glass down to their controls; nobody else's
+/// desktop is, and another look takes it off again.
+#[test]
+fn some_glass_looks_have_controls_of_glass() {
+    let mine = ShellConfig::default();
+    let (mut with, mut without) = (0, 0);
+    for seed in seeds(600) {
+        let on = make(seed, &Wishes::default()).look("On", false, "").apply(&mine, LookOptions::default()).unwrap();
+        let glass = on.style.glass_shown();
+        assert!(!glass.any() || glass == on.style.glass);
+        assert!(glass.controls || !glass.any(), "never only the frame");
+        if on.dock.material == crate::dock::DockMaterial::Liquid { if glass.controls { with += 1 } else { without += 1 } } else { assert!(!glass.any()) }
+        assert_eq!(looks::LOOKS[0].apply(&on, LookOptions::default()).style, looks::LOOKS[0].apply(&mine, LookOptions::default()).style);
+    }
+    assert!(with > 5 && without > 5, "{with} {without}");
 }

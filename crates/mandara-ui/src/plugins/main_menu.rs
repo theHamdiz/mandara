@@ -38,6 +38,7 @@
 //    never lose an update, and add no other memory allocator.
 
 mod card_decoration;
+mod material;
 pub(crate) mod ornament;
 mod theme_card;
 
@@ -49,9 +50,11 @@ use std::time::Instant;
 
 use gpui::{
     App, FontWeight, ImageSource, InteractiveElement, IntoElement, ObjectFit, ParentElement,
-    StatefulInteractiveElement, Styled, StyledImage as _, Window, div, img,
+    StatefulInteractiveElement, Styled, StyledImage as _, SharedString, Window, div, img,
     prelude::FluentBuilder as _, px, size,
 };
+use mandara_config::bar_menu::{BarMenuItem, BarMenuItemId};
+use mandara_config::main_menu::{self, HomeCard, MainMenuConfig};
 use mandara_config::surfaces::{MenuRail, MenuRailHeight};
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_i18n::{t, tf, tk, tr};
@@ -155,7 +158,9 @@ const CLOCK_TEXT_MAX: f32 = 44.0;
 const TILE_ICON: f32 = 22.0;
 const TILES_PER_ROW: usize = 3;
 /// The Look page: its one row of tiles, then the themes, three to a row.
-const LOOK_TILES_H: f32 = 84.0;
+fn look_tiles_h() -> f32 {
+    crate::m3::or(84.0, 108.0)
+}
 const THEMES_PER_ROW: usize = 3;
 /// Theme rows shown without scrolling.
 const THEME_ROWS_FIT: usize = 6;
@@ -271,8 +276,9 @@ fn close(cx: &mut App) {
     shell(cx).update(cx, |s, cx| s.set_panel(None, cx));
 }
 
-const APPS: &[Action] = &[
-    Action {
+/// Mandara's own tiles of the Apps & tools page.
+const APPS: [(BarMenuItemId, Action); 8] = [
+    (BarMenuItemId::Launcher, Action {
         icon: "grid",
         label: tk("Launcher"),
         ornament: Ornament::word("launcher", Motif::Grid, 0.0),
@@ -281,8 +287,8 @@ const APPS: &[Action] = &[
             close(cx);
             shell(cx).update(cx, |s, cx| s.set_launcher(true, cx));
         },
-    },
-    Action {
+    }),
+    (BarMenuItemId::Wallpaper, Action {
         icon: "image",
         label: tk("Wallpapers"),
         ornament: Ornament::word("wallpapers", Motif::Chevrons, 24.0),
@@ -291,8 +297,8 @@ const APPS: &[Action] = &[
             close(cx);
             shell(cx).update(cx, |s, cx| s.set_wallpaper_picker(true, cx));
         },
-    },
-    Action {
+    }),
+    (BarMenuItemId::Sidebar, Action {
         icon: "sidebar",
         label: tk("Sidebar"),
         ornament: Ornament::word("sidebar", Motif::Columns, 48.0),
@@ -303,8 +309,8 @@ const APPS: &[Action] = &[
             let open = !s.read(cx).sidebar_visible();
             s.update(cx, |s, cx| s.set_sidebar(open, cx));
         },
-    },
-    Action {
+    }),
+    (BarMenuItemId::Studio, Action {
         icon: "monitor",
         label: tk("Mandara Studio"),
         ornament: Ornament::word("studio", Motif::Honeycomb, -24.0),
@@ -313,8 +319,8 @@ const APPS: &[Action] = &[
             close(cx);
             crate::state::open_studio(cx);
         },
-    },
-    Action {
+    }),
+    (BarMenuItemId::Screenshot, Action {
         icon: "crop",
         label: tk("Screenshot"),
         ornament: Ornament::word("screenshot", Motif::Frames, -48.0),
@@ -323,8 +329,8 @@ const APPS: &[Action] = &[
             close(cx);
             crate::snip::open(crate::snip::SnipMode::Region, cx);
         },
-    },
-    Action {
+    }),
+    (BarMenuItemId::Clipboard, Action {
         icon: "clipboard",
         label: tk("Clipboard history"),
         ornament: Ornament::word("clipboard", Motif::Sheets, 72.0),
@@ -332,8 +338,8 @@ const APPS: &[Action] = &[
         run: |cx| {
             shell(cx).update(cx, |s, cx| s.set_panel(Some("clipboard".into()), cx));
         },
-    },
-    Action {
+    }),
+    (BarMenuItemId::EditDesktop, Action {
         icon: "pencil",
         label: tk("Edit desktop"),
         ornament: Ornament::word("edit", Motif::Lattice, -72.0),
@@ -342,8 +348,8 @@ const APPS: &[Action] = &[
             close(cx);
             crate::desktop_edit::enter(cx);
         },
-    },
-    Action {
+    }),
+    (BarMenuItemId::ReloadConfig, Action {
         icon: "refresh",
         label: tk("Reload config"),
         ornament: Ornament::motif(Motif::Pharos, 90.0),
@@ -352,26 +358,136 @@ const APPS: &[Action] = &[
             close(cx);
             crate::state::reload_config_from_disk(cx).detach();
         },
-    },
-    // Last: shown only while the bar's gaps open this menu ([`apps`]).
-    Action {
-        icon: "pointer",
-        label: tk("Desktop menu"),
-        ornament: Ornament::motif(Motif::Zellige, -96.0),
-        hint: tk("wallpaper & widgets"),
-        run: crate::bar::gaps::open_desktop_menu,
-    },
+    }),
 ];
 
-/// The Apps page's tiles. While a right-click in the bar's gaps opens this
-/// menu (`bar.right_click_gaps`) the desktop's menu is one tile away: the
-/// last one, left out otherwise.
-fn apps(cfg: &mandara_config::ShellConfig) -> &'static [Action] {
-    if cfg.bar_gaps_open_menu() {
-        APPS
-    } else {
-        &APPS[..APPS.len() - 1]
+/// The last tile, only while the bar's gaps open this menu ([`Tiles`]).
+const DESKTOP_MENU: Action = Action {
+    icon: "pointer",
+    label: tk("Desktop menu"),
+    ornament: Ornament::motif(Motif::Zellige, -96.0),
+    hint: tk("wallpaper & widgets"),
+    run: crate::bar::gaps::open_desktop_menu,
+};
+
+/// The keys, motifs and hues of the tiles of your own programs.
+const OWN: [(&str, Ornament); main_menu::MAX_PROGRAMS] = [
+    ("menu-own-1", Ornament::motif(Motif::Rings, 12.0)),
+    ("menu-own-2", Ornament::motif(Motif::Doorway, 60.0)),
+    ("menu-own-3", Ornament::motif(Motif::Mashrabiya, -12.0)),
+    ("menu-own-4", Ornament::motif(Motif::Waves, -60.0)),
+    ("menu-own-5", Ornament::motif(Motif::Sunset, 84.0)),
+    ("menu-own-6", Ornament::motif(Motif::Shamsa, -84.0)),
+    ("menu-own-7", Ornament::motif(Motif::Zellige, 36.0)),
+];
+
+/// One tile.
+#[derive(Clone)]
+enum MenuTile {
+    Ours(&'static Action),
+    Yours { key: &'static str, icon: &'static str, label: SharedString, ornament: Ornament, item: Rc<BarMenuItem> },
+}
+
+impl MenuTile {
+    fn key(&self) -> &'static str {
+        match self {
+            Self::Ours(action) => action.label,
+            Self::Yours { key, .. } => key,
+        }
     }
+
+    fn icon(&self) -> &'static str {
+        match self {
+            Self::Ours(action) => action.icon,
+            Self::Yours { icon, .. } => icon,
+        }
+    }
+
+    fn label(&self) -> SharedString {
+        match self {
+            Self::Ours(action) => tr(action.label).into(),
+            Self::Yours { label, .. } => label.clone(),
+        }
+    }
+
+    /// The muted words under its name, if it has any.
+    fn hint(&self) -> Option<SharedString> {
+        match self {
+            Self::Ours(action) if !action.hint.is_empty() => Some(tr(action.hint).into()),
+            _ => None,
+        }
+    }
+
+    fn ornament(&self) -> Ornament {
+        match self {
+            Self::Ours(action) => action.ornament,
+            Self::Yours { ornament, .. } => *ornament,
+        }
+    }
+
+    /// What a click does.
+    fn clicked(&self) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + use<> {
+        let tile = self.clone();
+        move |_, window, cx| {
+            let act = |cx: &mut App| match &tile {
+                Self::Ours(action) => (action.run)(cx),
+                Self::Yours { item, .. } => {
+                    close(cx);
+                    crate::bar_menu::spawn(item);
+                }
+            };
+            match crate::outputs::output_of(window, cx) {
+                Some(output) => crate::state::on_bar(&output, cx, act),
+                None => act(cx),
+            }
+        }
+    }
+}
+
+/// The Apps & tools page, put together again only when its settings change.
+#[derive(Default)]
+struct Tiles {
+    from: Option<(MainMenuConfig, bool)>,
+    tiles: Rc<[MenuTile]>,
+}
+
+impl Tiles {
+    /// The tiles as `cfg` has them. While a right-click in the bar's gaps
+    /// opens this menu (`bar.right_click_gaps`) the desktop's menu is one
+    /// tile away: the last one, left out otherwise.
+    fn of(&mut self, cfg: &mandara_config::ShellConfig) -> Rc<[MenuTile]> {
+        let gaps = cfg.bar_gaps_open_menu();
+        if !self.from.as_ref().is_some_and(|(menu, had)| *had == gaps && *menu == cfg.main_menu) {
+            let mut own = OWN.iter();
+            self.tiles = cfg
+                .main_menu
+                .rows()
+                .into_iter()
+                .filter(|row| row.enabled)
+                .filter_map(|row| match APPS.iter().find(|(id, _)| *id == row.id) {
+                    Some((_, action)) => Some(MenuTile::Ours(action)),
+                    None => own.next().map(|(key, ornament)| MenuTile::Yours {
+                        key,
+                        icon: crate::bar_menu::glyph(&row),
+                        label: crate::bar_menu::label_of(&row).into(),
+                        ornament: *ornament,
+                        item: Rc::new(row),
+                    }),
+                })
+                .chain(gaps.then_some(MenuTile::Ours(&DESKTOP_MENU)))
+                .collect();
+            self.from = Some((cfg.main_menu.clone(), gaps));
+        }
+        self.tiles.clone()
+    }
+}
+
+/// Rows of tiles that fit the page, which is as tall as the menu's rail.
+const APPS_MAX_ROWS: usize = 4;
+
+/// Tiles side by side: a fourth once three would need more rows than fit.
+fn per_row(tiles: usize) -> usize {
+    if tiles > TILES_PER_ROW * APPS_MAX_ROWS { TILES_PER_ROW + 1 } else { TILES_PER_ROW }
 }
 
 const LOOK: &[Action] = &[
@@ -601,7 +717,7 @@ fn profile(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut 
         .min_w(px(0.0))
         .child(
             div()
-                .text_size(px(text::TITLE))
+                .text_size(px(text::title()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(white)
                 .truncate()
@@ -609,7 +725,7 @@ fn profile(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut 
         )
         .child(
             div()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .text_color(white.opacity(SOFT_TEXT))
                 .truncate()
                 .child(format!("{}@{}", me.login, me.host)),
@@ -617,14 +733,14 @@ fn profile(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut 
         .when_some(uptime(), |el, up| {
             el.child(
                 div()
-                    .text_size(px(text::BODY_S))
+                    .text_size(px(text::body_s()))
                     .text_color(white.opacity(SOFT_TEXT))
                     .child(tf("Up {time}", &[("time", &up)])),
             )
         })
         .child(
             div()
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .text_color(white.opacity(SOFT_TEXT))
                 .child(format!(
                     "Mandara {}",
@@ -759,14 +875,14 @@ fn media(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut Ap
                 .gap(px(LINE_GAP))
                 .child(
                     div()
-                        .text_size(px(text::BODY))
+                        .text_size(px(text::body()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .truncate()
                         .child(m.title.clone()),
                 )
                 .child(
                     div()
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .text_color(palette.on_surface_variant.hsla())
                         .truncate()
                         .child(m.artist.clone()),
@@ -826,9 +942,13 @@ fn clock(palette: &MandaraPalette, tc: &TileCx, cx: &App) -> gpui::AnyElement {
         tc,
     )
     .flex_1()
-    .row()
-    .items_center()
-    .gap(px(tokens::LG))
+    .map(|el| {
+        // Material's card reads from the top: the time, then the day.
+        if crate::m3::on() {
+            return el.flex().flex_col().justify_center().text_start().gap(px(tokens::XS));
+        }
+        el.row().items_center().gap(px(tokens::LG))
+    })
     .child(
         div()
             .font_family(fonts(cx).display)
@@ -845,14 +965,14 @@ fn clock(palette: &MandaraPalette, tc: &TileCx, cx: &App) -> gpui::AnyElement {
             .min_w(px(0.0))
             .child(
                 div()
-                    .text_size(px(text::BODY))
+                    .text_size(px(text::body()))
                     .font_weight(FontWeight::MEDIUM)
                     .child(crate::bidi::paragraph(date)),
             )
             .when_some(weather, |el, w| {
                 el.child(
                     div()
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .text_color(palette.on_surface_variant.hsla())
                         .truncate()
                         .child(w),
@@ -900,23 +1020,22 @@ fn home(
     }
     // The cards at the start and the toggles share one height, whichever
     // of the two needs more: larger corners, outlines and fonts change both.
-    let left = div()
-        .flex_1()
-        .min_w(px(0.0))
-        .flex()
-        .flex_col()
-        .gap(px(tokens::SM))
-        .children(media(palette, tc, window, cx).map(|m| div().flex_1().flex().flex_col().child(m)))
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .child(clock(palette, tc, cx)),
-        );
-    let toggles = div()
-        .w(px(TOGGLES_W))
-        .flex_none()
+    let has = |card, media, cx: &App| config(cx).read(cx).get().main_menu.shows(card, media);
+    let media = if has(HomeCard::Media, true, cx) { media(palette, tc, window, cx) } else { None };
+    let clock = has(HomeCard::Clock, media.is_some(), cx).then(|| clock(palette, tc, cx));
+    let left = (media.is_some() || clock.is_some()).then(|| {
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(tokens::SM))
+            .children(media.into_iter().chain(clock).map(|card| div().flex_1().flex().flex_col().child(card)))
+    });
+    let alone = left.is_none();
+    let toggles = has(HomeCard::Toggles, true, cx).then(|| div()
+        .when(!alone, |el| el.w(px(crate::m3::or(TOGGLES_W, material::TOGGLES_W))).flex_none())
+        .when(alone, |el| el.flex_1().min_w(px(0.0)))
         .flex()
         .flex_col()
         .child(super::quick_settings::tiles_with(
@@ -925,8 +1044,11 @@ fn home(
             true,
             cx,
             |tile, key, active| {
+                if crate::m3::on() {
+                    return tile.h_auto().min_h(px(crate::kit::metrics::tile_h()));
+                }
                 card_decoration::toggle(
-                    tile.h_auto().min_h(px(crate::kit::metrics::TILE_H)),
+                    tile.h_auto().min_h(px(crate::kit::metrics::tile_h())),
                     key,
                     home_toggle_ornament(key),
                     palette,
@@ -937,8 +1059,8 @@ fn home(
                     active,
                 )
             },
-        ));
-    let volume = home_card(
+        )));
+    let volume = has(HomeCard::Volume, true, cx).then(|| home_card(
         "menu-home-volume",
         Ornament::motif(Motif::Waves, -24.0),
         palette,
@@ -947,13 +1069,14 @@ fn home(
             ..*tc
         },
     )
-    .child(super::audio::volume_row(p.progress() > 0.0, palette, window, cx));
+    .child(super::audio::volume_row(p.progress() > 0.0, palette, window, cx)));
+    let profile = has(HomeCard::Profile, true, cx).then(|| if crate::m3::on() { material::profile(palette) } else { profile(palette, tc, window, cx) });
     div()
         .flex_1()
         .flex()
         .flex_col()
         .gap(px(tokens::SM))
-        .child(reveal(p, 1, profile(palette, tc, window, cx)))
+        .children(profile.map(|card| reveal(p, 1, card)))
         .child(fill(
             p,
             2,
@@ -961,10 +1084,10 @@ fn home(
                 .flex_1()
                 .row()
                 .gap(px(tokens::SM))
-                .child(left)
-                .child(toggles),
+                .children(left)
+                .children(toggles),
         ))
-        .child(reveal(p, 3, volume))
+        .children(volume.map(|card| reveal(p, 3, card)))
         .into_any_element()
 }
 
@@ -975,6 +1098,9 @@ fn home_card(
     palette: &MandaraPalette,
     tc: &TileCx,
 ) -> gpui::Stateful<gpui::Div> {
+    if crate::m3::on() {
+        return crate::m3::card(palette).id(key).relative();
+    }
     card_decoration::decorate(
         card(palette).id(key).relative(),
         key,
@@ -1221,7 +1347,7 @@ fn ornament_layer(
 /// A page of action tiles, three to a row (a short last row spreads
 /// across); the rows share the page's height.
 fn tiles(
-    actions: &[Action],
+    actions: &[MenuTile],
     palette: &MandaraPalette,
     p: &PanelCx,
     tc: &TileCx,
@@ -1235,12 +1361,17 @@ fn tiles(
         }
     }
     let mut grid = div().flex_1().flex().flex_col().gap(px(tokens::SM));
-    for (r, chunk) in actions.chunks(TILES_PER_ROW).enumerate() {
+    let columns = per_row(actions.len());
+    for (r, chunk) in actions.chunks(columns).enumerate() {
         let mut row = div().flex_1().min_h(px(0.0)).row().gap(px(tokens::SM));
         for (c, a) in chunk.iter().enumerate() {
-            let run = a.run;
+            let id = ("menu-tile", r * columns + c);
+            if crate::m3::on() {
+                row = row.child(material::action(id, a, actions.len().div_ceil(columns) == APPS_MAX_ROWS, palette).on_click(a.clicked()));
+                continue;
+            }
             let tile = div()
-                .id(("menu-tile", r * TILES_PER_ROW + c))
+                .id(id)
                 .relative()
                 .flex_1()
                 .min_w(px(0.0))
@@ -1252,8 +1383,8 @@ fn tiles(
                 .justify_between();
             let (tile, glyph) = card_decoration::decorate(
                 tile,
-                a.label,
-                a.ornament.shown(tc.calligraphy),
+                a.key(),
+                a.ornament().shown(tc.calligraphy),
                 palette,
                 tc,
                 false,
@@ -1264,7 +1395,7 @@ fn tiles(
                     div()
                         .flex()
                         .when(crate::bidi::rtl(), |el| el.justify_end())
-                        .child(icon(a.icon, TILE_ICON, glyph)),
+                        .child(icon(a.icon(), TILE_ICON, glyph)),
                 )
                 .child(
                     div()
@@ -1274,24 +1405,21 @@ fn tiles(
                         .child(
                             div()
                                 .truncate()
-                                .text_size(px(text::BODY))
+                                .text_size(px(text::body()))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(crate::bidi::paragraph(tr(a.label))),
+                                .child(crate::bidi::paragraph(a.label())),
                         )
-                        .when(!a.hint.is_empty(), |el| {
+                        .when_some(a.hint(), |el, hint| {
                             el.child(
                                 div()
                                     .truncate()
-                                    .text_size(px(text::LABEL))
+                                    .text_size(px(text::label()))
                                     .text_color(palette.on_surface_variant.hsla())
-                                    .child(crate::bidi::paragraph(tr(a.hint))),
+                                    .child(crate::bidi::paragraph(hint)),
                             )
                         }),
                 )
-                .on_click(move |_, window, cx| match crate::outputs::output_of(window, cx) {
-                    Some(output) => crate::state::on_bar(&output, cx, run),
-                    None => run(cx),
-                }),
+                .on_click(a.clicked()),
             );
         }
         grid = grid.child(row);
@@ -1349,7 +1477,7 @@ fn look(
         .gap(px(tokens::SM))
         .child(
             div()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .text_color(palette.on_surface_variant.hsla())
                 .child(t("Themes")),
         )
@@ -1364,8 +1492,8 @@ fn look(
         .flex()
         .flex_col()
         .gap(px(tokens::SM))
-        .child(div().h(px(LOOK_TILES_H)).flex().flex_col().child(tiles(
-            LOOK,
+        .child(div().h(px(look_tiles_h())).flex().flex_col().child(tiles(
+            &LOOK.iter().map(MenuTile::Ours).collect::<smallvec::SmallVec<[_; 3]>>(),
             palette,
             p,
             &TileCx {
@@ -1384,6 +1512,7 @@ fn render(
     glow: &Rc<RefCell<Glow>>,
     cover: &Rc<RefCell<super::media::CoverSlot>>,
     themes: &Rc<RefCell<theme_card::Catalog>>,
+    apps: &Rc<RefCell<Tiles>>,
     fit: &Rc<Cell<gpui::Size<gpui::Pixels>>>,
     palette: &MandaraPalette,
     p: &PanelCx,
@@ -1403,7 +1532,7 @@ fn render(
                 .row()
                 .items_center()
                 .cursor_pointer()
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .font_weight(FontWeight::MEDIUM)
                 .when(compact, |el| el.w(px(RAIL_BUTTON)).justify_center())
                 .when(!compact, |el| {
@@ -1457,8 +1586,8 @@ fn render(
             .when(!compact, |el| el.mx(px(tokens::SM)))
             .bg(palette.outline.with_alpha(RAIL_RULE_ALPHA).hsla())
     };
-    let panels = &config(cx).read(cx).get().panels;
-    let patterns = panels.menu_patterns;
+    let cfg = config(cx).read(cx).get();
+    let (panels, patterns) = (&cfg.panels, cfg.menu_patterns());
     let plan = rail_plan(
         panels.menu_rail_height,
         compact,
@@ -1529,7 +1658,7 @@ fn render(
         el.child(
             div()
                 .px(px(tokens::SM + RAIL_CAPTION_PAD))
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(
                     palette
@@ -1557,7 +1686,7 @@ fn render(
         .child(
             div()
                 .flex_1()
-                .text_size(px(text::TITLE))
+                .text_size(px(text::title()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(crate::bidi::paragraph(tr(now.title()))),
         )
@@ -1604,7 +1733,7 @@ fn render(
     };
     let body = match now {
         Page::Home => home(palette, p, &tc, window, cx),
-        Page::Apps => tiles(apps(config(cx).read(cx).get()), palette, p, &tc, window),
+        Page::Apps => tiles(&apps.borrow_mut().of(config(cx).read(cx).get()), palette, p, &tc, window),
         Page::Look => look(palette, p, &tc, themes, window, cx),
     };
     // Home sets the menu's height (it's the fullest page); the other pages
@@ -1784,7 +1913,9 @@ pub fn register(r: &mut PluginRegistry) {
             let glow = Rc::new(RefCell::new(Glow::default()));
             let fit = Rc::new(Cell::new(size(px(WIDTH), px(HEIGHT))));
             let measured = fit.clone();
+            let sheet = crate::m3::Sheet::new(fit.clone());
             let themes = Rc::new(RefCell::new(theme_card::Catalog::default()));
+            let apps = Rc::new(RefCell::new(Tiles::default()));
             let clear = themes.clone();
             let cover = Rc::new(RefCell::new(super::media::CoverSlot::default()));
             let release = cover.clone();
@@ -1811,7 +1942,10 @@ pub fn register(r: &mut PluginRegistry) {
                     // Its clock and uptime show minutes.
                     let minute = super::clock::until_next_tick(&chrono::Local::now(), false);
                     super::panel_fx::redraw_in(minute, window, cx);
-                    render(&page, &glow, &cover, &themes, &measured, palette, &p, window, cx)
+                    if crate::m3::on() {
+                        return material::render(&page, &glow, &cover, &themes, &apps, &measured, &sheet, palette, &p, window, cx);
+                    }
+                    render(&page, &glow, &cover, &themes, &apps, &measured, palette, &p, window, cx)
                 },
                 window,
                 cx,
@@ -1879,7 +2013,7 @@ mod tests {
     /// sleep, restart and shut down are the header's power menu.
     #[test]
     fn every_old_entry_is_still_here() {
-        let labels: Vec<&str> = APPS.iter().chain(LOOK).map(|a| a.label).collect();
+        let labels: Vec<&str> = APPS.iter().map(|(_, action)| action).chain(LOOK).map(|a| a.label).chain([DESKTOP_MENU.label]).collect();
         for old in [
             "Launcher",
             "Wallpapers",
@@ -2003,22 +2137,37 @@ mod tests {
     /// menu; otherwise the Apps page is as it always was.
     #[test]
     fn the_desktop_menu_tile_shows_only_while_the_gaps_open_the_menu() {
-        let last = APPS.last().unwrap();
-        assert_eq!(last.label, "Desktop menu");
+        let shown = |cfg: &mandara_config::ShellConfig| Tiles::default().of(cfg).len();
         let mut cfg = mandara_config::ShellConfig::default();
-        assert_eq!(apps(&cfg).len(), APPS.len() - 1, "off by default");
+        assert_eq!(shown(&cfg), APPS.len(), "off by default");
         cfg.bar_mut().right_click_gaps = true;
-        assert_eq!(
-            apps(&cfg).len(),
-            APPS.len() - 1,
-            "the full-width edge frame has no gaps"
-        );
+        assert_eq!(shown(&cfg), APPS.len(), "the full-width edge frame has no gaps");
         cfg.bar_mut().layout = mandara_config::BarLayout::FloatingPills;
-        assert_eq!(apps(&cfg).len(), APPS.len());
-        assert!(
-            apps(&cfg).len().is_multiple_of(TILES_PER_ROW),
-            "three full rows"
-        );
+        assert_eq!(shown(&cfg), APPS.len() + 1);
+        assert_eq!(Tiles::default().of(&cfg).last().unwrap().key(), "Desktop menu");
+        assert!(shown(&cfg).is_multiple_of(TILES_PER_ROW), "three full rows");
+    }
+
+    #[test]
+    fn the_apps_page_follows_its_settings() {
+        let mut cfg = mandara_config::ShellConfig::default();
+        let mut tiles = Tiles::default();
+        let first = tiles.of(&cfg);
+        assert!(first.iter().map(MenuTile::key).eq(APPS.iter().map(|(_, action)| action.label)));
+        assert!(APPS.iter().map(|(id, _)| *id).eq(main_menu::TILES), "the same tiles in the same order");
+        assert!(Rc::ptr_eq(&first, &tiles.of(&cfg)), "kept while nothing changes");
+        cfg.main_menu.set_enabled(0, false);
+        for n in 0..main_menu::MAX_PROGRAMS {
+            cfg.main_menu.add(BarMenuItem::custom(&format!("Mine {n}"), "zap", "true").unwrap());
+        }
+        let now = tiles.of(&cfg);
+        assert_eq!(now.len(), APPS.len() - 1 + main_menu::MAX_PROGRAMS);
+        assert_eq!((now[0].key(), now[7].label().as_ref(), now[7].icon()), ("Wallpapers", "Mine 0", "zap"));
+        let keys: std::collections::HashSet<_> = now.iter().map(MenuTile::key).collect();
+        assert_eq!(keys.len(), now.len(), "each has its own glow");
+        for count in 1..=main_menu::TILES.len() + main_menu::MAX_PROGRAMS + 1 {
+            assert!(count.div_ceil(per_row(count)) <= APPS_MAX_ROWS, "{count}: the rows fit");
+        }
     }
 
     /// Φ(x), the standard normal CDF, by Simpson's rule over [-8, x].

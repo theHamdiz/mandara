@@ -15,6 +15,7 @@ use mandara_theme::MandaraPalette;
 
 use super::super::{integration, panel_fx::{glass_card, pill_button, readable}};
 use super::{Shared, jobs};
+use crate::components::notice::{Level, notice};
 use crate::bidi::Bidi as _;
 use crate::kit::{text, tokens};
 
@@ -175,8 +176,8 @@ fn preview(request: &Request, model: &Shared, p: &MandaraPalette) -> AnyElement 
     let cancel = model.clone();
     glass_card(p).p(px(tokens::LG)).row().flex_col().gap(px(tokens::MD))
         .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-        .child(div().text_size(px(text::BODY_S)).child(crate::bidi::paragraph(detail)))
-        .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(request.mount().target.display().to_string()))
+        .child(div().text_size(px(text::body_s())).child(crate::bidi::paragraph(detail)))
+        .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(request.mount().target.display().to_string()))
         .child(div().row().gap(px(tokens::SM))
             .child(action("storage-confirm", t("Continue"), "check", p, move |_, cx| apply(&confirm, selected.clone(), cx)))
             .child(action("storage-cancel-review", t("Cancel"), "close", p, move |_, cx| { cancel.borrow_mut().storage.preview = None; cancel.borrow().views.notify(cx); })))
@@ -196,7 +197,7 @@ pub(super) fn render(model: &Shared, maintenance: bool, p: &MandaraPalette, wind
     let mounts = storage.mounts.borrow();
     let native = storage.native.borrow();
     if let Some(error) = mounts.error.as_ref().or(native.error.as_ref()) {
-        body = body.child(div().text_size(px(text::BODY_S)).text_color(p.warning_amber.hsla()).child(crate::bidi::paragraph(error.clone())));
+        body = body.child(notice(Level::Error, error.clone()).draw(p));
     }
     if let Some(mount) = &storage.selected {
         let shared = model.clone();
@@ -206,9 +207,9 @@ pub(super) fn render(model: &Shared, maintenance: bool, p: &MandaraPalette, wind
         }))
             .child(glass_card(p).p(px(tokens::LG)).row().flex_col().gap(px(tokens::SM))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(mount.target.display().to_string()))
-                .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(format!("{} · {}", mount.filesystem, mount.device))));
+                .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(format!("{} · {}", mount.filesystem, mount.device))));
         if maintenance {
-            body = body.child(div().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Choose an operation for this filesystem. Each action is reviewed before administrator approval."))));
+            body = body.child(div().text_size(px(text::body_s())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Choose an operation for this filesystem. Each action is reviewed before administrator approval."))));
             if state.active.is_none() {
                 for (operation, title, hint, glyph, available) in [
                     (Maintenance::Scrub, t("Check integrity"), t("Btrfs scrub validates data and metadata"), "shield", mount.supports_snapshots() && !mount.read_only),
@@ -217,12 +218,12 @@ pub(super) fn render(model: &Shared, maintenance: bool, p: &MandaraPalette, wind
                 ] {
                     if !available {
                         body = body.child(glass_card(p).p(px(tokens::MD)).row().flex_col().gap(px(tokens::SM)).child(title)
-                            .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(if mount.read_only { t("This filesystem is mounted read-only.") } else { t("This operation is unavailable for the selected filesystem.") }))));
+                            .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(if mount.read_only { t("This filesystem is mounted read-only.") } else { t("This operation is unavailable for the selected filesystem.") }))));
                         continue;
                     }
                     let shared = model.clone(); let mount = mount.clone();
                     body = body.child(glass_card(p).p(px(tokens::MD)).row().flex_col().gap(px(tokens::SM)).child(title)
-                        .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(hint))
+                        .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(hint))
                         .child(action(format!("storage-{operation:?}"), t("Review…"), glyph, p, move |_, cx| review(&shared, Request::Maintain { mount: mount.clone(), operation }, cx))));
                 }
             }
@@ -238,7 +239,7 @@ pub(super) fn render(model: &Shared, maintenance: bool, p: &MandaraPalette, wind
                     }
                 }));
             } else if !settings.1.source.is_absolute() || !settings.1.directory.is_absolute() {
-                body = body.child(div().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Choose a local snapshot source and destination folder in Settings to create snapshots. Nested subvolumes are not included."))));
+                body = body.child(div().text_size(px(text::body_s())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Choose a local snapshot source and destination folder in Settings to create snapshots. Nested subvolumes are not included."))));
             }
             let reply = storage.elevated.as_ref().filter(|(owner, _)| owner == mount).map(|(_, reply)| reply).or(native.value.as_deref());
             let rows = reply.map_or(&[][..], |reply| reply.snapshots.as_slice());
@@ -247,7 +248,7 @@ pub(super) fn render(model: &Shared, maintenance: bool, p: &MandaraPalette, wind
             for snapshot in rows.iter().skip(page * ROWS_PER_PAGE).take(ROWS_PER_PAGE) {
                 let mut card = glass_card(p).p(px(tokens::MD)).row().flex_col().gap(px(tokens::SM))
                     .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(snapshot.path.display().to_string()))
-                    .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(snapshot.id.to_string()));
+                    .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(snapshot.id.to_string()));
                 if snapshot.protected { card = card.child(t("Mounted or default snapshot · protected")); }
                 else if mount.read_only { card = card.child(t("This filesystem is mounted read-only.")); }
                 else if state.active.is_none() {
@@ -270,7 +271,7 @@ pub(super) fn render(model: &Shared, maintenance: bool, p: &MandaraPalette, wind
                 body = body.child(action("storage-read-admin", t("Load snapshots with administrator approval"), "lock", p, move |_, cx| apply(&shared, Request::Inspect { mount: mount.clone() }, cx)));
             }
         } else { body = body.child(crate::bidi::paragraph(t("This filesystem does not support native Btrfs snapshots."))); }
-        if let Some(notice) = &storage.notice { body = body.child(div().text_size(px(text::LABEL)).child(crate::bidi::paragraph(notice.clone()))); }
+        if let Some(notice) = &storage.notice { body = body.child(div().text_size(px(text::label())).child(crate::bidi::paragraph(notice.clone()))); }
     } else {
         let mut list = div().id("storage-mounts").flex_1().min_h_0().overflow_y_scroll().row().flex_col().gap(px(tokens::SM));
         let rows = mounts.value.as_deref().map_or(&[][..], Vec::as_slice);
@@ -281,7 +282,7 @@ pub(super) fn render(model: &Shared, maintenance: bool, p: &MandaraPalette, wind
             list = list.child(action(format!("mount-{}", mount.id), if mount.supports_snapshots() { t("Btrfs filesystem") } else { t("Filesystem") }, "disk", p, move |_, cx| {
                 if shared.borrow().active.is_some() { return; }
                 shared.borrow_mut().storage.selected = Some(selected.clone()); refresh(&shared, cx); shared.borrow().views.notify(cx);
-            })).child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(mount.target.display().to_string()));
+            })).child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(mount.target.display().to_string()));
         }
         if count == 0 && let Some(message) = storage.empty_message(&mounts) { list = list.child(message); }
         if count > ROWS_PER_PAGE {

@@ -159,6 +159,12 @@ pub struct WidgetScene {
     pub docks: Vec<(String, Insets)>,
     /// What the newer widgets show, filled only while one needs it.
     pub data: WidgetData,
+    /// The colours of plates in a design language of its own, by
+    /// [`mandara_config::desktop_widgets::Container`].
+    pub grounds: Option<Vec<Ground>>,
+    /// What glass plates are made of, by output, in logical px. Empty unless
+    /// surfaces are liquid glass.
+    pub glass: Vec<(String, mandara_glass::Plate)>,
 }
 
 /// Data of the widget collection's kinds, from the shell's services.
@@ -581,6 +587,8 @@ impl Default for WidgetScene {
             week_start: 0,
             docks: Vec::new(),
             data: WidgetData::default(),
+            grounds: None,
+            glass: Vec::new(),
         }
     }
 }
@@ -651,7 +659,31 @@ impl PomodoroState {
 const IDLE_FOCUS_MS: i64 = 25 * 60 * 1000;
 const IDLE_LONG_EVERY: u32 = 4;
 
+/// A design language's plate.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Ground {
+    pub plate: Color,
+    /// What is drawn on it.
+    pub ink: Color,
+    /// Its accent, if that isn't the theme's.
+    pub accent: Option<Color>,
+    /// Tiles and boxes on it.
+    pub tile: Color,
+}
+
 impl WidgetScene {
+    /// What `w` stands on in a design language of its own.
+    fn ground(&self, w: &DesktopWidget) -> Option<&Ground> {
+        let grounds = self.grounds.as_deref()?;
+        grounds.get(w.kind.container() as usize).or(grounds.first())
+    }
+
+    /// The glass on the output with one of `names`, for its `scale120`.
+    pub fn plate(&self, names: &[&str], scale120: u32) -> Option<mandara_glass::Plate> {
+        let (_, plate) = self.glass.iter().find(|(output, _)| names.contains(&output.as_str()))?;
+        Some(plate.scaled(scale120 as f32 / mandara_core::shm_canvas::SCALE_DENOMINATOR as f32))
+    }
+
     /// A scene for previews and Studio's gallery: `items` with example
     /// weather, today's Hijri date, the default world cities and the
     /// information widgets' examples ([`gallery::info`]; nothing is read).
@@ -2238,6 +2270,7 @@ fn style_for<'a>(
         strength: look.map_or(ranges::EFFECT_STRENGTH_DEFAULT, |l| l.effect_strength()),
         k,
         drop: look.and_then(|l| draw::Drop::of(l, k)),
+        glass: None,
     }
 }
 
@@ -2304,7 +2337,7 @@ impl Laid {
                 &self.comp,
                 Some(live),
                 (rect.x as f32 - self.origin.0, rect.y as f32 - self.origin.1),
-                st,
+                &Style { glass: st.glass.map(|(glass, _)| (glass, (rect.x as f32, rect.y as f32))), ..*st },
             );
             return;
         }
@@ -2322,7 +2355,8 @@ impl Laid {
             &self.comp,
             None,
             (-margin, -margin),
-            st,
+            // (Turned: the picture would turn with it.)
+            &Style { glass: None, ..*st },
         );
         let c = (
             self.origin.0 + self.comp.size.0 / 2.0 - rect.x as f32,
@@ -2368,15 +2402,23 @@ fn inks_for(w: &DesktopWidget, o: &OutputCx<'_>, scene: &WidgetScene, rect: Rect
     });
     let default = mandara_config::desktop_widgets::Look::default();
     let look = look_of(&w.kind).unwrap_or(&default);
+    let ground = scene.ground(w);
     // On a plate the automatic ink reads against the plate, not the
     // wallpaper (on a polaroid, against its paper).
     let tone = match (look.chrome, look.framed()) {
         (mandara_config::desktop_widgets::Chrome::Polaroid, _) => Some(draw::paper()),
-        (_, true) => Some(scene.surface),
+        (_, true) => Some(ground.map_or(scene.surface, |ground| ground.plate)),
         _ => tone,
     };
-    let auto = crate::desktop::ink_for(tone, o.primary);
-    draw::inks(look, &auto, scene.on_surface, scene.surface)
+    let mut auto = crate::desktop::ink_for(tone, o.primary);
+    let Some(ground) = ground else { return draw::inks(look, &auto, scene.on_surface, scene.surface) };
+    let on_it = look.framed() && look.chrome == mandara_config::desktop_widgets::Chrome::None;
+    if on_it {
+        auto.fg = ground.ink;
+        auto.accent = ground.accent.unwrap_or(auto.accent);
+    }
+    let inks = draw::inks(look, &auto, ground.ink, ground.plate);
+    Inks { plate: if on_it { ground.tile } else { ground.plate }, ..inks }
 }
 
 // ── Static pass (from the clock layer, every wake) ───────────────────────
@@ -2415,6 +2457,7 @@ pub fn step_static(
     ws.states
         .resize_with(scene.items.len().min(ranges::MAX_WIDGETS), State::default);
     let output = o.output_rect();
+    let plate = scene.plate(o.names, o.scale120);
     let minute = crate::widgets::clock::local_stamp(&now, false);
     let avail = shared
         .sampler
@@ -2475,7 +2518,7 @@ pub fn step_static(
             (cfg, tick, o.physical, o.scale120, wallpaper_key),
             (
                 scene.on_surface.to_rgba8(),
-                scene.surface.to_rgba8(),
+                (scene.surface.to_rgba8(), scene.ground(w).map(|g| [g.plate, g.ink, g.accent.unwrap_or(g.ink), g.tile].map(|c| c.to_rgba8()))),
                 o.primary.to_rgba8(),
                 o.fonts,
                 &scene.weather,
@@ -2492,7 +2535,7 @@ pub fn step_static(
                 },
             ),
             (cache_key::debug(&(scene.units, scene.wind_unit)), scene.week_start, fits_display(w).then(|| [false, true].map(|crowded| o.room(o.keep_clear(scene, crowded)))).map(|rooms| rooms.map(|(w, h)| (w as i32, h as i32)))),
-            data_key(w, scene),
+            (data_key(w, scene), plate.as_ref().map(mandara_glass::Plate::key)),
         ));
         if st.static_key == Some(skey) {
             // Same pixels: has the widget moved?
@@ -2545,8 +2588,9 @@ pub fn step_static(
             st.hits = HitMap::of(&laid);
             st.painted_at = (laid.outer.0, laid.outer.1);
             st.painted_rects = (rect, live_rect);
+            let glass = plate.as_ref().filter(|_| !laid.transformed());
             let inks = inks_for(w, o, scene, rect.union(&live_rect));
-            let style = style_for(w, o.fonts, inks, opacity, laid.k);
+            let style = Style { glass: glass.map(|glass| (glass, (0.0, 0.0))), ..style_for(w, o.fonts, inks, opacity, laid.k) };
             if let WidgetKind::Visualizer(v) = &w.kind {
                 let geometry = visualizer::Geometry::new(v, laid.k).placed(&laid, live_rect);
                 let mut painter = visualizer::Painter::default();
@@ -3036,8 +3080,9 @@ fn compose_laid(
         laid.rect(false, o.scale120, output),
         laid.rect(true, o.scale120, output),
     );
+    let plate = scene.plate(o.names, o.scale120).filter(|_| !laid.transformed());
     let inks = inks_for(w, o, scene, rect.union(&live));
-    let style = style_for(w, o.fonts, inks, opacity, laid.k);
+    let style = Style { glass: plate.as_ref().map(|glass| (glass, (0.0, 0.0))), ..style_for(w, o.fonts, inks, opacity, laid.k) };
     for (r, is_live) in [(rect, false), (live, true)] {
         if r.is_empty() {
             continue;

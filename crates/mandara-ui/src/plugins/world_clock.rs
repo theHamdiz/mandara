@@ -51,10 +51,10 @@ use mandara_services::world_clock::{self as wc, Daylight, Place, Sky};
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
-use super::extras::{CONTROL_H, caption, search_box};
+use super::extras::{control_h, caption, search_box};
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, ANGLE_RIGHT_DEG, HEADER_H, PanelShape, SECTION_H_PX, ViewSet, WASH_SOFT, chip, empty_state, glass_card, glow, header, partner,
+    ANGLE_DIAGONAL_DEG, ANGLE_RIGHT_DEG, header_h, PanelShape, section_h_px, ViewSet, WASH_SOFT, chip, empty_state, glass_card, glow, header, partner,
     pill_button, readable, redraw_in, section, wash,
 };
 use crate::bidi::Bidi as _;
@@ -583,9 +583,9 @@ fn city_row(row: &Row, c: &Ctx<'_>) -> AnyElement {
                                 .row()
                                 .items_center()
                                 .gap(px(INLINE_GAP_PX))
-                                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(row.primary.clone()))
+                                .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).truncate().child(row.primary.clone()))
                                 .when_some(row.secondary.clone(), |el, (s, arabic)| {
-                                    el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).when(arabic, |el| el.font_family(c.arabic_font.clone())).truncate().child(s))
+                                    el.child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).when(arabic, |el| el.font_family(c.arabic_font.clone())).truncate().child(s))
                                 })
                                 .when(row.working, |el| el.child(dot(emerald, WORKING_DOT_PX))),
                         )
@@ -722,12 +722,12 @@ fn planner(shift: &Rc<Cell<i64>>, bounds: &Rc<Cell<Bounds<Pixels>>>, when: Share
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .child(icon("calendar", PLANNER_ICON_PX, accent))
-                        .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).child(t("Meeting planner"))),
+                        .child(div().text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).child(t("Meeting planner"))),
                 )
                 .child(
                     div()
                         .font_features(tabular_nums())
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if shift.get() == 0 { palette.on_surface_variant.hsla() } else { accent.hsla() })
                         .child(when),
@@ -768,11 +768,11 @@ fn result_row(hit: &Hit, already: bool, field: &Entity<TextField>, views: &ViewS
                 .row()
                 .items_center()
                 .gap(px(INLINE_GAP_PX))
-                .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).truncate().child(SharedString::from(m.name.clone())))
-                .when_some(m.arabic.filter(|_| mandara_i18n::language().is_rtl()), |el, ar| el.child(div().font_family(arabic_font.clone()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(ar)))
+                .child(div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).truncate().child(SharedString::from(m.name.clone())))
+                .when_some(m.arabic.filter(|_| mandara_i18n::language().is_rtl()), |el, ar| el.child(div().font_family(arabic_font.clone()).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(ar)))
                 .child(caption(m.zone.clone(), palette).truncate()),
         )
-        .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(hit.time.clone()))
+        .child(div().font_features(tabular_nums()).text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(hit.time.clone()))
         .when(!already, |el| {
             el.on_click(move |_, _, cx| {
                 if add_city(&key, cx).is_ok() {
@@ -788,7 +788,7 @@ fn result_row(hit: &Hit, already: bool, field: &Entity<TextField>, views: &ViewS
 fn panel_height(cities: usize, query: bool, results: usize) -> f32 {
     let rows_h = if cities == 0 { EMPTY_H } else { cities as f32 * ROW_H + (cities as f32 - 1.0) * ROW_GAP + CITIES_PAD_PX * 2.0 };
     let results_h = if query { BLOCK_GAP_PX + results.max(1) as f32 * RESULT_H } else { 0.0 };
-    PAD * 2.0 + HEADER_H + GAP + PLANNER_H + GAP + SECTION_H_PX + BLOCK_GAP_PX + rows_h + GAP + CONTROL_H + results_h
+    PAD * 2.0 + header_h() + GAP + PLANNER_H + GAP + section_h_px() + BLOCK_GAP_PX + rows_h + GAP + control_h() + results_h
 }
 
 /// Per-view caches: rows per displayed minute, search hits per query.
@@ -962,7 +962,7 @@ impl View {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(text::BODY_S))
+                            .text_size(px(text::body_s()))
                             .text_color(palette.on_surface_variant.hsla())
                             .child(tf("No city or zone matches \u{201c}{query}\u{201d}", &[("query", &query_trimmed)])),
                     )

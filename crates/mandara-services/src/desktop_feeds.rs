@@ -27,8 +27,8 @@ fn agent() -> ureq::Agent {
 
 fn get(url: &str) -> Result<String, String> {
     crate::offline::check()?;
-    let mut response = agent().get(url).header("User-Agent", concat!("mandara-shell/", env!("CARGO_PKG_VERSION"))).call().map_err(|e| tf("Request failed: {error}", &[("error", &e)]).to_string())?;
-    response.body_mut().read_to_string().map_err(|e| tf("Request failed: {error}", &[("error", &e)]).to_string())
+    let mut response = agent().get(url).header("User-Agent", concat!("mandara-shell/", env!("CARGO_PKG_VERSION"))).call().map_err(|e| crate::web_api::unanswered(&e))?;
+    response.body_mut().read_to_string().map_err(|e| crate::web_api::unanswered(&e))
 }
 
 /// Where the network widgets keep their last answers.

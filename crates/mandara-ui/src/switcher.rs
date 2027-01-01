@@ -36,6 +36,7 @@ use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginRegistry};
 use mandara_services::toplevels::Toplevel;
 use serde_json::json;
 
+use crate::glass::Bodied as _;
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::kit::text;
@@ -1156,20 +1157,21 @@ fn section_header(section: &groups::Section, top: f32, width: f32, accent: manda
             div()
                 .min_w(px(0.0))
                 .truncate()
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .font_features(tabular_nums())
                 .text_color(if section.focused { accent } else { muted }.hsla())
                 .child(section.label.clone()),
         )
         .child(div().flex_1().min_w(px(HAIRLINE_MIN_W)).h(px(1.0)).bg(palette.on_surface.with_alpha(HAIRLINE_ALPHA).hsla()))
-        .when_some(section.output.clone(), |el, output| el.child(div().flex_none().text_size(px(text::CAPTION)).font_features(tabular_nums()).text_color(muted.hsla()).child(output)))
+        .when_some(section.output.clone(), |el, output| el.child(div().flex_none().text_size(px(text::caption())).font_features(tabular_nums()).text_color(muted.hsla()).child(output)))
         .into_any_element()
 }
 
 impl Render for SwitcherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
+        let behind = crate::glass::behind_whole(&palette, window, cx);
         let f = fonts(cx);
         let cfg = config(cx).read(cx).snapshot();
         let sc = &cfg.switcher;
@@ -1296,8 +1298,8 @@ impl Render for SwitcherView {
                                 .items_center()
                                 .gap(px(6.0))
                                 .child(crate::plugins::workspaces::app_icon(&t.app_id, CAPTION_ICON_PX, palette.on_surface, monochrome, &palette))
-                                .child(div().flex_1().min_w(px(0.0)).text_start().truncate().text_size(px(text::BODY_S)).when(selected, |el| el.font_weight(FontWeight::MEDIUM)).child(crate::bidi::paragraph(caption)))
-                                .when(t.minimized, |el| el.child(div().flex_none().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("minimized")))),
+                                .child(div().flex_1().min_w(px(0.0)).text_start().truncate().text_size(px(text::body_s())).when(selected, |el| el.font_weight(FontWeight::MEDIUM)).child(crate::bidi::paragraph(caption)))
+                                .when(t.minimized, |el| el.child(div().flex_none().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("minimized")))),
                         )
                     })
                     .into_any_element()
@@ -1361,10 +1363,15 @@ impl Render for SwitcherView {
             .w(px(card_w))
             .h(px(card_h))
             .rounded(px(crate::style::radius(CARD_RADIUS)))
-            .bg(accent.with_alpha(RING_FILL_ALPHA).hsla())
-            .border(px(RING_PX))
-            .border_color(accent.hsla())
-            .shadow(vec![crate::plugins::panel_fx::glow(accent.with_alpha(RING_GLOW_ALPHA), RING_GLOW_BLUR, 0.0, 0.0)]);
+            .map(|el| {
+                if crate::m3::on() {
+                    return el.bg(crate::m3::Tone::secondary_container(&palette).bg.hsla());
+                }
+                el.bg(accent.with_alpha(RING_FILL_ALPHA).hsla())
+                    .border(px(RING_PX))
+                    .border_color(accent.hsla())
+                    .shadow(vec![crate::plugins::panel_fx::glow(accent.with_alpha(RING_GLOW_ALPHA), RING_GLOW_BLUR, 0.0, 0.0)])
+            });
         let current = self.list.get(sel);
         let header = div()
             .h(px(header_h))
@@ -1382,7 +1389,7 @@ impl Render for SwitcherView {
                         .items_center()
                         .bg(accent.with_alpha(0.16).hsla())
                         .text_color(accent.hsla())
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .font_features(tabular_nums())
                         .child(window_count(self.list.len())),
@@ -1394,12 +1401,14 @@ impl Render for SwitcherView {
                     .min_w(px(0.0))
                     .text_start()
                     .truncate()
-                    .text_size(px(text::BODY))
+                    .text_size(px(text::body()))
                     .font_weight(FontWeight::MEDIUM)
                     .child(crate::bidi::paragraph(current.map(|t| if compact && !t.title.is_empty() { t.title.clone() } else { crate::plugins::window::app_name(&t.app_id) }).unwrap_or_default())),
             );
         let mut shadow = elevation(&palette, p);
-        shadow.extend(rim(&palette));
+        if behind.is_none() && !crate::m3::on() {
+            shadow.extend(rim(&palette));
+        }
         let panel = div()
             .absolute()
             .left(px(px0 + panel_w * (1.0 - scale) / 2.0))
@@ -1407,7 +1416,7 @@ impl Render for SwitcherView {
             .w(px(panel_w * scale))
             .h(px(panel_h * scale))
             .rounded(px(crate::style::radius(PANEL_RADIUS)))
-            .bg(crate::shell::frame_color(&palette).hsla())
+            .bodied(behind.as_ref(), crate::style::radius(PANEL_RADIUS), crate::shell::frame_color(&palette).hsla())
             .shadow(shadow)
             .opacity(p)
             .overflow_hidden()

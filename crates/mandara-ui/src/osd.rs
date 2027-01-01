@@ -542,6 +542,12 @@ fn hold(cfg: &ShellConfig) -> Duration {
     Duration::from_millis(cfg.osd.hold_ms.max(MIN_HOLD_MS))
 }
 
+/// The design drawn: the filled one while Material 3 is the design
+/// language and no other was picked.
+fn design_of(cfg: &ShellConfig) -> OsdDesign {
+    cfg.style.language.or_material(cfg.osd.design, OsdDesign::Classic, OsdDesign::Filled)
+}
+
 /// The pill's size in `design`, lying or upright, before scaling.
 fn card_size(design: OsdDesign, upright: bool) -> (f32, f32) {
     match (design, upright) {
@@ -565,8 +571,8 @@ impl Geometry {
     fn of(cfg: &ShellConfig) -> Self {
         let scale = cfg.osd.scale.clamp(SCALE_RANGE.0, SCALE_RANGE.1);
         let position = cfg.general.osd_position;
-        let w = (card_size(cfg.osd.design, false).0 + MARGIN_X * 2.0) * scale;
-        let h = (card_size(cfg.osd.design, position.is_vertical()).1 + MARGIN_Y * 2.0) * scale;
+        let w = (card_size(design_of(cfg), false).0 + MARGIN_X * 2.0) * scale;
+        let h = (card_size(design_of(cfg), position.is_vertical()).1 + MARGIN_Y * 2.0) * scale;
         Self { position, scale, offset: (cfg.osd.offset_x, cfg.osd.offset_y), surface: (w.round(), h.round()) }
     }
 }
@@ -969,7 +975,7 @@ impl Render for OsdView {
         self.presence.set_target(if visible { 1.0 } else { 0.0 });
         // A different kind starts its bar from its own value, not a slide
         // from the previous kind's.
-        let design = cfg.osd.design;
+        let design = design_of(&cfg);
         let target = match design {
             OsdDesign::Classic => event.level.unwrap_or(0.0),
             OsdDesign::Filled => filled::level(&event),
@@ -997,7 +1003,7 @@ impl Render for OsdView {
         } else {
             self.clock.idle();
         }
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
         let p = self.presence.value();
         // Travel toward the nearest edge while entering / leaving.
         let travel = (1.0 - p.clamp(0.0, PRESENCE_OVERSHOOT_MAX)) * ENTER_TRAVEL_PX * g.scale;
@@ -1028,7 +1034,8 @@ impl Render for OsdView {
         };
         let top = (g.surface.1 - ph) / 2.0;
         let f = fonts(cx);
-        let look = Look { scale: s, opacity: cfg.osd.opacity.clamp(0.0, 1.0), show_value: cfg.osd.show_value, rim: cfg.theme.adjustments.rim_intensity };
+        let behind = if crate::style::glass_panels() { crate::glass::behind_spec(&surface_spec(&cfg, g, cx), &palette, window, cx) } else { None };
+        let look = Look { behind: behind.as_ref(), scale: s, opacity: cfg.osd.opacity.clamp(0.0, 1.0), show_value: cfg.osd.show_value, rim: cfg.theme.adjustments.rim_intensity };
         let body = if design == OsdDesign::Filled {
             filled::card(&event, self.level.value(), p, &palette, look, vertical).into_any_element()
         } else if vertical { vertical_pill(&event, self.level.value(), p, &palette, look).into_any_element() } else { pill(&event, self.level.value(), p, &palette, look).into_any_element() };
@@ -1049,7 +1056,7 @@ pub fn sample(design: OsdDesign, level: f32, scale: f32, palette: &MandaraPalett
     // A preview has no room for a name beside the large number.
     let title = (design == OsdDesign::Filled).then(String::new);
     let event = OsdEvent::new(OsdKind::Volume, OsdPayload { title, ..OsdPayload::level(level) });
-    let look = Look { scale, opacity: 1.0, show_value: true, rim: 1.0 };
+    let look = Look { behind: None, scale, opacity: 1.0, show_value: true, rim: 1.0 };
     match design {
         OsdDesign::Classic => pill(&event, level, 0.0, palette, look),
         OsdDesign::Filled => filled::card(&event, level, 0.0, palette, look, false),
@@ -1059,7 +1066,9 @@ pub fn sample(design: OsdDesign, level: f32, scale: f32, palette: &MandaraPalett
 
 /// Look settings shared by both pill shapes.
 #[derive(Copy, Clone)]
-struct Look {
+struct Look<'a> {
+    /// Of glass, over this.
+    behind: Option<&'a crate::glass::Behind>,
     scale: f32,
     opacity: f32,
     show_value: bool,
@@ -1120,8 +1129,8 @@ fn pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraPalette, l
             .gap(sz(TITLE_GAP_PX))
             .map(|el| {
                 let (small, large) = event.lines();
-                el.children(small.map(|line| div().text_size(sz(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(line)))
-                    .child(div().text_size(sz(text::TITLE)).font_weight(FontWeight::SEMIBOLD).truncate().child(large))
+                el.children(small.map(|line| div().text_size(sz(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(line)))
+                    .child(div().text_size(sz(text::title())).font_weight(FontWeight::SEMIBOLD).truncate().child(large))
             }),
         Body::Toggle => div()
             .flex_1()
@@ -1137,8 +1146,8 @@ fn pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraPalette, l
                     .flex()
                     .flex_col()
                     .gap(sz(TITLE_GAP_PX))
-                    .child(div().text_size(sz(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(event.title()))
-                    .when(!event.label.is_empty(), |el| el.child(div().text_size(sz(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(event.label.clone()))),
+                    .child(div().text_size(sz(text::body())).font_weight(FontWeight::SEMIBOLD).truncate().child(event.title()))
+                    .when(!event.label.is_empty(), |el| el.child(div().text_size(sz(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(event.label.clone()))),
             )
             .child(state_badge(value, !dim, palette, s)),
         Body::Level => {
@@ -1154,14 +1163,14 @@ fn pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraPalette, l
                         .row()
                         .items_center()
                         .justify_between()
-                        .child(div().text_size(sz(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).truncate().child(event.title()))
+                        .child(div().text_size(sz(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).truncate().child(event.title()))
                         .when(look.show_value, |el| {
                             el.child(
                                 div()
                                     .min_w(sz(VALUE_MIN_W_PX))
                                     .row()
                                     .justify_end()
-                                    .text_size(sz(text::BODY))
+                                    .text_size(sz(text::body()))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .font_features(tabular_nums())
                                     .text_color(if warn && !dim { readable(palette.warning_amber, palette).hsla() } else { palette.on_surface.hsla() })
@@ -1177,10 +1186,9 @@ fn pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraPalette, l
         .w(sz(PILL_W))
         .h(sz(PILL_H))
         .rounded_full()
-        .bg(oklab_gradient(TOP_TO_BOTTOM_DEG, top, bottom))
-        .border(px(crate::plugins::panel_fx::edge_px()))
-        .border_color(surface_edge(palette, look.rim).hsla())
         .shadow(elevation(palette, presence.clamp(0.0, 1.0)))
+        .relative()
+        .map(|el| pill_body(el, look, (top, bottom), PILL_H * s, palette))
         .pad_start(sz(PILL_PAD_START_PX))
         .pad_end(sz(PILL_PAD_END_PX))
         .text_start()
@@ -1188,12 +1196,20 @@ fn pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraPalette, l
         .items_center()
         .gap(sz(PILL_GAP_PX))
         .child(chip(event, palette, s))
-        .child(mandara_core::legible(top.hsla(), None, body))
+        .child(crate::glass::legible_on(look.behind, top.hsla(), body))
+}
+
+/// A pill's own body, `thick` px thick: a pane of glass, or its fill and edge.
+fn pill_body(el: gpui::Div, look: Look<'_>, (top, bottom): (Color, Color), thick: f32, palette: &MandaraPalette) -> gpui::Div {
+    match look.behind {
+        Some(behind) => el.child(behind.pane(px(thick / 2.0))),
+        None => el.bg(oklab_gradient(TOP_TO_BOTTOM_DEG, top, bottom)).border(px(crate::plugins::panel_fx::edge_px())).border_color(surface_edge(palette, look.rim).hsla()),
+    }
 }
 
 /// Left / right: chip on top, a vertical level bar filling upwards, the
 /// value at the bottom.
-fn vertical_pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraPalette, look: Look) -> impl IntoElement {
+fn vertical_pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraPalette, look: Look<'_>) -> impl IntoElement {
     let s = look.scale;
     let (from, to, warn) = level_colors(event, level, palette);
     let (top, bottom) = pill_fill(palette, look.opacity);
@@ -1201,10 +1217,9 @@ fn vertical_pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraP
         .w(px(VPILL_W * s))
         .h(px(VPILL_H * s))
         .rounded_full()
-        .bg(oklab_gradient(TOP_TO_BOTTOM_DEG, top, bottom))
-        .border(px(crate::plugins::panel_fx::edge_px()))
-        .border_color(surface_edge(palette, look.rim).hsla())
         .shadow(elevation(palette, presence.clamp(0.0, 1.0)))
+        .relative()
+        .map(|el| pill_body(el, look, (top, bottom), VPILL_W * s, palette))
         .py(px(VPILL_PAD_PX * s))
         .flex()
         .flex_col()
@@ -1213,9 +1228,9 @@ fn vertical_pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraP
         .child(chip(event, palette, s))
         .child(div().flex_1().min_h(px(0.0)).child(level_bar(level.clamp(0.0, 1.0), from, to, palette, s, true)))
         .when(look.show_value, |el| {
-            el.child(mandara_core::legible(top.hsla(), None,
+            el.child(crate::glass::legible_on(look.behind, top.hsla(),
                 div()
-                    .text_size(px(text::LABEL * s))
+                    .text_size(px(text::label() * s))
                     .font_weight(FontWeight::SEMIBOLD)
                     .font_features(tabular_nums())
                     .text_color(if warn && !event.muted { readable(palette.warning_amber, palette).hsla() } else { palette.on_surface.hsla() })
@@ -1269,7 +1284,7 @@ fn state_badge(label: String, on: bool, palette: &MandaraPalette, s: f32) -> imp
         .bg(tint.with_alpha(if palette.is_dark { BADGE_ALPHA_DARK } else { BADGE_ALPHA_LIGHT }).hsla())
         .flex()
         .items_center()
-        .text_size(px((text::LABEL + BADGE_TEXT_BUMP_PX) * s))
+        .text_size(px((text::label() + BADGE_TEXT_BUMP_PX) * s))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tint.hsla())
         .child(label)

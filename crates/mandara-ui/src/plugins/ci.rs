@@ -57,7 +57,8 @@ use serde_json::json;
 
 use super::extras::caption;
 use super::model_view;
-use super::panel_fx::{HEADER_H, PanelShape, ViewSet, alpha, empty_state, glass_card, glow, header, readable, redraw_in, scroll_list};
+use super::panel_fx::{header_h, PanelShape, ViewSet, alpha, empty_state, glass_card, glow, header, readable, redraw_in, scroll_list};
+use crate::components::notice::{Level, height, notice};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
@@ -513,14 +514,14 @@ fn run_element(repo: &str, i: usize, run: &Run, row: &RunRow, palette: &MandaraP
                 .flex()
                 .flex_col()
                 .gap(px(LINE_GAP_PX))
-                .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(row.title.clone()))
+                .child(div().min_w(px(0.0)).truncate().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).child(row.title.clone()))
                 .child(
                     div()
                         .row()
                         .items_center()
                         .gap(px(PILL_GAP_PX))
                         .min_w(px(0.0))
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(muted.hsla())
                         .child(div().flex_none().text_color(tint.hsla()).font_weight(FontWeight::SEMIBOLD).child(row.status.clone()))
                         .child(div().flex_none().child("·"))
@@ -536,8 +537,8 @@ fn run_element(repo: &str, i: usize, run: &Run, row: &RunRow, palette: &MandaraP
                 .cross_end()
                 .gap(px(LINE_GAP_PX))
                 .font_features(tabular_nums())
-                .child(div().text_size(px(text::BODY_S)).child(duration))
-                .child(div().text_size(px(text::LABEL)).text_color(muted.hsla()).child(row.when.clone())),
+                .child(div().text_size(px(text::body_s())).child(duration))
+                .child(div().text_size(px(text::label())).text_color(muted.hsla()).child(row.when.clone())),
         )
         .on_click(move |_, _, _| {
             let url = url.clone();
@@ -558,7 +559,7 @@ fn note(glyph: &'static str, msg: String, tint: Color, palette: &MandaraPalette)
         .row()
         .items_center()
         .gap(px(PILL_GAP_PX))
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .text_color(palette.on_surface_variant.hsla())
         .child(icon(glyph, NOTE_ICON_PX, tint))
         .child(div().min_w(px(0.0)).truncate().child(msg))
@@ -586,22 +587,21 @@ fn card(repo: &str, mb: &Model, palette: &MandaraPalette, radius: f32, now: i64)
                 .items_center()
                 .when(crate::bidi::rtl(), |el| el.justify_end())
                 .gap(px(CARD_HEAD_GAP_PX))
-                .child(div().flex_none().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(format!("{owner}/")))
-                .child(div().min_w(px(0.0)).when(!crate::bidi::rtl(), |el| el.flex_1()).truncate().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(name.to_string())),
+                .child(div().flex_none().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(format!("{owner}/")))
+                .child(div().min_w(px(0.0)).when(!crate::bidi::rtl(), |el| el.flex_1()).truncate().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(name.to_string())),
         )
         .when_some(latest, |el, (run, row)| el.child(status_pill(row.status.clone(), run.phase, palette)));
     let mut body = div().flex().flex_col().gap(px(RUN_GAP));
-    let warn = readable(palette.warning_amber, palette);
     if let Some(wait) = mb.limited() {
         let minutes = wait.as_secs().div_ceil(SECS_PER_MIN).max(1);
-        body = body.child(note("timer", tf("GitHub's rate limit was reached; checking again in {minutes} min", &[("minutes", &minutes)]), warn, palette));
-        h += NOTE_H + RUN_GAP;
+        body = body.child(notice(Level::Warning, tf("GitHub's rate limit was reached; checking again in {minutes} min", &[("minutes", &minutes)])).icon("timer").fixed(2).draw(palette));
+        h += height(2) + RUN_GAP;
     }
     match st {
         Some(s) => {
             if let Some(e) = &s.error {
-                body = body.child(note("alert", e.clone(), readable(palette.urgent_coral, palette), palette));
-                h += NOTE_H + RUN_GAP;
+                body = body.child(notice(Level::Error, e.clone()).fixed(2).draw(palette));
+                h += height(2) + RUN_GAP;
             }
             if s.runs.is_empty() && s.error.is_none() && mb.polled_at.is_some() {
                 body = body.child(note("workflow", t("No workflow runs yet").into(), palette.on_surface_variant, palette));
@@ -691,7 +691,7 @@ impl View {
         };
         drop(mb);
         let footer_h = if auth_line.is_some() { GAP + FOOTER_H } else { 0.0 };
-        let height = PAD * 2.0 + HEADER_H + GAP + content_h + footer_h;
+        let height = PAD * 2.0 + header_h() + GAP + content_h + footer_h;
         if (f32::from(self.size_cell.get().height) - height).abs() > SIZE_EPSILON_PX {
             self.size_cell.set(size(px(PANEL_W), px(height)));
         }
@@ -762,7 +762,7 @@ pub fn register(r: &mut PluginRegistry) {
         let m = model();
         let bar_model = m.clone();
         let bar = model_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + EMPTY_H))));
+        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + header_h() + GAP + EMPTY_H))));
         let view = View { p: panel_cx.clone(), m, size_cell: size_cell.clone() };
         let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }

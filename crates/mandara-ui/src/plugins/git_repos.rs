@@ -54,7 +54,7 @@ use serde_json::json;
 use super::extras::{Flash, toast};
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, partner, pill_button, readable, rows_list,
+    ANGLE_DIAGONAL_DEG, header_h, PanelShape, ViewSet, alpha, empty_state, header, partner, pill_button, readable, rows_list,
     rim,
 };
 use crate::bidi::Bidi as _;
@@ -544,7 +544,7 @@ fn repo_row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32, cx: &Ap
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .min_w(px(0.0))
-                        .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(row.name.clone()))
+                        .child(div().min_w(px(0.0)).truncate().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(row.name.clone()))
                         .child(badge(Some("git-branch"), row.branch.clone(), readable(palette.tertiary, palette), palette).max_w(px(BRANCH_MAX_W_PX)))
                         .when_some(ahead_behind, |el, ab| el.child(badge(None, ab, readable(palette.primary, palette), palette))),
                 )
@@ -554,13 +554,13 @@ fn repo_row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32, cx: &Ap
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .min_w(px(0.0))
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(muted.hsla())
                         .child(div().flex_none().text_color(tint.hsla()).font_weight(FontWeight::MEDIUM).child(row.changes.clone()))
                         .when(!row.commit.is_empty(), |el| el.child(div().flex_none().child("·")).child(div().min_w(px(0.0)).truncate().text_color(muted.with_alpha(MUTED_ALPHA).hsla()).child(row.commit.clone()))),
                 ),
         )
-        .child(div().flex_none().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(muted.hsla()).child(row.when.clone()))
+        .child(div().flex_none().font_features(tabular_nums()).text_size(px(text::label())).text_color(muted.hsla()).child(row.when.clone()))
         .on_click(move |_, _, cx| {
             let views = {
                 let mut mb = m2.borrow_mut();
@@ -597,7 +597,7 @@ fn hero(repos: usize, dirty: usize, unpushed: usize, scanned: bool, palette: &Ma
                     .text_color(tint.hsla())
                     .child(if scanned { value.to_string() } else { "–".into() }),
             )
-            .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t(label)))
+            .child(div().text_size(px(text::label())).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t(label)))
     };
     let divider = || div().w(px(HERO_DIVIDER_W_PX)).h(px(HERO_DIVIDER_H_PX)).flex_none().rounded_full().bg(palette.on_surface.with_alpha(HERO_DIVIDER_ALPHA).hsla());
     let quiet = palette.on_surface;
@@ -686,7 +686,7 @@ impl View {
         } else {
             rows_list("git-list", list_h, ROW_GAP, rows, palette)
         };
-        let height = PAD * 2.0 + HEADER_H + GAP + HERO_H + GAP + list_h;
+        let height = PAD * 2.0 + header_h() + GAP + HERO_H + GAP + list_h;
         if (f32::from(self.size_cell.get().height) - height).abs() > SIZE_EPSILON_PX {
             self.size_cell.set(size(px(PANEL_W), px(height)));
         }
@@ -736,7 +736,7 @@ pub fn register(r: &mut PluginRegistry) {
         let m = model();
         let bar_model = m.clone();
         let bar = model_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + HERO_H + GAP + EMPTY_H))));
+        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + header_h() + GAP + HERO_H + GAP + EMPTY_H))));
         let view = View { p: panel_cx.clone(), m, size_cell: size_cell.clone() };
         let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }

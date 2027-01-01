@@ -161,7 +161,7 @@ pub(in crate::app) fn thumb(cfg: &GreeterConfig, pal: &MandaraPalette, w: f32, h
                 el = match style {
                     CardStyle::Hud => bordered(el).border_color(ink.with_alpha(0.25).hsla()).bg(Color::oklcha(0.18, 0.006, 250.0, 0.8).hsla()),
                     CardStyle::Bezel => bordered(el.p(px(BEZEL_GAP))).border_color(ink.with_alpha(0.14).hsla()).rounded(px(card.radius * m.sc)).bg(ink.with_alpha(0.06).hsla()),
-                    _ => bordered(el).rounded(px(card.radius * m.sc)).border_color(pal.outline.with_alpha(card.border.min(1.0) * 0.9).hsla()).bg(pal.surface_container.with_alpha(card.opacity).hsla()),
+                    _ => bordered(el).rounded(px(card.radius * m.sc)).border_color(pal.outline.with_alpha(card.border.min(1.0) * 0.9).hsla()).bg(pal.surface_container.fade(card.opacity).hsla()),
                 };
                 if style == CardStyle::Bezel {
                     el = el.child(div().size_full().rounded(px((card.radius * m.sc - 2.0).max(0.0))).bg(Color::oklcha(0.165, 0.03, pal.surface_base.hue(), 0.95).hsla()));

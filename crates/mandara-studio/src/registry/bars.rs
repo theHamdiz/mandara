@@ -139,10 +139,11 @@ impl BarsTab {
     /// paths outside Bars return `None`.
     pub fn for_path(path: &str) -> Option<Self> {
         if path.starts_with("/side_bars/") { Some(Self::Sidebars) }
-        else if path.starts_with("/panels/") || path == "/bar/panel_radius" { Some(Self::Panels) }
+        else if path.starts_with("/panels/") || path == "/bar/panel_radius" || path.starts_with("/main_menu/") { Some(Self::Panels) }
         else if path.starts_with("/edges/") || path.starts_with("/hot_corners/") || path.starts_with("/screen_corners/") || path == "/sidebar/hover_reveal" { Some(Self::Edges) }
         else if path.starts_with("/sidebar/") { Some(Self::Sidebars) }
         else if path.starts_with("/bar_menu/") { Some(Self::Behaviour) }
+        else if path.starts_with("/bar_buttons/") { Some(Self::Items) }
         else { path.strip_prefix("/bar/").map(Self::of_bar_key) }
     }
 

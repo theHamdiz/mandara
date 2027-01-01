@@ -72,8 +72,11 @@ pub use tidy::tidy_in;
 /// Format 4 is a Look that brings a whole desktop ([`UserLook::whole_desktop`])
 /// or holds an ornament ([`crate::desktop_widgets::DecorShape::ornament`]).
 ///
-/// Format 5 is a Look that uses a design from after format 4 ([`later`]).
-pub const FORMAT: u32 = 5;
+/// Format 5 is a Look that uses a design from after format 4 ([`later`]),
+/// format 6 one of a design language ([`LANGUAGE_PATHS`]).
+pub const FORMAT: u32 = 6;
+/// The format of a Look with later designs and no language.
+const DESIGNS_FORMAT: u32 = 5;
 /// The format of a Look that brings a whole desktop.
 const WHOLE_FORMAT: u32 = 4;
 /// The format of every other Look with widgets, which older versions read.
@@ -86,6 +89,9 @@ const PLAIN_FORMAT: u32 = 1;
 /// Settings older versions don't have, and the value a Look has when it says
 /// nothing of one.
 const LATER_STYLE: &[&str] = &["style.list_design", "style.tile_design", "style.badge_shape", "style.press_feedback"];
+
+/// What a Look is made of, and what that is like.
+const LANGUAGE_PATHS: &[&str] = &["style.language", "style.glass"];
 
 /// Whether `settings` hold what a version that reads only [`WHOLE_FORMAT`]
 /// doesn't know.
@@ -132,8 +138,11 @@ fn drop_later_defaults(settings: &mut Table) {
 }
 
 fn format_of(delta: &Delta) -> u32 {
-    if later(&delta.settings) {
+    if LANGUAGE_PATHS.iter().any(|p| crate::profiles::get_path(&delta.settings, p).is_some()) {
         return FORMAT;
+    }
+    if later(&delta.settings) {
+        return DESIGNS_FORMAT;
     }
     let ornament = |w: &DesktopWidget| matches!(&w.kind, WidgetKind::Decoration(d) if d.shape.ornament() || d.across);
     if delta.whole_desktop || delta.widgets.iter().flatten().any(ornament) {
@@ -235,6 +244,7 @@ const BOOKKEEPING: &[&str] = &[
     "bar.yours",
     "bar.preset_kept",
     "bar.hidden_items",
+    "bar.own_form",
     "side_bars.left.hidden_items",
     "side_bars.right.hidden_items",
     "bar.monitors",
@@ -448,10 +458,10 @@ pub fn delta_over(parent: &LookDef, cfg: &ShellConfig) -> Delta {
         pin_spring(&mut settings, &projection(cfg));
     }
     plain_contrast(&mut settings);
-    // No built-in Look says how large titles are, so nothing tells yours
-    // apart from the parent's.
+    // No built-in Look says how large titles are, or what everything is made
+    // of, so nothing tells yours apart from the parent's.
     let own = projection(cfg);
-    for path in looks::LATER_WHOLE_PATHS.iter().filter(|p| p.starts_with("typography.")) {
+    for path in looks::LATER_WHOLE_PATHS.iter().filter(|p| p.starts_with("typography.") || p.starts_with("style.")) {
         if let Some(v) = crate::profiles::get_path(&own, path) {
             crate::profiles::set_path(&mut settings, path, Some(v.clone()));
         }
@@ -1002,6 +1012,7 @@ pub fn delta_with_held(parent: &'static LookDef, cfg: &ShellConfig, active: Opti
             }
             delta.unset.retain(|u| !u.starts_with(path));
         }
+        drop_later_defaults(&mut delta.settings);
         delta.settings.retain(|_, v| v.as_table().is_none_or(|t| !t.is_empty()));
     }
     delta

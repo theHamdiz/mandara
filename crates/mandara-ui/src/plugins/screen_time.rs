@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{follow, follow_with, model_view};
-use super::panel_fx::{ANGLE_DOWN_DEG, HEADER_H, empty_state, header, meter, partner, readable, section, wash, WASH_FAINT};
+use super::panel_fx::{ANGLE_DOWN_DEG, header_h, empty_state, header, meter, partner, readable, section, wash, WASH_FAINT};
 use crate::bidi::Bidi as _;
 use crate::style::DisplayText as _;
 use crate::fonts::tabular_nums;
@@ -454,9 +454,9 @@ fn week_chart(days: &[(NaiveDate, u64)], today: NaiveDate, palette: &MandaraPale
             .items_center()
             .justify_end()
             .gap(px(4.0))
-            .child(div().text_size(px(text::LABEL - 1.0)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).when(*secs == 0 || !is_today, |el| el.opacity(if is_today { 1.0 } else { 0.0 })).child(hm(*secs)))
+            .child(div().text_size(px(text::label() - 1.0)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).when(*secs == 0 || !is_today, |el| el.opacity(if is_today { 1.0 } else { 0.0 })).child(hm(*secs)))
             .child(div().w(px(BAR_W)).h(px(h)).rounded(px(crate::style::radius(BAR_RADIUS))).bg(oklab_gradient(ANGLE_DOWN_DEG, from, to)))
-            .child(div().h(px(DAY_LABEL_H)).text_size(px(text::LABEL)).when(is_today, |el| el.font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla())).when(!is_today, |el| el.text_color(palette.on_surface_variant.hsla())).child(mandara_i18n::tr(weekday_short(*d))))
+            .child(div().h(px(DAY_LABEL_H)).text_size(px(text::label())).when(is_today, |el| el.font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla())).when(!is_today, |el| el.text_color(palette.on_surface_variant.hsla())).child(mandara_i18n::tr(weekday_short(*d))))
     });
     div().h(px(CHART_H)).p(px(8.0)).rounded(px(crate::style::radius(14.0))).bg(wash(WASH_FAINT, palette).hsla()).row().items_end().children(bars).into_any_element()
 }
@@ -480,14 +480,14 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::P
             .row()
             .items_center()
             .gap(px(14.0))
-            .child(div().font_features(tabular_nums()).display_text(text::HEADLINE + 4.0, FontWeight::SEMIBOLD).child(hm(total)))
+            .child(div().font_features(tabular_nums()).display_text(text::headline() + 4.0, FontWeight::SEMIBOLD).child(hm(total)))
             .child(
                 div()
                     .flex_1()
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(if limit > 0 { tf("of {limit} daily limit", &[("limit", &hm(u64::from(limit) * SECS_PER_MIN))]) } else { t("screen time today").to_string() }))
+                    .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(if limit > 0 { tf("of {limit} daily limit", &[("limit", &hm(u64::from(limit) * SECS_PER_MIN))]) } else { t("screen time today").to_string() }))
                     .when(limit > 0, |el| el.child(meter(total as f32 / (u64::from(limit) * SECS_PER_MIN) as f32, METER_H, accent, partner(accent), palette))),
             );
         let max = top.first().map(|(_, s)| *s).unwrap_or(1).max(1);
@@ -505,7 +505,7 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::P
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
-                        .child(div().row().justify_between().child(div().truncate().text_size(px(text::BODY_S)).child(super::window::app_name(app))).child(div().flex_none().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(hm(*secs))))
+                        .child(div().row().justify_between().child(div().truncate().text_size(px(text::body_s())).child(super::window::app_name(app))).child(div().flex_none().font_features(tabular_nums()).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(hm(*secs))))
                         .child(meter(*secs as f32 / max as f32, METER_H, accent.with_alpha(0.9), partner(accent), palette)),
                 )
         });
@@ -525,9 +525,9 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::P
         let content_h = if empty {
             EMPTY_H
         } else {
-            HERO_H + GAP + super::panel_fx::SECTION_H_PX + GAP + CHART_H + if top.is_empty() { 0.0 } else { GAP + super::panel_fx::SECTION_H_PX + GAP + top.len() as f32 * APP_ROW_H }
+            HERO_H + GAP + super::panel_fx::section_h_px() + GAP + CHART_H + if top.is_empty() { 0.0 } else { GAP + super::panel_fx::section_h_px() + GAP + top.len() as f32 * APP_ROW_H }
         };
-        size_cell.set(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + content_h + GAP + FOOTER_H)));
+        size_cell.set(size(px(PANEL_W), px(PAD * 2.0 + header_h() + GAP + content_h + GAP + FOOTER_H)));
         div()
             .size_full()
             .p(px(PAD))
@@ -537,7 +537,7 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::P
             .child(div().h(px(GAP)))
             .child(reveal(&p, 1, body))
             .child(div().h(px(GAP)))
-            .child(div().h(px(FOOTER_H)).row().items_center().gap(px(6.0)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(icon("shield", 12.0, palette.on_surface_variant)).child(t("Private: recorded only on this computer")))
+            .child(div().h(px(FOOTER_H)).row().items_center().gap(px(6.0)).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(icon("shield", 12.0, palette.on_surface_variant)).child(t("Private: recorded only on this computer")))
             .into_any_element()
     }
 }
@@ -564,7 +564,7 @@ pub fn register(r: &mut PluginRegistry) {
             window,
             cx,
         );
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(EMPTY_H + HEADER_H + PAD * 2.0))));
+        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(EMPTY_H + header_h() + PAD * 2.0))));
         let panel = model_view(Some(Duration::from_secs(SECS_PER_MIN)), panel_view(panel_cx.clone(), size_cell.clone()), window, cx);
         if let Some(t) = tracker(cx) {
             follow_with(&bar, &t, move |t, cx| t.read(cx).total_today(Local::now().date_naive(), Instant::now()) / SECS_PER_MIN != minutes.get(), cx);
