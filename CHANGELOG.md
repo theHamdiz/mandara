@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.84.0 — 2027-01-01
+
 The installer now makes sure Mandara can run on your system before it changes
 anything.
 
