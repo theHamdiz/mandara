@@ -52,7 +52,7 @@ use mandara_services::presentation::{self as pm, Plan, Session, Switches};
 use mandara_theme::MandaraPalette;
 use serde_json::json;
 
-use super::panel_fx::{ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, SECTION_H_PX, glass_card, glow, header, partner, readable, redraw_in, section, switch};
+use super::panel_fx::{ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, header_h, section_h_px, glass_card, glow, header, partner, readable, redraw_in, section, switch};
 use super::{domain_view, follow, model_view};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -360,14 +360,14 @@ fn change_row(glyph: &'static str, label: &'static str, state: SharedString, on:
         .items_center()
         .gap(px(ROW_INNER_GAP_PX))
         .child(icon(glyph, ROW_ICON_PX, tint))
-        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(label))
+        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::body_s())).child(label))
         .child(div().size(px(STATE_DOT_PX)).rounded_full().bg(if on { tint.hsla() } else { palette.on_surface.with_alpha(STATE_DOT_OFF_ALPHA).hsla() }))
-        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(tint.hsla()).child(state))
+        .child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(tint.hsla()).child(state))
         .into_any_element()
 }
 
 fn panel_height() -> f32 {
-    PAD * 2.0 + HEADER_H + GAP + HERO_H + GAP + SECTION_H_PX + tokens::XS + ROWS as f32 * ROW_H + (ROWS as f32 - 1.0) * ROW_GAP + LIST_PAD_PX * 2.0
+    PAD * 2.0 + header_h() + GAP + HERO_H + GAP + section_h_px() + tokens::XS + ROWS as f32 * ROW_H + (ROWS as f32 - 1.0) * ROW_GAP + LIST_PAD_PX * 2.0
 }
 
 fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -417,7 +417,7 @@ fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &m
                 .flex()
                 .flex_col()
                 .child(div().text_size(px(HERO_TITLE_PX)).font_weight(FontWeight::SEMIBOLD).child(crate::bidi::paragraph(if on { t("You're presenting") } else { t("Ready to present") })))
-                .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(if on { t("Click to end and put everything back") } else { t("Quiet, awake and tidy in one click") }))),
+                .child(div().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(if on { t("Click to end and put everything back") } else { t("Quiet, awake and tidy in one click") }))),
         )
         .child(switch(on, palette))
         .on_click(|_, _, cx| toggle(cx));
@@ -450,11 +450,16 @@ pub fn register(r: &mut PluginRegistry) {
         follow(&bar, &m, cx);
         let p = panel_cx.clone();
         // The panel shows whether notifications are silenced.
-        let panel = domain_view(Domains::NOTIFICATIONS, None, move |palette, window, cx| panel_view(&p, palette, window, cx), window, cx);
+        let cell = Rc::new(Cell::new(size(px(PANEL_W), px(panel_height()))));
+        let fitted = cell.clone();
+        let panel = domain_view(Domains::NOTIFICATIONS, None, move |palette, window, cx| {
+            super::extras::fit(&fitted, PANEL_W, panel_height());
+            panel_view(&p, palette, window, cx)
+        }, window, cx);
         follow(&panel, &m, cx);
         PluginInstance {
             bar: Some(bar),
-            panel: Some(PanelSpec { view: panel, size: Rc::new(Cell::new(size(px(PANEL_W), px(panel_height())))) }),
+            panel: Some(PanelSpec { view: panel, size: cell }),
             sidebar: None,
             // The chip shows only while presenting: a click ends it.
             on_click: Some(Rc::new(|_, cx| {

@@ -100,7 +100,7 @@ fn body(p: &Productivity, rules: PomodoroRules, palette: &MandaraPalette, ring_d
                 .justify_center()
                 .gap(px(DIAL_GAP_PX))
                 .child(div().font_family(mono).font_features(tabular_nums()).text_size(px(ring_d * CLOCK_FRAC)).font_weight(FontWeight::MEDIUM).child(pom.clock()))
-                .child(div().text_size(px(text::LABEL)).text_color(color.hsla()).font_weight(FontWeight::MEDIUM).child(pom.phase.label())),
+                .child(div().text_size(px(text::label())).text_color(color.hsla()).font_weight(FontWeight::MEDIUM).child(pom.phase.label())),
         );
     // One dot per focus session in the current long-break cycle.
     let in_cycle = pom.completed % rules.long_every;
@@ -141,8 +141,8 @@ fn body(p: &Productivity, rules: PomodoroRules, palette: &MandaraPalette, ring_d
         .items_center()
         .gap(px(tokens::SM))
         .child(icon("timer", ICON_PX, color))
-        .child(div().flex_1().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Pomodoro")))
-        .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(match pom.completed {
+        .child(div().flex_1().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Pomodoro")))
+        .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(match pom.completed {
             0 => mandara_i18n::t("No sessions yet").to_string(),
             1 => mandara_i18n::t("1 session").to_string(),
             n => mandara_i18n::tf("{count} sessions", &[("count", &n)]),

@@ -441,7 +441,7 @@ pub fn register(r: &mut PluginRegistry) {
             window,
             cx,
         );
-        let size_cell = Rc::new(Cell::new(size(px(panel::PANEL_W), px(panel::MIN_H))));
+        let size_cell = Rc::new(Cell::new(size(px(panel::PANEL_W), px(panel::min_h()))));
         let panel_e = e.clone();
         let panel = domain_view_observing(Domains::NONE, None, move |cx| Some(cx.observe(&panel_e, |_, _, cx| cx.notify())), panel::view(panel_cx.clone(), size_cell.clone()), window, cx);
         PluginInstance {

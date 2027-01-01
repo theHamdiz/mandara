@@ -58,16 +58,22 @@ use crate::widgets::clock as fmt;
 // ── Layout ───────────────────────────────────────────────────────────────
 
 /// Panel width, padding and the gap between its blocks.
-pub(super) const PANEL_W_PX: f32 = 372.0;
+pub(super) fn panel_w_px() -> f32 {
+    crate::m3::or(372.0, crate::m3::PANEL_W)
+}
 const PAD_PX: f32 = tokens::LG;
 const GAP_PX: f32 = tokens::MD;
 /// Inner padding of the month and agenda cards.
-pub(super) const CARD_PAD_PX: f32 = 14.0;
+pub(super) fn card_pad_px() -> f32 {
+    crate::m3::or(14.0, 12.0)
+}
 
 /// Hero: height, inner padding, gradient angle and its two tones (dark /
 /// light theme: lightness, share of the accent's chroma, chroma cap for the
 /// primary and the tertiary colour).
-const HERO_H_PX: f32 = 112.0;
+fn hero_h_px() -> f32 {
+    crate::m3::or(112.0, 136.0)
+}
 const HERO_PAD_PX: f32 = 18.0;
 const HERO_ANGLE_DEG: f32 = 125.0;
 const HERO_DARK: [(f32, f32, f32); 2] = [(0.30, 0.55, 0.075), (0.22, 0.5, 0.06)];
@@ -98,20 +104,42 @@ const TILE_SHADOW: (f32, f32, f32) = (0.32, 10.0, 3.0);
 
 /// Month card: the title row, the Hijri month line under it, the
 /// navigation buttons, the weekday header and the gap above it.
-const TITLE_ROW_PX: f32 = 34.0;
-const HIJRI_LINE_PX: f32 = 16.0;
-const NAV_BTN_PX: f32 = 28.0;
-const NAV_ICON_PX: f32 = 14.0;
-const NAV_GAP_PX: f32 = 4.0;
-const WEEKDAY_ROW_PX: f32 = 26.0;
+fn title_row_px() -> f32 {
+    crate::m3::or(34.0, 48.0)
+}
+fn hijri_line_px() -> f32 {
+    crate::m3::or(16.0, 20.0)
+}
+fn nav_btn_px() -> f32 {
+    crate::m3::or(28.0, 40.0)
+}
+fn nav_icon_px() -> f32 {
+    crate::m3::or(14.0, 24.0)
+}
+fn nav_gap_px() -> f32 {
+    crate::m3::or(4.0, 0.0)
+}
+fn weekday_row_px() -> f32 {
+    crate::m3::or(26.0, 32.0)
+}
 const HEAD_GAP_PX: f32 = 2.0;
 /// Day discs: width, height (taller with a Hijri number under the day),
 /// the gap between weeks and the Hijri number's size.
-const DISC_W_PX: f32 = 36.0;
-const DISC_H_PX: f32 = 34.0;
-const DISC_H_HIJRI_PX: f32 = 42.0;
-const DISC_RADIUS_HIJRI_PX: f32 = 13.0;
-const WEEK_GAP_PX: f32 = 3.0;
+fn disc_w_px() -> f32 {
+    crate::m3::or(36.0, 40.0)
+}
+fn disc_h_px() -> f32 {
+    crate::m3::or(34.0, 40.0)
+}
+fn disc_h_hijri_px() -> f32 {
+    crate::m3::or(42.0, 44.0)
+}
+fn disc_radius_hijri_px() -> f32 {
+    crate::m3::or(13.0, 16.0)
+}
+fn week_gap_px() -> f32 {
+    crate::m3::or(3.0, 2.0)
+}
 const HIJRI_DAY_PX: f32 = 9.0;
 /// Days of the neighbouring months, Hijri numbers and week numbers are
 /// drawn this faint.
@@ -131,9 +159,13 @@ const MAX_DOTS: usize = 3;
 /// ISO week column width.
 const WEEK_COL_PX: f32 = 28.0;
 /// The month card without Hijri numbers.
-const MONTH_H_PX: f32 = CARD_PAD_PX * 2.0 + TITLE_ROW_PX + HEAD_GAP_PX + WEEKDAY_ROW_PX + GRID_WEEKS as f32 * DISC_H_PX + (GRID_WEEKS - 1) as f32 * WEEK_GAP_PX;
+fn month_h_px() -> f32 {
+    card_pad_px() * 2.0 + title_row_px() + HEAD_GAP_PX + weekday_row_px() + GRID_WEEKS as f32 * disc_h_px() + (GRID_WEEKS - 1) as f32 * week_gap_px()
+}
 /// The panel without an agenda: its size before the first frame.
-pub(super) const PANEL_MIN_H_PX: f32 = PAD_PX * 2.0 + HERO_H_PX + GAP_PX + MONTH_H_PX;
+pub(super) fn panel_min_h_px() -> f32 {
+    PAD_PX * 2.0 + hero_h_px() + GAP_PX + month_h_px()
+}
 
 /// What the bar and the screen's edge keep of its height. A panel that
 /// doesn't fit the rest leaves the hero out while the form is open.
@@ -141,18 +173,30 @@ const SCREEN_MARGIN_PX: f32 = 96.0;
 
 /// Agenda: head row, event row, the gap between rows, the empty line, the
 /// time column, the calendar stripe and the "now" fill.
-const AGENDA_HEAD_PX: f32 = 28.0;
-const AGENDA_ROW_PX: f32 = 44.0;
+fn agenda_head_px() -> f32 {
+    crate::m3::or(28.0, 32.0)
+}
+fn agenda_row_px() -> f32 {
+    crate::m3::or(44.0, 60.0)
+}
 const AGENDA_ROW_GAP_PX: f32 = 2.0;
-const AGENDA_EMPTY_PX: f32 = 34.0;
+fn agenda_empty_px() -> f32 {
+    crate::m3::or(34.0, 40.0)
+}
 const AGENDA_TIME_W_PX: f32 = 84.0;
 const AGENDA_ROW_PAD_PX: f32 = 8.0;
-const STRIPE_W_PX: f32 = 3.0;
+fn stripe_w_px() -> f32 {
+    crate::m3::or(3.0, 4.0)
+}
 const STRIPE_H_PX: f32 = 28.0;
 const NOW_FILL: (f32, f32) = (0.13, 0.10);
-const BADGE_H_PX: f32 = 18.0;
+fn badge_h_px() -> f32 {
+    crate::m3::or(18.0, 24.0)
+}
 const BADGE_PAD_PX: f32 = 7.0;
-const BADGE_TEXT_PX: f32 = 10.5;
+fn badge_text_px() -> f32 {
+    crate::m3::or(10.5, 12.0)
+}
 
 // ── Motion & input ───────────────────────────────────────────────────────
 
@@ -714,8 +758,8 @@ impl Agenda {
     /// The card's height.
     fn height(&self) -> f32 {
         let n = self.rows.len();
-        let body = if n == 0 { AGENDA_EMPTY_PX } else { n as f32 * AGENDA_ROW_PX + (n - 1) as f32 * AGENDA_ROW_GAP_PX };
-        CARD_PAD_PX * 2.0 + AGENDA_HEAD_PX + body
+        let body = if n == 0 { agenda_empty_px() } else { n as f32 * agenda_row_px() + (n - 1) as f32 * AGENDA_ROW_GAP_PX };
+        card_pad_px() * 2.0 + agenda_head_px() + body
     }
 }
 
@@ -743,9 +787,9 @@ fn num_font(o: &Opts, cx: &App) -> Option<SharedString> {
 
 /// The month card's height for these options.
 fn month_height(o: &Opts) -> f32 {
-    let title = TITLE_ROW_PX + if o.hijri { HIJRI_LINE_PX } else { 0.0 };
-    let disc = if o.hijri { DISC_H_HIJRI_PX } else { DISC_H_PX };
-    CARD_PAD_PX * 2.0 + title + HEAD_GAP_PX + WEEKDAY_ROW_PX + GRID_WEEKS as f32 * disc + (GRID_WEEKS - 1) as f32 * WEEK_GAP_PX
+    let title = title_row_px() + if o.hijri { hijri_line_px() } else { 0.0 };
+    let disc = if o.hijri { disc_h_hijri_px() } else { disc_h_px() };
+    card_pad_px() * 2.0 + title + HEAD_GAP_PX + weekday_row_px() + GRID_WEEKS as f32 * disc + (GRID_WEEKS - 1) as f32 * week_gap_px()
 }
 
 /// A small chip on the hero glass: glyph and a tabular label.
@@ -759,7 +803,7 @@ fn hero_chip(icon_name: &'static str, label: SharedString, accent: Color, arabic
         .row()
         .items_center()
         .gap(px(HERO_CHIP_ICON_GAP_PX))
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .font_features(tabular_nums())
         .text_color(palette.on_surface_variant.hsla())
         .whitespace_nowrap()
@@ -769,7 +813,52 @@ fn hero_chip(icon_name: &'static str, label: SharedString, accent: Color, arabic
         .into_any_element()
 }
 
+/// The hero in Material 3: the time in the display type, in a container of
+/// its own, with today on a shape beside it.
+fn material_hero(h: &HeroText, palette: &MandaraPalette, nf: Option<SharedString>, cx: &App) -> AnyElement {
+    use crate::components::{badges, shapes::Shape};
+    use crate::m3::{self, Tone};
+    const DAY_PX: f32 = 96.0;
+    let f = fonts(cx);
+    let display = nf.clone().unwrap_or_else(|| f.display.clone());
+    let (tone, day) = (Tone::primary_container(palette), Tone::primary(palette));
+    let small = |text: SharedString, arabic: bool| {
+        m3::line(text, m3::BODY_MEDIUM, tone.fg).flex_none().when_some(if arabic { Some(f.arabic.clone()) } else { nf.clone() }, |el, f| el.font_family(f))
+    };
+    let today = div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(m3::figure(h.tile_day.clone(), m3::HEADLINE_LARGE, day.fg).font_family(display.clone()))
+        .child(m3::set(div(), m3::LABEL_MEDIUM).text_color(day.fg.hsla()).child(h.tile_month.clone()));
+    m3::hero(tone)
+        .h(px(hero_h_px()))
+        .py(px(0.0))
+        .row()
+        .items_center()
+        .gap(px(tokens::LG))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .child(m3::line(h.weekday.clone(), m3::TITLE_MEDIUM, tone.fg).when(h.arabic_weekday, |el| el.font_family(f.arabic.clone())))
+                .child(
+                    div().ltr_row().items_end().when(crate::bidi::rtl(), |el| el.justify_end()).gap(px(tokens::XS)).child(m3::figure(h.hh_mm.clone(), m3::DISPLAY_MEDIUM, tone.fg).font_family(display)).child(
+                        m3::figure(h.seconds.clone(), m3::TITLE_MEDIUM, tone.fg).pb(px(SECONDS_BASELINE_PX)).when_some(nf.clone(), |el, f| el.font_family(f)),
+                    ),
+                )
+                .child(div().min_w(px(0.0)).row().gap(px(tokens::SM)).child(small(h.week.clone(), false)).child(small("·".into(), false)).child(small(h.second_chip.clone(), h.second_arabic).flex_initial().min_w(px(0.0)))),
+        )
+        .child(badges::plate(Shape::Cookie, DAY_PX, day.bg, today))
+        .into_any_element()
+}
+
 fn hero(h: &HeroText, palette: &MandaraPalette, radius: f32, nf: Option<SharedString>, cx: &App) -> AnyElement {
+    if crate::m3::on() {
+        return material_hero(h, palette, nf, cx);
+    }
     let f = fonts(cx);
     let display = nf.clone().unwrap_or_else(|| f.display.clone());
     let accent = readable(palette.primary, palette);
@@ -824,10 +913,10 @@ fn hero(h: &HeroText, palette: &MandaraPalette, radius: f32, nf: Option<SharedSt
         .gap(px(tokens::XS))
         .font_features(tabular_nums())
         .child(div().font_family(display).display_text(BIG_TIME_PX, FontWeight::LIGHT).line_height(px(BIG_TIME_LINE_PX + crate::style::display_room(BIG_TIME_PX))).child(h.hh_mm.clone()))
-        .child(div().pb(px(SECONDS_BASELINE_PX)).when_some(nf.clone(), |el, f| el.font_family(f)).text_size(px(text::TITLE)).text_color(muted).child(h.seconds.clone()));
+        .child(div().pb(px(SECONDS_BASELINE_PX)).when_some(nf.clone(), |el, f| el.font_family(f)).text_size(px(text::title())).text_color(muted).child(h.seconds.clone()));
     div()
         .relative()
-        .h(px(HERO_H_PX))
+        .h(px(hero_h_px()))
         .rounded(px(radius))
         .clip_rounded()
         .bg(oklab_gradient(HERO_ANGLE_DEG, tone(palette.primary, tones[0]), tone(palette.tertiary, tones[1])))
@@ -846,7 +935,7 @@ fn hero(h: &HeroText, palette: &MandaraPalette, radius: f32, nf: Option<SharedSt
                 .child(
                     div()
                         .when(h.arabic_weekday, |el| el.font_family(f.arabic.clone()))
-                        .text_size(px(text::TITLE))
+                        .text_size(px(text::title()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(accent.hsla())
                         .child(h.weekday.clone()),
@@ -867,14 +956,17 @@ fn hero(h: &HeroText, palette: &MandaraPalette, radius: f32, nf: Option<SharedSt
 /// A round navigation button.
 fn nav_button(id: &'static str, glyph: &'static str, palette: &MandaraPalette, on_click: impl Fn(&mut App) + 'static) -> AnyElement {
     use crate::components::buttons::{Ink, designed};
+    if crate::m3::on() {
+        return crate::m3::icon_button(id, crate::bidi::dir_icon(glyph), nav_btn_px(), None, palette, move |_, cx| on_click(cx)).into_any_element();
+    }
     let (fill, hover) = (wash(WASH_FAINT, palette), wash(WASH_SOFT, palette));
-    let el = div().id(id).size(px(NAV_BTN_PX)).flex_none();
-    designed(el, id, NAV_BTN_PX, true, Ink { bg: Some(fill), hover, outline: None }, Some(palette), |el| el.rounded_full().bg(fill.hsla()).hover(move |s| s.bg(hover.hsla())))
+    let el = div().id(id).size(px(nav_btn_px())).flex_none();
+    designed(el, id, nav_btn_px(), true, Ink { bg: Some(fill), hover, outline: None }, Some(palette), |el| el.rounded_full().bg(fill.hsla()).hover(move |s| s.bg(hover.hsla())))
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .child(icon(crate::bidi::dir_icon(glyph), NAV_ICON_PX, palette.on_surface))
+        .child(icon(crate::bidi::dir_icon(glyph), nav_icon_px(), palette.on_surface))
         .on_click(move |_, _, cx| on_click(cx))
         .into_any_element()
 }
@@ -901,15 +993,15 @@ fn month_card(g: GridFrame<'_>, palette: &MandaraPalette, radius: f32, cx: &App)
     let shift = px(g.slide * SLIDE_PX * if rtl { -1.0 } else { 1.0 });
     let fade = (1.0 - g.slide.abs() * SLIDE_FADE).clamp(0.0, 1.0);
     let o = g.opts;
-    let disc_h = if o.hijri { DISC_H_HIJRI_PX } else { DISC_H_PX };
+    let disc_h = if o.hijri { disc_h_hijri_px() } else { disc_h_px() };
     let away = g.selected != g.today || g.view != days::month_start(g.today);
     let nf = num_font(&o, cx);
 
     let title = div()
-        .h(px(TITLE_ROW_PX))
+        .h(px(title_row_px()))
         .row()
         .items_center()
-        .gap(px(NAV_GAP_PX))
+        .gap(px(nav_gap_px()))
         .child(
             div()
                 .flex_1()
@@ -918,7 +1010,7 @@ fn month_card(g: GridFrame<'_>, palette: &MandaraPalette, radius: f32, cx: &App)
                 .left(shift)
                 .opacity(fade)
                 .when_some(nf.clone(), |el, f| el.font_family(f))
-                .text_size(px(text::TITLE))
+                .text_size(px(text::title()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .whitespace_nowrap()
                 .truncate()
@@ -931,14 +1023,14 @@ fn month_card(g: GridFrame<'_>, palette: &MandaraPalette, radius: f32, cx: &App)
     // The Hijri months the page spans, across the card's full width.
     let hijri_line = g.grid.hijri_title.clone().map(|h| {
         div()
-            .h(px(HIJRI_LINE_PX))
+            .h(px(hijri_line_px()))
             .relative()
             .left(shift)
             .opacity(fade)
             .row()
             .items_center()
             .when(o.arabic_ui || o.eastern, |el| el.font_family(f.arabic.clone()))
-            .text_size(px(text::LABEL))
+            .text_size(px(text::label()))
             .font_weight(FontWeight::MEDIUM)
             .text_color(accent.with_alpha(MUTED_ALPHA).hsla())
             .whitespace_nowrap()
@@ -947,7 +1039,7 @@ fn month_card(g: GridFrame<'_>, palette: &MandaraPalette, radius: f32, cx: &App)
     });
 
     let header = div()
-        .h(px(WEEKDAY_ROW_PX))
+        .h(px(weekday_row_px()))
         .mt(px(HEAD_GAP_PX))
         .row()
         .items_center()
@@ -958,16 +1050,18 @@ fn month_card(g: GridFrame<'_>, palette: &MandaraPalette, radius: f32, cx: &App)
                 .min_w(px(0.0))
                 .flex()
                 .justify_center()
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(if *weekend { weekend_ink.with_alpha(MUTED_ALPHA) } else { palette.on_surface_variant.with_alpha(MUTED_ALPHA) }.hsla())
                 .whitespace_nowrap()
                 .child(label.clone())
         }));
 
-    let today_fill = oklab_gradient(ANGLE_DIAGONAL_DEG, palette.primary, partner(palette.primary).with_lightness(palette.primary.lightness()));
+    let material = crate::m3::on();
+    let today_fill = if material { palette.primary.hsla().into() } else { oklab_gradient(ANGLE_DIAGONAL_DEG, palette.primary, partner(palette.primary).with_lightness(palette.primary.lightness())) };
     let selected_fill = accent.with_alpha(alpha(TINT_FILL, palette));
     let hover_fill = wash(WASH_SOFT, palette);
+    let day_px = crate::m3::or(text::body_s(), crate::m3::BODY_MEDIUM.px);
     let selected_hover = accent.with_alpha(alpha(TINT_HOVER, palette));
     let cells = g.grid.cells.iter().enumerate().map(|(i, c)| {
         let dots: &[Option<Color>] = g.dots.cells.get(i).map_or(&[], |d| d.as_slice());
@@ -985,9 +1079,9 @@ fn month_card(g: GridFrame<'_>, palette: &MandaraPalette, radius: f32, cx: &App)
         let disc = div()
             .id(("cal-day", i))
             .relative()
-            .w(px(DISC_W_PX))
+            .w(px(disc_w_px()))
             .h(px(disc_h))
-            .when(o.hijri, |el| el.rounded(px(crate::style::radius(DISC_RADIUS_HIJRI_PX))))
+            .when(o.hijri, |el| el.rounded(px(crate::style::radius(disc_radius_hijri_px()))))
             .when(!o.hijri, |el| el.rounded_full())
             .flex()
             .flex_col()
@@ -997,10 +1091,13 @@ fn month_card(g: GridFrame<'_>, palette: &MandaraPalette, radius: f32, cx: &App)
             .font_features(tabular_nums())
             .when_some(nf.clone(), |el, f| el.font_family(f))
             .text_color(ink.hsla())
-            .when(is_today, |el| el.bg(today_fill).font_weight(FontWeight::SEMIBOLD).shadow(vec![glow(palette.primary.with_alpha(TODAY_GLOW.0), TODAY_GLOW.1, 0.0, TODAY_GLOW.2)]))
+            .when(is_today, |el| {
+                let el = el.bg(today_fill).font_weight(FontWeight::SEMIBOLD);
+                if material { el } else { el.shadow(vec![glow(palette.primary.with_alpha(TODAY_GLOW.0), TODAY_GLOW.1, 0.0, TODAY_GLOW.2)]) }
+            })
             .when(is_sel && !is_today, |el| el.bg(selected_fill.hsla()).border(px(RING_PX)).border_color(accent.hsla()).font_weight(FontWeight::SEMIBOLD).hover(move |s| s.bg(selected_hover.hsla())))
             .when(!is_sel && !is_today, |el| el.hover(move |s| s.bg(hover_fill.hsla())))
-            .child(div().text_size(px(text::BODY_S)).line_height(px(text::BODY_S + tokens::XS)).child(c.label.clone()))
+            .child(div().text_size(px(day_px)).line_height(px(day_px + tokens::XS)).child(c.label.clone()))
             .when(o.hijri, |el| el.child(div().text_size(px(HIJRI_DAY_PX)).line_height(px(HIJRI_DAY_PX + metrics_nudge())).text_color(ink.with_alpha(ink.alpha() * HIJRI_ALPHA).hsla()).child(c.hijri.clone())))
             .when(!dots.is_empty(), |el| {
                 el.child(div().absolute().bottom(px(DOT_BOTTOM_PX)).left_0().right_0().flex().justify_center().gap(px(DOT_GAP_PX)).children(dots.iter().map(|d| {
@@ -1019,7 +1116,7 @@ fn month_card(g: GridFrame<'_>, palette: &MandaraPalette, radius: f32, cx: &App)
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(WEEK_GAP_PX))
+            .gap(px(week_gap_px()))
             .rounded(px(crate::style::radius(tokens::MD)))
             .bg(wash(WASH_FAINT, palette).hsla())
             .when_some(nf.clone(), |el, f| el.font_family(f))
@@ -1029,7 +1126,7 @@ fn month_card(g: GridFrame<'_>, palette: &MandaraPalette, radius: f32, cx: &App)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(text::LABEL))
+                    .text_size(px(text::label()))
                     .font_features(tabular_nums())
                     .text_color(palette.on_surface_variant.with_alpha(WEEK_NUMBER_ALPHA).hsla())
                     .child(w.clone())
@@ -1038,12 +1135,12 @@ fn month_card(g: GridFrame<'_>, palette: &MandaraPalette, radius: f32, cx: &App)
     let body = div()
         .row()
         .child(div().when_some(weeks, |el, w| el.child(w)))
-        .child(div().flex_1().min_w(px(0.0)).relative().left(shift).opacity(fade).flex().flex_col().gap(px(WEEK_GAP_PX)).children(rows));
+        .child(div().flex_1().min_w(px(0.0)).relative().left(shift).opacity(fade).flex().flex_col().gap(px(week_gap_px())).children(rows));
 
     glass_card(palette)
         .id("cal-month")
         .rounded(px(radius))
-        .p(px(CARD_PAD_PX))
+        .p(px(card_pad_px()))
         .flex()
         .flex_col()
         .on_scroll(|e, _, cx| wheel(e, cx))
@@ -1063,39 +1160,39 @@ fn agenda_card(a: &Agenda, palette: &MandaraPalette, radius: f32, nf: Option<Sha
     let accent = readable(palette.primary, palette);
     let muted = palette.on_surface_variant.hsla();
     let head = div()
-        .h(px(AGENDA_HEAD_PX))
+        .h(px(agenda_head_px()))
         .row()
         .items_center()
         .gap(px(tokens::SM))
         .when_some(nf.clone(), |el, f| el.font_family(f))
-        .child(div().flex_1().min_w(px(0.0)).text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().truncate().child(a.title.clone()))
+        .child(div().flex_1().min_w(px(0.0)).text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().truncate().child(a.title.clone()))
         .when_some(a.badge.clone(), |el, b| el.child(badge(b, accent, palette)));
     let body = if a.rows.is_empty() {
         div()
-            .h(px(AGENDA_EMPTY_PX))
+            .h(px(agenda_empty_px()))
             .row()
             .items_center()
             .gap(px(tokens::SM))
-            .text_size(px(text::BODY_S))
+            .text_size(px(text::body_s()))
             .text_color(muted)
             .child(icon("calendar", SMALL_ICON_PX, palette.on_surface_variant))
             .child(div().min_w(px(0.0)).truncate().child(a.empty.clone()))
     } else {
         div().flex().flex_col().gap(px(AGENDA_ROW_GAP_PX)).children(crate::components::lists::items(palette, AGENDA_ROW_GAP_PX, a.rows.iter().enumerate().map(|(i, r)| agenda_row(i, r, accent, palette, nf.clone()))))
     };
-    glass_card(palette).rounded(px(radius)).p(px(CARD_PAD_PX)).flex().flex_col().child(head).child(body).into_any_element()
+    glass_card(palette).rounded(px(radius)).p(px(card_pad_px())).flex().flex_col().child(head).child(body).into_any_element()
 }
 
 fn badge(label: SharedString, tint: Color, palette: &MandaraPalette) -> AnyElement {
     div()
-        .h(px(BADGE_H_PX))
+        .h(px(badge_h_px()))
         .px(px(BADGE_PAD_PX))
         .flex_none()
         .rounded_full()
         .flex()
         .items_center()
         .bg(tint.with_alpha(alpha(TINT_FILL, palette)).hsla())
-        .text_size(px(BADGE_TEXT_PX))
+        .text_size(px(badge_text_px()))
         .font_weight(FontWeight::SEMIBOLD)
         .font_features(tabular_nums())
         .text_color(tint.hsla())
@@ -1109,7 +1206,7 @@ fn agenda_row(i: usize, r: &AgendaRow, accent: Color, palette: &MandaraPalette, 
     let muted = palette.on_surface_variant.hsla();
     let row = div()
         .id(("agenda-row", i))
-        .h(px(AGENDA_ROW_PX))
+        .h(px(agenda_row_px()))
         .px(px(AGENDA_ROW_PAD_PX))
         .rounded(px(crate::components::lists::radius(crate::style::radius(tokens::MD))))
         .when(r.now, |el| el.bg(stripe.with_alpha(alpha(NOW_FILL, palette)).hsla()))
@@ -1125,18 +1222,18 @@ fn agenda_row(i: usize, r: &AgendaRow, accent: Color, palette: &MandaraPalette, 
                 .cross_start()
                 .font_features(tabular_nums())
                 .when_some(nf, |el, f| el.font_family(f))
-                .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().truncate().child(r.time.clone()))
-                .when(!r.sub.is_empty(), |el| el.child(div().text_size(px(text::LABEL)).text_color(muted).whitespace_nowrap().truncate().child(r.sub.clone()))),
+                .child(div().text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().truncate().child(r.time.clone()))
+                .when(!r.sub.is_empty(), |el| el.child(div().text_size(px(text::label())).text_color(muted).whitespace_nowrap().truncate().child(r.sub.clone()))),
         )
-        .child(div().w(px(STRIPE_W_PX)).h(px(STRIPE_H_PX)).flex_none().rounded_full().bg(stripe.hsla()))
+        .child(div().w(px(stripe_w_px())).h(px(STRIPE_H_PX)).flex_none().rounded_full().bg(stripe.hsla()))
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).whitespace_nowrap().truncate().child(r.title.clone()))
-                .when(!r.detail.is_empty(), |el| el.child(div().text_size(px(text::LABEL)).text_color(muted).whitespace_nowrap().truncate().child(r.detail.clone()))),
+                .child(div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).whitespace_nowrap().truncate().child(r.title.clone()))
+                .when(!r.detail.is_empty(), |el| el.child(div().text_size(px(text::label())).text_color(muted).whitespace_nowrap().truncate().child(r.detail.clone()))),
         )
         .when(r.now, |el| el.child(badge(t("Now").into(), stripe, palette)));
     // One's own events open; the others are read-only.
@@ -1145,11 +1242,17 @@ fn agenda_row(i: usize, r: &AgendaRow, accent: Color, palette: &MandaraPalette, 
     controls::action(row.cursor_pointer().hover(move |s| s.bg(hover.hsla())), palette, Rc::new(move |_, cx| event_form::open_own(&uid, cx))).into_any_element()
 }
 
+/// The height a panel gets on a screen `screen` px high, at most `most` of it
+/// (`panels.max_height`).
+fn room(screen: f32, most: f32) -> f32 {
+    (screen - SCREEN_MARGIN_PX).min((screen - SCREEN_MARGIN_PX / 2.0) * most)
+}
+
 /// Whether the hero shows, and the panel's height, with `below` px under the
 /// month and `room` px on the screen. Only the open form pushes it out.
 fn panel_height(month: f32, below: f32, form: bool, room: f32) -> (bool, f32) {
     let bare = PAD_PX * 2.0 + month + below;
-    let whole = bare + HERO_H_PX + GAP_PX;
+    let whole = bare + hero_h_px() + GAP_PX;
     if form && whole > room { (false, bare) } else { (true, whole) }
 }
 
@@ -1202,7 +1305,7 @@ pub(super) fn view(p: PanelCx, size_cell: Rc<Cell<Size<Pixels>>>, focus: FocusHa
         let week_numbers = cfg.datetime.week_numbers;
         let radius = PanelShape::of(cx).inner(PAD_PX);
         let today = now.date_naive();
-        let width = PANEL_W_PX + if week_numbers { WEEK_COL_PX } else { 0.0 };
+        let width = panel_w_px() + if week_numbers { WEEK_COL_PX } else { 0.0 };
         let pattern = if event_form::is_open() { cfg.datetime.automatic_minutes(cfg.general.clock_24h) } else { "" };
         let form = event_form::card(&event_form::Frame { opts: o, pattern, today, width: width - PAD_PX * 2.0, radius, numbers: num_font(&o, cx) }, palette, window, cx);
         let below = match &form {
@@ -1211,7 +1314,7 @@ pub(super) fn view(p: PanelCx, size_cell: Rc<Cell<Size<Pixels>>>, focus: FocusHa
             None => 0.0,
         };
         let month_h = month_height(&o);
-        let room = f32::from(window.viewport_size().height) - SCREEN_MARGIN_PX;
+        let room = room(f32::from(window.viewport_size().height), cfg.panels.max_height());
         let (show_hero, want_h) = panel_height(month_h, below, form.is_some(), room);
         let want = size(px(width), px(want_h));
         if size_cell.get() != want {
@@ -1219,7 +1322,7 @@ pub(super) fn view(p: PanelCx, size_cell: Rc<Cell<Size<Pixels>>>, focus: FocusHa
         }
         let frame = GridFrame { grid: &c.grid, dots: &c.dots, today, selected, view, slide, week_numbers, add: form.is_none() && cfg.calendar.enabled, opts: o };
         // Blocks keep their height while a low screen scrolls them.
-        let scrolls = form.is_some() && want_h > room;
+        let scrolls = want_h > room;
         let block = |i| reveal_box(&p, i).when(scrolls, |el| el.flex_none());
         div()
             .id("clock-panel")
@@ -1239,7 +1342,7 @@ pub(super) fn view(p: PanelCx, size_cell: Rc<Cell<Size<Pixels>>>, focus: FocusHa
                     cx.stop_propagation();
                 }
             })
-            // A screen too low for the form scrolls it.
+            // A screen too low for the form or the agenda scrolls them.
             .when(scrolls, |el| el.overflow_y_scroll())
             .when(show_hero, |el| el.child(block(0).child(hero(&c.hero, palette, radius, num_font(&o, cx), cx))))
             .child(block(1).child(month_card(frame, palette, radius, cx)))
@@ -1258,16 +1361,17 @@ mod tests {
     #[test]
     fn heights_add_up() {
         let mut a = Agenda::default();
-        assert_eq!(a.height(), CARD_PAD_PX * 2.0 + AGENDA_HEAD_PX + AGENDA_EMPTY_PX, "an empty day keeps one line");
+        assert_eq!(a.height(), card_pad_px() * 2.0 + agenda_head_px() + agenda_empty_px(), "an empty day keeps one line");
         a.rows = (0..3).map(|_| AgendaRow { time: "".into(), sub: "".into(), title: "".into(), detail: "".into(), color: None, now: false, own: None }).collect();
-        assert_eq!(a.height(), CARD_PAD_PX * 2.0 + AGENDA_HEAD_PX + AGENDA_ROW_PX * 3.0 + AGENDA_ROW_GAP_PX * 2.0);
+        assert_eq!(a.height(), card_pad_px() * 2.0 + agenda_head_px() + agenda_row_px() * 3.0 + AGENDA_ROW_GAP_PX * 2.0);
     }
 
     #[test]
     fn only_a_form_that_does_not_fit_pushes_the_hero_out() {
         let bare = PAD_PX * 2.0 + 300.0 + 200.0;
-        let whole = bare + HERO_H_PX + GAP_PX;
+        let whole = bare + hero_h_px() + GAP_PX;
         assert_eq!(panel_height(300.0, 200.0, true, whole), (true, whole));
+        assert!(room(800.0, 0.92) < 700.0 && room(2160.0, 0.5) < 1080.0, "never more than the shell gives it");
         assert_eq!(panel_height(300.0, 200.0, true, whole - 1.0), (false, bare));
         assert_eq!(panel_height(300.0, 200.0, false, whole - 1.0), (true, whole), "the month alone stays as it was");
     }

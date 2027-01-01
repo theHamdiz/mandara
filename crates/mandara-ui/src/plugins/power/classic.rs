@@ -26,8 +26,8 @@ use super::super::panel_fx::{
     section, switch,
 };
 use super::{
-    HOLD_H, NOTICE_H, PERCENT_FULL, ROW_INSET_PX, SECS_PER_HOUR, SECTION_GAP, SECTION_H, Shared, WORN_HEALTH, degraded_text, hashed_id,
-    hold_row, level_colors, level_fraction, notice, now_unix, profile_accent, profile_icon, profile_label, set_limit, set_profile, state_text, time_line,
+    HOLD_H, PERCENT_FULL, ROW_INSET_PX, SECS_PER_HOUR, SECTION_GAP, section_h, Shared, WORN_HEALTH, held_back, hashed_id,
+    hold_row, level_colors, level_fraction, notice_h, now_unix, profile_accent, profile_icon, profile_label, set_limit, set_profile, state_text, time_line,
 };
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -97,7 +97,9 @@ const RING_VALUE_PX: f32 = 22.0;
 const RING_VALUE_LINE_PX: f32 = 24.0;
 const HEADLINE_GAP_PX: f32 = 4.0;
 /// Battery state line: two points above the title size.
-const STATE_TEXT_PX: f32 = text::TITLE + 2.0;
+fn state_text_px() -> f32 {
+    text::title() + 2.0
+}
 const CHIPS_GAP_PX: f32 = 6.0;
 const CHIPS_TOP_PX: f32 = 2.0;
 const HERO_GAP_PX: f32 = 16.0;
@@ -207,10 +209,10 @@ fn profile_card(name: &str, profiles: &Profiles, switching: Option<&str>, m: &Sh
                 .flex()
                 .flex_col()
                 .gap(px(1.0))
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).text_color(ink.hsla()).truncate().child(profile_label(name)))
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).text_color(ink.hsla()).truncate().child(profile_label(name)))
                 .child(
                     div()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(sub.hsla())
                         .truncate()
                         .child(if pending { t("Switching…").to_string() } else { profile_hint(name) }),
@@ -227,11 +229,11 @@ fn profile_card(name: &str, profiles: &Profiles, switching: Option<&str>, m: &Sh
 /// apps holding a profile. Returns the block and its height.
 pub(super) fn profiles_block(profiles: &Profiles, switching: Option<&str>, m: &Shared, radius: f32, palette: &MandaraPalette) -> (AnyElement, f32) {
     let mut col = div().flex().flex_col().gap(px(SECTION_GAP)).child(section(t("Power profile"), palette, None));
-    let mut h = SECTION_H + SECTION_GAP + PROFILE_H;
+    let mut h = section_h() + SECTION_GAP + PROFILE_H;
     col = col.child(div().row().gap(px(PROFILE_GAP)).children(profiles.available.iter().map(|p| profile_card(&p.name, profiles, switching, m, radius, palette))));
     if !profiles.degraded.is_empty() {
-        col = col.child(notice("thermometer", degraded_text(&profiles.degraded), palette.warning_amber, palette));
-        h += SECTION_GAP + NOTICE_H - ROW_INSET_PX;
+        col = col.child(held_back(&profiles.degraded, palette));
+        h += SECTION_GAP + notice_h();
     }
     for hold in &profiles.holds {
         col = col.child(hold_row(&hold.application_id, &hold.reason, &hold.profile, palette));
@@ -247,8 +249,8 @@ fn stat(label: &'static str, value: impl Into<SharedString>, extra: Option<AnyEl
         .flex()
         .flex_col()
         .gap(px(STAT_LINE_GAP_PX))
-        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).truncate().child(label))
-        .child(div().font_features(tabular_nums()).text_size(px(text::TITLE)).font_weight(FontWeight::MEDIUM).truncate().child(value.into()))
+        .child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).truncate().child(label))
+        .child(div().font_features(tabular_nums()).text_size(px(text::title())).font_weight(FontWeight::MEDIUM).truncate().child(value.into()))
         .when_some(extra, |el, e| el.child(e))
         .into_any_element()
 }
@@ -306,9 +308,9 @@ fn battery_card(d: &PowerDevice, history: Option<&(Instant, Duration, Vec<Histor
         .flex()
         .flex_col()
         .gap(px(HEADLINE_GAP_PX))
-        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).truncate().child(d.display_name()))
-        .child(div().text_size(px(STATE_TEXT_PX)).font_weight(FontWeight::SEMIBOLD).child(state_text(d)))
-        .children(time_line(d).map(|line| div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(line)))
+        .child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).truncate().child(d.display_name()))
+        .child(div().text_size(px(state_text_px())).font_weight(FontWeight::SEMIBOLD).child(state_text(d)))
+        .children(time_line(d).map(|line| div().font_features(tabular_nums()).text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(line)))
         .child(
             div()
                 .row()
@@ -347,9 +349,9 @@ fn battery_card(d: &PowerDevice, history: Option<&(Instant, Duration, Vec<Histor
 
     // Charge history.
     let hours = span.as_secs() / SECS_PER_HOUR;
-    let bars_h = HISTORY_H - SECTION_H - HISTORY_LABEL_GAP_PX;
+    let bars_h = HISTORY_H - section_h() - HISTORY_LABEL_GAP_PX;
     let placeholder = |msg: &'static str| {
-        div().h(px(bars_h)).flex().items_center().justify_center().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(msg).into_any_element()
+        div().h(px(bars_h)).flex().items_center().justify_center().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(msg).into_any_element()
     };
     let history_el = match history {
         Some((_, _, points)) if !points.is_empty() => {
@@ -366,12 +368,12 @@ fn battery_card(d: &PowerDevice, history: Option<&(Instant, Duration, Vec<Histor
         .gap(px(HISTORY_LABEL_GAP_PX))
         .child(
             div()
-                .h(px(SECTION_H))
+                .h(px(section_h()))
                 .row()
                 .items_center()
                 .justify_between()
-                .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(t("Charge history")))
-                .child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(tf("last {hours} h", &[("hours", &hours)]))),
+                .child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(t("Charge history")))
+                .child(div().font_features(tabular_nums()).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(tf("last {hours} h", &[("hours", &hours)]))),
         )
         .child(history_el);
 
@@ -396,8 +398,8 @@ fn battery_card(d: &PowerDevice, history: Option<&(Instant, Duration, Vec<Histor
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).child(t("Charge limit")))
-                    .child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(detail)),
+                    .child(div().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).child(t("Charge limit")))
+                    .child(div().font_features(tabular_nums()).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(detail)),
             );
         if th.supported {
             let (m, path, on) = (m.clone(), d.path.clone(), th.enabled);
@@ -447,7 +449,7 @@ pub(super) fn batteries_block(
     palette: &MandaraPalette,
 ) -> (AnyElement, f32) {
     let mut col = div().flex().flex_col().gap(px(SECTION_GAP)).child(section(if batteries.len() > 1 { t("Batteries") } else { t("Battery") }, palette, None));
-    let mut h = SECTION_H;
+    let mut h = section_h();
     for b in batteries {
         let (card, ch) = battery_card(b, history.get(&b.path), span, m, limit_busy, radius, low_percent, palette);
         col = col.child(card);

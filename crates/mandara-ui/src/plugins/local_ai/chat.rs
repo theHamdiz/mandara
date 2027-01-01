@@ -188,7 +188,7 @@ impl State {
                     }
                 }),
                 cx,
-            )
+            ).search()
             .max_bytes(MAX_QUERY_BYTES)
         });
         Self {

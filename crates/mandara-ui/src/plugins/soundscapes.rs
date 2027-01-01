@@ -43,10 +43,11 @@ use serde_json::json;
 use super::extras::{Flash, Segment, caption, segmented, toast};
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, Cached, EXPIRY_MARGIN, PanelShape, SECTION_H_PX, ViewSet, WASH_TRACK, alpha, big_slider, glass_card, glow, header, partner, percent_text,
+    ANGLE_DIAGONAL_DEG, Cached, EXPIRY_MARGIN, PanelShape, section_h_px, ViewSet, WASH_TRACK, alpha, big_slider, glass_card, glow, header, partner, percent_text,
     readable, redraw_in, section,
 };
 use super::visualizer::live_glow;
+use crate::components::notice::{Level, height, notice};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::{icon, ring};
@@ -60,12 +61,16 @@ const RESIZE_EPSILON_PX: f32 = 0.5;
 const PANEL_W: f32 = 404.0;
 const PAD: f32 = 14.0;
 const GAP: f32 = 12.0;
-const SECTION_H: f32 = SECTION_H_PX;
+fn section_h() -> f32 {
+    section_h_px()
+}
 /// Gap between a section label and its content.
 const SECTION_GAP: f32 = 6.0;
 const PRESET_H: f32 = 30.0;
 const MASTER_H: f32 = 40.0;
-const LAYER_H: f32 = 64.0;
+fn layer_h() -> f32 {
+    crate::m3::or(64.0, 84.0)
+}
 const LAYER_GAP: f32 = 8.0;
 const TIMER_H: f32 = 34.0;
 const TIMER_INFO_H: f32 = 22.0;
@@ -117,7 +122,9 @@ const PLAY_ICON_PX: f32 = 17.0;
 // Presets.
 const PRESET_GAP_PX: f32 = 6.0;
 const PRESET_PAD_X_PX: f32 = 11.0;
-const PRESET_TEXT_PX: f32 = text::LABEL + 0.5;
+fn preset_text_px() -> f32 {
+    text::label() + 0.5
+}
 /// Active preset fill `(dark, light)` alphas.
 const PRESET_ACTIVE: (f32, f32) = (0.2, 0.14);
 /// Idle preset fill alpha.
@@ -143,8 +150,6 @@ const TIMER_GAP_PX: f32 = 8.0;
 const TIMER_RING_PX: f32 = 14.0;
 const TIMER_RING_STROKE_PX: f32 = 2.0;
 const TIMER_TRACK_ALPHA: f32 = 0.12;
-const ERROR_GAP_PX: f32 = 6.0;
-const ERROR_ICON_PX: f32 = 13.0;
 
 const SECS_PER_HOUR: u64 = 3600;
 /// Output RMS is reported rounded to this many steps per unit.
@@ -412,17 +417,19 @@ fn presets(current: Option<&'static str>, palette: &MandaraPalette) -> AnyElemen
                 .id(("ss-preset", i))
                 .h(px(PRESET_H))
                 .px(px(PRESET_PAD_X_PX))
-                .flex_1()
+                .flex_auto()
+                .min_w(px(0.0))
                 .rounded_full()
                 .flex()
                 .items_center()
                 .justify_center()
+                .whitespace_nowrap()
                 .cursor_pointer()
-                .text_size(px(PRESET_TEXT_PX))
+                .text_size(px(preset_text_px()))
                 .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                 .when(active, |el| el.bg(accent.with_alpha(alpha(PRESET_ACTIVE, palette)).hsla()).text_color(accent.hsla()))
                 .when(!active, |el| el.bg(palette.on_surface.with_alpha(PRESET_IDLE_ALPHA).hsla()).text_color(palette.on_surface_variant.hsla()).hover(move |s| s.bg(hover.hsla())))
-                .child(crate::bidi::paragraph(tr(p.label)))
+                .child(div().min_w(px(0.0)).truncate().child(crate::bidi::paragraph(tr(p.label))))
                 .on_click(move |_, _, cx| {
                     if let Some(p) = ss::preset(key) {
                         mixer().apply_preset(p);
@@ -450,13 +457,13 @@ fn layer_card(index: usize, layer: Layer, level: f32, palette: &MandaraPalette, 
         .rounded(px(crate::style::concentric(radius, LAYER_RADIUS_INSET_PX)))
         .flex_1()
         .min_w(px(0.0))
-        .h(px(LAYER_H))
+        .h(px(layer_h()))
         .px(px(LAYER_PAD_X_PX))
         .py(px(LAYER_PAD_Y_PX))
         .flex()
         .flex_col()
         .justify_between()
-        .when(on, |el| el.bg(palette.surface_container.mix(tint, alpha(LAYER_ON_MIX, palette)).hsla()))
+        .when(on, |el| el.bg(palette.surface_container.tinted(tint, alpha(LAYER_ON_MIX, palette)).hsla()))
         .child(
             div()
                 .row()
@@ -473,11 +480,11 @@ fn layer_card(index: usize, layer: Layer, level: f32, palette: &MandaraPalette, 
                         .justify_center()
                         .child(glyph),
                 )
-                .child(div().flex_1().min_w(px(0.0)).text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).truncate().child(tr(layer.label())))
+                .child(div().flex_1().min_w(px(0.0)).text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).truncate().child(tr(layer.label())))
                 .child(
                     div()
                         .font_features(tabular_nums())
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(if on { tint.hsla() } else { palette.on_surface_variant.hsla() })
                         .child(percent_text(level)),
                 ),
@@ -554,7 +561,7 @@ fn timer(flash: &Flash, countdown: &mut Cached<(Lang, u64)>, palette: &MandaraPa
                 .items_center()
                 .gap(px(TIMER_GAP_PX))
                 .child(ring(left.as_secs_f32() / total.as_secs_f32().max(1.0), TIMER_RING_PX, TIMER_RING_STROKE_PX, accent, palette.on_surface.with_alpha(TIMER_TRACK_ALPHA)))
-                .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(stops))
+                .child(div().font_features(tabular_nums()).text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).child(stops))
                 .child(caption(tf("fades out over the last {n} s", &[("n", &ss::SLEEP_FADE.as_secs())]), palette))
                 .into_any_element()
         }
@@ -572,25 +579,25 @@ fn second_lasts(left: Duration) -> Duration {
 fn panel_height(error: bool) -> f32 {
     let rows = LAYERS.div_ceil(2) as f32;
     PAD * 2.0
-        + super::panel_fx::HEADER_H
+        + super::panel_fx::header_h()
         + GAP
         + PRESET_H
         + GAP
         + MASTER_H
         + GAP
-        + SECTION_H
+        + section_h()
         + SECTION_GAP
-        + rows * LAYER_H
+        + rows * layer_h()
         + (rows - 1.0) * LAYER_GAP
         + GAP
-        + SECTION_H
+        + section_h()
         + SECTION_GAP
         + TIMER_H
         + SECTION_GAP
         + TIMER_INFO_H
         + GAP
         + FOOTER_H
-        + if error { GAP + TIMER_INFO_H } else { 0.0 }
+        + if error { GAP + height(1) } else { 0.0 }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -679,8 +686,7 @@ impl View {
                 div().flex().flex_col().gap(px(SECTION_GAP)).child(section(t("SLEEP TIMER"), palette, None)).child(timer(&self.flash, &mut self.countdown.borrow_mut(), palette)),
             ))
             .when_some(error, |el, e| {
-                let coral = readable(palette.urgent_coral, palette);
-                el.child(div().h(px(GAP))).child(div().h(px(TIMER_INFO_H)).row().items_center().gap(px(ERROR_GAP_PX)).child(icon("alert", ERROR_ICON_PX, coral)).child(div().text_size(px(text::BODY_S)).text_color(coral.hsla()).truncate().child(e)))
+                el.child(div().h(px(GAP))).child(notice(Level::Error, e).fixed(1).draw(palette))
             })
             .child(div().h(px(GAP)))
             .child(reveal(p, 5, div().h(px(FOOTER_H)).flex().justify_center().child(caption(t("Synthesized live — no audio files · listed as Mandara Soundscapes"), palette).truncate())))

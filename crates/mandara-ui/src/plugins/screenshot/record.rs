@@ -17,6 +17,7 @@ use mandara_services::recording::plan;
 use mandara_services::recording::session::format_elapsed;
 use mandara_theme::MandaraPalette;
 
+use crate::components::notice::{Level, height as notice_height, notice};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{alpha, icon_button, list_row, metrics, reveal, text, toggle_tile, tokens};
@@ -32,8 +33,12 @@ const REC_DOT_PX: f32 = 9.0;
 const REC_GAP_PX: f32 = 6.0;
 /// Recent recordings listed in the panel.
 pub(super) const RECENT_SHOWN: usize = 3;
+/// Lines of what keeps the recorder from working.
+const PROBLEM_LINES: usize = 2;
 /// Height of a section title line in the panel.
-pub(super) const SECTION_H_PX: f32 = 18.0;
+pub(super) fn section_h_px() -> f32 {
+    crate::m3::or(18.0, 28.0)
+}
 /// Display chips: height and the icon buttons on recent rows.
 pub(super) const CHIP_H_PX: f32 = 26.0;
 const ROW_BUTTON_PX: f32 = 28.0;
@@ -58,6 +63,13 @@ pub(super) fn bar_chip(palette: &MandaraPalette, cx: &mut App) -> AnyElement {
     }
 }
 
+fn heading(words: &'static str, palette: &MandaraPalette) -> gpui::Div {
+    if crate::m3::on() {
+        return crate::m3::line(words, crate::m3::TITLE_SMALL, palette.primary).flex_none();
+    }
+    div().flex_none().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(words)
+}
+
 fn camera(palette: &MandaraPalette) -> AnyElement {
     div().flex().items_center().child(icon("camera", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface)).into_any_element()
 }
@@ -68,7 +80,7 @@ fn locked_tile(id: &'static str, icon_name: &'static str, label: String, reason:
         .id(id)
         .flex_1()
         .min_w(px(0.0))
-        .h(px(metrics::TILE_H))
+        .h(px(metrics::tile_h()))
         .px(px(tokens::MD))
         .rounded(px(crate::style::radius(tokens::LG)))
         .bg(palette.surface_container_high.hsla())
@@ -82,8 +94,8 @@ fn locked_tile(id: &'static str, icon_name: &'static str, label: String, reason:
                 .flex()
                 .flex_col()
                 .min_w(px(0.0))
-                .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).truncate().child(label))
-                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(reason)),
+                .child(div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).truncate().child(label))
+                .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(reason)),
         )
         .into_any_element()
 }
@@ -117,26 +129,24 @@ pub(super) fn section(p: &PanelCx, first: usize, palette: &MandaraPalette, cx: &
     let mut blocks = Vec::new();
     let mut height = 0.0;
     let gap = tokens::MD;
-    let info = summary(cx);
+    let (said, problem) = match summary(cx) {
+        Ok(said) => (Some(said), None),
+        Err(problem) => (None, Some(problem)),
+    };
     let title = div()
-        .h(px(SECTION_H_PX))
+        .h(px(section_h_px()))
         .row()
         .items_center()
         .justify_between()
         .gap(px(tokens::SM))
-        .child(div().flex_none().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Screen recording")))
-        .child(
-            div()
-                .min_w(px(0.0))
-                .text_size(px(text::LABEL))
-                .truncate()
-                .text_color(if info.is_ok() { palette.on_surface_variant.hsla() } else { palette.urgent_coral.hsla() })
-                .child(match info {
-                    Ok(s) | Err(s) => s,
-                }),
-        );
+        .child(heading(t("Screen recording"), palette))
+        .children(said.map(|said| div().min_w(px(0.0)).text_size(px(text::label())).truncate().text_color(palette.on_surface_variant.hsla()).child(said)));
     blocks.push(reveal(p, first, title));
-    height += SECTION_H_PX + gap;
+    height += section_h_px() + gap;
+    if let Some(problem) = problem {
+        blocks.push(reveal(p, first, notice(Level::Error, problem).fixed(PROBLEM_LINES).draw(palette)));
+        height += notice_height(PROBLEM_LINES) + gap;
+    }
 
     let Some(rec) = recorder::recorder(cx) else { return (blocks, height) };
     let (left, busy, active) = {
@@ -205,7 +215,7 @@ pub(super) fn section(p: &PanelCx, first: usize, palette: &MandaraPalette, cx: &
             .child(toggle_tile("rec-window", "window", t("Window"), Some(t("In focus").into()), false, palette, start(Source::Window)));
     }
     blocks.push(reveal(p, first + 1, row));
-    height += metrics::TILE_H + gap;
+    height += metrics::tile_h() + gap;
 
     // Several displays: which one "Record screen" takes.
     let outputs = crate::outputs::geometries(cx);
@@ -221,7 +231,7 @@ pub(super) fn section(p: &PanelCx, first: usize, palette: &MandaraPalette, cx: &
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .text_size(px(text::LABEL))
+                .text_size(px(text::label()))
                 .text_color(fg.hsla())
                 .bg(if on { palette.primary.hsla() } else { palette.surface_container_high.hsla() })
                 .hover(move |s| if on { s } else { s.bg(palette_hover(fg)) })
@@ -259,8 +269,8 @@ pub(super) fn recent(p: &PanelCx, index: usize, palette: &MandaraPalette, cx: &m
         return None;
     }
     let shown: Vec<Recent> = list.into_iter().take(RECENT_SHOWN).collect();
-    let height = SECTION_H_PX + tokens::XS + shown.len() as f32 * metrics::ROW_H + tokens::MD;
-    let mut col = div().flex().flex_col().gap(px(tokens::XS)).child(div().h(px(SECTION_H_PX)).row().items_center().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Recent recordings")));
+    let height = section_h_px() + tokens::XS + shown.len() as f32 * metrics::row_h() + tokens::MD;
+    let mut col = div().flex().flex_col().gap(px(tokens::XS)).child(div().h(px(section_h_px())).row().items_center().child(heading(t("Recent recordings"), palette)));
     let mut rows = div().flex().flex_col();
     let count = shown.len();
     for (i, r) in shown.into_iter().enumerate() {

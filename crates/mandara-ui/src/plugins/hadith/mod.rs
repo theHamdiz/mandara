@@ -966,14 +966,14 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
         .items_center()
         .gap(px(tokens::SM))
         .child(icon("hadith", SIDEBAR_ICON_PX, accent))
-        .child(div().flex_1().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Hadith of the day")))
-        .when_some(today_card.as_ref(), |el, c| el.child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(accent.hsla()).child(short_ref(c.collection, &c.reference))));
+        .child(div().flex_1().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Hadith of the day")))
+        .when_some(today_card.as_ref(), |el, c| el.child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(accent.hsla()).child(short_ref(c.collection, &c.reference))));
     // Whole, scrolling in the card when it is long; the reader (chain,
     // grades) is one link away.
     let body = today_card.map(|c| {
         use super::reading::{compact, link as reading_link};
         let arabic = (div().font_family(f.hadith.clone()).text_size(px(SIDEBAR_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right(), c.words.clone());
-        let meaning = c.meaning.clone().filter(|_| wants_meaning(&s)).map(|m| (div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()), m));
+        let meaning = c.meaning.clone().filter(|_| wants_meaning(&s)).map(|m| (div().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()), m));
         let open = {
             let (shared, key) = (shared.clone(), c.key.clone());
             reading_link("hadith-sidebar-open", t("Open in the reader"), link, move |cx| open_key(&shared, &key, cx))
@@ -984,7 +984,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
         div()
             .id("hadith-sidebar-get")
             .cursor_pointer()
-            .text_size(px(text::BODY_S))
+            .text_size(px(text::body_s()))
             .text_color(palette.on_surface_variant.hsla())
             .child(crate::bidi::paragraph(t("Download the library in the Hadith panel to read a hadith a day")))
             .on_click(|_, _, cx| open_panel(cx))
@@ -1005,8 +1005,8 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(t("Continue where you left off")))
-                    .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).truncate().child(citation(c, &r))),
+                    .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(t("Continue where you left off")))
+                    .child(div().text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).truncate().child(citation(c, &r))),
             )
             .child(icon(crate::bidi::dir_icon("chevron-right"), SIDEBAR_ICON_PX, palette.on_surface_variant))
             .on_click({

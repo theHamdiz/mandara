@@ -36,6 +36,7 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::{follow, follow_with, model_view};
+use crate::components::notice::{Level, notice};
 use crate::bidi::Bidi as _;
 use crate::card_drafts::TextDraft;
 use crate::icons::{any_icon, icon};
@@ -53,8 +54,6 @@ pub const SORT_KEY: &str = "sort";
 pub const BAR_COUNT_KEY: &str = "bar_count";
 pub const DEFAULT_SHOW_COMPLETED: bool = true;
 
-/// A visible keyboard rim distinguishes the retry control from its error text.
-const RETRY_RIM_PX: f32 = 2.0;
 
 /// Element-id namespaces of one list surface (static: no per-row
 /// `format!` on every render).
@@ -127,18 +126,30 @@ const REMOVE_PX: f32 = 24.0;
 const HEAD_ICON_PX: f32 = 16.0;
 const LIST_ROW_GAP_PX: f32 = 2.0;
 const EMPTY_PAD_Y_PX: f32 = 10.0;
+/// The empty panel's picture and words in Material.
+const M3_EMPTY_H_PX: f32 = 300.0;
 const MORE_PAD_X_PX: f32 = 6.0;
 const MORE_PAD_TOP_PX: f32 = 4.0;
 /// Block gap: a step above the small spacing.
-const BLOCK_GAP_PX: f32 = tokens::SM + 2.0;
+fn block_gap_px() -> f32 {
+    crate::m3::or(tokens::SM + 2.0, 12.0)
+}
 // List switcher chips.
-const CHIP_H_PX: f32 = 26.0;
+fn chip_h_px() -> f32 {
+    crate::m3::or(26.0, 32.0)
+}
 /// Room above and below the chips in their strip (the chevrons sit centred).
 const CHIP_STRIP_PAD_PX: f32 = 4.0;
-const CHIP_PAD_X_PX: f32 = 10.0;
-const CHIP_GAP_PX: f32 = 6.0;
+fn chip_pad_x_px() -> f32 {
+    crate::m3::or(10.0, 12.0)
+}
+fn chip_gap_px() -> f32 {
+    crate::m3::or(6.0, 8.0)
+}
 const CHIP_DOT_PX: f32 = 8.0;
-const CHIP_ICON_PX: f32 = 13.0;
+fn chip_icon_px() -> f32 {
+    crate::m3::or(13.0, 18.0)
+}
 const CHIP_IDLE_ALPHA: f32 = 0.06;
 const CHIP_ACTIVE_ALPHA: f32 = 0.2;
 const CHIP_COUNT_ALPHA: f32 = 0.75;
@@ -151,7 +162,9 @@ const FOLD_ICON_PX: f32 = 12.0;
 const MENU_PAD_PX: f32 = 10.0;
 const MENU_RADIUS_PX: f32 = 12.0;
 const MENU_BG_ALPHA: f32 = 0.05;
-const MENU_BUTTON_H_PX: f32 = 26.0;
+fn menu_button_h_px() -> f32 {
+    crate::m3::or(26.0, 32.0)
+}
 const MENU_BUTTON_PAD_X_PX: f32 = 10.0;
 const SWATCH_PX: f32 = 20.0;
 const SWATCH_RING_PX: f32 = 2.0;
@@ -163,8 +176,12 @@ const MIN_SWATCH_CHROMA: f32 = 0.11;
 pub const DEFAULT_PANEL_ROWS: i64 = 14;
 pub const DEFAULT_CARD_ROWS: i64 = 8;
 pub const ROWS_RANGE: (i64, i64) = (3, 30);
-const PANEL_W_PX: f32 = 380.0;
-const PANEL_H_PX: f32 = 520.0;
+fn panel_w_px() -> f32 {
+    crate::m3::or(380.0, 412.0)
+}
+fn panel_h_px() -> f32 {
+    crate::m3::or(520.0, 560.0)
+}
 /// Bar chip.
 const BAR_GAP_PX: f32 = 5.0;
 const BAR_ICON_PX: f32 = 15.0;
@@ -299,6 +316,17 @@ fn keep_drafts(view: &gpui::AnyView, card: PanelCx, ui: Ui, field: Entity<TextFi
     });
 }
 
+/// A list panel's title, after its icon (Material heads panels by title
+/// alone).
+pub(super) fn head_title(name: &'static str, title: &'static str, palette: &MandaraPalette) -> impl Iterator<Item = gpui::Div> {
+    let (mark, title) = if crate::m3::on() {
+        (None, crate::m3::line(title, crate::m3::TITLE_LARGE, palette.on_surface))
+    } else {
+        (Some(div().flex_none().child(icon(name, HEAD_ICON_PX, palette.primary))), div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(title))
+    };
+    mark.into_iter().chain([title.flex_1()])
+}
+
 /// Re-renders every to-do surface (their UI state lives outside GPUI).
 fn refresh(cx: &mut App) {
     productivity(cx).update(cx, |_, cx| cx.notify());
@@ -321,14 +349,14 @@ struct DragTask {
 impl Render for DragTask {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-            .h(px(CHIP_H_PX))
-            .px(px(CHIP_PAD_X_PX))
+            .h(px(chip_h_px()))
+            .px(px(chip_pad_x_px()))
             .rounded_full()
             .flex()
             .items_center()
             .bg(self.bg.hsla())
             .text_color(self.fg.hsla())
-            .text_size(px(text::BODY_S))
+            .text_size(px(text::body_s()))
             .shadow_lg()
             .child(self.text.clone())
     }
@@ -378,7 +406,7 @@ fn row(t: &Todo, palette: &MandaraPalette, ids: &'static Ids, ui: &Ui) -> AnyEle
                 .flex_1()
                 .min_w(px(0.0))
                 .py(px(TEXT_PAD_Y_PX))
-                .text_size(px(text::BODY))
+                .text_size(px(text::body()))
                 .line_height(px(TEXT_LINE_PX))
                 .text_start()
                 .when(done, |el| el.line_through().text_color(palette.on_surface_variant.with_alpha(DONE_ALPHA).hsla()))
@@ -411,24 +439,29 @@ fn chip(list: Option<&TodoList>, count: usize, active: bool, palette: &MandaraPa
         None => div().id(ids.chip_all),
     };
     let marker = match list.and_then(|l| l.icon.as_deref()) {
-        Some(ic) => any_icon(ic, CHIP_ICON_PX, tint).into_any_element(),
+        Some(ic) => any_icon(ic, chip_icon_px(), tint).into_any_element(),
         None if list.is_some() => div().size(px(CHIP_DOT_PX)).flex_none().rounded_full().bg(tint.hsla()).into_any_element(),
-        None => icon("list-check", CHIP_ICON_PX, tint).into_any_element(),
+        None => icon("list-check", chip_icon_px(), tint).into_any_element(),
     };
     let ui_menu = ui.clone();
-    el.h(px(CHIP_H_PX))
-        .px(px(CHIP_PAD_X_PX))
+    el.h(px(chip_h_px()))
+        .px(px(chip_pad_x_px()))
         .flex_none()
-        .rounded_full()
         .row()
         .items_center()
-        .gap(px(CHIP_GAP_PX))
+        .gap(px(chip_gap_px()))
         .cursor_pointer()
-        .text_size(px(text::BODY_S))
-        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-        .bg(if active { tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla() } else { palette.on_surface.with_alpha(CHIP_IDLE_ALPHA).hsla() })
-        .text_color(if active { palette.on_surface.hsla() } else { palette.on_surface_variant.hsla() })
-        .hover(|s| s.bg(tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla()))
+        .map(|el| {
+            if crate::m3::on() {
+                return crate::m3::filter_chip(el, active, palette);
+            }
+            el.rounded_full()
+                .text_size(px(text::body_s()))
+                .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                .bg(if active { tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla() } else { palette.on_surface.with_alpha(CHIP_IDLE_ALPHA).hsla() })
+                .text_color(if active { palette.on_surface.hsla() } else { palette.on_surface_variant.hsla() })
+                .hover(|s| s.bg(tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla()))
+        })
         .child(marker)
         .child(label)
         .when(count > 0, |el| {
@@ -461,12 +494,12 @@ fn chip(list: Option<&TodoList>, count: usize, active: bool, palette: &MandaraPa
 fn menu_button(id: (&'static str, u64), label: &'static str, color: Color, palette: &MandaraPalette, on: impl Fn(&mut App) + 'static) -> AnyElement {
     use crate::components::buttons::{Ink, designed};
     let (fill, hover) = (palette.on_surface.with_alpha(CHIP_IDLE_ALPHA), color.with_alpha(CHIP_ACTIVE_ALPHA));
-    let el = div().id(id).h(px(MENU_BUTTON_H_PX)).px(px(MENU_BUTTON_PAD_X_PX));
-    designed(el, id, MENU_BUTTON_H_PX, false, Ink { bg: Some(fill), hover, outline: None }, Some(palette), |el| el.rounded_full().bg(fill.hsla()).hover(move |s| s.bg(hover.hsla())))
+    let el = div().id(id).h(px(menu_button_h_px())).px(px(MENU_BUTTON_PAD_X_PX));
+    designed(el, id, menu_button_h_px(), false, Ink { bg: Some(fill), hover, outline: None }, Some(palette), |el| el.rounded_full().bg(fill.hsla()).hover(move |s| s.bg(hover.hsla())))
         .row()
         .items_center()
         .cursor_pointer()
-        .text_size(px(text::BODY_S))
+        .text_size(px(text::body_s()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(color.hsla())
         .child(mandara_i18n::t(label))
@@ -502,7 +535,7 @@ fn menu(m: Menu, book: &TodoBook, palette: &MandaraPalette, ids: &'static Ids, u
         let ui = ui.clone();
         icon_button((ids.menu, btn::CLOSE), "close", REMOVE_PX, palette.on_surface_variant, None, move |_, cx| set_ui(&ui, cx, |u| u.menu = None))
     };
-    let title = |s: String| div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).child(s);
+    let title = |s: String| div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).child(s);
     let _ = window;
     match m {
         Menu::List { id, confirm } => {
@@ -530,7 +563,7 @@ fn menu(m: Menu, book: &TodoBook, palette: &MandaraPalette, ids: &'static Ids, u
                     let ui = ui.clone();
                     move |cx: &mut App| set_ui(&ui, cx, |u| u.menu = Some(Menu::List { id, confirm: false }))
                 };
-                let mut buttons = div().row().flex_wrap().gap(px(CHIP_GAP_PX));
+                let mut buttons = div().row().flex_wrap().gap(px(chip_gap_px()));
                 if tasks > 0 {
                     buttons = buttons
                         .child(menu_button((ids.menu, btn::TO_INBOX), mandara_i18n::tk("Move tasks to Inbox"), palette.primary, palette, del(OnDelete::MoveToInbox)))
@@ -539,7 +572,7 @@ fn menu(m: Menu, book: &TodoBook, palette: &MandaraPalette, ids: &'static Ids, u
                     buttons = buttons.child(menu_button((ids.menu, btn::DELETE_TASKS), mandara_i18n::tk("Delete"), palette.urgent_coral, palette, del(OnDelete::DeleteTasks)));
                 }
                 buttons = buttons.child(menu_button((ids.menu, btn::CANCEL), mandara_i18n::tk("Cancel"), palette.on_surface_variant, palette, cancel));
-                return Some(shell.child(head).child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(ask)).child(buttons).into_any_element());
+                return Some(shell.child(head).child(div().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(ask)).child(buttons).into_any_element());
             }
             let rename = {
                 let (ui, field, name) = (ui.clone(), name_field.clone(), list.name.clone());
@@ -558,7 +591,7 @@ fn menu(m: Menu, book: &TodoBook, palette: &MandaraPalette, ids: &'static Ids, u
                     })
                 }
             };
-            let mut buttons = div().row().flex_wrap().gap(px(CHIP_GAP_PX)).child(menu_button((ids.menu, btn::RENAME), mandara_i18n::tk("Rename"), palette.on_surface, palette, rename));
+            let mut buttons = div().row().flex_wrap().gap(px(chip_gap_px())).child(menu_button((ids.menu, btn::RENAME), mandara_i18n::tk("Rename"), palette.on_surface, palette, rename));
             if pos > 0 {
                 buttons = buttons.child(menu_button((ids.menu, btn::LEFT), mandara_i18n::tk("Move left"), palette.on_surface, palette, shift(pos - 1)));
             }
@@ -591,7 +624,7 @@ fn menu(m: Menu, book: &TodoBook, palette: &MandaraPalette, ids: &'static Ids, u
                         })
                     })
             });
-            Some(shell.child(head).child(buttons).child(div().row().flex_wrap().gap(px(CHIP_GAP_PX)).children(swatches)).into_any_element())
+            Some(shell.child(head).child(buttons).child(div().row().flex_wrap().gap(px(chip_gap_px())).children(swatches)).into_any_element())
         }
         Menu::Task(task) => {
             let t = book.todos.iter().find(|t| t.id == task)?;
@@ -600,14 +633,14 @@ fn menu(m: Menu, book: &TodoBook, palette: &MandaraPalette, ids: &'static Ids, u
                 let (lid, tint, ui) = (l.id, list_color(palette, l), ui.clone());
                 div()
                     .id((ids.move_to, lid))
-                    .h(px(CHIP_H_PX))
-                    .px(px(CHIP_PAD_X_PX))
+                    .h(px(chip_h_px()))
+                    .px(px(chip_pad_x_px()))
                     .rounded_full()
                     .row()
                     .items_center()
-                    .gap(px(CHIP_GAP_PX))
+                    .gap(px(chip_gap_px()))
                     .cursor_pointer()
-                    .text_size(px(text::BODY_S))
+                    .text_size(px(text::body_s()))
                     .bg(palette.on_surface.with_alpha(CHIP_IDLE_ALPHA).hsla())
                     .hover(|s| s.bg(tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla()))
                     .child(div().size(px(CHIP_DOT_PX)).rounded_full().bg(tint.hsla()))
@@ -628,7 +661,7 @@ fn menu(m: Menu, book: &TodoBook, palette: &MandaraPalette, ids: &'static Ids, u
                     set_ui(&ui, cx, |u| u.menu = None);
                 })
             };
-            Some(shell.child(head).child(div().row().flex_wrap().gap(px(CHIP_GAP_PX)).children(targets).child(delete)).into_any_element())
+            Some(shell.child(head).child(div().row().flex_wrap().gap(px(chip_gap_px())).children(targets).child(delete)).into_any_element())
         }
     }
 }
@@ -644,7 +677,7 @@ fn fold(list: &TodoList, done: usize, palette: &MandaraPalette, ids: &'static Id
         .items_center()
         .gap(px(tokens::XS))
         .cursor_pointer()
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .text_color(palette.on_surface_variant.hsla())
         .child(icon(if open { "minus" } else { "plus" }, FOLD_ICON_PX, palette.on_surface_variant))
         .child(mandara_i18n::tf("Completed ({count})", &[("count", &done)]))
@@ -700,14 +733,13 @@ fn list(p: &Productivity, ui: &Ui, field: &Entity<TextField>, name_field: &Entit
         .row()
         .items_center()
         .gap(px(tokens::SM))
-        .child(icon("list-check", HEAD_ICON_PX, palette.primary))
-        .child(div().flex_1().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("To-do")))
-        .child(div().text_size(px(text::LABEL)).font_features(crate::fonts::tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(if open == 0 { mandara_i18n::t("All done").to_string() } else { mandara_i18n::tf("{count} open", &[("count", &open)]) }))
+        .children(head_title("list-check", mandara_i18n::t("To-do"), palette))
+        .child(div().text_size(px(text::label())).font_features(crate::fonts::tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(if open == 0 { mandara_i18n::t("All done").to_string() } else { mandara_i18n::tf("{count} open", &[("count", &open)]) }))
         .when(done > 0, |el| {
             el.child(
                 div()
                     .id(ids.clear)
-                    .text_size(px(text::LABEL))
+                    .text_size(px(text::label()))
                     .cursor_pointer()
                     .text_color(palette.primary.hsla())
                     .child(mandara_i18n::t("Clear done"))
@@ -730,7 +762,7 @@ fn list(p: &Productivity, ui: &Ui, field: &Entity<TextField>, name_field: &Entit
         chips.push(
             div()
                 .id(ids.chip_new)
-                .child(icon_button((ids.chip_new, 0u64), "plus", CHIP_H_PX, palette.on_surface_variant, Some(palette.on_surface.with_alpha(CHIP_IDLE_ALPHA)), move |window, cx| {
+                .child(icon_button((ids.chip_new, 0u64), "plus", chip_h_px(), palette.on_surface_variant, Some(palette.on_surface.with_alpha(CHIP_IDLE_ALPHA)), move |window, cx| {
                     nf.update(cx, |f, cx| {
                         f.set("");
                         f.focus(window, cx);
@@ -744,7 +776,7 @@ fn list(p: &Productivity, ui: &Ui, field: &Entity<TextField>, name_field: &Entit
         );
     }
     let strip = ui.borrow().chips.clone();
-    let switcher = strip.with_chevrons(ids.chips, strip.row(ids.chips).items_center().gap(px(CHIP_GAP_PX)).children(chips), CHIP_H_PX + CHIP_STRIP_PAD_PX, palette);
+    let switcher = strip.with_chevrons(ids.chips, strip.row(ids.chips).items_center().gap(px(chip_gap_px())).children(chips), chip_h_px() + CHIP_STRIP_PAD_PX, palette);
     let name_row = naming.map(|_| div().child(name_field.clone()));
     let menu_el = state.menu.and_then(|m| menu(m, book, palette, ids, ui, window, name_field));
     drop(state);
@@ -772,9 +804,9 @@ fn list(p: &Productivity, ui: &Ui, field: &Entity<TextField>, name_field: &Entit
                         .pt(px(SECTION_PAD_TOP_PX))
                         .row()
                         .items_center()
-                        .gap(px(CHIP_GAP_PX))
+                        .gap(px(chip_gap_px()))
                         .cursor_pointer()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(palette.on_surface_variant.hsla())
                         .child(div().size(px(SECTION_DOT_PX)).rounded_full().bg(tint.hsla()))
@@ -793,28 +825,14 @@ fn list(p: &Productivity, ui: &Ui, field: &Entity<TextField>, name_field: &Entit
         .flex_col()
         .gap(px(LIST_ROW_GAP_PX))
         .children(rows)
-        .when(empty, |el| {
-            el.child(div().py(px(EMPTY_PAD_Y_PX)).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Nothing on your list. Type a task and press Enter.")))
+        .when(empty && crate::m3::on() && reveal_cx.is_some(), |el| el.child(super::panel_fx::empty_state("list-check", mandara_i18n::t("All done"), mandara_i18n::t("Nothing on your list. Type a task and press Enter."), M3_EMPTY_H_PX, palette)))
+        .when(empty && !(crate::m3::on() && reveal_cx.is_some()), |el| {
+            el.child(div().py(px(EMPTY_PAD_Y_PX)).text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("Nothing on your list. Type a task and press Enter.")))
         })
-        .when(hidden > 0, |el| el.child(div().px(px(MORE_PAD_X_PX)).pt(px(MORE_PAD_TOP_PX)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::tf("+{count} more", &[("count", &hidden)]))));
+        .when(hidden > 0, |el| el.child(div().px(px(MORE_PAD_X_PX)).pt(px(MORE_PAD_TOP_PX)).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::tf("+{count} more", &[("count", &hidden)]))));
     let mut blocks: Vec<AnyElement> = vec![head.into_any_element(), switcher.into_any_element()];
     if let Some(error) = &p.todo_error {
-        let focus_color = palette.primary.hsla();
-        blocks.push(div().flex().flex_col().gap(px(tokens::XS))
-            .child(div().text_color(palette.urgent_coral.hsla()).child(mandara_i18n::tf("Couldn't save: {error}", &[("error", error)])))
-            .child(div().id(ids.retry).tab_index(0).role(gpui::accesskit::Role::Button)
-                .aria_label(mandara_i18n::t("Try again")).cursor_pointer().rounded(px(tokens::SM)).p(px(tokens::XS))
-                .border(px(RETRY_RIM_PX)).border_color(palette.surface_container.hsla())
-                .focus_visible(move |style| style.border_color(focus_color))
-                .text_color(palette.primary.hsla()).child(mandara_i18n::t("Try again"))
-                .on_click(|_, _, cx| productivity(cx).update(cx, |p, cx| p.retry_todos(cx)))
-                .on_key_down(|event, _, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        cx.stop_propagation();
-                        productivity(cx).update(cx, |p, cx| p.retry_todos(cx));
-                    }
-                }))
-            .into_any_element());
+        blocks.push(notice(Level::Error, mandara_i18n::tf("Couldn't save: {error}", &[("error", error)])).action(ids.retry, mandara_i18n::t("Try again"), |_, cx| productivity(cx).update(cx, |p, cx| p.retry_todos(cx))).draw(palette).into_any_element());
     }
     blocks.extend(name_row.map(IntoElement::into_any_element));
     blocks.extend(menu_el);
@@ -823,7 +841,7 @@ fn list(p: &Productivity, ui: &Ui, field: &Entity<TextField>, name_field: &Entit
     div()
         .flex()
         .flex_col()
-        .gap(px(BLOCK_GAP_PX))
+        .gap(px(block_gap_px()))
         .children(blocks.into_iter().enumerate().map(|(i, b)| match reveal_cx {
             Some(r) => reveal(r, i, b),
             None => b,
@@ -883,7 +901,7 @@ fn name_input(ui: &Ui, cx: &mut App) -> Entity<TextField> {
 
 /// One surface (card or panel) of the to-do list. A sidebar card's build
 /// (`drafts`: its context) keeps what was typed across the sidebar's close.
-fn surface(rows_key: &'static str, rows_default: i64, ids: &'static Ids, in_card: bool, reveal_cx: Option<PanelCx>, drafts: Option<PanelCx>, window: &mut Window, cx: &mut App) -> gpui::AnyView {
+fn surface(rows_key: &'static str, rows_default: i64, ids: &'static Ids, in_card: bool, reveal_cx: Option<PanelCx>, drafts: Option<PanelCx>, fitted: Option<Rc<Cell<gpui::Size<gpui::Pixels>>>>, window: &mut Window, cx: &mut App) -> gpui::AnyView {
     let ui: Ui = Rc::default();
     let field = task_input(cx);
     let name_field = name_input(&ui, cx);
@@ -891,6 +909,9 @@ fn surface(rows_key: &'static str, rows_default: i64, ids: &'static Ids, in_card
     let view = model_view(
         None,
         move |palette, window, cx| {
+            if let Some(cell) = &fitted {
+                super::extras::fit(cell, panel_w_px(), panel_h_px());
+            }
             let prefs = prefs(cx, rows_key, rows_default);
             let p = productivity(cx).read(cx);
             let body = list(p, &ui, &field, &name_field, palette, prefs, ids, reveal_cx.as_ref(), window);
@@ -973,11 +994,12 @@ pub fn register(r: &mut PluginRegistry) {
         follow_with(&bar, &model, move |model, cx| {
             shown.get() != Some(model.read(cx).open_todos(bar_filter(cx)))
         }, cx);
-        let panel = surface("panel_rows", DEFAULT_PANEL_ROWS, &PANEL_IDS, false, Some(panel_cx.clone()), None, window, cx);
-        let sidebar = surface("card_rows", DEFAULT_CARD_ROWS, &CARD_IDS, true, None, panel_cx.is_card().then(|| panel_cx.clone()), window, cx);
+        let cell = Rc::new(Cell::new(size(px(panel_w_px()), px(panel_h_px()))));
+        let panel = surface("panel_rows", DEFAULT_PANEL_ROWS, &PANEL_IDS, false, Some(panel_cx.clone()), None, Some(cell.clone()), window, cx);
+        let sidebar = surface("card_rows", DEFAULT_CARD_ROWS, &CARD_IDS, true, None, panel_cx.is_card().then(|| panel_cx.clone()), None, window, cx);
         PluginInstance {
             bar: Some(bar),
-            panel: Some(PanelSpec { view: panel, size: Rc::new(Cell::new(size(px(PANEL_W_PX), px(PANEL_H_PX)))) }),
+            panel: Some(PanelSpec { view: panel, size: cell }),
             sidebar: Some(sidebar),
             ..PluginInstance::empty()
         }

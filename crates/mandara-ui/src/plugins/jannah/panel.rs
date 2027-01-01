@@ -25,11 +25,11 @@ use mandara_services::jannah::paths::{PATHS, Path, PathGroup};
 use mandara_services::jannah::Collection;
 use mandara_theme::{Color, MandaraPalette};
 
-use super::super::extras::{CONTROL_H, Flash, Segment, caption, search_box, segmented, toast};
+use super::super::extras::{control_h, Flash, Segment, caption, search_box, section_tabs, tabs_h, toast};
 use super::super::model_view;
 use super::super::plugin_lang::digits;
 use super::super::reading;
-use super::super::panel_fx::{HEADER_H, PanelShape, alpha, empty_state, glass_card, glow, header, pill_button, readable, rim, section, wash, WASH_SOFT};
+use super::super::panel_fx::{header_h, PanelShape, alpha, empty_state, glass_card, glow, header, pill_button, readable, rim, section, wash, WASH_SOFT};
 use super::art;
 use super::{ARABIC_LINE_EM, Fetch, Shared, arabic_ui, chip_text, ensure_meanings, ensure_timer, gold, line_em, meaning_of, model, open_link, settings, toggle_saved, wants_meaning};
 use crate::bidi::Bidi as _;
@@ -44,7 +44,9 @@ const PANEL_W: f32 = 440.0;
 const PAD: f32 = 14.0;
 const GAP: f32 = 12.0;
 /// Everything above the body: padding, header, tabs and their gaps.
-const CHROME_H: f32 = PAD * 2.0 + HEADER_H + GAP + CONTROL_H + GAP;
+fn chrome_h() -> f32 {
+    PAD * 2.0 + header_h() + GAP + tabs_h(5) + GAP
+}
 /// The body springs to its content between these heights.
 const BODY_MIN: f32 = 150.0;
 const BODY_MAX: f32 = 600.0;
@@ -240,7 +242,7 @@ pub(super) fn build(p: PanelCx, window: &mut Window, cx: &mut App) -> PanelSpec 
     let shared = model(cx);
     let views = shared.borrow().views.clone();
     let field = cx.new(|cx| TextField::new(String::new(), t("Search Arabic or meaning…"), true, Rc::new(move |_, _, cx| views.notify(cx)), cx));
-    let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(CHROME_H + BODY_GUESS))));
+    let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(chrome_h() + BODY_GUESS))));
     let ui = Rc::new(RefCell::new(Ui { tab: Tab::Today, stack: Vec::new(), theme: None, collection: None, searched: None, search_gen: 0, slide: None, glow: None, step_peek: 0, flash: Flash::default(), share: super::super::design_share::View::new(p.clone()), chips_q: Default::default(), chips_h: Default::default() }));
     let view = View { p, field, ui, size: size_cell.clone(), listed: RefCell::default() };
     PanelSpec { view: model_view(None, super::plugin_lang::in_language(super::own_lang, move |palette, window, cx| view.render(palette, window, cx)), window, cx), size: size_cell }
@@ -300,7 +302,7 @@ impl View {
                     }),
                 }
             };
-            segmented(
+            section_tabs(
                 "jannah-tabs",
                 vec![seg(tk("Today"), "sun", Tab::Today), seg(tk("Paths"), "leaf", Tab::Paths), seg(tk("Qur'an"), "book", Tab::Quran), seg(tk("Hadith"), "note", Tab::Hadith), seg(tk("Favorites"), "heart", Tab::Saved)],
                 palette,
@@ -323,7 +325,7 @@ impl View {
             move |bounds, _, _| {
                 let content = f32::from(bounds.size.height);
                 let body = if fixed { content } else { content.clamp(BODY_MIN, BODY_MAX) };
-                let height = CHROME_H + body;
+                let height = chrome_h() + body;
                 if (f32::from(size_cell.get().height) - height).abs() > SIZE_EPSILON_PX {
                     size_cell.set(size(px(PANEL_W), px(height)));
                 }
@@ -380,7 +382,7 @@ impl View {
         let chips = filter_chips(c, quran);
         let count = rows.len();
         let body: AnyElement = if list_ids.is_empty() && !pending {
-            empty_state(if quran { "book" } else { "note" }, t("Nothing matches"), t("Try other words or another theme"), LIST_H - CHIPS_H - CONTROL_H - GAP * 2.0, palette).into_any_element()
+            empty_state(if quran { "book" } else { "note" }, t("Nothing matches"), t("Try other words or another theme"), LIST_H - CHIPS_H - control_h() - GAP * 2.0, palette).into_any_element()
         } else {
             let (palette, shared, ui, scripture) = (palette.clone(), c.shared.clone(), c.ui.clone(), c.scripture.clone());
             // Rows are built at layout, outside the render's language scope.
@@ -403,7 +405,7 @@ impl View {
                     })
                     .collect::<Vec<_>>()
             })
-            .h(px(LIST_H - CHIPS_H - CONTROL_H - GAP * 2.0))
+            .h(px(LIST_H - CHIPS_H - control_h() - GAP * 2.0))
             .w_full()
             .into_any_element()
         };
@@ -682,7 +684,7 @@ fn meaning_block(m: &meanings::Meaning, page: &reading::Page, palette: &MandaraP
                 .row()
                 .items_center()
                 .gap(px(tokens::XS))
-                .child(icon("info", text::LABEL, palette.on_surface_variant))
+                .child(icon("info", text::label(), palette.on_surface_variant))
                 .child(caption(t("AI rendering of the meaning"), palette))
                 .into_any_element(),
         )
@@ -697,7 +699,7 @@ fn meaning_block(m: &meanings::Meaning, page: &reading::Page, palette: &MandaraP
         .flex_col()
         .items_center()
         .gap(px(tokens::XS))
-        .child(page.then(div().w_full().text_center().text_size(px(text::BODY)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface.hsla()).child(page.paragraph(&m.text))))
+        .child(page.then(div().w_full().text_center().text_size(px(text::body())).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface.hsla()).child(page.paragraph(&m.text))))
         .when_some(foot, |el, f| el.child(f))
         .into_any_element()
 }
@@ -717,7 +719,7 @@ fn meaning_status(c: &Ctx, fetch: &Fetch, palette: &MandaraPalette) -> AnyElemen
                     div()
                         .id("jannah-retry")
                         .cursor_pointer()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(readable(palette.primary, palette).hsla())
                         .child(t("Try again"))
@@ -750,7 +752,7 @@ fn reference_row(c: &Ctx, item: &Item, meaning: Option<meanings::Meaning>, saved
         .bg(g.with_alpha(alpha(CHIP_FILL, palette)).hsla())
         .row()
         .items_center()
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .font_weight(FontWeight::SEMIBOLD)
         .font_features(tabular_nums())
         .text_color(g.hsla())
@@ -830,9 +832,9 @@ fn step_card(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
     let (_, group) = catalog::group_label(&p.group);
     let evidence = evidence_text(c, p).map(|(item, text_, is_arabic, reference)| {
         let style = if is_arabic {
-            div().font_family(c.scripture.clone()).text_size(px(text::BODY + 2.0)).line_height(gpui::relative(line_em(&text_))).text_right()
+            div().font_family(c.scripture.clone()).text_size(px(text::body() + 2.0)).line_height(gpui::relative(line_em(&text_))).text_right()
         } else {
-            div().text_size(px(text::BODY_S)).text_color(palette.on_surface.hsla())
+            div().text_size(px(text::body_s())).text_color(palette.on_surface.hsla())
         };
         let ids: Rc<[ItemId]> = catalog::evidence(p).into();
         let at = ids.iter().position(|x| *x == item.id).unwrap_or_default();
@@ -862,8 +864,8 @@ fn step_card(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
             .row()
             .items_center()
             .gap(px(tokens::SM))
-            .child(check(true, CONTROL_H - tokens::SM, palette))
-            .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(g.hsla()).child(t("May Allah accept it from you")))
+            .child(check(true, control_h() - tokens::SM, palette))
+            .child(div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).text_color(g.hsla()).child(t("May Allah accept it from you")))
             .into_any_element()
     } else {
         let (ui, shared) = (c.ui.clone(), c.shared.clone());
@@ -897,15 +899,15 @@ fn step_card(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
                 .row()
                 .items_center()
                 .justify_between()
-                .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::BOLD).text_color(g.hsla()).child(if peek == 0 {
-                    t("TODAY'S STEP").to_string()
+                .child(div().text_size(px(text::label())).font_weight(FontWeight::BOLD).text_color(g.hsla()).child(if peek == 0 {
+                    crate::m3::label(t("TODAY'S STEP"))
                 } else {
-                    digits(tf("STEP FOR {date}", &[("date", &super::plugin_lang::caps(&super::plugin_lang::date(peeked, tk("%a %-d %b"))))]))
+                    digits(crate::m3::label_with("STEP FOR {date}", "date", &super::plugin_lang::date(peeked, tk("%a %-d %b")), super::plugin_lang::caps)).into()
                 }))
                 .child(caption(t(group), palette)),
         )
-        .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).child(t(p.title)))
-        .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(t(p.line))))
+        .child(div().text_size(px(text::title())).font_weight(FontWeight::SEMIBOLD).child(t(p.title)))
+        .child(div().text_size(px(text::body_s())).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(t(p.line))))
         .when_some(evidence, |el, (words, reference)| el.child(div().pad_start(px(tokens::SM)).flex().flex_col().gap(px(LINE_GAP)).child(caption(reference, palette)).child(words)))
         .child(div().pt(px(tokens::XS)).child(action))
         .child(peek_bar(c, "jannah-step-peek", peek, t("Peek at the coming days' steps"), |u| &mut u.step_peek))
@@ -963,8 +965,8 @@ fn paths(c: &Ctx) -> AnyElement {
                         .min_w(px(0.0))
                         .flex()
                         .flex_col()
-                        .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(t(p.title)))
-                        .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).clamp_text(2).child(crate::bidi::paragraph(t(p.line)))),
+                        .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(t(p.title)))
+                        .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).clamp_text(2).child(crate::bidi::paragraph(t(p.line)))),
                 )
                 .child(icon(crate::bidi::dir_icon("chevron-right"), PATH_ICON, palette.on_surface_variant))
                 .on_click(move |_, _, cx| {
@@ -1018,15 +1020,15 @@ fn surah_head(n: u16, count: usize, palette: &MandaraPalette, scripture: &Shared
         .items_end()
         .pb(px(tokens::SM))
         .gap(px(tokens::MD))
-        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::BOLD).font_features(tabular_nums()).text_color(g.hsla()).child(digits(n.to_string())))
+        .child(div().text_size(px(text::label())).font_weight(FontWeight::BOLD).font_features(tabular_nums()).text_color(g.hsla()).child(digits(n.to_string())))
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(name))
-                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(if arabic_ui() { digits(verses) } else { format!("{meaning} · {verses}") })),
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).truncate().child(name))
+                .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(if arabic_ui() { digits(verses) } else { format!("{meaning} · {verses}") })),
         )
         .when_some(arabic, |el, arabic| el.child(div().font_family(scripture.clone()).text_size(px(HEAD_ARABIC_PX)).text_color(g.hsla()).child(arabic)))
         .into_any_element()
@@ -1049,8 +1051,8 @@ fn collection_head(col: Collection, count: usize, palette: &MandaraPalette, scri
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(t(name)))
-                .child(div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(digits(tn("1 hadith", "{n} hadith", count, &[("n", &count)])))),
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(t(name)))
+                .child(div().text_size(px(text::label())).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(digits(tn("1 hadith", "{n} hadith", count, &[("n", &count)])))),
         )
         .when(!arabic_ui(), |el| el.child(div().font_family(scripture.clone()).text_size(px(HEAD_ARABIC_PX)).text_color(g.hsla()).child(arabic)))
         .into_any_element()
@@ -1098,8 +1100,8 @@ fn item_row(
                 .row()
                 .items_center()
                 .gap(px(tokens::SM))
-                .child(div().flex_none().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(g.hsla()).child(catalog::reference(item, arabic_ui())))
-                .when_some(meaning, |el, mm| el.child(div().flex_1().min_w(px(0.0)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(mm))),
+                .child(div().flex_none().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(g.hsla()).child(catalog::reference(item, arabic_ui())))
+                .when_some(meaning, |el, mm| el.child(div().flex_1().min_w(px(0.0)).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).truncate().child(mm))),
         )
         .on_click(move |_, _, cx| {
             ui.borrow_mut().stack.push(Sheet::Reader { list: list.clone(), at });
@@ -1128,7 +1130,7 @@ fn filter_chips(c: &Ctx, quran: bool) -> AnyElement {
             .cursor_pointer()
             .flex()
             .items_center()
-            .text_size(px(text::LABEL))
+            .text_size(px(text::label()))
             .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .when(active, |el| el.bg(g.with_alpha(alpha(CHIP_FILL, palette)).hsla()).text_color(g.hsla()))
             .when(!active, |el| el.bg(wash(WASH_SOFT, palette).hsla()).text_color(palette.on_surface_variant.hsla()))
@@ -1202,7 +1204,7 @@ fn sheet_head(c: &Ctx, title: SharedString, trailing: Option<AnyElement>) -> Any
             ui.borrow_mut().stack.pop();
             refresh(&shared, cx);
         }))
-        .child(div().flex_1().min_w(px(0.0)).text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).truncate().child(title))
+        .child(div().flex_1().min_w(px(0.0)).text_size(px(text::title())).font_weight(FontWeight::SEMIBOLD).truncate().child(title))
         .when_some(trailing, |el, t_| el.child(t_))
         .into_any_element()
 }
@@ -1283,7 +1285,7 @@ fn path_sheet(c: &Ctx, p: &'static Path) -> AnyElement {
                 .flex_col()
                 .gap(px(tokens::SM))
                 .child(div().row().items_center().gap(px(tokens::SM)).child(icon(group_icon(&p.group), PATH_ICON, g)).child(caption(t(group), palette)))
-                .child(div().text_size(px(text::BODY)).child(crate::bidi::paragraph(t(p.line)))),
+                .child(div().text_size(px(text::body())).child(crate::bidi::paragraph(t(p.line)))),
         )
         .child(section(t("EVIDENCE"), palette, Some(caption(digits(ids.len().to_string()), palette).font_features(tabular_nums()).into_any_element())))
         .child(super::super::panel_fx::list_card(palette, c.radius, tokens::XS).flex().flex_col().children(ids.iter().enumerate().map(|(i, id)| crate::components::lists::item(i, ids.len(), palette, item_row(("jannah-evidence", i), *id, &m, palette, &c.scripture, c.shared, c.ui, ids.clone(), i)))))
@@ -1295,7 +1297,7 @@ fn about(c: &Ctx) -> AnyElement {
     let g = gold(palette);
     let lang = mandara_i18n::language();
     let translator = meanings::edition(lang.code()).map(|e| e.translator);
-    let para = |s: String| div().text_size(px(text::BODY_S)).line_height(gpui::relative(MEANING_LINE_EM)).child(crate::bidi::paragraph(s));
+    let para = |s: String| div().text_size(px(text::body_s())).line_height(gpui::relative(MEANING_LINE_EM)).child(crate::bidi::paragraph(s));
     let link = |id: &'static str, label: &'static str, url: &'static str| pill_button(id, Some("external"), label, g, palette, move |_, _| open_link(url.to_string()));
     let ai = meanings::AI_LANGS.contains(&lang.code());
     div()
@@ -1322,7 +1324,7 @@ fn about(c: &Ctx) -> AnyElement {
                         div()
                             .row()
                             .gap(px(tokens::SM))
-                            .child(icon("info", text::BODY, palette.on_surface_variant))
+                            .child(icon("info", text::body(), palette.on_surface_variant))
                             .child(div().flex_1().child(para(t("In your language, the hadith meanings are AI renderings of the meaning, not published translations.").into()))),
                     )
                 })
@@ -1375,7 +1377,7 @@ mod tests {
     #[test]
     fn the_panel_opens_at_a_sane_height() {
         const { assert!(BODY_GUESS < BODY_MAX) };
-        const { assert!(LIST_H > CHIPS_H + CONTROL_H + GAP * 2.0 + ROW_H * 4.0) };
+        assert!(LIST_H > CHIPS_H + control_h() + GAP * 2.0 + ROW_H * 4.0);
         assert_eq!(THEMES.len(), Theme::ALL.len());
         assert!(Theme::ALL.iter().all(|th| THEMES.iter().any(|(id, _)| *id == th.id())));
     }

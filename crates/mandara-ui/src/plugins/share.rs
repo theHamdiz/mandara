@@ -54,7 +54,7 @@ use serde_json::{Value, json};
 use super::extras::{Flash, caption, toast};
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, SMALL_ICON_PX, ViewSet, WASH_FAINT, WASH_SOFT, alpha, dot_ring, empty_state, glass_card, header, icon_chip, partner, pill_button,
+    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, header_h, SMALL_ICON_PX, ViewSet, WASH_FAINT, WASH_SOFT, alpha, dot_ring, empty_state, glass_card, header, icon_chip, partner, pill_button,
     readable, redraw_in, wash,
 };
 use crate::bidi::Bidi as _;
@@ -385,10 +385,10 @@ fn item_card(a: &Active, palette: &MandaraPalette) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(LINE_GAP_PX))
-                .child(div().truncate().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(item.name.clone()))
+                .child(div().truncate().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(item.name.clone()))
                 .child(
                     div()
-                        .text_size(px(text::BODY_S))
+                        .text_size(px(text::body_s()))
                         .text_color(palette.on_surface_variant.hsla())
                         .when(text_item, |el| el.clamp_text(2).child(crate::bidi::paragraph(a.detail.clone())))
                         .when(!text_item, |el| el.truncate().font_features(tabular_nums()).child(a.detail.clone())),
@@ -453,7 +453,7 @@ fn side_column(a: &Active, armed: bool, palette: &MandaraPalette) -> AnyElement 
                 .flex_col()
                 .items_center()
                 .gap(px(LINE_GAP_PX))
-                .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).font_features(tabular_nums()).child(downloads))
+                .child(div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).font_features(tabular_nums()).child(downloads))
                 .when(a.share.once, |el| el.child(caption(t("Stops after the first download"), palette))),
         )
         .child(button)
@@ -475,7 +475,7 @@ fn url_row(url: &str, palette: &MandaraPalette, cx: &App) -> AnyElement {
         .items_center()
         .gap(px(tokens::SM))
         .child(icon("globe", SMALL_ICON_PX, palette.on_surface_variant))
-        .child(div().flex_1().min_w(px(0.0)).truncate().font_family(fonts(cx).mono).text_size(px(text::LABEL)).child(url.to_string()))
+        .child(div().flex_1().min_w(px(0.0)).truncate().font_family(fonts(cx).mono).text_size(px(text::label())).child(url.to_string()))
         .child(icon("copy", SMALL_ICON_PX, palette.on_surface_variant))
         .on_click(move |_, _, cx| copy(&link, cx))
         .into_any_element()
@@ -502,7 +502,7 @@ fn big_button(id: &'static str, glyph: &'static str, title: &'static str, hint: 
         .justify_center()
         .gap(px(tokens::XS))
         .child(icon_chip(glyph, accent, BIG_ICON_PX, palette))
-        .child(div().mt(px(tokens::XS)).text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(title))
+        .child(div().mt(px(tokens::XS)).text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(title))
         .child(caption(hint, palette))
         .on_click(move |_, _, cx| on_click(cx))
         .into_any_element()
@@ -530,7 +530,7 @@ fn idle_view(palette: &MandaraPalette, cx: &App) -> Vec<AnyElement> {
                 .flex()
                 .flex_col()
                 .child(caption(t("Share any file from a terminal:"), palette))
-                .child(div().truncate().font_family(fonts(cx).mono).text_size(px(text::LABEL)).child("mandara msg share file <path>")),
+                .child(div().truncate().font_family(fonts(cx).mono).text_size(px(text::label())).child("mandara msg share file <path>")),
         )
         .into_any_element();
     vec![buttons, hint]
@@ -576,7 +576,7 @@ impl View {
         m.borrow().views.track(window);
         let flash = m.borrow().flash.clone().current(window, cx);
         let accent = readable(palette.primary, palette);
-        let mut h = PAD * 2.0 + HEADER_H;
+        let mut h = PAD * 2.0 + header_h();
         let mut blocks: Vec<AnyElement> = Vec::new();
         let mb = m.borrow();
         let armed = mb.armed.is_some_and(|at| at.elapsed() < ARM);
@@ -622,7 +622,7 @@ impl View {
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, tk("Share to phone"), tk("Send the clipboard, a screenshot or a file to your phone with a QR code"), Some(Zone::Right)).opt_in(), |window, cx, panel_cx| {
         let bar = model_view(None, bar_view, window, cx);
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + BIG_H + GAP + HINT_H))));
+        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + header_h() + GAP + BIG_H + GAP + HINT_H))));
         let view = View { p: panel_cx.clone(), size_cell: size_cell.clone() };
         let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }

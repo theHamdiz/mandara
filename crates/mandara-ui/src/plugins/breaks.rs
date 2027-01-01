@@ -61,8 +61,8 @@ use mandara_services::breaks::{self as bk, Event, Kind, Outcome, Rules, Schedule
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
-use super::extras::caption;
-use super::panel_fx::{EXPIRY_MARGIN, HEADER_H, PILL_H_PX, dot_ring, duration_short, glass_card, header, partner, pill_button, readable, redraw_in, wash, WASH_IDLE_BAR};
+use super::extras::{caption, fit};
+use super::panel_fx::{EXPIRY_MARGIN, header_h, pill_h_px, dot_ring, duration_short, glass_card, header, partner, pill_button, readable, redraw_in, wash, WASH_IDLE_BAR};
 use super::{follow, model_view};
 use crate::bidi::Bidi as _;
 use crate::style::DisplayText as _;
@@ -98,7 +98,9 @@ const SECOND: Duration = Duration::from_secs(1);
 
 // ── Layout ───────────────────────────────────────────────────────────────
 
-const PANEL_W: f32 = 360.0;
+fn panel_w() -> f32 {
+    crate::m3::or(360.0, 440.0)
+}
 const PAD: f32 = 14.0;
 const GAP: f32 = 12.0;
 /// Hero card: height, padding, the dotted ring and its dots.
@@ -515,18 +517,18 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
 
 // ── Panel ────────────────────────────────────────────────────────────────
 
-fn stat(label: &'static str, value: String, palette: &MandaraPalette) -> AnyElement {
+fn stat(label: gpui::SharedString, value: String, palette: &MandaraPalette) -> AnyElement {
     div()
         .flex()
         .flex_col()
         .gap(px(STAT_LINE_GAP_PX))
         .child(caption(label, palette))
-        .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).child(value))
+        .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).child(value))
         .into_any_element()
 }
 
 fn panel_height() -> f32 {
-    PAD * 2.0 + HEADER_H + GAP + HERO_H + GAP + PILL_H_PX
+    PAD * 2.0 + header_h() + GAP + HERO_H + GAP + pill_h_px()
 }
 
 fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -592,9 +594,9 @@ fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &m
                 .flex()
                 .flex_col()
                 .gap(px(HERO_STAT_GAP_PX))
-                .child(stat(t("NEXT LONG BREAK"), long, palette))
-                .child(stat(t("BREAKS TODAY"), tf("{taken} taken", &[("taken", &taken)]), palette))
-                .child(stat(t("SKIPPED TODAY"), skipped.to_string(), palette)),
+                .child(stat(crate::m3::label(t("NEXT LONG BREAK")), long, palette))
+                .child(stat(crate::m3::label(t("BREAKS TODAY")), tf("{taken} taken", &[("taken", &taken)]), palette))
+                .child(stat(crate::m3::label(t("SKIPPED TODAY")), skipped.to_string(), palette)),
         );
     let paused = n.paused_until.is_some();
     let actions = div()
@@ -693,7 +695,7 @@ impl Render for BreakOverlay {
             .text_color(palette.on_surface.hsla())
             .child(dot_ring(frac, OVERLAY_RING_PX, OVERLAY_DOTS, OVERLAY_DOT_PX, accent, partner(accent).with_lightness(accent.lightness()), wash(WASH_IDLE_BAR, &palette), inner))
             .child(div().text_size(px(OVERLAY_TITLE_PX)).font_weight(FontWeight::SEMIBOLD).text_center().child(title))
-            .child(div().text_size(px(text::BODY)).text_color(palette.on_surface_variant.hsla()).text_center().child(hint))
+            .child(div().text_size(px(text::body())).text_color(palette.on_surface_variant.hsla()).text_center().child(hint))
             .child(
                 div()
                     .row()
@@ -756,9 +758,14 @@ pub fn register(r: &mut PluginRegistry) {
         let bar = model_view(None, bar_view, window, cx);
         follow(&bar, &m, cx);
         let p = panel_cx.clone();
-        let panel = model_view(None, move |palette, window, cx| panel_view(&p, palette, window, cx), window, cx);
+        let cell = Rc::new(Cell::new(size(px(panel_w()), px(panel_height()))));
+        let fitted = cell.clone();
+        let panel = model_view(None, move |palette, window, cx| {
+            fit(&fitted, panel_w(), panel_height());
+            panel_view(&p, palette, window, cx)
+        }, window, cx);
         follow(&panel, &m, cx);
-        PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: Rc::new(Cell::new(size(px(PANEL_W), px(panel_height())))) }), ..PluginInstance::empty() }
+        PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: cell }), ..PluginInstance::empty() }
     });
     r.command(ID, CommandSpec::new("breaks status", tk("Time to the next break, the next long break, today's counts and the rhythm (JSON)"), |_, cx| Ok(status_json(cx))).example("breaks status"));
     r.command(

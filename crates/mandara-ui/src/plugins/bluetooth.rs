@@ -40,7 +40,7 @@ use mandara_theme::MandaraPalette;
 
 use super::bar_chip;
 use super::panel_fx::{
-    self, ANGLE_DIAGONAL_DEG, Cached, HEADER_H, PanelShape, SECTION_H_PX, WASH_SOFT, WASH_TRACK, empty_state, glass_card, header, partner, percent_text, pill_button, readable,
+    self, ANGLE_DIAGONAL_DEG, Cached, header_h, PanelShape, section_h_px, WASH_SOFT, WASH_TRACK, empty_state, glass_card, header, partner, percent_text, pill_button, readable,
     section, wash,
 };
 use super::settings_cache::{ConfigSettings, SettingsCache};
@@ -52,6 +52,8 @@ use crate::hub::hub;
 use crate::icons::{icon, ring};
 use crate::kit::{icon_button, reveal, text};
 
+mod material;
+
 pub const ID: &str = "bluetooth";
 
 const PANEL_W: f32 = 372.0;
@@ -61,7 +63,9 @@ const ROW_H: f32 = 46.0;
 const GAP: f32 = 12.0;
 /// Gap between a section label and its list.
 const SECTION_GAP_PX: f32 = 4.0;
-const SECTION: f32 = SECTION_H_PX + SECTION_GAP_PX;
+fn section_px() -> f32 {
+    section_h_px() + SECTION_GAP_PX
+}
 const MAX_LIST: usize = 6;
 /// Nearby devices always get at least this many rows.
 const MIN_NEARBY: usize = 2;
@@ -192,8 +196,8 @@ fn connected_card(i: usize, d: &BluetoothDevice, (critical, warn): (u8, u8), pal
                 .flex()
                 .flex_col()
                 .gap(px(CARD_LINE_GAP_PX))
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(d.name.clone()))
-                .child(div().text_size(px(text::LABEL)).text_color(accent.hsla()).child(t("Connected"))),
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).truncate().child(d.name.clone()))
+                .child(div().text_size(px(text::label())).text_color(accent.hsla()).child(t("Connected"))),
         )
         .when_some(d.battery, |el, b| {
             let level = f32::from(b) / PERCENT;
@@ -210,7 +214,7 @@ fn connected_card(i: usize, d: &BluetoothDevice, (critical, warn): (u8, u8), pal
                     .items_center()
                     .gap(px(BATTERY_GAP_PX))
                     .child(ring(level, BATTERY_RING_PX, BATTERY_RING_STROKE_PX, readable(color, palette), palette.on_surface.with_alpha(BATTERY_TRACK_ALPHA)))
-                    .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).font_features(tabular_nums()).child(percent_text(level))),
+                    .child(div().text_size(px(text::body_s())).font_weight(FontWeight::MEDIUM).font_features(tabular_nums()).child(percent_text(level))),
             )
         })
         .child(pill_button(("bt-disconnect", i), None, t("Disconnect"), palette.on_surface_variant, palette, move |_, cx| send(cx, BluetoothCommand::Disconnect(address.clone()))))
@@ -248,14 +252,14 @@ fn device_row(key: &'static str, i: usize, d: &BluetoothDevice, palette: &Mandar
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).truncate().child(d.name.clone()))
-                .child(div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(match (d.paired, d.battery) {
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).truncate().child(d.name.clone()))
+                .child(div().text_size(px(text::label())).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(match (d.paired, d.battery) {
                     (true, Some(b)) => SharedString::from(tf("Paired · {level}%", &[("level", &b)])),
                     (true, None) => t("Paired").into(),
                     (false, _) => t("Available").into(),
                 })),
         )
-        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(t("Connect")))
+        .child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(t("Connect")))
         .on_click(move |_, _, cx| send(cx, BluetoothCommand::Connect(address.clone())))
         .into_any_element()
 }
@@ -298,12 +302,16 @@ fn search(on: bool, cx: &mut App) {
 }
 
 fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl Fn(&MandaraPalette, &mut gpui::Window, &mut App) -> AnyElement {
+    let sheet = crate::m3::Sheet::new(size_cell.clone());
     move |palette, _, cx| {
         let shape = PanelShape::of(cx);
         let levels = battery_levels(cx);
         // Borrow this frame's hub state instead of cloning the device list.
         let hub = hub(cx);
         let s = &hub.read(cx).bluetooth;
+        if crate::m3::on() {
+            return material::draw(&p, &sheet, s, levels, palette);
+        }
         let r = shape.inner(PAD);
         let accent = readable(palette.primary, palette);
         let connected: Vec<&BluetoothDevice> = s.devices.iter().filter(|d| d.connected).collect();
@@ -327,7 +335,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
                     move |_, _, cx| send(cx, BluetoothCommand::SetPower(!on))
                 }))
             });
-        let mut h = PAD * 2.0 + HEADER_H;
+        let mut h = PAD * 2.0 + header_h();
         let mut col = div()
             .size_full()
             .p(px(PAD))
@@ -368,7 +376,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
                 if list.is_empty() {
                     continue;
                 }
-                h += GAP + SECTION + list.len() as f32 * ROW_H;
+                h += GAP + section_px() + list.len() as f32 * ROW_H;
                 col = col.child(div().h(px(GAP))).child(reveal(
                     &p,
                     idx,
@@ -464,7 +472,7 @@ fn bar_view(text_slot: &RefCell<BarText>, palette: &MandaraPalette, cx: &App) ->
             .items_center()
             .gap(px(BAR_GAP_PX))
             .child(adapter)
-            .when(connected > 0, |el| el.child(div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(crate::bar::badge::label(connected))))
+            .when(connected > 0, |el| el.child(div().text_size(px(text::label())).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(crate::bar::badge::label(connected))))
             .into_any_element();
     }
     // Tabular figures only where numbers change (the battery figure), not on names.

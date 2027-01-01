@@ -34,8 +34,11 @@ use mandara_plugins::wasm::{Align, EventValue, KeyPress, Kind, Mark, Node, Plugi
 use mandara_theme::{Color, MandaraPalette};
 
 use crate::bidi::Bidi as _;
+use crate::components::glass;
 use crate::icons::icon;
+use crate::components::surfaces::Surface as _;
 use crate::kit::{card, text, tokens};
+use crate::m3;
 use crate::style::ClipRounded as _;
 use crate::scrollbar::{ScrollbarState, overlay_scrollbar};
 use crate::text_field::TextField;
@@ -58,6 +61,8 @@ const ICON_PX: f32 = 16.0;
 /// Fixed because a plugin's layout is built around it.
 const BUTTON_H_PX: f32 = 28.0;
 const BUTTON_PAD_X_PX: f32 = tokens::MD;
+/// A button's height in Material, off the bar.
+const MATERIAL_BUTTON_H_PX: f32 = 40.0;
 /// How far a filled button's hover moves towards its text colour.
 const BUTTON_HOVER_MIX: f32 = 0.08;
 const BUTTON_GAP_PX: f32 = 6.0;
@@ -269,7 +274,7 @@ fn styled(el: gpui::Stateful<gpui::Div>, s: &Style) -> gpui::Stateful<gpui::Div>
         el = el.p(px(space(s.padding)));
     }
     if space(s.radius) > 0.0 {
-        el = el.rounded(px(space(s.radius)));
+        el = el.rounded(if m3::on() { m3::corner(m3::plugin::corner_of(space(s.radius))) } else { px(space(s.radius)) });
     }
     if s.grow {
         el = el.flex_1().min_w(px(0.0));
@@ -327,7 +332,8 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
         Kind::Row => aligned(styled(pointer::listen(div().id(id), n, p, frame).row().items_center().gap(px(gap(n, 0.0))), &n.style), n.style.align).children(children(window, cx)).into_any_element(),
         Kind::Column => aligned_column(styled(pointer::listen(div().id(id), n, p, frame).flex().flex_col().gap(px(gap(n, 0.0))), &n.style), n.style.align).children(children(window, cx)).into_any_element(),
         Kind::Card => {
-            let body = styled(card(p).id(id).flex().flex_col().gap(px(gap(n, tokens::SM))), &n.style).children(children(window, cx));
+            let surface = if m3::on() { m3::card(p) } else { card(p) };
+            let body = styled(surface.id(id).flex().flex_col().gap(px(gap(n, tokens::SM))), &n.style).children(children(window, cx));
             clickable(body, n, p, frame, window, cx)
         }
         Kind::Grid => {
@@ -353,9 +359,14 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
         Kind::List => list(view, n, i, depth, p, frame, window, cx),
         Kind::Text => {
             let el = styled(div().id(id), &n.style)
-                .text_size(px(text_px(n, text::BODY)))
                 .text_color(color.hsla())
-                .when(n.style.bold, |el| el.font_weight(FontWeight::SEMIBOLD))
+                .map(|el| {
+                    let size = text_px(n, text::body());
+                    if m3::on() {
+                        return m3::set(el, m3::plugin::type_of(size, n.style.bold));
+                    }
+                    el.text_size(px(size)).when(n.style.bold, |el| el.font_weight(FontWeight::SEMIBOLD))
+                })
                 .when_some(frame.emoji.clone().filter(|_| crate::fonts::emoji_only(&n.text)), |el, family| el.font_family(family))
                 .child(crate::bidi::paragraph(n.text.clone()));
             clickable(el, n, p, frame, window, cx)
@@ -373,11 +384,12 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
             // One filled primary action, plain text buttons and quiet
             // tinted ones: never a wall of filled pills.
             let active = interactive(n);
-            let (bg, fg, hover) = button_colors(n.style.tone, color, p, active);
+            let (bg, fg, hover) = if m3::on() { material_button(n.style.tone, p, active) } else { button_colors(n.style.tone, color, p, active) };
+            let (height, pad) = if m3::on() && !frame.on_bar() { (MATERIAL_BUTTON_H_PX, tokens::LG) } else { (BUTTON_H_PX, BUTTON_PAD_X_PX) };
             // Shaped by the person's button design (Themes → Components),
             // like Mandara's own buttons; the classic design is a pill.
             let icon_only = n.text.is_empty();
-            let el = crate::components::buttons::designed(styled(div().id(id.clone()), &n.style).h(px(BUTTON_H_PX)).px(px(BUTTON_PAD_X_PX)), id, BUTTON_H_PX, icon_only, crate::components::buttons::Ink { bg, hover, outline: None }, Some(p), move |el| {
+            let el = crate::components::buttons::designed(styled(div().id(id.clone()), &n.style).h(px(height)).px(px(pad)), id, height, icon_only, crate::components::buttons::Ink { bg, hover, outline: None }, Some(p), move |el| {
                 el.rounded_full().when_some(bg, |el, bg| el.bg(bg.hsla())).when(active, |el| el.hover(move |s| s.bg(hover.hsla())))
             });
             let el = el.row()
@@ -386,11 +398,30 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
                 .justify_center()
                 .gap(px(BUTTON_GAP_PX))
                 .text_color(fg.hsla())
-                .text_size(px(text_px(n, text::BODY_S)))
+                .text_size(px(text_px(n, text::body_s())))
                 .font_weight(FontWeight::MEDIUM)
                 .children(children(window, cx))
                 .when(!n.text.is_empty(), |el| el.child(n.text.clone()));
             clickable(el, n, p, frame, window, cx)
+        }
+        Kind::Group if m3::on() => {
+            let rows = children(window, cx);
+            let count = rows.len();
+            let tone = m3::Tone::surface(p);
+            styled(div().id(id).flex().flex_col().w_full().gap(px(m3::LIST_GAP)), &Style { radius: 0.0, ..n.style })
+                .children(rows.into_iter().enumerate().map(|(at, row)| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .min_h(px(m3::item_height(false)))
+                        .px(px(tokens::LG))
+                        .py(px(GROUP_ROW_PAD_Y_PX))
+                        .with_corners(m3::segment_corners(at, count))
+                        .bg(tone.bg.hsla())
+                        .child(row)
+                }))
+                .into_any_element()
         }
         Kind::Group => {
             let rows = children(window, cx);
@@ -404,6 +435,14 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
                 }
             }
             group.into_any_element()
+        }
+        Kind::Meter if m3::on() => {
+            let fills = meter_fills_parent(n.style.width);
+            styled(div().id(id), &Style { height: 0.0, ..n.style })
+                .when(fills, |el| el.w_full().min_w(px(METER_MIN_W_PX)))
+                .when(!fills, |el| el.flex_none())
+                .child(crate::components::progress::bar(fraction(n.value), METER_H_PX, color, color, m3::Roles::of(p).tonal.secondary_container, crate::style::progress_design()))
+                .into_any_element()
         }
         Kind::Meter => styled(div().id(id), &n.style)
             .h(px(METER_H_PX))
@@ -425,7 +464,7 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
             .py(px(tokens::SM))
             .rounded(px(tokens::SM))
             .bg(p.on_surface.with_alpha(PLACEHOLDER_ALPHA).hsla())
-            .text_size(px(text::BODY))
+            .text_size(px(text::body()))
             .text_color(if n.text.is_empty() { p.on_surface_variant.hsla() } else { p.on_surface.hsla() })
             .child(if n.text.is_empty() { n.hint.clone() } else { n.text.clone() })
             .into_any_element(),
@@ -451,8 +490,8 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
             let el = styled(div().id(id), &n.style).row()
                 .items_center()
                 .gap(px(tokens::SM))
-                .when(!n.text.is_empty(), |el| el.child(div().flex_1().min_w(px(0.0)).text_size(px(text_px(n, text::BODY))).text_color(p.on_surface.hsla()).child(n.text.clone())))
-                .child(crate::components::toggles::switch(on, crate::style::toggle_design(), p));
+                .when(!n.text.is_empty(), |el| el.child(div().flex_1().min_w(px(0.0)).text_size(px(text_px(n, text::body()))).text_color(p.on_surface.hsla()).child(n.text.clone())))
+                .child(if m3::on() && !frame.on_bar() { crate::plugins::panel_fx::switch(on, p) } else { crate::components::toggles::switch(on, crate::style::toggle_design(), p) });
             control(pointer::listen(el, n, p, frame), n, EventValue::Checked(!on), p, frame, window, cx)
         }
         Kind::Slider => pointer::listen_scroll(slider(n, id, frame.element_id(n, at + MAX_DRAWN), p, frame), n, frame).into_any_element(),
@@ -482,6 +521,18 @@ fn button_colors(tone: Tone, color: Color, p: &MandaraPalette, active: bool) -> 
         bg.unwrap_or_else(|| p.on_surface.with_alpha(0.0))
     };
     (bg, fg, hover)
+}
+
+/// Material's tones for a plugin button: filled, tonal, or text alone.
+fn material_button(tone: Tone, p: &MandaraPalette, active: bool) -> (Option<Color>, Color, Color) {
+    let m = match tone {
+        Tone::Accent => m3::Tone::primary(p),
+        Tone::Error => m3::Tone::error_container(p),
+        Tone::Success | Tone::Warning => m3::Tone::tertiary_container(p),
+        Tone::Normal => m3::Tone::secondary_container(p),
+        Tone::Muted => return (None, p.primary, p.primary.with_alpha(if active { m3::HOVER } else { 0.0 })),
+    };
+    (Some(m.bg), m.fg, if active { m.hovered() } else { m.bg })
 }
 
 /// Buttons draw their own design-aware hover via `buttons::designed`;
@@ -573,24 +624,32 @@ fn slider(n: &Node, id: ElementId, track: ElementId, p: &MandaraPalette, frame: 
 
 fn choice(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mut Window, cx: &mut App) -> AnyElement {
     let hugging = frame.on_bar() && n.style.width <= 0.0;
-    let track = styled(div().id(id), &n.style)
+    let material = m3::on();
+    let height = if material && !frame.on_bar() { m3::GROUP_H } else { SEGMENT_H_PX };
+    // As glass the chosen option is a drop that flows to the next.
+    let (under, over) = glass::mark(|| ElementId::NamedChild(std::sync::Arc::new(id.clone()), "mark".into()), Some(SEGMENT_RADIUS_PX), || glass::mark_fill(p)).unzip();
+    let glassy = under.is_some();
+    let mut track = styled(div().id(id), &if material { Style { radius: 0.0, padding: 0.0, height: 0.0, ..n.style } } else { n.style })
         .when(n.style.width <= 0.0 && !hugging, |el| el.w_full())
         .row()
         .items_center()
-        .h(px(SEGMENT_H_PX))
-        .p(px(SEGMENT_INSET_PX))
+        .h(px(height))
         .gap(px(SEGMENT_INSET_PX))
-        .rounded(px(SEGMENT_TRACK_RADIUS_PX))
-        .bg(p.on_surface.with_alpha(SEGMENT_TRACK_ALPHA).hsla())
-        .when(n.disabled, |el| el.opacity(DISABLED_ALPHA));
-    let mut track = track;
+        .when(!material, |el| el.p(px(SEGMENT_INSET_PX)).rounded(px(SEGMENT_TRACK_RADIUS_PX)).bg(p.on_surface.with_alpha(SEGMENT_TRACK_ALPHA).hsla()))
+        .when(n.disabled, |el| el.opacity(DISABLED_ALPHA))
+        .when(glassy, |el| el.relative())
+        .children(under);
     // The chosen segment sits raised on the track: the surface itself in
     // light themes, a lifted tint of it in dark ones.
     let raised = if p.is_dark { p.surface_base.mix(p.on_surface, SEGMENT_RAISE_DARK) } else { p.surface_base };
     for (at, option) in n.options.iter().enumerate() {
         let chosen = at as u32 == n.index;
-        let segment = div()
-            .id(SharedString::from(format!("{}/{}/opt{at}", frame.key, n.id)))
+        let option_id = SharedString::from(format!("{}/{}/opt{at}", frame.key, n.id));
+        let segment = if material {
+            m3::option(option_id, at, n.options.len(), height, chosen, p).when(!hugging, |el| el.flex_1().min_w(px(0.0))).truncate().child(option.label.clone())
+        } else {
+            div()
+            .id(option_id)
             // A bar item is as wide as its options; elsewhere they share the width.
             .when(!hugging, |el| el.flex_1().min_w(px(0.0)))
             .h_full()
@@ -599,10 +658,11 @@ fn choice(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &m
             .items_center()
             .justify_center()
             .rounded(px(SEGMENT_RADIUS_PX))
-            .text_size(px(text_px(n, text::BODY_S)))
+            .text_size(px(text_px(n, text::body_s())))
             .font_weight(FontWeight::MEDIUM)
             .truncate()
-            .when(chosen, |el| {
+            .when(chosen && glassy, |el| el.relative().text_color(p.on_surface.hsla()).child(glass::Chosen(at)))
+            .when(chosen && !glassy, |el| {
                 el.bg(raised.hsla()).text_color(p.on_surface.hsla()).shadow(vec![gpui::BoxShadow {
                     color: gpui::black().opacity(SEGMENT_SHADOW_ALPHA),
                     offset: point(px(0.0), px(DIVIDER_PX)),
@@ -612,15 +672,17 @@ fn choice(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &m
                 }])
             })
             .when(!chosen, |el| el.text_color(p.on_surface_variant.hsla()))
-            .child(option.label.clone());
+            .child(option.label.clone())
+        };
         let segment = if interactive(n) && !chosen {
             let (sink, f, template, value) = (frame.sink.clone(), frame.clone(), n.clone(), option.value.clone());
-            segment.cursor_pointer().hover(|s| s.text_color(p.on_surface.hsla())).on_click(move |_, window, cx| sink(f.event(&template, EventValue::Choice(value.clone())), window, cx))
+            segment.cursor_pointer().when(!material, |el| el.hover(|s| s.text_color(p.on_surface.hsla()))).on_click(move |_, window, cx| sink(f.event(&template, EventValue::Choice(value.clone())), window, cx))
         } else {
             segment
         };
         track = track.child(segment);
     }
+    track = track.children(over);
     // Keyboard: focus the control, then ← / → (in reading order) and
     // Home / End pick an option.
     if interactive(n) && !n.id.is_empty() && !n.options.is_empty() {

@@ -41,9 +41,9 @@ use mandara_services::authenticator::{self as otp, Account, AuthCommand, AuthSer
 use mandara_theme::MandaraPalette;
 use serde_json::json;
 
-use super::extras::{CONTROL_H, Flash, caption, monogram, name_color, search_box, toast};
+use super::extras::{control_h, Flash, caption, monogram, name_color, search_box, toast};
 use super::model_view;
-use super::panel_fx::{Cached, EXPIRY_MARGIN, HEADER_H, PanelShape, ViewSet, WASH_SOFT, chip, empty_state, glass_card, header, pill_button, readable, redraw_in};
+use super::panel_fx::{Cached, EXPIRY_MARGIN, header_h, PanelShape, ViewSet, WASH_SOFT, chip, empty_state, glass_card, header, pill_button, readable, redraw_in};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::{icon, ring};
@@ -290,7 +290,7 @@ fn status_view(status: &AuthStatus, flash: &Flash, palette: &MandaraPalette) -> 
     let (icon_name, title, hint, action): (&'static str, &'static str, SharedString, Option<AnyElement>) = match status {
         AuthStatus::Idle | AuthStatus::Loading => ("lock-open", t("Opening your keyring…"), t("Your keyring may ask you to unlock it").into(), None),
         AuthStatus::Locked => ("lock", t("The keyring is locked"), t("Unlock it to see your codes").into(), Some(retry(t("Unlock")))),
-        AuthStatus::Unavailable(e) => ("alert", t("No keyring service"), tf("Install gnome-keyring or KeePassXC (Secret Service) · {error}", &[("error", e)]).into(), Some(retry(t("Retry")))),
+        AuthStatus::Unavailable(_) => ("alert", t("No keyring service"), t("No keyring is running, so saved keys can't be read. Start one, such as GNOME Keyring or KWallet.").into(), Some(retry(t("Retry")))),
         AuthStatus::Error(e) => ("alert", t("Couldn't read the keyring"), e.clone().into(), Some(retry(t("Retry")))),
         AuthStatus::Ready => return None,
     };
@@ -406,7 +406,7 @@ fn account_row(index: usize, a: &Account, code: SharedString, now: Duration, cop
                         .row()
                         .items_center()
                         .gap(px(TITLE_GAP_PX))
-                        .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).truncate().child(title))
+                        .child(div().text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).truncate().child(title))
                         .when(copied, |el| el.child(icon("check", CHECK_ICON_PX, emerald))),
                 )
                 .when(!sub.is_empty(), |el| el.child(caption(sub, palette).truncate()))
@@ -459,8 +459,8 @@ fn add_card(uri: &Entity<TextField>, flash: &Flash, palette: &MandaraPalette, ra
         .flex()
         .flex_col()
         .gap(px(ADD_GAP_PX))
-        .child(div().row().items_center().gap(px(ADD_TITLE_GAP_PX)).child(icon("plus", ADD_ICON_PX, accent)).child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).child(t("Add an account"))).child(div().flex_1()).child(caption(t("Ctrl+V pastes"), palette)))
-        .child(div().h(px(CONTROL_H)).child(uri.clone()))
+        .child(div().row().items_center().gap(px(ADD_TITLE_GAP_PX)).child(icon("plus", ADD_ICON_PX, accent)).child(div().text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).child(t("Add an account"))).child(div().flex_1()).child(caption(t("Ctrl+V pastes"), palette)))
+        .child(div().h(px(control_h())).child(uri.clone()))
         .child(
             div()
                 .row()
@@ -485,9 +485,9 @@ fn add_card(uri: &Entity<TextField>, flash: &Flash, palette: &MandaraPalette, ra
 }
 
 fn panel_height(rows: usize, visible: usize, adding: bool, search: bool, status: bool) -> f32 {
-    let head = PAD * 2.0 + HEADER_H;
+    let head = PAD * 2.0 + header_h();
     let add = if adding { GAP + ADD_H } else { 0.0 };
-    let search_h = if search { GAP + CONTROL_H } else { 0.0 };
+    let search_h = if search { GAP + control_h() } else { 0.0 };
     let body = if status || rows == 0 { EMPTY_H } else { rows.min(visible) as f32 * (ROW_H + ROW_GAP) + LIST_PAD_PX * 2.0 };
     head + add + search_h + GAP + body + GAP + FOOTER_H
 }

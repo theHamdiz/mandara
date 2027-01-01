@@ -30,6 +30,7 @@ use mandara_core::{SurfaceRole, ToGpui as _};
 use mandara_i18n::{t, tf};
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::glass::Bodied as _;
 use super::drop_zone;
 use super::model::{Item, ItemKind};
 use super::thumbs::{Key, Thumb};
@@ -115,11 +116,25 @@ const BANNER_RADIUS: f32 = 10.0;
 const GRIP_DOT: f32 = 3.0;
 const GRIP_DOT_HALF: f32 = 2.0;
 /// Menus: width, padding, corners, row height and corners, edge inset.
-const MENU_W: f32 = 196.0;
-const MENU_PAD: f32 = 4.0;
-const MENU_RADIUS: f32 = 12.0;
-const MENU_ROW_H: f32 = 30.0;
-const MENU_ROW_RADIUS: f32 = 8.0;
+fn menu_w() -> f32 {
+    crate::m3::or(196.0, 220.0)
+}
+/// A menu's width in a card `w` wide.
+fn menu_in(w: f32) -> f32 {
+    menu_w().min(w - MENU_EDGE * 2.0)
+}
+fn menu_pad() -> f32 {
+    crate::m3::or(4.0, 8.0)
+}
+fn menu_radius() -> f32 {
+    crate::m3::or(12.0, 20.0)
+}
+fn menu_row_h() -> f32 {
+    crate::m3::or(30.0, 44.0)
+}
+fn menu_row_radius() -> f32 {
+    crate::m3::or(8.0, 12.0)
+}
 const MENU_EDGE: f32 = 8.0;
 /// The close dialog: button height and the panel's corners.
 const DIALOG_BUTTON_H: f32 = 32.0;
@@ -276,7 +291,7 @@ impl Render for Ghost {
             .rounded_full()
             .bg(p.surface_container_high.hsla())
             .shadow(soft_shadow(&p, 0.3))
-            .text_size(px(text::BODY_S))
+            .text_size(px(text::body_s()))
             .text_color(p.on_surface.hsla())
             .child(icon("stash", 14.0, p.primary))
             .child(div().max_w(px(GHOST_TEXT_W)).truncate().child(self.title.clone()))
@@ -591,7 +606,7 @@ fn badge(n: usize, p: &MandaraPalette) -> impl IntoElement {
         .justify_center()
         .bg(p.primary.hsla())
         .text_color(p.on_primary.hsla())
-        .text_size(px(text::CAPTION))
+        .text_size(px(text::caption()))
         .font_weight(FontWeight::SEMIBOLD)
         .font_features(crate::fonts::tabular_nums())
         .child(n.to_string())
@@ -638,7 +653,8 @@ pub fn human_bytes(b: u64) -> String {
 
 impl Render for ShelfWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = mandara_core::frame_palette(window, cx);
+        let p = crate::glass::surface_palette(window, cx);
+        let behind = crate::glass::behind(self.output.as_deref().unwrap_or_default(), self.origin, &p, window, cx);
         self.step_settle(window, cx);
         let id = self.id;
         let Some((x, y, w, h)) = self.card(cx) else { return div().into_any_element() };
@@ -752,8 +768,10 @@ impl Render for ShelfWindow {
             .rounded(px(crate::style::radius(CARD_RADIUS)))
             .when(!frameless, |el| {
                 let mut shadows = soft_shadow(&p, 0.32);
-                shadows.extend(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow));
-                el.bg(fill).shadow(shadows)
+                if behind.is_none() {
+                    shadows.extend(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow));
+                }
+                el.bodied(behind.as_ref(), crate::style::radius(CARD_RADIUS), fill).shadow(shadows)
             })
             .when(drag_over && !frameless, |el| el.border_2().border_color(glow.with_alpha(0.9).hsla()))
             .overflow_hidden()
@@ -781,14 +799,15 @@ impl Render for ShelfWindow {
                     });
                 }
             }))
-            .when(!frameless, |el| el.child(mandara_core::grain_overlay()).child(self.header(count, view, busy, selected_n, move_out, &p, cx)))
+            .when(!frameless && behind.is_none(), |el| el.child(mandara_core::grain_overlay()))
+            .when(!frameless, |el| el.child(self.header(count, view, busy, selected_n, move_out, &p, cx)))
             .child(div().flex_1().min_h(px(0.0)).relative().child(body))
             .when_some(note, |el, n| el.child(note_bar(id, n, &p)))
             .when_some(over, |el, bytes| el.child(over_bar(bytes, &p)))
             .when(!frameless, |el| el.child(grip(&p, cx)))
-            .when(shelf_menu, |el| el.child(shelf_menu_el(id, move_out, in_files, count, h, &p)))
-            .when_some(menu, |el, (item, at)| el.when_some(items_of(id, &[item], cx).into_iter().next(), |el, it| el.child(item_menu(id, &it, point(at.x - px(left), at.y - px(top)), w, h, &p))))
-            .when(confirm, |el| el.child(confirm_close(id, count, &p)))
+            .when(shelf_menu, |el| el.child(shelf_menu_el(id, move_out, in_files, count, (w, h), &crate::glass::solid(&p))))
+            .when_some(menu, |el, (item, at)| el.when_some(items_of(id, &[item], cx).into_iter().next(), |el, it| el.child(item_menu(id, &it, point(at.x - px(left), at.y - px(top)), w, h, &crate::glass::solid(&p)))))
+            .when(confirm, |el| el.child(confirm_close(id, count, &crate::glass::solid(&p))))
             .when_some(poof.filter(|_| !reduce), |el, (at, centres)| el.child(poof_el(now.duration_since(at), &centres, (w, h), &p)))
             // Drops land here (files by reference, other data read off the
             // UI thread), and flip the glow while a drag is over the card.
@@ -909,7 +928,7 @@ impl ShelfWindow {
             .gap(px(tokens::SM))
             .cursor(gpui::CursorStyle::OpenHand)
             .child(div().w(px(HANDLE_W)).h(px(HANDLE_H)).rounded_full().bg(p.on_surface_variant.with_alpha(0.35).hsla()))
-            .child(div().truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface.hsla()).child(title))
+            .child(div().truncate().text_size(px(text::body_s())).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface.hsla()).child(title))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, _, cx| {
@@ -1203,7 +1222,7 @@ fn tile(shelf: u64, t: TileData, centre: (f32, f32), p: &MandaraPalette, this: g
                 .when(t.missing, |el| el.opacity(0.4))
                 .child(look_el(&t.look, THUMB, p)),
         )
-        .child(div().w_full().truncate().text_center().text_size(px(text::CAPTION)).text_color(p.on_surface.hsla()).child(t.title))
+        .child(div().w_full().truncate().text_center().text_size(px(text::caption())).text_color(p.on_surface.hsla()).child(t.title))
         .on_hover(move |hovered, _, cx| {
             let _ = this_hover.update(cx, |v, cx| v.hover_tile(id, *hovered, cx));
         })
@@ -1256,8 +1275,8 @@ fn list_row(shelf: u64, t: TileData, p: &MandaraPalette, this: gpui::WeakEntity<
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().truncate().text_size(px(text::BODY_S)).text_color(p.on_surface.hsla()).child(t.title))
-                .child(div().truncate().text_size(px(text::CAPTION)).text_color(p.on_surface_variant.hsla()).child(t.subtitle)),
+                .child(div().truncate().text_size(px(text::body_s())).text_color(p.on_surface.hsla()).child(t.title))
+                .child(div().truncate().text_size(px(text::caption())).text_color(p.on_surface_variant.hsla()).child(t.subtitle)),
         )
         .on_hover(move |hovered, _, cx| {
             let _ = this.update(cx, |v, cx| v.hover_tile(id, *hovered, cx));
@@ -1330,7 +1349,7 @@ fn note_bar(shelf: u64, note: String, p: &MandaraPalette) -> impl IntoElement {
         .rounded(px(BANNER_RADIUS))
         .bg(p.urgent_coral.with_alpha(0.92).hsla())
         .text_color(p.urgent_coral.best_on(p.on_primary, p.on_surface).hsla())
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .cursor_pointer()
         .child(note)
         .on_click(move |_, _, cx| ui(shelf, cx, |u| u.note = None))
@@ -1347,7 +1366,7 @@ fn over_bar(bytes: u64, p: &MandaraPalette) -> impl IntoElement {
         .rounded(px(BANNER_RADIUS))
         .bg(p.warning_amber.with_alpha(0.92).hsla())
         .text_color(p.warning_amber.best_on(p.on_primary, p.on_surface).hsla())
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .cursor_pointer()
         .child(tf("Open shelves hold {size}, over Stash's cache limit. Remove items or raise the limit.", &[("size", &human_bytes(bytes))]))
         .on_click(|_, _, cx| crate::state::open_studio_at(Some(format!("plugins/{}/settings", super::ID)), cx))
@@ -1374,18 +1393,18 @@ fn grip(p: &MandaraPalette, cx: &mut Context<ShelfWindow>) -> impl IntoElement {
         )
 }
 
-/// A menu `top` below the edge of a card `h` high; it scrolls where the card
-/// is too low for all of it.
-fn menu_box(id: (&'static str, usize), top: f32, h: f32, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+/// A menu `top` below the edge of a card this wide and high; it scrolls where
+/// the card is too low for all of it.
+fn menu_box(id: (&'static str, usize), top: f32, (w, h): (f32, f32), p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .absolute()
         .top(px(top))
-        .max_h(px((h - top - MENU_PAD).max(MENU_ROW_H)))
+        .max_h(px((h - top - menu_pad()).max(menu_row_h())))
         .overflow_y_scroll()
-        .w(px(MENU_W))
-        .p(px(MENU_PAD))
-        .rounded(px(MENU_RADIUS))
+        .w(px(menu_in(w)))
+        .p(px(menu_pad()))
+        .rounded(px(menu_radius()))
         .bg(p.surface_container_high.hsla())
         .shadow(soft_shadow(p, 0.35))
         .flex()
@@ -1397,16 +1416,16 @@ fn menu_row(id: (&'static str, usize), glyph: &'static str, label: SharedString,
     div()
         .id(id)
         .flex_none()
-        .min_h(px(MENU_ROW_H))
+        .min_h(px(menu_row_h()))
         .px(px(tokens::SM))
         .py(px(tokens::XS))
-        .rounded(px(MENU_ROW_RADIUS))
+        .rounded(px(menu_row_radius()))
         .row()
         .items_center()
         .gap(px(tokens::SM))
         .cursor_pointer()
         .hover(move |s| s.bg(hover.hsla()))
-        .text_size(px(text::BODY_S))
+        .text_size(px(text::body_s()))
         .text_color(p.on_surface.hsla())
         .child(icon(glyph, 14.0, p.on_surface_variant))
         .child(div().flex_1().min_w(px(ZERO)).child(crate::bidi::paragraph(label)))
@@ -1417,13 +1436,13 @@ fn menu_row(id: (&'static str, usize), glyph: &'static str, label: SharedString,
 
 fn item_menu(shelf: u64, item: &Item, at: Point<Pixels>, w: f32, h: f32, p: &MandaraPalette) -> impl IntoElement {
     let id = item.id;
-    let (x, y) = (f32::from(at.x).min(w - 200.0).max(4.0), f32::from(at.y).min(h - 230.0).max(HEADER_H));
+    let (x, y) = (f32::from(at.x).min(w - menu_in(w) - MENU_EDGE / 2.0).max(MENU_EDGE / 2.0), f32::from(at.y).min(h - 230.0).max(HEADER_H));
     let selection = move |cx: &App| entity_ref(cx).and_then(|e| e.read(cx).ui.get(&shelf).map(|u| u.selected.clone())).filter(|s| !s.is_empty()).unwrap_or_else(|| vec![id]);
     let is_link = matches!(item.kind, ItemKind::Url { .. });
     let picture_link = matches!(&item.kind, ItemKind::Url { url, .. } if super::model::looks_like_image(url) && super::model::fetchable(url));
     let has_icon = matches!(&item.kind, ItemKind::Url { icon: Some(_), .. });
     let n = id as usize;
-    menu_box(("stash-m", n), y, h, p)
+    menu_box(("stash-m", n), y, (w, h), p)
         .left(px(x))
         .child(menu_row(("stash-m-open", n), "external", t("Open").into(), p, move |cx| {
             for it in items_of(shelf, &selection(cx), cx) {
@@ -1466,9 +1485,9 @@ fn item_menu(shelf: u64, item: &Item, at: Point<Pixels>, w: f32, h: f32, p: &Man
         }))
 }
 
-fn shelf_menu_el(shelf: u64, move_out: bool, in_files: bool, count: usize, h: f32, p: &MandaraPalette) -> impl IntoElement {
+fn shelf_menu_el(shelf: u64, move_out: bool, in_files: bool, count: usize, card: (f32, f32), p: &MandaraPalette) -> impl IntoElement {
     let n = shelf as usize;
-    menu_box(("stash-s", n), HEADER_H - MENU_PAD, h, p)
+    menu_box(("stash-s", n), HEADER_H - menu_pad(), card, p)
         .inset_end(px(MENU_EDGE))
         .child(menu_row(("stash-s-move", n), if move_out { "check" } else { "arrow-up" }, t("Move items out (don't keep them)").into(), p, move |cx| {
             super::change(cx, |s, _| {
@@ -1524,7 +1543,7 @@ fn confirm_close(shelf: u64, count: usize, p: &MandaraPalette) -> impl IntoEleme
             .cursor_pointer()
             .bg(bg.hsla())
             .text_color(fg.hsla())
-            .text_size(px(text::BODY_S))
+            .text_size(px(text::body_s()))
             .font_weight(FontWeight::MEDIUM)
             .hover(|s| s.opacity(0.9))
             .child(label)
@@ -1549,8 +1568,8 @@ fn confirm_close(shelf: u64, count: usize, p: &MandaraPalette) -> impl IntoEleme
                 .flex()
                 .flex_col()
                 .gap(px(tokens::MD))
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface.hsla()).child(t("Close this shelf?")))
-                .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(tf("It holds {count} items. Closed shelves can be brought back with Restore until the cache limit clears them.", &[("count", &count)])))
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface.hsla()).child(t("Close this shelf?")))
+                .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(tf("It holds {count} items. Closed shelves can be brought back with Restore until the cache limit clears them.", &[("count", &count)])))
                 .child(
                     div()
                         .row()

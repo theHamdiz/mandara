@@ -50,10 +50,10 @@ use mandara_services::ports::{self as svc, Listener, Proto, Scope};
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
-use super::extras::{CONTROL_H, Flash, Segment, search_box, segmented, toast};
+use super::extras::{control_h, Flash, Segment, search_box, segmented, toast};
 use super::model_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, glow, header, partner, readable, rows_list,
+    ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, header_h, pill_h_px, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, glow, header, partner, readable, rows_list,
     redraw_in,
 };
 use crate::bidi::Bidi as _;
@@ -111,7 +111,9 @@ const SCOPE_DOT_PX: f32 = 6.0;
 const ACTION_BTN_PX: f32 = 28.0;
 const ACTIONS_GAP_PX: f32 = 4.0;
 const END_PAD_X_PX: f32 = 11.0;
-const END_TEXT_PX: f32 = text::LABEL + 0.5;
+fn end_text_px() -> f32 {
+    text::label() + 0.5
+}
 const END_SOFT: (f32, f32) = (0.16, 0.11);
 const END_HOVER: (f32, f32) = (0.26, 0.18);
 const ARMED_GLOW: (f32, f32, f32) = (0.3, 8.0, 1.0);
@@ -565,8 +567,8 @@ fn end_button(key: RowKey, name: SharedString, pid: u32, m: &Shared, palette: &M
     let id = key.element("ports-end");
     // Armed it is filled coral (the classic one glows too).
     let ink_of = if armed { Ink { bg: Some(coral), hover: coral, outline: None } } else { Ink { bg: Some(coral.with_alpha(soft_fill)), hover: coral.with_alpha(hover_fill), outline: None } };
-    let el = div().id(id.clone()).h(px(PILL_H_PX)).px(px(END_PAD_X_PX)).flex_none();
-    designed(el, id, PILL_H_PX, false, ink_of, Some(palette), |el| {
+    let el = div().id(id.clone()).h(px(pill_h_px())).px(px(END_PAD_X_PX)).flex_none();
+    designed(el, id, pill_h_px(), false, ink_of, Some(palette), |el| {
         el.rounded_full()
             .when(armed, |el| el.bg(coral.hsla()).shadow(vec![glow(coral.with_alpha(glow_alpha), glow_blur, 0.0, glow_dy)]))
             .when(!armed, |el| el.bg(coral.with_alpha(soft_fill).hsla()).hover(move |s| s.bg(coral.with_alpha(hover_fill).hsla())))
@@ -575,7 +577,7 @@ fn end_button(key: RowKey, name: SharedString, pid: u32, m: &Shared, palette: &M
         .items_center()
         .gap(px(ACTIONS_GAP_PX))
         .cursor_pointer()
-        .text_size(px(END_TEXT_PX))
+        .text_size(px(end_text_px()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(if armed { ink.hsla() } else { soft.hsla() })
         .child(icon(if armed { "check" } else { "close" }, SMALL_ICON_PX, if armed { ink } else { soft }))
@@ -676,7 +678,7 @@ fn row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32) -> AnyElemen
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .min_w(px(0.0))
-                        .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).child(labels.name.clone()))
+                        .child(div().min_w(px(0.0)).truncate().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).child(labels.name.clone()))
                         .child(badge(l.proto.label(), readable(if l.proto == Proto::Tcp { palette.primary } else { palette.tertiary }, palette), palette)),
                 )
                 .child(
@@ -685,7 +687,7 @@ fn row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32) -> AnyElemen
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .min_w(px(0.0))
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(muted.hsla())
                         .child(div().size(px(SCOPE_DOT_PX)).flex_none().rounded_full().bg(scope_tint.hsla()))
                         .child(div().flex_none().text_color(scope_tint.hsla()).font_weight(FontWeight::MEDIUM).child(labels.scope.clone()))
@@ -713,7 +715,7 @@ fn stat(glyph: &'static str, label: &'static str, value: String, tint: Color, ra
                 .items_center()
                 .gap(px(STAT_LABEL_GAP_PX))
                 .child(icon(glyph, STAT_ICON_PX, tint))
-                .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(label)),
+                .child(div().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(label)),
         )
         .child(div().font_features(tabular_nums()).display_text(STAT_VALUE_PX, FontWeight::MEDIUM).line_height(px(STAT_VALUE_LINE_PX)).child(value))
         .into_any_element()
@@ -821,7 +823,7 @@ impl View {
             rows_list("ports-list", list_h, ROW_GAP, rows, palette)
         };
 
-        let height = PAD * 2.0 + HEADER_H + GAP + STATS_H + GAP + CONTROL_H + GAP + list_h;
+        let height = PAD * 2.0 + header_h() + GAP + STATS_H + GAP + control_h() + GAP + list_h;
         if (f32::from(self.size_cell.get().height) - height).abs() > SIZE_EPSILON_PX {
             self.size_cell.set(size(px(PANEL_W), px(height)));
         }
@@ -896,7 +898,7 @@ pub fn register(r: &mut PluginRegistry) {
         let field = cx.new(|cx| TextField::new(String::new(), t("Port or process…"), true, Rc::new(move |_, _, cx| views.notify(cx)), cx));
         let bar_model = m.clone();
         let bar = model_view(None, move |palette, window, cx| chip(&bar_model, palette, window, cx), window, cx);
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + HEADER_H + GAP + STATS_H + GAP + CONTROL_H + GAP + EMPTY_H))));
+        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PAD * 2.0 + header_h() + GAP + STATS_H + GAP + control_h() + GAP + EMPTY_H))));
         let view = View { p: panel_cx.clone(), m, field, size_cell: size_cell.clone(), sampling: Rc::default() };
         let panel = model_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), ..PluginInstance::empty() }

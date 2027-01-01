@@ -42,7 +42,7 @@ use super::panel_fx::ANGLE_DIAGONAL_DEG;
 use crate::fonts::fonts;
 use crate::hub::hub;
 use crate::icons::icon;
-use crate::kit::{reveal, text, tokens};
+use crate::kit::{reveal_box, text, tokens};
 use crate::state::{config, update_config};
 
 pub const ID: &str = "language";
@@ -50,7 +50,7 @@ pub const ID: &str = "language";
 // Language options.
 const OPTION_H_PX: f32 = 52.0;
 const OPTION_PAD_X_PX: f32 = 12.0;
-const OPTION_RADIUS_PX: f32 = 14.0;
+const OPTION_RADIUS: (f32, f32) = (14.0, crate::m3::CORNER_L);
 const OPTION_GAP_PX: f32 = 10.0;
 const OPTION_BADGE_PX: f32 = 30.0;
 const OPTION_BADGE_RADIUS_PX: f32 = 10.0;
@@ -65,7 +65,9 @@ const BAR_GAP_PX: f32 = 5.0;
 const BAR_ICON_PX: f32 = 15.0;
 const BADGE_TEXT_PX: f32 = 10.5;
 // Hero card.
-const HERO_RADIUS_PX: f32 = 18.0;
+fn hero_radius_px() -> f32 {
+    crate::m3::or(18.0, 28.0)
+}
 const HERO_PAD_PX: f32 = 16.0;
 const HERO_GAP_PX: f32 = 14.0;
 const HERO_FILL: (f32, f32) = (0.22, 0.14);
@@ -90,8 +92,14 @@ const HEADER_ICON_PX: f32 = 17.0;
 // Panel height: padding, header row, hero, one option row stride (option +
 // gap), the formula's trim of the extra row, and the keyboard row stride.
 const PANEL_W_PX: f32 = 400.0;
+/// The room a panel leaves free above and below it.
+const SCREEN_MARGIN_PX: f32 = 96.0;
 const INITIAL_H_PX: f32 = 560.0;
-const HEADER_ROW_PX: f32 = 24.0;
+/// Which of the panel's blocks the languages are: after its head and hero.
+const LANGUAGES_BLOCK: usize = 2;
+fn header_row_px() -> f32 {
+    crate::m3::or(24.0, 56.0)
+}
 const HERO_H_PX: f32 = 86.0;
 const OPTION_STRIDE_PX: f32 = 60.0;
 const GRID_TRIM_PX: f32 = 44.0;
@@ -138,19 +146,28 @@ fn option(id: impl Into<gpui::ElementId>, lang: Lang, label_native: String, labe
     let failed = visual.tone == fill::Tone::Error;
     let label_sub = line.unwrap_or(label_sub);
     let corner = fill::check_badge(&visual, palette).or_else(|| selected.then(|| icon("check", CHECK_PX, palette.primary).into_any_element()));
+    let material = crate::m3::on();
+    let tone = if selected { crate::m3::Tone::secondary_container(palette) } else { crate::m3::Tone::surface(palette) };
+    let (idle, hover) = if material {
+        (tone.bg, tone.hovered())
+    } else {
+        (if selected { palette.primary.with_alpha(SELECTED_ALPHA) } else { palette.on_surface.with_alpha(IDLE_ALPHA) }, palette.primary.with_alpha(HOVER_ALPHA))
+    };
+    let quiet = if material && selected { tone.fg } else { palette.on_surface_variant };
     crate::style::ClipRounded::clip_rounded(div().id(id))
         .relative()
         .children(fill::layer(&visual, crate::bidi::rtl(), palette))
         .h(px(OPTION_H_PX))
         .px(px(OPTION_PAD_X_PX))
-        .rounded(px(crate::style::radius(OPTION_RADIUS_PX)))
+        .rounded(px(crate::style::radius(crate::m3::or(OPTION_RADIUS.0, OPTION_RADIUS.1))))
         .row()
         .items_center()
         .gap(px(OPTION_GAP_PX))
         .cursor_pointer()
-        .bg(fill::base(&visual, if selected { palette.primary.with_alpha(SELECTED_ALPHA) } else { palette.on_surface.with_alpha(IDLE_ALPHA) }, palette.surface_container_high).hsla())
-        .when(selected, |el| el.border_1().border_color(palette.primary.with_alpha(OUTLINE_ALPHA).hsla()))
-        .hover(|s| s.bg(palette.primary.with_alpha(HOVER_ALPHA).hsla()))
+        .bg(fill::base(&visual, idle, palette.surface_container_high).hsla())
+        .when(material, |el| el.text_color(tone.fg.hsla()))
+        .when(selected && !material, |el| el.border_1().border_color(palette.primary.with_alpha(OUTLINE_ALPHA).hsla()))
+        .hover(move |s| s.bg(hover.hsla()))
         .child(
             div()
                 .size(px(OPTION_BADGE_PX))
@@ -159,9 +176,9 @@ fn option(id: impl Into<gpui::ElementId>, lang: Lang, label_native: String, labe
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(if selected { palette.primary.hsla() } else { palette.surface_container_high.hsla() })
+                .bg(if selected { palette.primary } else if material { crate::m3::Tone::surface_highest(palette).bg } else { palette.surface_container_high }.hsla())
                 .text_color(if selected { palette.on_primary.hsla() } else { palette.on_surface_variant.hsla() })
-                .text_size(px(text::BODY_S))
+                .text_size(px(text::body_s()))
                 .font_weight(FontWeight::BOLD)
                 .when(rtl, |el| el.font_family(arabic_font.clone()))
                 .child(badge(lang)),
@@ -172,8 +189,8 @@ fn option(id: impl Into<gpui::ElementId>, lang: Lang, label_native: String, labe
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).truncate().when(rtl, |el| el.font_family(arabic_font.clone())).child(label_native))
-                .child(div().text_size(px(text::LABEL)).font_features(crate::fonts::tabular_nums()).text_color(if failed { palette.urgent_coral.hsla() } else { palette.on_surface_variant.hsla() }).truncate().child(label_sub)),
+                .child(div().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).truncate().when(rtl, |el| el.font_family(arabic_font.clone())).child(label_native))
+                .child(div().text_size(px(text::label())).font_features(crate::fonts::tabular_nums()).text_color(if failed { palette.urgent_coral.hsla() } else { quiet.hsla() }).truncate().child(label_sub)),
         )
         .children(corner)
         .on_click(move |_, _, cx| {
@@ -228,12 +245,18 @@ pub fn register(r: &mut PluginRegistry) {
 
                     // Hero: the current language, in itself.
                     let hero = div()
-                        .rounded(px(crate::style::radius(HERO_RADIUS_PX)))
+                        .rounded(px(crate::style::radius(hero_radius_px())))
                         .p(px(HERO_PAD_PX))
                         .row()
                         .items_center()
                         .gap(px(HERO_GAP_PX))
-                        .bg(mandara_core::oklab_gradient(ANGLE_DIAGONAL_DEG, palette.primary.with_alpha(HERO_FILL.0), palette.tertiary.with_alpha(HERO_FILL.1)))
+                        .map(|el| {
+                            if crate::m3::on() {
+                                let tone = crate::m3::Tone::primary_container(palette);
+                                return el.bg(tone.bg.hsla()).text_color(tone.fg.hsla());
+                            }
+                            el.bg(mandara_core::oklab_gradient(ANGLE_DIAGONAL_DEG, palette.primary.with_alpha(HERO_FILL.0), palette.tertiary.with_alpha(HERO_FILL.1)))
+                        })
                         .child(
                             div()
                                 .size(px(HERO_BADGE_PX))
@@ -259,7 +282,7 @@ pub fn register(r: &mut PluginRegistry) {
                                 .child(div().text_size(px(HERO_SAMPLE_PX)).font_weight(FontWeight::SEMIBOLD).when(rtl, |el| el.font_family(arabic.clone())).child(current.sample()))
                                 .child(
                                     div()
-                                        .text_size(px(text::BODY_S))
+                                        .text_size(px(text::body_s()))
                                         .text_color(palette.on_surface_variant.hsla())
                                         .child(if locale == Locale::Auto { tf("{language} · follows your desktop", &[("language", &current.native_name())]) } else { format!("{} · {}", current.native_name(), mandara_i18n::tr(current.english_name())) }),
                                 ),
@@ -290,7 +313,7 @@ pub fn register(r: &mut PluginRegistry) {
                         let l = Locale::from_lang(lang);
                         options.push(option(("lang-opt", i), lang, lang.native_name().into(), mandara_i18n::tr(lang.english_name()), locale == l, l, palette, arabic.clone(), status_of(lang)));
                     }
-                    let grid = div().grid().grid_cols(GRID_COLS).gap(px(tokens::SM)).children(crate::bidi::grid_cells(options, usize::from(GRID_COLS), || div().into_any_element()));
+                    let grid = div().id("lang-options").flex_1().min_h_0().overflow_y_scroll().child(div().grid().grid_cols(GRID_COLS).gap(px(tokens::SM)).children(crate::bidi::grid_cells(options, usize::from(GRID_COLS), || div().into_any_element())));
 
                     // Keyboard layout (when the compositor reports it).
                     let keyboard = (!layout.is_empty()).then(|| {
@@ -301,7 +324,8 @@ pub fn register(r: &mut PluginRegistry) {
                             .row()
                             .items_center()
                             .gap(px(KB_GAP_PX))
-                            .bg(palette.on_surface.with_alpha(IDLE_ALPHA).hsla())
+                            .flex_none()
+                            .bg(if crate::m3::on() { crate::m3::Tone::surface(palette).bg } else { palette.on_surface.with_alpha(IDLE_ALPHA) }.hsla())
                             .child(icon("keyboard", KB_ICON_PX, palette.on_surface_variant))
                             .child(
                                 div()
@@ -309,8 +333,8 @@ pub fn register(r: &mut PluginRegistry) {
                                     .min_w(px(0.0))
                                     .flex()
                                     .flex_col()
-                                    .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(t("Keyboard layout")))
-                                    .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).truncate().child(layout.clone())),
+                                    .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(t("Keyboard layout")))
+                                    .child(div().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).truncate().child(layout.clone())),
                             )
                             .child(
                                 div()
@@ -322,7 +346,7 @@ pub fn register(r: &mut PluginRegistry) {
                                     .items_center()
                                     .cursor_pointer()
                                     .bg(palette.surface_container_high.hsla())
-                                    .text_size(px(text::BODY_S))
+                                    .text_size(px(text::body_s()))
                                     .font_weight(FontWeight::MEDIUM)
                                     .hover(|s| s.bg(palette.primary.with_alpha(SELECTED_ALPHA).hsla()))
                                     .child(t("Switch"))
@@ -334,16 +358,18 @@ pub fn register(r: &mut PluginRegistry) {
                             )
                     });
 
-                    let header = div()
+                    let header = if crate::m3::on() { crate::m3::top_bar(t("Language"), Some(t("Applies instantly").into()), None, palette) } else { div()
                         .row()
                         .items_center()
                         .gap(px(tokens::SM))
                         .child(icon("globe", HEADER_ICON_PX, palette.primary))
                         .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(t("Language")))
-                        .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(t("Applies instantly")));
+                        .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(t("Applies instantly"))) };
                     let rows = 1 + (Lang::ALL.len() + 1).div_ceil(2);
-                    let h = tokens::LG * 2.0 + HEADER_ROW_PX + tokens::MD + HERO_H_PX + tokens::MD + rows as f32 * OPTION_STRIDE_PX - GRID_TRIM_PX
+                    let h = tokens::LG * 2.0 + header_row_px() + tokens::MD + HERO_H_PX + tokens::MD + rows as f32 * OPTION_STRIDE_PX - GRID_TRIM_PX
                         + if layout.is_empty() { 0.0 } else { KB_STRIDE_PX };
+                    // A low screen scrolls the languages.
+                    let h = h.min(f32::from(window.viewport_size().height) - SCREEN_MARGIN_PX);
                     sc.set(size(px(PANEL_W_PX), px(h)));
                     let blocks: Vec<AnyElement> = [Some(header.into_any_element()), Some(hero.into_any_element()), Some(grid.into_any_element()), keyboard.map(|k| k.into_any_element())].into_iter().flatten().collect();
                     div()
@@ -352,7 +378,11 @@ pub fn register(r: &mut PluginRegistry) {
                         .flex()
                         .flex_col()
                         .gap(px(tokens::MD))
-                        .children(blocks.into_iter().enumerate().map(|(i, b)| reveal(&p, i, b)))
+                        .children(blocks.into_iter().enumerate().map(|(i, b)| {
+                            // The languages give way and scroll.
+                            let block = reveal_box(&p, i);
+                            if i == LANGUAGES_BLOCK { block.flex_1().min_h_0().flex().flex_col() } else { block.flex_none() }.child(b)
+                        }))
                         .into_any_element()
                 },
                 window,

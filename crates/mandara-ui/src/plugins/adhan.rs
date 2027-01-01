@@ -342,7 +342,7 @@ pub fn row(palette: &MandaraPalette, cx: &mut App) -> Option<AnyElement> {
         (m.fetch.clone(), m.status)
     };
     let accent = readable(palette.primary, palette);
-    let line = |glyph: &'static str, words: String| div().flex_1().min_w(px(0.0)).row().items_center().gap(px(tokens::SM)).child(icon(glyph, text::BODY, accent)).child(caption(words, palette).truncate());
+    let line = |glyph: &'static str, words: String| div().flex_1().min_w(px(0.0)).row().items_center().gap(px(tokens::SM)).child(icon(glyph, text::body(), accent)).child(caption(words, palette).truncate());
     if status != Status::Stopped {
         return Some(
             div()
@@ -375,7 +375,7 @@ pub fn row(palette: &MandaraPalette, cx: &mut App) -> Option<AnyElement> {
                     div()
                         .id("prayer-adhan-retry")
                         .cursor_pointer()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(accent.hsla())
                         .child(t("Try again"))

@@ -110,7 +110,7 @@ pub fn body(b: Body<'_>, images: &Shared, mono: SharedString, palette: &MandaraP
     let scale = window.scale_factor();
     let physical = |logical: f32| (logical * scale).round().max(1.0) as u32;
     let mut column = div().w_full().flex().flex_col().gap(px(PART_GAP_PX));
-    let mut meta = div().row().items_center().gap(px(META_GAP_PX)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla())
+    let mut meta = div().row().items_center().gap(px(META_GAP_PX)).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla())
         .child(div().text_color(b.accent.hsla()).font_weight(FontWeight::SEMIBOLD).child(b.row.name().to_owned()))
         .child("·").child(div().font_features(crate::fonts::tabular_nums()).child(b.when));
     if let Some(author) = &b.entry.author { meta = meta.child("·").child(div().truncate().child(author.clone())); }
@@ -155,7 +155,7 @@ pub fn body(b: Body<'_>, images: &Shared, mono: SharedString, palette: &MandaraP
         _ if b.loading => column = column.child(caption(t("Opening the article…"), palette)),
         _ => {
             if !b.entry.summary.is_empty() {
-                column = column.child(div().text_size(px(text::BODY)).line_height(gpui::relative(SUMMARY_LINE)).child(crate::bidi::paragraph(b.entry.summary.clone())));
+                column = column.child(div().text_size(px(text::body())).line_height(gpui::relative(SUMMARY_LINE)).child(crate::bidi::paragraph(b.entry.summary.clone())));
             }
             column = column.child(caption(t("The full article is on its website."), palette));
         }
@@ -171,7 +171,7 @@ pub fn body(b: Body<'_>, images: &Shared, mono: SharedString, palette: &MandaraP
 /// Where an article picture would be: its description, when pictures are off.
 fn placeholder(alt: &str, width: f32, palette: &MandaraPalette) -> AnyElement {
     div().w(px(width)).h(px(PLACEHOLDER_H_PX)).px(px(tokens::MD)).rounded(px(crate::style::radius(IMAGE_RADIUS_PX))).bg(wash(WASH_SOFT, palette).hsla())
-        .row().items_center().gap(px(tokens::SM)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla())
+        .row().items_center().gap(px(tokens::SM)).text_size(px(text::label())).text_color(palette.on_surface_variant.hsla())
         .child(icon("image", PLACEHOLDER_ICON_PX, palette.on_surface_variant))
         .child(div().truncate().child(if alt.is_empty() { t("Picture").to_string() } else { tf("Picture: {alt}", &[("alt", &alt)]) }))
         .into_any_element()

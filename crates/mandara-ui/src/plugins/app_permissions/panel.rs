@@ -11,6 +11,7 @@ use mandara_i18n::{t, tf};
 use mandara_plugins::PanelCx;
 use mandara_services::app_permissions::{Capability, Constraint, Key};
 use mandara_theme::MandaraPalette;
+use crate::components::notice::{Level, notice};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{text, tokens};
@@ -55,8 +56,8 @@ fn grant(row: &Capability, busy: bool, model: &Shared, p: &MandaraPalette) -> An
         .child(icon(glyph, GLYPH_PX, if row.allowed { readable(p.primary, p) } else { p.on_surface_variant }))
         .child(div().flex_1().min_w_0().row().flex_col().gap(px(tokens::XS))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-            .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(hint)))
-            .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).truncate().child(row.value.clone())));
+            .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(hint)))
+            .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).truncate().child(row.value.clone())));
     if row.editable && !busy {
         let capability = row.clone();
         let allowed = !row.allowed;
@@ -75,7 +76,7 @@ fn grant(row: &Capability, busy: bool, model: &Shared, p: &MandaraPalette) -> An
             _ => t("Advanced or scoped grant; inspect its native details below."),
         };
         return div().row().flex_col().gap(px(tokens::XS)).child(card)
-            .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(reason))).into_any_element();
+            .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(reason))).into_any_element();
     }
     card.into_any_element()
 }
@@ -124,10 +125,10 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
     let mut body = div().size_full().p(px(tokens::LG)).row().flex_col().gap(px(tokens::MD))
         .child(header("shield", accent, t("App permissions"), t("Decide what each app can reach"), p, None));
     if let Some(error) = state.error.as_ref().or(session.error.as_ref()).or(apps.error.as_ref()) {
-        body = body.child(glass_card(p).p(px(tokens::MD)).text_color(p.warning_amber.hsla()).text_size(px(text::BODY_S)).child(crate::bidi::paragraph(error.clone())));
+        body = body.child(notice(Level::Error, error.clone()).draw(p));
     }
     if state.changed.as_ref().is_some_and(|changed| state.selected.as_ref().is_some_and(|selected| selected.id == changed.id)) {
-        body = body.child(div().text_size(px(text::BODY_S)).text_color(p.success_emerald.hsla()).child(crate::bidi::paragraph(t("Saved. Restart this app for the new permissions to take effect."))));
+        body = body.child(notice(Level::Success, t("Saved. Restart this app for the new permissions to take effect.")).draw(p));
     }
     let mut list = div().id("permissions-content").flex_1().min_h_0().overflow_y_scroll().row().flex_col().gap(px(tokens::SM));
     if let Some(selected) = &state.selected {
@@ -143,8 +144,8 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
         }))
             .child(glass_card(p).p(px(tokens::LG)).row().flex_col().gap(px(tokens::SM))
                 .child(div().text_size(px(HERO_PX)).font_weight(FontWeight::SEMIBOLD).child(selected.name.clone()))
-                .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(selected.id.clone()))
-                .child(div().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Personal overrides apply to this app in every installation. Portals can still grant files you explicitly choose.")))));
+                .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(selected.id.clone()))
+                .child(div().text_size(px(text::body_s())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Personal overrides apply to this app in every installation. Portals can still grant files you explicitly choose.")))));
         if let Some(session) = &session.value {
             list = list.children(session.capabilities.iter().map(|row| grant(row, busy, model, p)));
             let shared = model.clone();
@@ -152,14 +153,14 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
                 let mut state = shared.borrow_mut(); state.details = !state.details; state.views.notify(cx);
             }));
             if state.details {
-                list = list.child(glass_card(p).p(px(tokens::MD)).text_size(px(text::LABEL)).child(crate::bidi::paragraph(session.metadata.clone())));
+                list = list.child(glass_card(p).p(px(tokens::MD)).text_size(px(text::label())).child(crate::bidi::paragraph(session.metadata.clone())));
             }
         } else if session.busy() { list = list.child(t("Reading app permissions…")); }
     } else {
         let entries = apps.value.as_deref().map_or(&[][..], Vec::as_slice);
         list = list.child(glass_card(p).p(px(tokens::LG)).row().flex_col().gap(px(tokens::SM))
             .child(div().text_size(px(HERO_PX)).font_weight(FontWeight::SEMIBOLD).child(tf("{count} apps, clearer boundaries", &[("count", &entries.len())])))
-            .child(div().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Review network, audio, files and device grants. Each change is backed up and can be undone.")))));
+            .child(div().text_size(px(text::body_s())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Review network, audio, files and device grants. Each change is backed up and can be undone.")))));
         if entries.is_empty() { list = list.child(if apps.busy() { t("Finding installed apps…") } else { t("No Flatpak apps found") }); }
         if let Some(field) = &state.search {
             list = list.child(div().row().flex_shrink_0().child(super::super::extras::search_box("permissions-search-clear", field, &state.query, p, cx)));
@@ -173,7 +174,7 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
                 .row().items_center().gap(px(tokens::MD))
                 .child(super::super::extras::monogram(&row.initials, accent, MONOGRAM_PX))
                 .child(div().flex_1().min_w_0().row().flex_col().gap(px(tokens::XS)).child(row.name.clone())
-                    .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).truncate().child(row.subtitle.clone())))
+                    .child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).truncate().child(row.subtitle.clone())))
                 .child(icon(crate::bidi::dir_icon("chevron-right"), GLYPH_PX, p.on_surface_variant)), p,
                 std::rc::Rc::new(move |_, cx| select(&shared, app.clone(), cx)))
         }));
@@ -195,7 +196,7 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
         }));
     if state.undo.is_some() && !busy {
         footer = footer.child(button("permissions-undo", "undo", t("Undo"), p, move |_, cx| super::undo(&undo, cx)));
-        if let Some(app) = &state.changed { footer = footer.child(div().min_w_0().truncate().text_size(px(text::LABEL)).child(app.name.clone())); }
+        if let Some(app) = &state.changed { footer = footer.child(div().min_w_0().truncate().text_size(px(text::label())).child(app.name.clone())); }
     }
     body.child(list).child(footer).into_any_element()
 }

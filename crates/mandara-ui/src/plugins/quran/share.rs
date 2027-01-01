@@ -160,8 +160,8 @@ fn document(
         doc.blocks.push(block(
             label.clone(),
             Family::Ui,
-            crate::kit::text::LABEL,
-            crate::kit::text::LABEL * MEANING_LINE_EM,
+            crate::kit::text::label(),
+            crate::kit::text::label() * MEANING_LINE_EM,
             accent,
             700,
             Some(cosmic_text::Align::Center),
@@ -190,8 +190,8 @@ fn document(
         doc.blocks.push(block(
             meaning.into(),
             Family::Ui,
-            crate::kit::text::BODY,
-            crate::kit::text::BODY * MEANING_LINE_EM,
+            crate::kit::text::body(),
+            crate::kit::text::body() * MEANING_LINE_EM,
             palette.on_surface_variant,
             400,
             today.then_some(cosmic_text::Align::Center),
@@ -201,8 +201,8 @@ fn document(
     doc.blocks.push(block(
         book.reference(global),
         Family::Ui,
-        crate::kit::text::LABEL,
-        crate::kit::text::LABEL * MEANING_LINE_EM,
+        crate::kit::text::label(),
+        crate::kit::text::label() * MEANING_LINE_EM,
         accent,
         600,
         Some(cosmic_text::Align::Center),

@@ -1,0 +1,158 @@
+//! The main menu in Material 3: an expanded navigation rail, and a page of
+//! tonal cards under a top app bar. Home leads with you, in a container of
+//! its own.
+
+// AI agents: follow the rules for plugin code in docs/performance.md.
+
+use super::*;
+use crate::m3::{self, Tone};
+
+const WIDTH: f32 = 816.0;
+const RAIL_W: f32 = 196.0;
+const RAIL_COMPACT_W: f32 = 56.0;
+/// What stays free of the screen on either side of the menu.
+const SCREEN_MARGIN: f32 = 40.0;
+const PAD: f32 = 16.0;
+const GAP: f32 = 12.0;
+const RULE_GAP: f32 = 6.0;
+const ROW_H: f32 = 44.0;
+const ROW_ICON_PX: f32 = 22.0;
+const AVATAR: f32 = 64.0;
+const ACTION: f32 = 40.0;
+pub(super) const TOGGLES_W: f32 = 320.0;
+
+/// One destination of the rail: a full pill, filled while its page is open.
+fn destination(id: (&'static str, usize), glyph: &'static str, label: &'static str, on: bool, compact: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+    let tone = Tone::secondary_container(p);
+    let ink = if on { tone.fg } else { p.on_surface_variant };
+    let hover = if on { tone.hovered() } else { p.on_surface.with_alpha(m3::HOVER) };
+    let row = m3::set(div(), m3::LABEL_LARGE).id(id).h(px(ROW_H)).flex_none().rounded_full().row().items_center().cursor_pointer().text_color(ink.hsla()).when(on, |el| el.bg(tone.bg.hsla())).hover(move |s| s.bg(hover.hsla()));
+    let row = crate::components::ripple::feedback(row, id, ROW_H / 2.0, ink).child(icon(glyph, ROW_ICON_PX, ink));
+    if compact {
+        return row.w(px(RAIL_COMPACT_W)).justify_center();
+    }
+    row.w_full().px(px(PAD)).gap(px(GAP)).child(div().flex_1().min_w(px(0.0)).truncate().text_start().child(crate::bidi::paragraph(tr(label))))
+}
+
+fn rail(now: Page, page: &Rc<Cell<Page>>, compact: bool, p: &MandaraPalette, window: &Window) -> gpui::Div {
+    let view = window.current_view();
+    let pages = Page::ALL.into_iter().enumerate().map(|(i, pg)| {
+        let page = page.clone();
+        destination(("menu-page", i), pg.icon(), pg.title(), pg == now, compact, p).on_click(move |_, _, cx| {
+            page.set(pg);
+            cx.notify(view);
+        })
+    });
+    let shortcuts = SHORTCUTS
+        .into_iter()
+        .enumerate()
+        .map(|(i, (glyph, id, name))| destination(("menu-shortcut", i), glyph, name, false, compact, p).on_click(move |_, _, cx| shell(cx).update(cx, |s, cx| s.set_panel(Some(id.into()), cx))));
+    let heading = if compact {
+        div().mx(px(GAP)).my(px(RULE_GAP)).h(px(1.0)).bg(m3::Roles::of(p).outline_variant.hsla())
+    } else {
+        div().px(px(PAD)).pt(px(GAP)).pb(px(crate::kit::tokens::XS)).child(m3::line(t("Panels"), m3::TITLE_SMALL, p.on_surface_variant))
+    };
+    div().w(px(if compact { RAIL_COMPACT_W } else { RAIL_W })).flex_none().flex().flex_col().children(pages).child(heading).children(shortcuts)
+}
+
+/// You: your picture and name, and what this computer is.
+pub(super) fn profile(p: &MandaraPalette) -> gpui::AnyElement {
+    let me = me();
+    let tone = Tone::primary_container(p);
+    let avatar = match &me.picture {
+        Some(path) => img(path.clone()).size(px(AVATAR)).rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
+        None => div()
+            .size(px(AVATAR))
+            .flex_none()
+            .rounded_full()
+            .bg(p.primary.hsla())
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(m3::line(mandara_services::accounts::initials(&me.name), m3::HEADLINE_SMALL, p.on_primary))
+            .into_any_element(),
+    };
+    let mut about = format!("{}@{}", me.login, me.host);
+    if let Some(up) = uptime() {
+        about.push_str(" · ");
+        about.push_str(&tf("Up {time}", &[("time", &up)]));
+    }
+    m3::hero(tone)
+        .row()
+        .items_center()
+        .gap(px(PAD))
+        .child(avatar)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .child(m3::line(me.name, m3::HEADLINE_SMALL, tone.fg))
+                .child(m3::line(about, m3::BODY_MEDIUM, tone.fg))
+                .child(m3::line(format!("Mandara {}", mandara_services::self_update::running_version()), m3::BODY_SMALL, tone.fg)),
+        )
+        .into_any_element()
+}
+
+/// An action's card: its icon on a shape, its name and what it does.
+pub(super) fn action(id: (&'static str, usize), a: &Action, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+    let tone = Tone::surface(p);
+    let r = m3::corner(m3::CORNER_L_PLUS);
+    let plate = crate::components::badges::badge(crate::components::BadgeShape::Circle, a.icon, a.icon, p.primary, ACTION, p);
+    let card = div().id(id).relative().flex_1().min_w(px(0.0)).p(px(GAP)).rounded(r).bg(tone.bg.hsla()).hover(move |s| s.bg(tone.hovered().hsla())).cursor_pointer().flex().flex_col().justify_between();
+    crate::components::ripple::feedback(card, id, f32::from(r), tone.fg)
+        .child(div().row().children(plate))
+        .child(div().flex().flex_col().child(m3::line(tr(a.label), m3::TITLE_SMALL, p.on_surface)).when(!a.hint.is_empty(), |el| el.child(m3::line(tr(a.hint), m3::BODY_SMALL, p.on_surface_variant))))
+}
+
+#[expect(clippy::too_many_arguments, reason = "everything the menu keeps, as for the other design languages")]
+pub(super) fn render(
+    page: &Rc<Cell<Page>>,
+    glow: &Rc<RefCell<Glow>>,
+    cover: &Rc<RefCell<crate::plugins::media::CoverSlot>>,
+    themes: &Rc<RefCell<theme_card::Catalog>>,
+    fit: &Rc<Cell<gpui::Size<gpui::Pixels>>>,
+    sheet: &m3::Sheet,
+    p: &MandaraPalette,
+    panel: &PanelCx,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    let now = page.get();
+    let panels = &config(cx).read(cx).get().panels;
+    let compact = panels.menu_rail == MenuRail::Compact;
+    let tc = TileCx { view: window.current_view(), glow, cover, patterns: false, calligraphy: false, compact: false, surface: MenuTileSurface::Flat, shadow: 0.0 };
+    let actions = [
+        m3::icon_button("menu-studio", "sliders", ACTION, None, p, |_, cx| {
+            close(cx);
+            crate::state::open_studio(cx);
+        })
+        .into_any_element(),
+        m3::icon_button("menu-power", "power", ACTION, Some(Tone::secondary_container(p)), p, |_, cx| {
+            close(cx);
+            shell(cx).update(cx, |s, cx| s.set_session(true, cx));
+        })
+        .into_any_element(),
+        m3::icon_button("menu-close", "close", ACTION, None, p, |_, cx| close(cx)).into_any_element(),
+    ];
+    let body = match now {
+        Page::Home => home(p, panel, &tc, window, cx),
+        Page::Apps => tiles(apps(config(cx).read(cx).get()), p, panel, &tc, window),
+        Page::Look => look(p, panel, &tc, themes, window, cx),
+    };
+    // Home is as tall as what it holds; the other pages keep its height and
+    // spread over it, so switching pages doesn't jump.
+    let kept = (now != Page::Home).then(|| (f32::from(fit.get().height) - m3::SHEET_PAD_Y).max(0.0));
+    let room = window.display(cx).map_or(f32::MAX, |d| f32::from(d.bounds().size.width) - SCREEN_MARGIN * 2.0);
+    // A screen too narrow for the names beside the icons keeps the icons.
+    let compact = compact || room < WIDTH;
+    let width = if compact { WIDTH - RAIL_W + RAIL_COMPACT_W } else { WIDTH }.min(room);
+    let content = div()
+        .row()
+        .gap(px(PAD))
+        .when_some(kept, |el, h| el.h(px(h)))
+        .child(reveal(panel, 0, rail(now, page, compact, p, window)))
+        .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(GAP)).child(m3::top_bar(tr(now.title()), None, actions, p)).child(div().flex_1().min_h(px(0.0)).flex().flex_col().child(body)));
+    sheet.draw(width, [content.into_any_element()], p)
+}
