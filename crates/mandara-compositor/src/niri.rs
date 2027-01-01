@@ -54,6 +54,41 @@ pub struct NiriWindow {
     pub is_floating: bool,
 }
 
+/// A window's `layout` in a `Windows` reply. Read only when a window is
+/// located: it changes with every resize, and nothing else needs it.
+#[derive(Clone, Debug, Deserialize)]
+struct NiriLayout {
+    window_size: (i32, i32),
+    /// Niri fills this in for floating windows only.
+    #[serde(default)]
+    tile_pos_in_workspace_view: Option<(f64, f64)>,
+    #[serde(default)]
+    window_offset_in_tile: (f64, f64),
+}
+
+#[derive(Deserialize)]
+struct PlacedWindow {
+    #[serde(flatten)]
+    window: NiriWindow,
+    layout: NiriLayout,
+}
+
+/// Where a window of `layout` is on the shown workspace of `output`, as the
+/// part of it that is on screen: a floating one at its reported position, one
+/// as large as the whole display (fullscreen) on all of it. Niri keeps the
+/// position of other tiled windows to itself.
+fn place(layout: &NiriLayout, output: &MonitorInfo) -> Option<(i32, i32, i32, i32)> {
+    let (w, h) = layout.window_size;
+    let (x, y) = match layout.tile_pos_in_workspace_view {
+        Some((x, y)) => ((x + layout.window_offset_in_tile.0).round() as i32, (y + layout.window_offset_in_tile.1).round() as i32),
+        None if (w, h) == (output.width, output.height) => (0, 0),
+        None => return None,
+    };
+    let (left, top) = (x.clamp(0, output.width), y.clamp(0, output.height));
+    let (right, bottom) = (x.saturating_add(w).clamp(0, output.width), y.saturating_add(h).clamp(0, output.height));
+    (right > left && bottom > top).then_some((output.x + left, output.y + top, right - left, bottom - top))
+}
+
 impl NiriWindow {
     fn client(&self, workspaces: &[NiriWorkspace]) -> ClientInfo {
         let ws = workspaces.iter().find(|w| Some(w.id) == self.workspace_id);
@@ -357,6 +392,22 @@ impl NiriDriver {
         Ok(serde_json::from_value(unwrap_reply(&self.request(json!("Windows"))?, "Windows")?)?)
     }
 
+    /// Window `id` where it is now, when it is shown and niri says where.
+    fn placed(&self, id: u64) -> Result<Option<ClientInfo>> {
+        let list = unwrap_reply(&self.request(json!("Windows"))?, "Windows")?;
+        let Some(window) = list.as_array().and_then(|l| l.iter().find(|w| w.get("id").and_then(Value::as_u64) == Some(id))) else { return Ok(None) };
+        // Older niri sends no layout.
+        let Ok(PlacedWindow { window, layout }) = PlacedWindow::deserialize(window) else { return Ok(None) };
+        let workspaces = self.workspaces()?;
+        if !workspaces.iter().any(|w| Some(w.id) == window.workspace_id && w.is_active) {
+            return Ok(None);
+        }
+        let client = window.client(&workspaces);
+        let outputs = unwrap_reply(&self.request(json!("Outputs"))?, "Outputs")?;
+        let output = monitors(&outputs, None).into_iter().find(|m| m.name == client.monitor);
+        Ok(output.and_then(|o| place(&layout, &o)).map(|area| ClientInfo { geometry: Some(area), ..client }))
+    }
+
     /// Winit's synthetic output identifies the nested backend used for Mod.
     pub fn is_nested(&self) -> Result<bool> {
         let outputs = unwrap_reply(&self.request(json!("Outputs"))?, "Outputs")?;
@@ -515,6 +566,10 @@ impl CompositorBackend for NiriDriver {
     fn get_all_clients(&self) -> Result<Vec<ClientInfo>> {
         let ws = self.workspaces().unwrap_or_default();
         Ok(self.windows()?.iter().map(|w| w.client(&ws)).collect())
+    }
+
+    fn locate_window(&self, id: u64) -> Result<Option<ClientInfo>> {
+        self.placed(id)
     }
 
     fn get_monitors(&self) -> Result<Vec<MonitorInfo>> {
@@ -867,6 +922,49 @@ mod tests {
         let driver = NiriDriver { socket: PathBuf::from("/nonexistent/niri.sock") };
         let err = driver.dispatch_raw("FocusWorkspace", &["not json"]).unwrap_err();
         assert!(err.to_string().contains("must be JSON"), "{err:#}");
+    }
+
+    /// The display is 1600×900 at (1920, 40), 1.5 times the size.
+    #[test]
+    fn a_window_is_placed_only_where_niri_says_it_is() {
+        let output = MonitorInfo { name: "DP-1".into(), x: 1920, y: 40, width: 1600, height: 900, scale: 1.5, active: true };
+        let at = |size: (i32, i32), pos: Option<(f64, f64)>| place(&NiriLayout { window_size: size, tile_pos_in_workspace_view: pos, window_offset_in_tile: (4.0, 4.0) }, &output);
+        assert_eq!(at((800, 600), Some((100.4, 50.0))), Some((2024, 94, 800, 600)), "its tile's border is left out");
+        assert_eq!(at((800, 600), Some((-204.0, 500.0))), Some((1920, 544, 600, 396)), "the part on screen");
+        assert_eq!(at((800, 600), Some((1700.0, 50.0))), None, "off screen");
+        assert_eq!(at((1600, 900), None), Some((1920, 40, 1600, 900)), "fullscreen");
+        assert_eq!(at((792, 850), None), None, "a tiled window could be anywhere");
+    }
+
+    /// Replies as niri 26.04 sends them.
+    #[test]
+    fn a_window_is_located_when_it_is_asked_for() {
+        let window = |id: u64, workspace: u64, floating: bool, pos: Value| json!({"id":id,"title":"t","app_id":"a","pid":1,"workspace_id":workspace,"is_focused":false,"is_floating":floating,"is_urgent":false,
+            "layout":{"pos_in_scrolling_layout":if floating { Value::Null } else { json!([1,1]) },"tile_size":[640.0,480.0],"window_size":[640,480],"tile_pos_in_workspace_view":pos,"window_offset_in_tile":[0.0,0.0]},"focus_timestamp":null});
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("niri.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let windows = json!([window(11, 4, true, json!([30.0, 20.0])), window(12, 4, false, Value::Null), window(13, 5, true, json!([30.0, 20.0])), {"id":14,"workspace_id":4}]);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let reply = match line.trim() {
+                    "\"Windows\"" => json!({"Ok":{"Windows":windows}}),
+                    "\"Workspaces\"" => serde_json::from_str(WORKSPACES).unwrap(),
+                    _ => json!({"Ok":{"Outputs":{"DP-1":{"logical":{"x":100,"y":0,"width":1600,"height":900,"scale":1.0}}}}}),
+                };
+                writeln!(stream, "{reply}").unwrap();
+            }
+        });
+        let niri = NiriDriver { socket };
+        let found = niri.locate_window(11).unwrap().unwrap();
+        assert_eq!((found.id, found.monitor.as_str(), found.geometry), (11, "DP-1", Some((130, 20, 640, 480))));
+        assert!(niri.locate_window(12).unwrap().is_none(), "tiled");
+        assert!(niri.locate_window(13).unwrap().is_none(), "on a workspace that isn't shown");
+        assert!(niri.locate_window(14).unwrap().is_none(), "an older niri without layouts");
+        assert!(niri.locate_window(99).unwrap().is_none(), "closed");
     }
 
     /// A niri of `version` on a socket in `dir`: answers `Version`,

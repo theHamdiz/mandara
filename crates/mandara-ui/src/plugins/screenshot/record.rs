@@ -205,7 +205,7 @@ pub(super) fn section(p: &PanelCx, first: usize, palette: &MandaraPalette, cx: &
                 let panel_was_open = shell(cx).update(cx, |s, cx| s.close_panel_now(cx));
                 let lead_in = if panel_was_open { RECORD_LEAD_IN } else { Duration::ZERO };
                 if let Err(err) = recorder::start(source, lead_in, cx) {
-                    crate::snip::report(Err(err), cx);
+                    recorder::report_failure(err, cx);
                 }
             }
         };

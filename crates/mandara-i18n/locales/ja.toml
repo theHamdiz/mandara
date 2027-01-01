@@ -8520,6 +8520,7 @@
 "The recording ended by itself" = "録画がひとりでに終了しました"
 "The screen recorded; Focused display follows the focused window" = "録画する画面。「フォーカス中のディスプレイ」はフォーカス中のウィンドウに従います"
 "There is no display named {name}" = "{name} という名前のディスプレイはありません"
+"The compositor doesn't say where this window is. Record a region or the whole screen instead." = "コンポジターはこのウィンドウの位置を通知しません。代わりに領域または画面全体を録画してください。"
 "This recorder can't write that format here" = "この録画ツールはここでその形式を書き出せません"
 "This recording has no microphone" = "この録画にはマイクがありません"
 "Unmute mic" = "マイクのミュートを解除"

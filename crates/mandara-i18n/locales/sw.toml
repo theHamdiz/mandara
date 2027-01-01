@@ -8361,6 +8361,7 @@
 "The recording ended by itself" = "Urekodi umeisha wenyewe"
 "The screen recorded; Focused display follows the focused window" = "Skrini iliyorekodiwa; Kionyesho lililolengwa hufuata dirisha lililolengwa"
 "There is no display named {name}" = "Hakuna kionyesho liitwalo {name}"
+"The compositor doesn't say where this window is. Record a region or the whole screen instead." = "Kikamilishaji hakisemi dirisha hili liko wapi. Badala yake rekodi eneo au skrini nzima."
 "This recorder can't write that format here" = "Kinasa hiki hakiwezi kuandika umbizo hilo hapa"
 "This recording has no microphone" = "Urekodi huu hauna kipaza sauti"
 "Unmute mic" = "Rejesha kipaza sauti"

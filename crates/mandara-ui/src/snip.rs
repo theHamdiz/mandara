@@ -605,7 +605,7 @@ impl SnipView {
             // Starts once the overlay has faded so it isn't in the video
             // (after the countdown setting, if any).
             if let Err(err) = crate::recorder::record_area(self.capture.output.clone(), region, cx) {
-                report(Err(err), cx);
+                crate::recorder::report_failure(err, cx);
             }
             self.close(cx);
             return;

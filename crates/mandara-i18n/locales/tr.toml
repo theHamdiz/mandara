@@ -8519,6 +8519,7 @@
 "The recording ended by itself" = "Kayıt kendiliğinden bitti"
 "The screen recorded; Focused display follows the focused window" = "Kaydedilen ekran; Odaktaki ekran, odaktaki pencereyi izler"
 "There is no display named {name}" = "{name} adında bir ekran yok"
+"The compositor doesn't say where this window is. Record a region or the whole screen instead." = "Birleştirici bu pencerenin nerede olduğunu bildirmiyor. Bunun yerine bir bölgeyi veya tüm ekranı kaydedin."
 "This recorder can't write that format here" = "Bu kaydedici o biçimi burada yazamaz"
 "This recording has no microphone" = "Bu kayıtta mikrofon yok"
 "Unmute mic" = "Mikrofonu aç"

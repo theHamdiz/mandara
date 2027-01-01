@@ -8520,6 +8520,7 @@
 "The recording ended by itself" = "रिकॉर्डिंग अपने आप खत्म हो गई"
 "The screen recorded; Focused display follows the focused window" = "रिकॉर्ड होने वाली स्क्रीन; «फ़ोकस वाला डिस्प्ले» फ़ोकस वाली विंडो के साथ चलता है"
 "There is no display named {name}" = "{name} नाम का कोई डिस्प्ले नहीं है"
+"The compositor doesn't say where this window is. Record a region or the whole screen instead." = "कंपोज़िटर नहीं बताता कि यह विंडो कहाँ है। इसके बजाय कोई क्षेत्र या पूरी स्क्रीन रिकॉर्ड करें।"
 "This recorder can't write that format here" = "यह रिकॉर्डर यहाँ वह फ़ॉर्मैट नहीं लिख सकता"
 "This recording has no microphone" = "इस रिकॉर्डिंग में माइक्रोफ़ोन नहीं है"
 "Unmute mic" = "माइक अनम्यूट करें"
