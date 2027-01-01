@@ -1032,7 +1032,9 @@ impl Render for OsdView {
 /// A volume display at `level` in `design`, as wide as its room: a
 /// picture for Studio.
 pub fn sample(design: OsdDesign, level: f32, scale: f32, palette: &MandaraPalette) -> gpui::Div {
-    let event = OsdEvent::new(OsdKind::Volume, OsdPayload::level(level));
+    // A preview has no room for a name beside the large number.
+    let title = (design == OsdDesign::Filled).then(String::new);
+    let event = OsdEvent::new(OsdKind::Volume, OsdPayload { title, ..OsdPayload::level(level) });
     let look = Look { scale, opacity: 1.0, show_value: true, rim: 1.0 };
     match design {
         OsdDesign::Classic => pill(&event, level, 0.0, palette, look),
