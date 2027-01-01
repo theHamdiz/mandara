@@ -1307,6 +1307,10 @@ pub struct CompositorConfig {
     /// brightness keys added since reach existing configs too.
     #[serde(default)]
     pub keybinds_version: u32,
+    /// Whether the saved adaptive sync is what was chosen (see
+    /// [`crate::upgrade`]): missing in older files.
+    #[serde(default)]
+    pub vrr_version: u32,
     /// Window border width; `None` leaves the compositor's own setting.
     pub border_width: Option<u32>,
     /// Window look (gaps, rounding, blur, shadows…). Every field is
@@ -1357,6 +1361,7 @@ impl Default for CompositorConfig {
             tag_rules: Vec::new(),
             keybinds: default_keybinds(),
             keybinds_version: crate::upgrade::KEYBIND_DEFAULTS_VERSION,
+            vrr_version: crate::upgrade::VRR_VERSION,
             border_width: None,
             look: CompositorLook::default(),
             mango_blur: true,

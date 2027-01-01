@@ -116,7 +116,8 @@ pub(super) fn revert(cx: &mut App) -> Task<Result<bool, String>> {
 /// The arrangement on the screens, to save it: not while it is only tested.
 pub(super) fn to_save(cx: &mut App) -> Task<Result<Vec<OutputConfig>, String>> {
     let now = heads(cx);
-    cx.spawn(async move |_| chosen(now.await?))
+    let saved = mandara_ui::state::config(cx).read(cx).get().compositor.outputs.clone();
+    cx.spawn(async move |_| Ok(mandara_config::outputs::with_saved_vrr(chosen(now.await?)?, &saved)))
 }
 
 fn chosen(now: Snapshot) -> Result<Vec<OutputConfig>, String> {

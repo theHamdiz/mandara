@@ -790,6 +790,24 @@ fn what_cannot_be_seen_on_the_screens_does_not_keep_anyone_waiting() {
 }
 
 #[test]
+fn only_the_adaptive_sync_someone_chose_is_kept() {
+    // It syncs for fullscreen windows, and none shows: that isn't off.
+    let screen = Head { adaptive_sync: Some(false), ..head("DP-1") };
+    let kept = |changes: &[OutputConfig]| {
+        let rig = Rig::new(vec![screen.clone()], Vec::new());
+        changes.iter().for_each(|change| rig.test(std::slice::from_ref(change)));
+        rig.trials.confirm_and_snapshot().unwrap().unwrap().arrangement()[0].vrr
+    };
+    let larger = OutputConfig { scale: Some(2.0), ..screen.to_config() };
+    assert_eq!(kept(std::slice::from_ref(&larger)), None);
+    for vrr in [VrrMode::Off, VrrMode::On, VrrMode::Fullscreen] {
+        let asked = OutputConfig { vrr: Some(vrr), ..screen.to_config() };
+        assert_eq!(kept(std::slice::from_ref(&asked)), Some(vrr));
+        assert_eq!(kept(&[asked, larger.clone()]), Some(vrr), "a change after it leaves it");
+    }
+}
+
+#[test]
 fn a_monitor_back_without_its_adaptive_sync_or_its_own_rate_is_not_restored() {
     let screen = Head { adaptive_sync: Some(false), ..head("DP-1") };
     let restored = |head: &Head, asked: &OutputConfig| restored(std::slice::from_ref(head), std::slice::from_ref(asked));

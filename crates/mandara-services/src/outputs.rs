@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 
+use mandara_compositor::{CompositorKind, detected};
 use mandara_config::outputs::{DisplayProfile, OutputConfig, Transform, VrrMode, identity};
 use serde::{Deserialize, Serialize};
 use wayland_client::protocol::{wl_callback, wl_registry};
@@ -81,7 +82,16 @@ impl Head {
         if self.transform.swaps_axes() { (h, w) } else { (w, h) }
     }
 
-    /// The head's present state as a full [`OutputConfig`].
+    /// The head's present state, adaptive sync as it is at this moment: the
+    /// way back from a change.
+    pub(crate) fn as_shown(&self) -> OutputConfig {
+        let vrr = self.adaptive_sync.filter(|_| self.enabled).map(|on| if on { VrrMode::On } else { VrrMode::Off });
+        OutputConfig { vrr, ..self.to_config() }
+    }
+
+    /// The head's present state as an [`OutputConfig`] to change or save.
+    /// Adaptive sync stays open: a compositor that syncs for fullscreen
+    /// windows only reports it off for the rest of the time.
     pub fn to_config(&self) -> OutputConfig {
         let m = self.enabled.then(|| self.current()).flatten();
         OutputConfig {
@@ -98,10 +108,7 @@ impl Head {
             transform: self.enabled.then_some(self.transform),
             x: self.enabled.then_some(self.x),
             y: self.enabled.then_some(self.y),
-            vrr: self.enabled
-                .then_some(self.adaptive_sync)
-                .flatten()
-                .map(|on| if on { VrrMode::On } else { VrrMode::Off }),
+            vrr: None,
         }
     }
 
@@ -232,6 +239,17 @@ fn pick_mode(head: &Head, width: i32, height: i32, refresh: Option<i32>) -> Opti
     }
 }
 
+/// What the output protocol is told for `vrr`. It only knows on and off, so
+/// a compositor that can sync for fullscreen windows only gets that from its
+/// config: on would hold for everything.
+fn synced(vrr: VrrMode, kind: Option<CompositorKind>) -> Option<bool> {
+    match vrr {
+        VrrMode::Off => Some(false),
+        VrrMode::On => Some(true),
+        VrrMode::Fullscreen => (!matches!(kind, Some(CompositorKind::Hyprland | CompositorKind::Niri | CompositorKind::Umbriel))).then_some(true),
+    }
+}
+
 /// Plans a configuration: heads without an entry keep their state; unset
 /// fields keep the head's value. Refuses to disable every output.
 pub fn plan(heads: &[Head], configs: &[OutputConfig]) -> Result<Vec<Planned>, String> {
@@ -287,7 +305,7 @@ pub fn plan(heads: &[Head], configs: &[OutputConfig]) -> Result<Vec<Planned>, St
             y: c.and_then(|c| c.y).unwrap_or(h.y),
             transform: c.and_then(|c| c.transform).unwrap_or(h.transform),
             scale: c.and_then(|c| c.scale).filter(|s| *s > 0.0).map(f64::from).unwrap_or(if h.scale > 0.0 { h.scale } else { 1.0 }),
-            adaptive_sync: c.and_then(|c| c.vrr).map(|v| v != VrrMode::Off).filter(|_| h.adaptive_sync.is_some()),
+            adaptive_sync: c.and_then(|c| c.vrr).and_then(|vrr| synced(vrr, detected())).filter(|on| h.adaptive_sync.is_some_and(|now| now != *on)),
         });
     }
     if !out.iter().any(|p| matches!(p, Planned::Enable { .. })) {
@@ -630,7 +648,7 @@ fn accepted_snapshot<T>(
     match snapshot() {
         Ok(snapshot) => Ok(snapshot),
         Err(error) => {
-            let previous = before.iter().map(Head::to_config).collect::<Vec<_>>();
+            let previous = before.iter().map(Head::as_shown).collect::<Vec<_>>();
             match restore(&previous) {
                 Ok(()) => Err(format!("reading the accepted displays failed; the previous arrangement was restored: {error}")),
                 Err(restore) => Err(format!("reading the accepted displays failed: {error}; restoring the previous arrangement also failed: {restore}")),
@@ -962,7 +980,7 @@ mod tests {
         let before = [head("DP-1")];
         let restored = std::cell::Cell::new(false);
         let result: Result<(), String> = accepted_snapshot(&before, || Err("timeout".into()), |outputs| {
-            assert_eq!(outputs, &[before[0].to_config()]); restored.set(true); Ok(())
+            assert_eq!(outputs, &[before[0].as_shown()]); restored.set(true); Ok(())
         });
         assert!(restored.get());
         assert!(result.unwrap_err().contains("previous arrangement was restored"));
@@ -1049,7 +1067,28 @@ mod tests {
         nested.modes.iter_mut().for_each(|m| m.refresh_mhz = 0);
         assert!(nested.refresh_rates(3840, 2160).is_empty());
         let c = h.to_config();
-        assert_eq!((c.width, c.refresh_mhz, c.vrr), (Some(3840), Some(60_000), Some(VrrMode::Off)));
+        assert_eq!((c.width, c.refresh_mhz, c.vrr), (Some(3840), Some(60_000), None));
+        assert_eq!(h.as_shown(), OutputConfig { vrr: Some(VrrMode::Off), ..c });
+    }
+
+    #[test]
+    fn adaptive_sync_is_asked_for_only_where_it_changes_something() {
+        let asks = |now: Option<bool>, vrr: VrrMode| {
+            let heads = [Head { adaptive_sync: now, ..head("DP-1") }];
+            match plan(&heads, &[OutputConfig { vrr: Some(vrr), ..heads[0].to_config() }]).unwrap()[0] {
+                Planned::Enable { adaptive_sync, .. } => adaptive_sync,
+                Planned::Disable => unreachable!(),
+            }
+        };
+        assert_eq!(asks(Some(false), VrrMode::Off), None);
+        assert_eq!(asks(Some(true), VrrMode::On), None);
+        assert_eq!((asks(Some(true), VrrMode::Off), asks(Some(false), VrrMode::On)), (Some(false), Some(true)));
+        assert_eq!(asks(None, VrrMode::On), None, "it has none to give");
+        // These do it themselves, from their config.
+        for kind in [CompositorKind::Hyprland, CompositorKind::Niri, CompositorKind::Umbriel] {
+            assert_eq!(synced(VrrMode::Fullscreen, Some(kind)), None);
+        }
+        assert_eq!(synced(VrrMode::Fullscreen, Some(CompositorKind::Sway)), Some(true));
     }
 
     #[test]

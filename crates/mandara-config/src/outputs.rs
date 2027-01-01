@@ -230,6 +230,8 @@ pub struct OutputConfig {
     /// Top-left corner in the global logical space.
     pub x: Option<i32>,
     pub y: Option<i32>,
+    /// Only ever what someone chose: a monitor reports whether it syncs at
+    /// this moment, not what the compositor is set to.
     pub vrr: Option<VrrMode>,
 }
 
@@ -302,8 +304,21 @@ pub fn identity(name: &str, make: &str, model: &str, serial: &str) -> String {
     }
 }
 
+/// Gives `current` the adaptive sync saved for the same monitors: what a
+/// monitor does right now isn't what was chosen for it.
+pub fn with_saved_vrr(mut current: Vec<OutputConfig>, saved: &[OutputConfig]) -> Vec<OutputConfig> {
+    for output in &mut current {
+        if output.vrr.is_none() {
+            let id = output.identity();
+            output.vrr = saved.iter().find(|old| old.identity() == id).and_then(|old| old.vrr);
+        }
+    }
+    current
+}
+
 /// Remember connected monitors without losing the settings of an unplugged
 /// one. An EDID match moves its saved settings to its current connector.
+/// Adaptive sync `current` leaves open stays as it was saved.
 pub fn remember(saved: &mut Vec<OutputConfig>, current: impl IntoIterator<Item = OutputConfig>) {
     let current: Vec<_> = current.into_iter().collect();
     for mut output in current.iter().cloned() {
@@ -341,13 +356,8 @@ pub fn remember(saved: &mut Vec<OutputConfig>, current: impl IntoIterator<Item =
                 output.transform = output.transform.or(previous.transform);
                 output.x = output.x.or(previous.x);
                 output.y = output.y.or(previous.y);
-                output.vrr = output.vrr.or(previous.vrr);
             }
-            // The output protocol reports only on/off, so a snapshot cannot
-            // distinguish a compositor's fullscreen-only policy from on.
-            if previous.vrr == Some(VrrMode::Fullscreen) && output.vrr == Some(VrrMode::On) {
-                output.vrr = previous.vrr;
-            }
+            output.vrr = output.vrr.or(previous.vrr);
         }
         saved.retain(|old| {
             if stable(old) && output_stable {
@@ -532,14 +542,12 @@ mod persistence_tests {
                 ..before.clone()
             }]
         );
-        remember(
-            &mut saved,
-            [OutputConfig {
-                vrr: Some(VrrMode::On),
-                ..before.clone()
-            }],
-        );
+        // What is on the screens says nothing about it.
+        remember(&mut saved, [OutputConfig { vrr: None, ..before.clone() }]);
         assert_eq!(saved[0].vrr, Some(VrrMode::Fullscreen));
+        assert_eq!(with_saved_vrr(vec![OutputConfig { vrr: None, ..before.clone() }], &saved), saved);
+        let other = OutputConfig { name: "DP-2".into(), ..Default::default() };
+        assert_eq!(with_saved_vrr(vec![other.clone()], &saved), [other]);
         remember(
             &mut saved,
             [OutputConfig {
