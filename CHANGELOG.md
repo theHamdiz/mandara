@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.86.0 — 2027-01-01
+
 Uninstalling now cleans up after itself. Folders open in your file manager
 instead of a terminal, and a display's adaptive sync stays the way you set it.
 
