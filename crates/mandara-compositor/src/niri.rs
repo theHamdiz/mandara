@@ -119,6 +119,21 @@ pub fn navigation(workspaces: &[NiriWorkspace], windows: &[NiriWindow]) -> Vec<(
     out
 }
 
+/// The window the user works in: the one with the keyboard, or the focused
+/// workspace's active one while the keyboard is on a bar or panel. niri
+/// reports no focused window then, though the user went nowhere.
+fn current_window<'a>(workspaces: &[NiriWorkspace], windows: &'a [NiriWindow]) -> Option<&'a NiriWindow> {
+    windows.iter().find(|w| w.is_focused).or_else(|| {
+        let active = workspaces.iter().find(|w| w.is_focused)?.active_window_id?;
+        windows.iter().find(|w| w.id == active)
+    })
+}
+
+/// [`current_window`] for the shell.
+fn current_client(workspaces: &[NiriWorkspace], windows: &[NiriWindow]) -> Option<ClientInfo> {
+    current_window(workspaces, windows).map(|w| ClientInfo { focused: true, ..w.client(workspaces) })
+}
+
 /// Unwraps `{"Ok": {"<Kind>": payload}}`.
 pub fn unwrap_reply(reply: &Value, kind: &str) -> Result<Value> {
     if let Some(err) = reply.get("Err") {
@@ -154,10 +169,13 @@ impl NiriState {
         let mut nav = false;
         let mut clients = false;
         let mut focus = false;
+        let before = current_window(&self.workspaces, &self.windows).map(|w| w.id);
         if let Some(ws) = event.pointer_mut("/WorkspacesChanged/workspaces") {
             self.workspaces = items(ws.take())?;
             nav = true;
             clients = true;
+            // The window's workspace may have another number or display now.
+            focus = true;
         } else if let Some(act) = event.get("WorkspaceActivated") {
             let id = act.get("id").and_then(Value::as_u64);
             let focused = act.get("focused").and_then(Value::as_bool).unwrap_or(false);
@@ -201,7 +219,7 @@ impl NiriState {
             match self.windows.iter_mut().find(|w| w.id == win.id) {
                 Some(old) if *old == win => {}
                 Some(old) => {
-                    focus |= old.is_focused || win.is_focused;
+                    focus |= old.is_focused || win.is_focused || before == Some(win.id);
                     clients = true;
                     // Only the workspace a window is on shows in the workspace list.
                     nav = old.workspace_id != win.workspace_id;
@@ -226,9 +244,11 @@ impl NiriState {
             }
             focus = true;
         }
+        // A workspace change moves it too while the keyboard is on the shell.
+        focus |= before != current_window(&self.workspaces, &self.windows).map(|w| w.id);
         let mut out = Vec::new();
         if focus {
-            out.push(CompositorEvent::FocusedClient(self.windows.iter().find(|w| w.is_focused).map(|w| w.client(&self.workspaces))));
+            out.push(CompositorEvent::FocusedClient(current_client(&self.workspaces, &self.windows)));
         }
         if clients {
             out.push(CompositorEvent::Clients(self.windows.iter().map(|w| w.client(&self.workspaces)).collect()));
@@ -486,7 +506,7 @@ impl CompositorBackend for NiriDriver {
         let ws = self.workspaces().unwrap_or_default();
         let reply = unwrap_reply(&self.request(json!("FocusedWindow"))?, "FocusedWindow")?;
         if reply.is_null() {
-            return Ok(None);
+            return Ok(current_client(&ws, &self.windows()?));
         }
         let win: NiriWindow = serde_json::from_value(reply)?;
         Ok(Some(win.client(&ws)))
@@ -785,6 +805,41 @@ mod tests {
         // with the focus also says which monitor has it.
         assert_eq!(kinds(&st.apply(json!({"WorkspaceActivated":{"id":5,"focused":true}})).unwrap()), "mn");
         assert_eq!(kinds(&st.apply(json!({"WorkspaceActivated":{"id":4,"focused":true}})).unwrap()), "n");
+    }
+
+    /// A click on the bar gives it the keyboard, and niri then has no focused
+    /// window: the shell still works with the workspace's active one.
+    #[test]
+    fn the_keyboard_on_the_shell_leaves_the_active_window() {
+        let mut st = NiriState::default();
+        let window = |id: u64, ws: u64, title: &str, focused: bool| json!({"id":id,"title":title,"app_id":"kitty","workspace_id":ws,"is_focused":focused});
+        st.apply(json!({"WorkspacesChanged":{"workspaces":[
+            {"id":1,"idx":1,"output":"eDP-1","is_active":true,"is_focused":true,"active_window_id":395},
+            {"id":2,"idx":2,"output":"eDP-1","active_window_id":7},
+            {"id":3,"idx":3,"output":"eDP-1"}]}})).unwrap();
+        let focused = |out: Vec<CompositorEvent>| out.into_iter().find_map(|e| match e {
+            CompositorEvent::FocusedClient(client) => Some(client.map(|c| (c.id, c.title, c.focused))),
+            _ => None,
+        });
+        let kitty = Some(Some((395, "~".to_string(), true)));
+        assert_eq!(focused(st.apply(json!({"WindowsChanged":{"windows":[window(395, 1, "~", true), window(7, 2, "mail", false)]}})).unwrap()), kitty);
+        // The very same window, so nothing on the bar moves.
+        let on_bar = st.apply(json!({"WindowFocusChanged":{"id":null}})).unwrap();
+        assert_eq!(focused(on_bar), kitty);
+        // Its title still counts, another window's doesn't.
+        assert_eq!(focused(st.apply(json!({"WindowOpenedOrChanged":{"window":window(395, 1, "~/src", false)}})).unwrap()), Some(Some((395, "~/src".into(), true))));
+        assert_eq!(focused(st.apply(json!({"WindowOpenedOrChanged":{"window":window(7, 2, "mail (1)", false)}})).unwrap()), None);
+        // So does its workspace getting another number.
+        let moved = st.apply(json!({"WorkspacesChanged":{"workspaces":[
+            {"id":9,"idx":1,"output":"eDP-1"},
+            {"id":1,"idx":2,"output":"eDP-1","is_active":true,"is_focused":true,"active_window_id":395},
+            {"id":2,"idx":3,"output":"eDP-1","active_window_id":7},
+            {"id":3,"idx":4,"output":"eDP-1"}]}})).unwrap();
+        assert!(moved.iter().any(|e| matches!(e, CompositorEvent::FocusedClient(Some(c)) if c.id == 395 && c.tags == [2])), "{moved:?}");
+        // Going elsewhere meanwhile is heard, to an empty workspace too.
+        assert_eq!(focused(st.apply(json!({"WorkspaceActivated":{"id":2,"focused":true}})).unwrap()), Some(Some((7, "mail (1)".into(), true))));
+        assert_eq!(focused(st.apply(json!({"WorkspaceActivated":{"id":3,"focused":true}})).unwrap()), Some(None));
+        assert_eq!(focused(st.apply(json!({"WindowFocusChanged":{"id":395}})).unwrap()), Some(Some((395, "~/src".into(), true))));
     }
 
     #[test]

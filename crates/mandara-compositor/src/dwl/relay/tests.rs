@@ -248,6 +248,11 @@ fn a_socket_still_served_is_never_replaced() {
     // Its reader has gone without a word: the socket is only a file now.
     drop(UnixListener::bind(dwl.dir.path().join("old")).unwrap());
     let old = dwl.dir.path().join("old");
+    // (A program another test starts holds a copy of it until it runs.)
+    let patience = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while answers(&old) && std::time::Instant::now() < patience {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     assert!(old.exists() && !answers(&old));
     listen(&old).unwrap();
     assert!(!answers(&dwl.dir.path().join("never")));
