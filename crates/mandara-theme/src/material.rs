@@ -28,16 +28,25 @@ pub enum SchemeVariant {
     Fidelity,
     FruitSalad,
     Monochrome,
+    /// Close to gray, with a breath of the color.
+    Neutral,
+    /// The color exactly as it is, on surfaces tinted with it.
+    Content,
+    /// A playful accent over plain gray surfaces.
+    Rainbow,
 }
 
 impl SchemeVariant {
-    pub const ALL: [SchemeVariant; 6] = [
+    pub const ALL: [SchemeVariant; 9] = [
         SchemeVariant::TonalSpot,
         SchemeVariant::Vibrant,
         SchemeVariant::Expressive,
         SchemeVariant::Fidelity,
         SchemeVariant::FruitSalad,
         SchemeVariant::Monochrome,
+        SchemeVariant::Neutral,
+        SchemeVariant::Content,
+        SchemeVariant::Rainbow,
     ];
 
     pub fn display_name(self) -> &'static str {
@@ -48,6 +57,9 @@ impl SchemeVariant {
             SchemeVariant::Fidelity => "Fidelity",
             SchemeVariant::FruitSalad => "Fruit Salad",
             SchemeVariant::Monochrome => "Monochrome",
+            SchemeVariant::Neutral => "Neutral",
+            SchemeVariant::Content => "Content",
+            SchemeVariant::Rainbow => "Rainbow",
         }
     }
 
@@ -59,6 +71,9 @@ impl SchemeVariant {
             SchemeVariant::Fidelity => Variant::Fidelity,
             SchemeVariant::FruitSalad => Variant::FruitSalad,
             SchemeVariant::Monochrome => Variant::Monochrome,
+            SchemeVariant::Neutral => Variant::Neutral,
+            SchemeVariant::Content => Variant::Content,
+            SchemeVariant::Rainbow => Variant::Rainbow,
         }
     }
 }
@@ -381,15 +396,35 @@ mod tests {
 
     #[test]
     fn every_variant_builds_accessible_palettes() {
-        let seed = Color::hex("#1f8a9e");
-        for variant in SchemeVariant::ALL {
-            for dark in [true, false] {
-                let p = palette_from_seed(seed, variant, dark);
-                let ratio = p.on_surface.contrast_ratio(p.surface_base);
-                assert!(ratio >= 4.5, "{variant:?} dark={dark}: contrast {ratio:.2}");
-                assert_eq!(p.is_dark, dark);
+        for seed in ["#1f8a9e", "#c2402f", "#e8b400", "#6b46c1", "#777777"] {
+            let seed = Color::hex(seed);
+            for variant in SchemeVariant::ALL {
+                for dark in [true, false] {
+                    let p = palette_from_seed(seed, variant, dark);
+                    for (on, over) in [(p.on_surface, p.surface_base), (p.on_surface, p.surface_container_high), (p.on_surface_variant, p.surface_container), (p.on_primary, p.primary)] {
+                        let ratio = on.contrast_ratio(over);
+                        assert!(ratio >= 4.5, "{variant:?} dark={dark}: contrast {ratio:.2}");
+                    }
+                    assert_eq!(p.is_dark, dark);
+                }
             }
         }
+    }
+
+    /// The schemes read as different palettes, and each is saved by its name.
+    #[test]
+    fn every_variant_has_a_character_of_its_own() {
+        let of = |v| palette_from_seed(Color::hex("#c2402f"), v, true);
+        for (i, a) in SchemeVariant::ALL.iter().enumerate() {
+            assert_eq!(serde_json::from_value::<SchemeVariant>(serde_json::to_value(a).unwrap()).unwrap(), *a);
+            for b in &SchemeVariant::ALL[i + 1..] {
+                let (x, y) = (of(*a), of(*b));
+                assert_ne!((x.primary.to_hex(), x.tertiary.to_hex(), x.surface_container.to_hex()), (y.primary.to_hex(), y.tertiary.to_hex(), y.surface_container.to_hex()), "{a:?} and {b:?}");
+            }
+        }
+        assert!(of(SchemeVariant::Neutral).primary.chroma() < of(SchemeVariant::TonalSpot).primary.chroma());
+        assert!(of(SchemeVariant::Rainbow).surface_container.chroma() < 0.01, "gray surfaces");
+        assert!(of(SchemeVariant::Content).primary_container.chroma() > of(SchemeVariant::TonalSpot).primary_container.chroma());
     }
 
     #[test]
