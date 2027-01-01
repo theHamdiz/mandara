@@ -455,7 +455,8 @@ pub fn stop(cx: &mut App) -> Result<async_channel::Receiver<Result<String, Strin
     }
     let Some(session) = rec.update(cx, |r, cx| {
         let taken = r.active.take();
-        r.busy = taken.is_some();
+        // A recording still starting, or being saved, stays so.
+        r.busy |= taken.is_some();
         r.tick(cx);
         cx.notify();
         taken
@@ -666,6 +667,19 @@ pub fn status(cx: &App) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stop that comes while a recording starts leaves it starting, so a
+    /// second one can't begin that the first would then replace.
+    #[gpui::test]
+    fn a_stop_while_starting_lets_no_second_recording_in(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let rec = init(cx);
+            rec.update(cx, |r, _| r.busy = true);
+            assert!(stop(cx).is_err(), "nothing records yet");
+            assert!(is_engaged(cx));
+            assert!(start(Source::Window, Duration::ZERO, cx).is_err());
+        });
+    }
 
     /// Muting takes the input the recording records; unmuting the one that
     /// was muted, even after the setting changed; blank means the default.
