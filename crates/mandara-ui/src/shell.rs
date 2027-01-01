@@ -21,6 +21,7 @@ use gpui::{
     ParentElement, Pixels, Render, StatefulInteractiveElement, StyleRefinement, Styled, Task,
     Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
+use mandara_config::bar_item_look::{ItemCapsule, ItemLook};
 use mandara_config::surfaces::{BarSeparator, SidebarHeader, TabPosition, ranges};
 use mandara_config::{BarLayout, BarPosition, ConfigStore, ShellConfig};
 use mandara_core::{
@@ -90,8 +91,12 @@ struct Slot {
     limit: Cell<Option<f32>>,
     /// Built for a side bar (its chip host stacks content in a column).
     vertical: bool,
-    /// The bar's `icon_scale` when the host was built.
+    /// The size of its icons, times their designed size.
     icon_scale: f32,
+    /// Whether it wears a capsule of its own on its bar, and how the item
+    /// differs there.
+    capsule: bool,
+    look: ItemLook,
     hover: SpringValue<f32>,
     hovered: bool,
 }
@@ -231,8 +236,6 @@ pub struct ShellView {
     /// One frame has already seen the closed menu with the shell unhovered.
     /// A second such frame means the pointer left through the input mask.
     edge_hold_wait: bool,
-    /// Plugin ids that wear their own capsule on the primary bar.
-    capsule_ids: Vec<String>,
     menu_anchor: f32,
     /// Last mouse press anywhere on this surface. Focus/activation changes
     /// shortly after one (e.g. pressing play makes the player window emit
@@ -939,7 +942,6 @@ impl ShellView {
             edge_menu_hold: false,
             edge_hold_seen: false,
             edge_hold_wait: false,
-            capsule_ids: Vec::new(),
             last_press: None,
             deactivate_task: None,
             keys_for: (None, false),
@@ -976,20 +978,17 @@ impl ShellView {
         if let Some(placement) = &self.placement
             && placement.matches(cfg, &self.monitor, generation, &self.tabs)
         {
-            // Placement membership is unchanged, but icon scale can still
-            // move — refresh retained hosts without rebuilding plugins.
-            Self::refresh_icon_scales(
-                self.zones.iter_mut().flatten(),
-                cfg.bar().icon_scale(),
-                cx,
-            );
+            // Placement membership is unchanged, but how items look can
+            // still change — refresh retained hosts without rebuilding
+            // plugins.
+            Self::refresh_looks(self.zones.iter_mut().flatten(), cfg.bar(), cx);
             return;
         }
         let placement = Placement::new(cfg, &self.monitor, generation);
         let registry_ids: Vec<(String, bool)> = {
             let registry = cx.global::<PluginRegistry>();
             registry
-                .manifests()
+                .placeable()
                 .map(|m| (m.id.clone(), registry.is_enabled(&m.id, &cfg.plugins)))
                 .collect()
         };
@@ -1004,9 +1003,10 @@ impl ShellView {
             self.zones[zi] = ids
                 .iter()
                 .filter(|id| enabled(id))
-                .filter_map(|id| Self::slot_for(id, vertical, cfg.bar().icon_scale(), &mut pool, &base_cx, window, cx))
+                .filter_map(|id| Self::slot_for(id, vertical, cfg.bar().item_icon_scale(id), &mut pool, &base_cx, window, cx))
                 .collect();
         }
+        Self::refresh_looks(self.zones.iter_mut().flatten(), cfg.bar(), cx);
         // Side bar items always take their column form.
         for (k, ids) in placement.sides.iter().enumerate() {
             self.sides[k / 3].zones[k % 3] = ids
@@ -1051,11 +1051,8 @@ impl ShellView {
     }
 
     /// A capsule id that is not on the bar must not hide the group capsules.
-    fn placed_capsule<'a>(
-        bar: &mandara_config::schema::BarConfig,
-        slots: impl Iterator<Item = &'a Slot>,
-    ) -> bool {
-        slots.into_iter().any(|slot| bar.item_has_capsule(&slot.id))
+    fn placed_capsule<'a>(mut slots: impl Iterator<Item = &'a Slot>) -> bool {
+        slots.any(|slot| slot.capsule)
     }
 
     /// Whether the bar that owns zone `z` is slid away.
@@ -1095,12 +1092,16 @@ impl ShellView {
     }
 
     /// Updates retained chip hosts when only the bar's icon scale changed.
-    fn refresh_icon_scales<'a>(
+    /// Brings the items of `bar` up to how it has them now.
+    fn refresh_looks<'a>(
         slots: impl Iterator<Item = &'a mut Slot>,
-        scale: f32,
+        bar: &mandara_config::BarConfig,
         cx: &mut Context<Self>,
     ) {
         for slot in slots {
+            slot.capsule = bar.item_has_capsule(&slot.id);
+            slot.look = bar.item_look(&slot.id);
+            let scale = bar.item_icon_scale(&slot.id);
             if (slot.icon_scale - scale).abs() < f32::EPSILON {
                 continue;
             }
@@ -1139,7 +1140,8 @@ impl ShellView {
                     && s.icon_scale == icon_scale
             })
         {
-            return Some(pool.remove(pos));
+            // Its new bar says how it looks there.
+            return Some(Slot { capsule: false, look: ItemLook::default(), ..pool.remove(pos) });
         }
         let panel_cx = base_cx.fork();
         // A plugin whose builder panics is skipped, not fatal.
@@ -1176,6 +1178,8 @@ impl ShellView {
             limit: Cell::new(Some(f32::INFINITY)),
             vertical,
             icon_scale,
+            capsule: false,
+            look: ItemLook::default(),
             hover: SpringValue::new(0.0, SpringConfig::SNAPPY),
             hovered: false,
         })
@@ -1275,7 +1279,7 @@ impl ShellView {
 
     /// Whether this primary-bar slot wears its own capsule.
     fn slot_capsule(&self, slot: &Slot) -> bool {
-        self.metrics.capsule_min > 0.0 && self.capsule_ids.iter().any(|id| id == &slot.id)
+        self.metrics.capsule_min > 0.0 && slot.capsule
     }
 
     fn update_targets(&mut self, cfg: &ShellConfig) {
@@ -2748,21 +2752,25 @@ impl<E: InteractiveElement> EmptyBarSpace for E {}
 
 /// Fill and outline colour of the bar's group / item capsules.
 fn capsule_colors(bar: &mandara_config::BarConfig, palette: &MandaraPalette) -> (Color, Color) {
-    use mandara_config::surfaces::BarCapsuleFill;
     let k = bar.capsule_strength();
-    let fill = match bar.capsule_fill {
-        BarCapsuleFill::Soft => palette.on_surface.with_alpha(CAPSULE_ALPHA * k),
-        BarCapsuleFill::Container => palette
-            .surface_container_high
-            .with_alpha((CAPSULE_CONTAINER_ALPHA * k).min(1.0)),
-        BarCapsuleFill::Accent => palette.primary.with_alpha(CAPSULE_ACCENT_ALPHA * k),
-    };
     (
-        fill,
+        capsule_color(bar.capsule_fill, k, palette),
         palette
             .outline
             .with_alpha((CAPSULE_OUTLINE_ALPHA * k).min(1.0)),
     )
+}
+
+/// A capsule's colour at `strength` times its shipped opacity.
+fn capsule_color(fill: mandara_config::surfaces::BarCapsuleFill, strength: f32, palette: &MandaraPalette) -> Color {
+    use mandara_config::surfaces::BarCapsuleFill;
+    match fill {
+        BarCapsuleFill::Soft => palette.on_surface.with_alpha(CAPSULE_ALPHA * strength),
+        BarCapsuleFill::Container => palette
+            .surface_container_high
+            .with_alpha((CAPSULE_CONTAINER_ALPHA * strength).min(1.0)),
+        BarCapsuleFill::Accent => palette.primary.with_alpha(CAPSULE_ACCENT_ALPHA * strength),
+    }
 }
 
 /// The outline width of a bar item's tile or capsule: the ink's when
@@ -2904,7 +2912,6 @@ impl Render for ShellView {
         // Resolved once per frame: geometry, radii (global roundness) and
         // the panel / sidebar springs follow Studio edits immediately.
         self.metrics = Metrics::on_output(&cfg, &self.monitor, crate::style::radius_scale());
-        self.capsule_ids.clone_from(&cfg.bar().item_capsule);
         let (panel_spring, panel_custom) = spring_for(PANEL_SPRING, &cfg.panels.spring);
         self.panel.set_config(panel_spring);
         self.panel_custom = panel_custom;
@@ -4471,9 +4478,9 @@ impl Render for ShellView {
             group_capsule: cfg.bar().capsules
                 && attached
                 && !cfg.bar().item_capsules
-                && !Self::placed_capsule(cfg.bar(), self.zones.iter().flatten()),
+                && !Self::placed_capsule(self.zones.iter().flatten()),
             item_capsules: cfg.bar().item_capsules,
-            capsule_ids: cfg.bar().item_capsule.clone(),
+            fill_strength: cfg.bar().capsule_strength(),
             fill: capsule_fill,
             edge: if crate::style::ink_outline() > 0.0 {
                 Some(crate::plugins::panel_fx::ink(&palette))
@@ -4564,7 +4571,7 @@ impl Render for ShellView {
             // Their shapes (`bar.item_shape` / `bar.icon_shape`), one per
             // visible item in screen order.
             let tiles: smallvec::SmallVec<[Option<crate::bar::items::Placed>; 16]> =
-                if look.item_capsules || !look.capsule_ids.is_empty() {
+                if self.zone(z).is_some_and(|slots| slots.iter().any(|slot| look.capsule(slot))) {
                     let item_look = crate::bar::items::ItemLook {
                         radius: chip_radius,
                         ..look.items
@@ -4576,12 +4583,8 @@ impl Render for ShellView {
                         if r.is_none() {
                             continue;
                         }
-                        let id = slots.and_then(|s| s.get(i)).map(|s| s.id.as_str());
                         visible.push(i);
-                        on.push(
-                            look.item_capsules
-                                || id.is_some_and(|id| look.capsule_ids.iter().any(|c| c == id)),
-                        );
+                        on.push(slots.and_then(|slots| slots.get(i)).is_some_and(|slot| look.capsule(slot)));
                     }
                     // A pill's second row starts a new run of capsules.
                     let row_start = if zone_vertical {
@@ -4608,11 +4611,13 @@ impl Render for ShellView {
                 } else {
                     smallvec::SmallVec::new()
                 };
-            for placed in tiles.iter().flatten() {
-                let color = if placed.icon {
-                    look.icon_fill
-                } else {
-                    look.fill
+            for (i, placed) in tiles.iter().enumerate() {
+                let Some(placed) = placed else { continue };
+                let own = self.zone(z).and_then(|slots| slots.get(i)?.look.capsule.fill());
+                let color = match own {
+                    Some(fill) => capsule_color(fill, look.fill_strength, &palette),
+                    None if placed.icon => look.icon_fill,
+                    None => look.fill,
                 };
                 root = root.child(item_tile(placed, color, look.edge));
             }
@@ -4780,8 +4785,7 @@ impl Render for ShellView {
                 let natural = content_length(slot, zone_vertical, look.room);
                 let clamped = rects[i].is_some() && natural >= limit - SQUEEZED_EPSILON_PX;
                 // Padded along the bar, or centred in a squared-up item.
-                let capsule = zm.capsule_min > 0.0
-                    && look.capsule_ids.iter().any(|id| id == &slot.id);
+                let capsule = zm.capsule_min > 0.0 && slot.capsule;
                 let lead = zm.content_inset_for(natural.min(limit), capsule);
                 let (x, y, w, h) = match rects[i] {
                     // A side bar's chip: content centred across, padded along.

@@ -659,7 +659,9 @@ mod tests {
         let raw = read_raw(me).unwrap();
         assert!(raw.resident_kib > 0 && raw.threads >= 1);
         assert_eq!(raw.fair_kib.is_some(), cfg!(target_os = "linux"));
-        assert!(raw.fair_kib.is_none_or(|fair| fair <= raw.resident_kib + 1024));
+        // (The two are read one after the other, while other tests allocate.)
+        let sane = |raw: Raw| raw.fair_kib.map_or(cfg!(not(target_os = "linux")), |fair| fair <= raw.resident_kib + 1024);
+        assert!((0..20).any(|_| sane(read_raw(me).unwrap())));
         assert_eq!(Reading::of(me, [me, u32::MAX]).unwrap().each.len(), 1, "once, and only what runs");
         assert_eq!(kib_field("Rss:    8220 kB\nPss:    4110 kB\nPss_Anon: 1 kB\n", "Pss:"), Some(4110));
     }

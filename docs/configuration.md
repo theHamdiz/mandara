@@ -1237,6 +1237,19 @@ icon_fill = "accent"     # match (capsule_fill) | accent | tertiary: solid tones
 item_inset = 6           # 0–14: space between the items and the bar's long edges (default 3)
 ```
 
+One item can differ from the rest of its bar (Studio → Bars → Appearance →
+*Single items*):
+
+```toml
+[bars.main.item_looks.clock]
+capsule = "accent"   # bar (the default) | none | soft | container | accent
+icon_scale = 1.15    # 0.75–1.6, times the bar's own icon size
+```
+
+`none` also takes the capsule off one item of a bar with `item_capsules` on. A
+plugin that isn't on the bar can have an entry; it counts once it is placed.
+A regular sidebar's items don't read this.
+
 An icon-sized item (about as long as it is thick) takes `icon_shape`; any
 shape but `match` also makes it square, so it reads as a round button. The
 round Material 3 Expressive shapes are smooth outlines, drawn the same on a
@@ -1456,6 +1469,38 @@ Commands: `mandara msg side-bars on|off|toggle`, `side-bars join
 on|off|toggle`, `side-bar pin left|right [on|off|toggle]`, `side-bar show
 left|right [on|off|toggle]`, `side-bars status`.
 
+## Your own bar buttons
+
+A bar can hold buttons of your own beside its plugins. Each runs a program or
+opens a small menu. Make them in Studio → Bars → Items, under *Your buttons*:
+a new one goes on the selected bar, and you drag it like any other item.
+
+```toml
+[bar_buttons.button-1]
+name = "Files"
+show_name = true                          # beside the icon; a bar on a side edge shows only the icon
+icon = "folder"                           # one of Mandara's icons; bolt when left out
+command = ["nautilus", "--new-window"]    # program and arguments, run without a shell
+
+[bar_buttons.button-2]
+name = "Work"
+icon = "book"
+
+[[bar_buttons.button-2.items]]            # with a menu, a click opens it
+label = "Editor"
+command = ["zed"]
+
+[[bar_buttons.button-2.items]]
+id = "screenshot"                         # or main-menu, studio, launcher, clipboard, wallpaper, next-wallpaper, profiles
+
+[bar]
+right = ["button-1", "button-2", "clock"] # where they stand
+```
+
+The id (`button-1`) is any name no plugin has; a plugin with the same id wins.
+There can be 24 buttons. Looks and presets never bring buttons or their
+programs with them.
+
 ## Main menu
 
 Right-clicking empty bar space opens the main menu (`bar.right_click =
@@ -1468,7 +1513,8 @@ main-menu`.
 profile to, or extend with a program. With every row off there is no menu to
 open, so the right-click is set to *Nothing*; choosing the shortcuts menu again
 brings Mandara's own rows back (switch yours on again yourself). `[bar] item_capsule` lists plugin
-ids that wear a capsule of their own. `[[edges.menus]]` adds a hover
+ids that wear a capsule in the bar's own color; `[bars.<id>.item_looks.<plugin>]`
+gives one a color or none. `[[edges.menus]]` adds a hover
 menu or the sidebar on a screen edge (`open = "menu"` or `"sidebar"`).
 A split bar (glass pills, the island, the micro pill, the notch, and the
 *Segmented* and *Tile dock* styles built from them) has gaps between its
@@ -1513,6 +1559,28 @@ from its foot behind the lowest buttons over a soft wash and fades out on
 its way up.
 Beside a panel no taller than its buttons it
 looks like the hugging rail.
+
+`[main_menu]` (Bars → Drop-down panels) decides what its pages hold:
+
+```toml
+[main_menu]
+hidden = ["volume"]   # Home cards left out: profile, media, clock, toggles, volume
+
+[[main_menu.tiles]]   # the Apps & tools page, in order
+id = "studio"         # launcher | wallpaper | sidebar | studio | screenshot | clipboard | edit-desktop | reload-config
+[[main_menu.tiles]]
+id = "launcher"
+enabled = false
+[[main_menu.tiles]]
+id = "custom"         # up to seven programs of your own, run without a shell
+label = "Files"
+icon = "folder"
+command = ["nautilus", "--new-window"]
+```
+
+Tiles you don't list follow in Mandara's own order, so a new one is never lost.
+The clock stays on Home while neither the toggles nor a playing song would fill
+the page, and the Studio tile stays while every other one is off.
 
 ## Looks
 

@@ -18,8 +18,13 @@ use crate::registry::{self, Section, bars::BarsTab};
 use crate::tokens::*;
 
 mod builder;
+mod buttons;
+mod item_look;
+mod main_menu;
 mod menus;
 pub(super) mod sidebars;
+
+pub(crate) use buttons::{item_icon, item_tile};
 
 impl page_tabs::PageTab for BarsTab {
     fn slug(self) -> &'static str {
@@ -120,13 +125,11 @@ impl StudioView {
                     .child(self.edge_menu_editor(cfg, p, cx))
                     .into_any_element()
             }
-            _ => self.rows(
-                registry::in_section(Section::Bars)
-                    .filter(|setting| BarsTab::for_path(setting.path) == Some(tab)),
-                cfg,
-                p,
-                cx,
-            ),
+            _ => {
+                let settings = registry::in_section(Section::Bars).filter(|setting| BarsTab::for_path(setting.path) == Some(tab));
+                let rows = self.rows(settings, cfg, p, cx);
+                div().row().flex_col().gap(px(SPACE_22_PX)).child(rows).child(self.main_menu_editor(cfg, p, cx)).into_any_element()
+            }
         };
         div()
             .row()
@@ -155,6 +158,7 @@ impl StudioView {
             body.push(self.bar_builder(cfg, view, p, window, cx));
             body.push(self.plugin_pool(view, p, window, cx));
             body.extend(self.plugin_menu(view, p, window, cx));
+            body.push(self.bar_buttons_editor(cfg, p, cx));
         } else {
             body.extend(self.bar_chooser(cfg, p, cx));
         }
@@ -174,6 +178,7 @@ impl StudioView {
                 p,
                 cx,
             )),
+            BarsTab::Look => body.extend(self.bar_item_looks(view, p, cx)),
             BarsTab::Behaviour => body.push(self.bar_menu_editor(view, p, cx)),
             _ => {}
         }

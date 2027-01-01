@@ -161,6 +161,7 @@ A bar item and panel with today's time per app and the last seven days. Recorded
 A bar on a side edge always stays on screen
 A bar on a side edge is always an edge frame
 A bar on a side edge shares no edge with the launcher: it opens from the bare screen edge, beside the bar.
+A bar on a side edge shows only the icon.
 A bar on a side edge uses Width on a side edge
 A bar on a side edge, edge frame and hairline only
 A bar pill that scripts, builds and AI agents report progress to
@@ -174,7 +175,6 @@ A brief pill when volume, brightness, keyboard layout and more change
 A bright, macOS-inspired desktop look with matching icons
 A broader grant overlaps this access. Review that grant and the native details first.
 A bundled Mandara icon by name, such as sun or timer
-A capsule under just these bar items, without turning capsules on for the whole group.
 A card for the sidebar, or none.
 A cat, a dog, a rabbit or a fox, soap bubbles, a photo frame and stickers on the desktop
 A cel-shaded comic desktop: thick ink outlines, hard shadows, halftone shading, bold colour and bouncy motion.
@@ -558,6 +558,7 @@ Add to PATH as {name}
 Add to PATH by default
 Add to bar
 Add to sidebar
+Add to the menu
 Add to the slideshow playlist
 Add to {zone}
 Add user
@@ -1228,6 +1229,7 @@ Bold ink, paper panels and playful rounded controls.
 Bold palace red: a framed spectrum box, a large clock and calligraphy.
 Bold tonal
 Bold, italic and links in notification text
+Book
 Book {book}, hadith {n}
 Book {n}
 Bookmark
@@ -1269,6 +1271,7 @@ Bounce only while music plays
 Bouncy
 Box
 Box shape
+Branch
 Break every
 Break's over
 Breath period
@@ -1428,7 +1431,6 @@ Caps Lock is on
 Caps Lock, Num Lock and Scroll Lock
 Capsule
 Capsule colour
-Capsule on one item
 Capsule outline
 Capsule strength
 Capsules
@@ -2524,6 +2526,7 @@ Dock settings…
 Docker and Podman containers: status, live usage, logs and controls
 Doctor Brodie's Report
 Documents (PDF)
+Does nothing yet
 Doesn't match
 Doesn't parse: {error}
 Dog
@@ -2695,6 +2698,7 @@ Each one is its own small surface, created only while it shows; visualizers list
 Each place's own soft plate, or the icon alone
 Each preset sets the spring and how content enters; adjust either below
 Each repair is safe: your compositor config only ever gets one include line, with a backup.
+Each runs a program or opens a menu of yours. A new one goes on this bar; drag it wherever you like.
 Each sets the launcher's style, layout and placement together; the other tabs change any part of it.
 Each shelf's view button switches between them
 Each station remembers its own volume
@@ -3691,6 +3695,7 @@ Health checks with repairs, downloads, caches and backups
 Health checks, downloads, caches and backups
 Heap & buffers
 Hear about desktop changes
+Heart
 Heavier springs move more slowly
 Heavy
 Heavy and gentle: surfaces glide in on a slant, content trailing like a sail
@@ -4521,6 +4526,7 @@ Large icons, or rows with each app's description
 Large leading top and trailing bottom corners, small ones between
 Large text size
 Large text weight
+Larger
 Larger screens are scaled down to fit; smaller ones keep their size
 Largest
 Largest image
@@ -4652,6 +4658,7 @@ Light / dark
 Light and dark, colors, style, ink and icons
 Light angle
 Light appearance
+Light bulb
 Light cell height
 Light cell spacing
 Light cell width
@@ -4668,6 +4675,7 @@ Light, natural and pleasant: a few physical sounds over freedesktop
 Lighten a burden, cover a fault, help a brother or sister through.
 Lighthouse sweep
 Lightness
+Lightning
 Like my wallpaper
 Limestone
 Limine has no theme folders: it takes colours, a branding line and a wallpaper. Pick a Mandara theme to dress it in.
@@ -4953,6 +4961,8 @@ Main display
 Main for nights, Dawn for mornings.
 Main menu
 Main menu in the bar's gaps
+Main menu's home page
+Main menu's tiles
 Mains
 Mains power
 Maintenance
@@ -5218,6 +5228,7 @@ Meridian
 Meridian draws a hairline underline instead of a box.
 Meridian has no profile picture.
 Mesh gradient
+Message
 Message to send
 Messages
 Metaphysics, Book I
@@ -6494,6 +6505,7 @@ PNG / JPEG / WebP file
 PNG file to write
 PNG, JPEG or WebP. It's cropped to a square and saved at 256 × 256.
 PROCESS
+Package
 Package: installed system-wide by your package manager, for every user.
 Package: {package}
 Packages for the next boot
@@ -6663,6 +6675,7 @@ Pick a window
 Pick a window for this rule
 Pick a window to make a rule for
 Pick an icon theme folder or an archive (.tar.gz, .tar.xz, .tar.zst, .tar.bz2 or .zip)
+Pick an item to change what is under it and the size of its icon, without changing the rest of the bar.
 Pick any pixel on screen
 Pick colors from the screen, with formats, tonal ramps and contrast
 Pick one from your folder below; it fades in on the desktop.
@@ -8238,6 +8251,7 @@ Show the hidden bar briefly when you change workspace or tag
 Show the last app-theme export and any setup errors
 Show the meaning
 Show the minutes left next to the playing indicator
+Show the name on the bar
 Show the next slideshow wallpaper now
 Show the next wallpaper each time Mandara starts
 Show the picture faintly
@@ -8317,6 +8331,7 @@ Simplified Han
 Simplify, simplify.
 Simulate
 Since the link came up
+Single items
 Sinhala
 Sits between the glass pills of the bar at the bottom. The icons shrink to fit; where there is too little room, the dock goes above the bar
 Six
@@ -8383,6 +8398,7 @@ Small
 Small good deeds, done sincerely and kept up, are the most beloved.
 Small, crisp corners
 Small, even points like a sun's
+Smaller
 Smallest
 Smallest download
 Smallest exact file
@@ -9012,6 +9028,7 @@ The App Installer plugin is off: turn it on in Studio → Plugins
 The App templates plugin is off, so Mandara writes no app themes
 The Applications folder is off (Studio → Dock → Applications folder)
 The Applications folder: open or close its grid of apps
+The Apps & tools page, in order. Add your own programs at the end.
 The Arabic and the meanings are shown exactly as the dataset gives them, with its grades and graders. Where your language has no translation of a collection, the English one is shown and labelled.
 The Art of War III
 The Bluetooth icon with how many devices are connected, or the connected device's name (and its battery)
@@ -9136,6 +9153,7 @@ The cache location overlaps personal data. Cleanup is unavailable for this locat
 The calendar isn't running
 The card itself fills up, under a badge and a large number
 The cards always open in the middle of the screen
+The cards the main menu opens with. The clock stays while nothing else would fill the page.
 The carousel opened from the bar, the main menu or `mandara msg wallpaper picker toggle`
 The centre
 The change is still finishing with administrator rights. Its result shows as soon as it is known; start no other change before then.
@@ -10674,6 +10692,7 @@ Well done is better than well said.
 Were the diver to think on the jaws of the shark, he would never lay hands on the precious pearl.
 Western (123)
 What Mandara writes for {compositor} from these settings, in {file}
+What a click runs while the menu below is empty.
 What a middle click between and around the bar's items does
 What a new game deals; the game's New button can pick another
 What changed between two NixOS generations (packages and closure size)
@@ -10876,6 +10895,7 @@ Wired connection
 With Apply to apps: GTK's sound theme (gsettings and existing settings.ini files) and KDE's kdeglobals. Turning the plugin off puts them back.
 With a bounce
 With a picture
+With a row in the menu, a click opens it.
 With my image as the wallpaper
 With the anchor
 With your approval each time: backs up and changes the boot menu and splash files, then runs the bootloader's and initramfs tools
@@ -11003,6 +11023,7 @@ Your bookmarked ayahs, newest first
 Your bookmarked hadith, newest first
 Your boot
 Your boot entries are managed by limine-entry-tool: Mandara changes only the look options above them, and the tool keeps them.
+Your buttons
 Your choice to leave out Mandara's icons wasn't saved. Run `mandara icons skip` before you start Mandara, or it installs them by itself.
 Your clipboard collections and how many entries each holds
 Your command

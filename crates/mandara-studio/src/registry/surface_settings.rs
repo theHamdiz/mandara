@@ -627,7 +627,7 @@ pub fn locked(path: &str, cfg: &ShellConfig) -> Option<&'static str> {
             || (cfg.bar().layout.is_full_width() && cfg.bar().floating_frame));
     // Group capsules only draw on attached styles; item capsules on all.
     let capsules = cfg.bar().item_capsules
-        || !cfg.bar().item_capsule.is_empty()
+        || cfg.bar().single_capsules()
         || (cfg.bar().capsules && attached);
     let floats_over = !vertical
         && matches!(
@@ -676,7 +676,7 @@ pub fn locked(path: &str, cfg: &ShellConfig) -> Option<&'static str> {
         "/bar/auto_hide/mode" if vertical => Some(SIDE_BAR_STAYS),
         "/bar/floating_frame" if cfg.bar().screen_frame => Some(FRAME_FIRST_OFF),
         "/bar/item_shape" | "/bar/icon_shape" | "/bar/icon_fill"
-            if !cfg.bar().item_capsules && cfg.bar().item_capsule.is_empty() =>
+            if !cfg.bar().item_capsules && !cfg.bar().single_capsules() =>
         {
             Some(ITEM_CAPSULES_FIRST)
         }

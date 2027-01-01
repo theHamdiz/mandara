@@ -18,7 +18,7 @@ const PAD: f32 = 16.0;
 /// What a sheet adds above and below its blocks.
 pub const SHEET_PAD_Y: f32 = PAD * 1.5;
 const GAP: f32 = 16.0;
-const TOP_BAR_H: f32 = 56.0;
+pub(crate) const TOP_BAR_H: f32 = 56.0;
 const HERO_PAD: f32 = 20.0;
 const CARD_PAD: f32 = 16.0;
 /// A height within this of the last one is the same.
