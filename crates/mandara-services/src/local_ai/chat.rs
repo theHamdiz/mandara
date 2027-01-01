@@ -208,7 +208,7 @@ impl Session {
         if self.cancelled() {
             return Ok(());
         }
-        let mut response = response.map_err(|_| t("Could not reach the AI server").to_string())?;
+        let mut response = response.map_err(|error| crate::web_api::unanswered(&error))?;
         Client::check_status(response.status())?;
         stream::read(
             response.body_mut().as_reader(),

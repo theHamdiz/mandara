@@ -77,9 +77,10 @@ pub fn glass_rim(light: Color, shadow: Color) -> Vec<BoxShadow> {
     glass_rim_width(light, shadow, RIM_OFFSET_PX)
 }
 
-/// [`glass_rim`] with a rim `width` px thick (0 draws none).
+/// [`glass_rim`] with a rim `width` px thick (0 draws none, and nor do
+/// colours that don't show).
 pub fn glass_rim_width(light: Color, shadow: Color, width: f32) -> Vec<BoxShadow> {
-    if width <= 0.0 {
+    if width <= 0.0 || (light.alpha() <= 0.0 && shadow.alpha() <= 0.0) {
         return Vec::new();
     }
     vec![

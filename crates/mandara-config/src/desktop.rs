@@ -780,10 +780,32 @@ impl ScreenCornersConfig {
 
 // ── Interface style ──────────────────────────────────────────────────────
 
+/// What everything Mandara draws is made of (`style.language`, Themes →
+/// Design language). It decides what the designs below leave open, and takes
+/// nothing of theirs: switching back shows everything as it was.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesignLanguage {
+    /// Mandara's own surfaces, as your theme and designs have them.
+    #[default]
+    Mandara,
+    /// Clear glass that bends and lights what is behind it ([`GlassStyle`]).
+    LiquidGlass,
+    /// Material 3: tonal surfaces without borders, large shapes, its own
+    /// controls and springs ([`crate::language`]).
+    Material,
+}
+
+impl DesignLanguage {
+    pub const ALL: [DesignLanguage; 3] = [DesignLanguage::Mandara, DesignLanguage::LiquidGlass, DesignLanguage::Material];
+}
+
 /// Shell-wide interface style (`[style]`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StyleConfig {
+    /// What everything is made of.
+    pub language: DesignLanguage,
     /// Multiplies corner radii of cards, chips, panels and the bar.
     pub radius_scale: f32,
     /// Soft shadows under panels, toasts and popups.
@@ -827,6 +849,71 @@ pub struct StyleConfig {
     /// Hand-inked surfaces: outlines, a hard offset shadow and a texture
     /// in the shaded corner (`[style.ink]`); off by default.
     pub ink: InkStyle,
+    /// Liquid glass: what is made of it while it is the design language, and
+    /// what it is like (`[style.glass]`).
+    pub glass: GlassStyle,
+}
+
+/// Liquid glass (`[style.glass]`): controls that bend, light and magnify what
+/// is drawn under them. Each value is 0 to 1.
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GlassStyle {
+    /// Buttons, switches, sliders, choices and cards, in panels, the launcher
+    /// and Studio.
+    pub controls: bool,
+    /// The bars and their pieces.
+    pub bars: bool,
+    /// The panels themselves, the launcher's too.
+    pub panels: bool,
+    /// How far the rim bends what is under it.
+    pub bend: f32,
+    /// How far its colours part there.
+    pub dispersion: f32,
+    /// Light on the rim.
+    pub light: f32,
+    /// How milky it is.
+    pub tint: f32,
+    /// How frosted it is.
+    pub blur: f32,
+}
+
+impl Default for GlassStyle {
+    fn default() -> Self {
+        Self { controls: true, bars: true, panels: true, bend: 0.6, dispersion: 0.3, light: 0.75, tint: 0.3, blur: 0.4 }
+    }
+}
+
+impl GlassStyle {
+    /// Every value in its range, whatever the file says.
+    pub fn sanitized(self) -> Self {
+        let designed = Self::default();
+        let within = |v: f32, or: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { or };
+        Self {
+            bend: within(self.bend, designed.bend),
+            dispersion: within(self.dispersion, designed.dispersion),
+            light: within(self.light, designed.light),
+            tint: within(self.tint, designed.tint),
+            blur: within(self.blur, designed.blur),
+            ..self
+        }
+    }
+
+    /// Nothing made of it.
+    const NOWHERE: Self = Self { controls: false, bars: false, panels: false, bend: 0.0, dispersion: 0.0, light: 0.0, tint: 0.0, blur: 0.0 };
+
+    /// Whether anything is made of it.
+    pub fn any(&self) -> bool {
+        self.controls || self.bars || self.panels
+    }
+}
+
+impl StyleConfig {
+    /// The glass there is now: what [`Self::glass`] asks for while it is the
+    /// design language, in its ranges.
+    pub fn glass_shown(&self) -> GlassStyle {
+        if self.language == DesignLanguage::LiquidGlass { self.glass.sanitized() } else { GlassStyle::NOWHERE }
+    }
 }
 
 /// Inked surfaces (`[style.ink]`): bar items, panels, popups, the
@@ -886,6 +973,7 @@ impl InkStyle {
 impl Default for StyleConfig {
     fn default() -> Self {
         Self {
+            language: DesignLanguage::Mandara,
             radius_scale: 1.0,
             shadows: true,
             borders: true,
@@ -909,6 +997,7 @@ impl Default for StyleConfig {
             badge_shape: BadgeShape::Classic,
             press_feedback: PressFeedback::Classic,
             ink: InkStyle::default(),
+            glass: GlassStyle::default(),
         }
     }
 }

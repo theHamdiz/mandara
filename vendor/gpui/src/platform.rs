@@ -1839,7 +1839,7 @@ pub trait AtlasBackend {
     fn insert(
         &mut self,
         kind: AtlasTextureKind,
-        is_image: bool,
+        image: Option<&RenderImageParams>,
         size: Size<DevicePixels>,
         bytes: &[u8],
     ) -> Result<AtlasTile>;
@@ -1913,10 +1913,13 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
                 let Some((size, bytes)) = build()? else {
                     return Ok(None);
                 };
-                let is_image = matches!(entry.key(), AtlasKey::Image(_));
+                let image = match entry.key() {
+                    AtlasKey::Image(image) => Some(image),
+                    _ => None,
+                };
                 let tile =
                     self.backend
-                        .insert(entry.key().texture_kind(), is_image, size, &bytes)?;
+                        .insert(entry.key().texture_kind(), image, size, &bytes)?;
                 entry.insert(tile);
                 Ok(Some(tile))
             }
@@ -1984,7 +1987,7 @@ impl AtlasBackend for HeadlessAtlasBackend {
     fn insert(
         &mut self,
         kind: AtlasTextureKind,
-        _is_image: bool,
+        _image: Option<&RenderImageParams>,
         size: Size<DevicePixels>,
         _bytes: &[u8],
     ) -> Result<AtlasTile> {
@@ -3808,7 +3811,7 @@ mod atlas_tests {
         fn insert(
             &mut self,
             kind: AtlasTextureKind,
-            _is_image: bool,
+            _image: Option<&RenderImageParams>,
             size: Size<DevicePixels>,
             _bytes: &[u8],
         ) -> Result<AtlasTile> {

@@ -944,6 +944,39 @@ its views observe the entity and notify themselves when what they show changed.
 
 * Test: `app::test::a_source_a_window_observes_itself_leaves_its_frame_alone`.
 
+## 41. Glass (`scene.rs`, `window.rs`, `text_guard.rs`)
+
+Two primitives, both absent from a frame without glass.
+
+**A lens** lies over what is painted before it. `Window::paint_lens` paints a
+rounded rectangle whose sloping rim bends what is under it, splits its colours
+and catches the light; the whole piece can magnify, frost and tint. A second
+shape can join it with round fillets, like one drop leaving another. `Lens`
+carries the shapes, `LensOptics` the optics. The scene keeps one `LensSprite`
+per piece, batched in order as `PrimitiveBatch::Lenses`; overlapping pieces get
+different orders like any other primitive, so glass can lie on glass.
+`LensSprite::bends` tells glass that looks at what is under it from glass that
+only adds colour and light, which renderers draw without a copy of the frame.
+
+**A pane** is the body of a surface. `Window::paint_pane` paints up to
+`PANE_MAX_SHAPES` shapes as one sheet of glass over a picture that lies behind
+the window (`PaneBackdrop`), which the window can't read itself: shapes closer
+than `PaneStyle::merge` join, and `GlassBand` holds what shows through between
+two lightnesses, so text on it stays readable. The picture is an ordinary
+`RenderImage` in the sprite atlas with its smaller sizes beside it
+(`pane_level`).
+
+`TextGuard::held` is the guard for text on such glass: a surface that never
+gets brighter or darker than a known colour, where no soft edge is needed.
+
+* Tests: `scene::tests` whose names start with `lens` or `pane`, and
+  `text_on_a_held_surface_only_changes_its_colors`.
+
+## 42. Round line ends (`path_builder.rs`)
+
+`path_builder.rs` also exports lyon's `LineCap`, so a stroked path can end
+round through the existing `PathBuilder::with_style`. Progress rings use it.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

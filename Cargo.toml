@@ -17,6 +17,7 @@ members = [
     "crates/mandara-theme",
     "crates/mandara-ui",
     "crates/mandara-i18n",
+    "crates/mandara-glass",
     "crates/mandara-greeter",
     "crates/mandara-media",
     "crates/mandara-wallgen",

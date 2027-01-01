@@ -1,6 +1,8 @@
 // Mandara patch 18: one capability policy for device limits and instance data.
 mod compatibility;
 mod cosmic_text_system;
+mod lens;
+mod pane;
 mod memory_tuning;
 mod transition;
 mod wgpu_atlas;

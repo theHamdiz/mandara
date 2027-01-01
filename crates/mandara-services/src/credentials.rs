@@ -82,11 +82,20 @@ pub trait Store {
     fn remove(&self, key: &Key) -> Result<(), String>;
 }
 
+/// How the bus says that nothing keeps secrets here.
+const NO_KEYRING: [&str; 3] = ["ServiceUnknown", "NameHasNoOwner", "was not provided by any .service"];
+
 #[derive(Default)]
 pub struct Keyring;
 
+/// What the keyring said, or that there is none.
 fn failed(error: impl fmt::Display) -> String {
-    tf("Could not open the keyring: {error}", &[("error", &error)]).to_string()
+    let error = error.to_string();
+    if NO_KEYRING.iter().any(|name| error.contains(name)) {
+        tracing::debug!("no keyring answers: {error}");
+        return t("No keyring is running, so saved keys can't be read. Start one, such as GNOME Keyring or KWallet.").into();
+    }
+    tf("Could not open the keyring: {error}", &[("error", &error)])
 }
 
 /// Open the default collection, prompting to unlock only when explicitly allowed.
@@ -156,6 +165,13 @@ mod tests {
     use super::*;
 
     /// Replacement cleanup must finish before the next writer, including after a failed operation.
+    #[test]
+    fn no_keyring_is_told_in_words() {
+        let raw = "service error org.freedesktop.zbus.Error: org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable";
+        assert!(!failed(raw).contains("org.freedesktop"));
+        assert!(failed("the collection is locked").contains("the collection is locked"));
+    }
+
     #[test]
     fn mutations_wait_for_replacement_cleanup_and_release_after_errors() {
         crate::runtime::block_on(async {

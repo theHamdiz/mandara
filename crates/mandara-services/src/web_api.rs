@@ -106,12 +106,12 @@ impl Client {
 
     /// Read bounded JSON while preserving HTTP status separately from translated errors.
     fn send_online(&self, request: Request<Vec<u8>>) -> Result<Value, Error> {
-        let mut response = self.agent.run(request).map_err(|error| tf("Request failed: {error}", &[("error", &error)]).to_string())?;
+        let mut response = self.agent.run(request).map_err(|error| unanswered(&error))?;
         let status = response.status();
         Self::check_status(status)?;
         let mut bytes = Vec::new();
         response.body_mut().as_reader().take((MAX_RESPONSE_BYTES + 1) as u64).read_to_end(&mut bytes)
-            .map_err(|error| tf("Request failed: {error}", &[("error", &error)]).to_string())?;
+            .map_err(|error| unanswered(&error.into()))?;
         if bytes.len() > MAX_RESPONSE_BYTES { return Err(t("The server's response was too large").to_string().into()); }
         if bytes.is_empty() { return Ok(Value::Null); }
         serde_json::from_slice(&bytes).map_err(|_| t("The server did not return valid JSON").to_string().into())
@@ -141,6 +141,36 @@ impl Client {
     }
 }
 
+/// How the standard library words a failed name lookup.
+const LOOKUP_FAILED: &str = "failed to lookup address";
+
+/// Why no answer came, in words a person can act on. What the system said
+/// goes to the log.
+pub(crate) fn unanswered(error: &ureq::Error) -> String {
+    use std::io::ErrorKind;
+    // Some of them quote the address, which can hold a key or a house's own
+    // server.
+    match error {
+        ureq::Error::BadUri(_) | ureq::Error::RequireHttpsOnly(_) | ureq::Error::ConnectProxyFailed(_) => tracing::debug!("a request couldn't be sent"),
+        other => tracing::debug!("a server didn't answer: {other}"),
+    }
+    match error {
+        ureq::Error::ConnectionFailed => t("Nothing answered at that address. Is the server running?").into(),
+        ureq::Error::HostNotFound => t("That address can't be found. Check it, and your connection.").into(),
+        ureq::Error::StatusCode(status) => tf("Server replied with HTTP {status}", &[("status", status)]),
+        ureq::Error::Timeout(_) => t("The server took too long to answer.").into(),
+        ureq::Error::Io(io) => match io.kind() {
+            ErrorKind::ConnectionRefused | ErrorKind::HostUnreachable | ErrorKind::AddrNotAvailable => t("Nothing answered at that address. Is the server running?").into(),
+            ErrorKind::NetworkUnreachable | ErrorKind::NetworkDown => t("There is no connection to the network.").into(),
+            ErrorKind::TimedOut | ErrorKind::WouldBlock => t("The server took too long to answer.").into(),
+            // A name that doesn't resolve comes as an error of its own kind.
+            _ if io.to_string().contains(LOOKUP_FAILED) => t("That address can't be found. Check it, and your connection.").into(),
+            _ => t("The connection to the server broke off. Try again.").into(),
+        },
+        _ => t("The server couldn't be asked. Check its address and try again.").into(),
+    }
+}
+
 /// Local HTTP uses literal private/loopback addresses. DNS names require
 /// HTTPS so their resolution cannot turn a local exception into a remote one.
 fn encrypted_or_local(url: &str) -> bool {
@@ -165,6 +195,22 @@ mod tests {
     use super::*;
 
     /// Both credential formats keep the key out of URLs and mark authorization as sensitive.
+    #[test]
+    fn a_server_that_does_not_answer_is_told_in_words() {
+        use std::io::{Error as Io, ErrorKind};
+        let io = |kind| unanswered(&ureq::Error::Io(Io::from(kind)));
+        assert_eq!(io(ErrorKind::ConnectionRefused), t("Nothing answered at that address. Is the server running?"));
+        assert_eq!(io(ErrorKind::TimedOut), t("The server took too long to answer."));
+        assert_eq!(io(ErrorKind::NetworkUnreachable), t("There is no connection to the network."));
+        assert_eq!(unanswered(&ureq::Error::HostNotFound), t("That address can't be found. Check it, and your connection."));
+        let lookup = Io::other("failed to lookup address information: Name or service not known");
+        assert_eq!(unanswered(&ureq::Error::Io(lookup)), t("That address can't be found. Check it, and your connection."));
+        for error in [ureq::Error::BadUri("https://key@example.org".into()), ureq::Error::Io(Io::from(ErrorKind::ConnectionReset)), ureq::Error::ConnectionFailed, ureq::Error::HostNotFound, ureq::Error::Io(Io::from_raw_os_error(111))] {
+            let said = unanswered(&error);
+            assert!(!said.contains("os error") && !said.contains("example.org") && !said.contains("io:"), "{said}");
+        }
+    }
+
     #[test]
     fn request_headers_hide_the_key_and_keep_it_out_of_the_url() {
         let secret = Secret::new("fixture-private-key".into()).unwrap();

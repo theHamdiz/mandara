@@ -22,7 +22,7 @@ use crate::{
     SubpixelSprite, SubscriberSet, Subscription, SystemWindowTab, SystemWindowTabController,
     TabStopMap, TaffyLayoutEngine, Task, TextInputConfiguration, TextInputStateChange,
     TextGuard, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
-    TransitionParams, TransitionSprite, Underline, UnderlineStyle, WindowAppearance,
+    PaneParams, PaneShape, TransitionParams, TransitionSprite, Underline, UnderlineStyle, WindowAppearance,
     WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations, WindowInsets,
     WindowOptions, WindowParams, WindowTextSystem, WindowVisibility, point, prelude::*, px, rems,
     size, transparent_black,
@@ -6384,33 +6384,9 @@ impl Window {
         Ok(())
     }
 
-    /// Paint an image into the scene for the next frame at the current z-index.
-    /// This method will panic if the frame_index is not valid
-    ///
-    /// This method should only be called as part of the paint phase of element drawing.
-    /// Paint an image into `bounds`, positioning and scaling it according to `image_bounds`.
-    ///
-    /// The visible region rendered is `bounds.intersect(&image_bounds)`, with `corner_radii`
-    /// applied to `bounds`.
-    pub fn paint_image(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        image_bounds: Bounds<Pixels>,
-        corner_radii: Corners<Pixels>,
-        data: Arc<RenderImage>,
-        frame_index: usize,
-        grayscale: bool,
-    ) -> Result<()> {
-        self.invalidator.debug_assert_paint();
-
-        let visible_bounds = bounds.intersect(&image_bounds);
-        if visible_bounds.size.width <= Pixels::ZERO || visible_bounds.size.height <= Pixels::ZERO {
-            return Ok(());
-        }
-        if image_bounds.size.width <= Pixels::ZERO || image_bounds.size.height <= Pixels::ZERO {
-            return Ok(());
-        }
-
+    /// The atlas tile of `data`'s frame, uploaded if need be, and kept for as
+    /// long as a frame shows it ([`Self::drop_image`]).
+    fn resident_image(&mut self, data: &Arc<RenderImage>, frame_index: usize) -> Result<AtlasTile> {
         let params = RenderImageParams {
             image_id: data.id,
             frame_index,
@@ -6443,7 +6419,38 @@ impl Window {
 
         self.next_frame.painted_images.push(params);
         self.image_atlas_cache
-            .record_painted(&data, frame_index, tile.texture_id, frame_bytes);
+            .record_painted(data, frame_index, tile.texture_id, frame_bytes);
+        Ok(tile)
+    }
+
+    /// Paint an image into the scene for the next frame at the current z-index.
+    /// This method will panic if the frame_index is not valid
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    /// Paint an image into `bounds`, positioning and scaling it according to `image_bounds`.
+    ///
+    /// The visible region rendered is `bounds.intersect(&image_bounds)`, with `corner_radii`
+    /// applied to `bounds`.
+    pub fn paint_image(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        image_bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        data: Arc<RenderImage>,
+        frame_index: usize,
+        grayscale: bool,
+    ) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+
+        let visible_bounds = bounds.intersect(&image_bounds);
+        if visible_bounds.size.width <= Pixels::ZERO || visible_bounds.size.height <= Pixels::ZERO {
+            return Ok(());
+        }
+        if image_bounds.size.width <= Pixels::ZERO || image_bounds.size.height <= Pixels::ZERO {
+            return Ok(());
+        }
+
+        let tile = self.resident_image(&data, frame_index)?;
 
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
 
@@ -6507,6 +6514,21 @@ impl Window {
             clip_planes: self.sprite_clip_planes(),
         });
         Ok(())
+    }
+
+    /// Mandara patch 41: paints a piece of glass over what this frame has
+    /// painted so far: it shows that, bent at its rim. Paint what belongs on
+    /// the glass (its label) afterwards. Not inside [`Self::paint_layer`],
+    /// where everything has one order and glass is drawn last.
+    pub fn paint_lens(&mut self, lens: &crate::Lens) {
+        self.invalidator.debug_assert_paint();
+        let opacity = self.element_opacity();
+        if opacity <= 0. || lens.bounds.is_empty() {
+            return;
+        }
+        let mut sprite = crate::LensSprite::new(lens, self.snapped_content_mask(), opacity, self.scale_factor());
+        sprite.fade = self.current_scene_edge_fade_id().0;
+        self.next_frame.scene.insert_primitive(sprite);
     }
 
     /// Mandara patch 7: paints a per-pixel transition from image `from` to
@@ -6586,6 +6608,65 @@ impl Window {
             }
             .into(),
         );
+    }
+
+    /// Mandara patch 41: paints a pane of glass made of `shapes` over
+    /// `backdrop`, the picture behind this window. The rim bends the picture;
+    /// shapes closer than `style.merge` join like drops.
+    ///
+    /// The picture is kept in the sprite atlas like [`Self::paint_image`]'s.
+    /// Like a lens, a pane doesn't belong in a [`Self::paint_layer`], and it
+    /// doesn't fade at the edges of a scrolled area.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn paint_pane(
+        &mut self,
+        shapes: &[PaneShape<Pixels>],
+        backdrop: &PaneBackdrop<'_>,
+        style: &PaneStyle,
+    ) -> Result<()> {
+        self.invalidator.debug_assert_paint();
+        let Some(hull) = shapes.iter().map(|shape| shape.bounds).reduce(|a, b| a.union(&b)) else {
+            return Ok(());
+        };
+        let opacity = self.element_opacity();
+        if opacity <= 0. {
+            return Ok(());
+        }
+        let scale = self.scale_factor();
+        let bounds = self.cover_bounds(hull.dilate(style.merge.max(Pixels::ZERO) + px(1.)));
+        let content_mask = self.snapped_content_mask();
+        // (A pane out of sight needs no picture.)
+        if !bounds.intersects(&content_mask.bounds) {
+            return Ok(());
+        }
+        let picture = self.resident_image(backdrop.picture, 0)?;
+        let params = PaneParams {
+            shapes: (0, 0),
+            picture,
+            size: backdrop.size,
+            area: backdrop.area.scale(scale),
+            outside: backdrop.outside.unwrap_or_default(),
+            edge: style.edge.scale(scale),
+            bend: style.bend.scale(scale),
+            merge: style.merge.scale(scale),
+            dispersion: style.dispersion,
+            light: style.light,
+            shade: style.shade,
+            haze: style.haze,
+            levels: style.levels,
+            band: style.band,
+            scale,
+        };
+        let mut snapped = SmallVec::<[PaneShape<ScaledPixels>; crate::PANE_MAX_SHAPES]>::new();
+        snapped.extend(shapes.iter().take(crate::PANE_MAX_SHAPES).map(|shape| PaneShape {
+            bounds: self.snap_bounds(shape.bounds),
+            corner_radii: shape.corner_radii.scale(scale),
+            tint: shape.tint,
+            opacity: shape.opacity * opacity,
+        }));
+        self.next_frame.scene.insert_pane(bounds, content_mask, params, snapped);
+        Ok(())
     }
 
     /// Paint a surface into the scene for the next frame at the current z-index.
@@ -13145,4 +13226,42 @@ pub struct TransitionImage<'a> {
     pub size: Size<DevicePixels>,
     /// Its BGRA pixels, needed only while the atlas does not have it yet.
     pub bytes: Option<&'a [u8]>,
+}
+
+/// Mandara patch 41: the picture behind the glass of [`Window::paint_pane`].
+#[derive(Clone, Copy, Debug)]
+pub struct PaneBackdrop<'a> {
+    /// The picture with its smaller sizes ([`crate::pane_level`]).
+    pub picture: &'a Arc<RenderImage>,
+    /// The picture's own size in there, px.
+    pub size: [u32; 2],
+    /// Where the picture lies in the window; it may reach past it.
+    pub area: Bounds<Pixels>,
+    /// The colour (straight sRGB) beside the picture; without one its edge
+    /// goes on.
+    pub outside: Option<[f32; 4]>,
+}
+
+/// Mandara patch 41: how the glass of [`Window::paint_pane`] looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaneStyle {
+    /// How wide the sloping rim is.
+    pub edge: Pixels,
+    /// How far the rim bends the picture.
+    pub bend: Pixels,
+    /// How far shapes reach out to join one another.
+    pub merge: Pixels,
+    /// How much further red bends than green, and blue less (0 to 1).
+    pub dispersion: f32,
+    /// Light on the rim, 0 to 1.
+    pub light: f32,
+    /// Shade in the slope, 0 to 1.
+    pub shade: f32,
+    /// How much of the picture's haze covers it clear, 0 to 1.
+    pub haze: f32,
+    /// Which of the picture's sizes the clear one and the haze are taken
+    /// from ([`crate::PANE_LEVELS`]); between two, from both.
+    pub levels: [f32; 2],
+    /// The brightness it gives the picture.
+    pub band: crate::GlassBand,
 }

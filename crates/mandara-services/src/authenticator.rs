@@ -707,7 +707,10 @@ pub fn handle(store: &mut dyn Store, state: &mut AuthState, command: AuthCommand
             Err(e) => {
                 state.status = match &e {
                     StoreError::Locked => AuthStatus::Locked,
-                    StoreError::Unavailable(m) => AuthStatus::Unavailable(m.clone()),
+                    StoreError::Unavailable(m) => {
+                        tracing::info!("no keyring for the authenticator: {m}");
+                        AuthStatus::Unavailable(m.clone())
+                    }
                     StoreError::Other(m) => AuthStatus::Error(m.clone()),
                 };
                 Err(e.to_string())

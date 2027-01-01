@@ -14,6 +14,12 @@ pub fn legible(fill: Hsla, behind: Option<gpui::Rgba>, child: impl IntoElement) 
     }
 }
 
+/// The same on glass that holds what shows through it at `ground`: the
+/// brightest (dark glass) or darkest (light glass) it gets.
+pub fn legible_held(fill: Hsla, ground: gpui::Rgba, child: impl IntoElement) -> AnyElement {
+    Legible { guard: TextGuard::held(fill, ground), child: child.into_any_element() }.into_any_element()
+}
+
 /// Takes its child's place in the layout.
 struct Legible {
     guard: TextGuard,

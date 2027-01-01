@@ -1125,6 +1125,7 @@ Bare icons, every item on its own pill, or each group on one island
 Bars
 Bars that move with the sound in the now-playing card
 Bars, dock, panels and desktop
+Bars, islands, the dock and side bars are clear glass over your wallpaper
 Base currency
 Bass boost
 Batt.
@@ -1161,6 +1162,7 @@ Behind the subject
 Bell and badge
 Below the hardware floor, dimming is software-based
 Below this, notifications go straight to the history
+Bending
 Benjamin Franklin
 Beside the ring
 Bessie Head
@@ -1350,6 +1352,7 @@ Buttons apps attach, like Reply or Open
 Buttons in panels, the sidebar, the main menu and Studio, and the round icon buttons. Filled buttons stay the main action in every design
 Buttons in the sidebar
 Buttons straight on the bar, or on a tray of the dock's classic or liquid glass
+Buttons, sliders, switches and choices are liquid glass; what you move lifts off and bends what it passes
 Buy me a coffee on Ko-fi
 By choosing an empty password, your stored passwords will not be safely encrypted. They will be accessible by anyone with access to your files (preview)
 By name
@@ -1616,6 +1619,7 @@ Chip refresh every
 Chips and choices
 Chips for text, links, Markdown, code, CSS, colors, images and files above the list
 Choices between a few options in Studio and in panels, and filter chips
+Choose Liquid glass as the design language first
 Choose Qur'an, hadith or both in Studio
 Choose a .conf or .ovpn file first
 Choose a Studio Look in Themes → Studio first.
@@ -1711,6 +1715,7 @@ Clear at startup
 Clear copied codes after
 Clear done
 Clear finished
+Clear glass over your wallpaper. Its rim bends and lights what is behind it, and controls flow like drops
 Clear notes automatically
 Clear rule
 Clear sky
@@ -1815,6 +1820,7 @@ Colors from your wallpaper
 Colour
 Colour must be a tone (primary, secondary, tertiary, success, warning, urgent) or hue:<0-359>
 Colour row
+Colour split
 Colourful tiles
 Colours from your wallpaper, a big stacked clock and a tonal card with a scalloped avatar, chips and tonal buttons
 Colours of the art drawn for each station
@@ -2036,7 +2042,6 @@ Could not open {uri}: {error}
 Could not prepare the request
 Could not reach KDE Connect: {error}
 Could not reach Reddit: {error}
-Could not reach the AI server
 Could not reach the engine: {error}
 Could not reach the server: {error}
 Could not read Flatpak. Install Flatpak to use App permissions.
@@ -2084,6 +2089,8 @@ Couldn't list windows: {error}
 Couldn't load GPUI projects
 Couldn't load contributors
 Couldn't load it
+Couldn't load the languages
+Couldn't load the models
 Couldn't load the site's icon: {error}
 Couldn't load this
 Couldn't load: {error}
@@ -2108,6 +2115,7 @@ Couldn't remove {path}: {error}
 Couldn't save: {error}
 Couldn't start KeePassXC: {error}
 Couldn't take Mandara's lines out of {path}: {error}
+Couldn't translate this
 Couldn't uninstall {app}: {error}
 Couldn't uninstall: {error}
 Couldn't unmute the microphone: {error}
@@ -2368,6 +2376,7 @@ Design & art
 Design & fun
 Design a wallpaper, then generate it at full size. Every file remembers its recipe, so you can remix it later.
 Design capacity
+Design language
 Designed theme
 Designed themes
 Designer
@@ -2702,6 +2711,7 @@ Edge frame only
 Edge frame, floating glass pills, one island, a thin hairline, a tiny micro pill or a notch hanging from the edge
 Edge frame, hairline and notch only
 Edge gap
+Edge light
 Edge lines
 Edge to edge
 Edge-frame panels hang from the bar
@@ -3405,6 +3415,7 @@ Front pages
 Frost
 Frosted glass
 Frosted glass prisms with light caustics
+Frosting
 Fruit salad
 Full
 Full HD (1080p)
@@ -3534,9 +3545,12 @@ Give the station a name
 Give time to those who owe you, and let go when you can.
 Give, and give again, in every good cause you can reach.
 Glass
+Glass bars
 Glass blur
+Glass controls
 Glass menu
 Glass opacity
+Glass panels
 Glass pill
 Glass pills
 Glass pills and island: their corners. Edge frame: the hover chips, and the frame's ends when it floats
@@ -3819,7 +3833,9 @@ How an icon calls you when its app has an urgent window or a critical notificati
 How app icons are drawn
 How apps, files and commands are found
 How big the hot spot in each corner is
+How blurred things are behind the glass; 0 keeps them sharp
 How blurred your wallpaper is behind the glass menu and regular glass sidebars
+How bright the light on the edge is
 How buttons, tiles and rows answer a press; with reduced motion they keep the classic one
 How cards stand off their panel: tonal, raised on a shadow, outlined or sunk into it
 How cards stand off their panel; panels and popups keep Shadows and Panel borders
@@ -3827,7 +3843,9 @@ How chips and choices between options look
 How dark the bar's shadow is
 How far a history card travels before it is dismissed
 How far back the clock sits in the picture: low lets everything but the far background pass in front, high only the nearest things
+How far glass bends what is under it
 How far text and surfaces stand apart. High reaches WCAG AAA (7:1)
+How far the colours part at the edge, like in a prism
 How far the icon under the pointer rises with the Lift hover
 How far you have read through a hadith collection
 How fast a long title scrolls in the bar (it stays still with reduced motion)
@@ -3869,6 +3887,7 @@ How many rows the items of a glass pill take. Automatic adds the second one wher
 How many windows are listed
 How many, evenly apart from the first to the last
 How meters and progress bars are drawn
+How much colour of its own the glass has
 How much of it has passed
 How much of the screen edge the notch spans
 How notifications look, popping up and in the history
@@ -4117,7 +4136,6 @@ Install ffmpeg (with SVT-AV1 or libaom) and Mandara converts it for you, or conv
 Install font families from the library, or fonts and zip archives from your own files, for you only; every download is checked
 Install fonts from files
 Install from link
-Install gnome-keyring or KeePassXC (Secret Service) · {error}
 Install icon themes from an archive or folder, or from an https:// link (no checksum exists for those: pass --unverified)
 Install it from Studio → About.
 Install it in Studio → AI Shell Agent
@@ -5144,6 +5162,8 @@ Matches every notification
 Matches nothing yet — set an app id or a title
 Matching icons
 Material
+Material 3
+Material 3 uses this one until you pick another design
 Material 3: outlined toggles, filled fields, tinted choices
 Material Design sounds, packaged for the desktop
 Material You
@@ -5225,6 +5245,7 @@ Midnight sun
 Midnight violet: a side bar framing the screen, a greeting, calendar and bars.
 Mighty is he who has knowledge.
 Miguel de Cervantes
+Milkiness
 Mines
 Mines in a custom field; at least a few cells always stay free
 Minesweeper
@@ -5478,6 +5499,7 @@ Nawawi
 Nearby
 Nearby Wi-Fi networks
 Nearby Wi-Fi rows visible at once; scroll for the rest
+Nearby networks
 Nearly full at
 Needs Hyprland 0.55 or newer (its Lua config)
 Needs Mandara Login (greetd): its PAM file wasn't found.
@@ -5757,6 +5779,7 @@ No installed app {id}
 No installed app {name} (use its desktop id, e.g. org.gnome.Nautilus)
 No journal entries for this unit
 No key file
+No keyring is running, so saved keys can't be read. Start one, such as GNOME Keyring or KWallet.
 No keyring service
 No keyring service: {error}
 No leftovers found.
@@ -5997,6 +6020,7 @@ Notes folder
 Notes on the Analytical Engine
 Notes, tasks, calendar and timers
 Nothing
+Nothing answered at that address. Is the server running?
 Nothing coming up
 Nothing copied yet
 Nothing else is removed.
@@ -6502,6 +6526,7 @@ Panels
 Panels & plugins
 Panels wider or narrower than their natural width
 Panels you popped out of the bar come back where they were after a restart
+Panels, the launcher, menus, notifications and Studio are clear glass over your wallpaper
 Panic inside a command (debug builds; tests fault isolation)
 Paper
 Paper and ink for focused work: the productive bar at the bottom with tasks, notes and a focus timer.
@@ -7033,7 +7058,6 @@ Qur'an and hadith
 Qur'an recitation
 RAM
 RECENT
-RECONNECTING · {n}
 RPM
 RSS, Atom or JSON feed address
 RTL
@@ -7275,7 +7299,6 @@ Reliability
 Relief
 Reload compositor
 Reload config
-Reload languages
 Reload the config
 Remember Allah often
 Remember floating panels
@@ -7401,7 +7424,6 @@ Report written to {file} (personal values redacted) — attach it to your bug re
 Repositories
 Repository details are missing IDs required by the store policy.
 Republic, Book II
-Request failed: {error}
 Required
 Required NixOS update tools or polkit are not installed.
 Rescan for networks
@@ -7655,7 +7677,6 @@ SE
 SKIPPED TODAY
 SLEEP TIMER
 SSH agent
-STEP FOR {date}
 STORAGE
 SURAH {n}
 SVG, PNG, JPEG or WebP
@@ -8397,6 +8418,7 @@ Software updates
 Solid
 Solid color
 Solid pill
+Solid, softly lit surfaces with a fine edge. Your theme, designs and looks, as they are
 Solid-state drive
 Solved in {time}
 Solved!
@@ -8938,6 +8960,7 @@ Texture
 Tgmix
 Thaana
 Thai
+That address can't be found. Check it, and your connection.
 That address is too long
 That didn't work — try again
 That doesn't look like a web address
@@ -9155,6 +9178,7 @@ The compositor's environment is too large to inspect.
 The compositor's launch arguments are too large to inspect.
 The compositor's shortcut checker could not run. No files were changed.
 The connection icon, or a chip with the network's name and / or its Wi-Fi signal
+The connection to the server broke off. Try again.
 The connection to the station dropped
 The contract (WIT)
 The conversion was cancelled
@@ -9466,6 +9490,7 @@ The secret is too short
 The sending app's name above the title
 The server answered HTTP {status}
 The server answered with error {code}
+The server couldn't be asked. Check its address and try again.
 The server did not return valid JSON
 The server is busy (HTTP {status}); trying again later
 The server is receiving too many requests; try again later
@@ -9476,6 +9501,7 @@ The server redirected too many times
 The server redirected without saying where
 The server rejected the API key
 The server sends too slowly, so the download was given up
+The server took too long to answer.
 The server's answer couldn't be read
 The server's response was too large
 The service did not reply
@@ -9626,6 +9652,7 @@ There are no fonts in this archive
 There are too many sources; remove one first
 There is already a collection called {name}
 There is no app permission change to undo.
+There is no connection to the network.
 There is no default keyring; create one in your keyring app
 There is no display named {name}
 There is no puzzle yet. Start one with `picture-puzzle new`.
@@ -9935,6 +9962,7 @@ Tokyo Night
 Tomorrow
 Tonal
 Tonal spot
+Tonal surfaces without edges, large round shapes, and controls that change shape when you press them
 Tone
 Tones map to the live theme
 Tonight's moon and how much of it is lit
@@ -10068,6 +10096,7 @@ Turn on Separators first
 Turn on Shadow first
 Turn on Show names on hover first
 Turn on Sliders as visualizers first
+Turn on glass controls, bars or panels first
 Turn on group or item capsules first
 Turn on names first
 Turn on the depth effect first
@@ -10645,12 +10674,14 @@ What do we live for, if it is not to make life less difficult to each other?
 What each edge holds
 What each recorder can do on this computer
 What each tag or workspace pill says
+What everything Mandara draws is made of. Switching back leaves your other choices as they were
 What happens
 What happens (needs your password)
 What happens to the file you installed from
 What is coming (empty: New Year)
 What is downloaded and loaded, its size, the khatm and the recitation
 What is downloaded, what is downloading and how far, and any errors
+What is made of it, and how clear it is
 What is open: panel, sidebar, launcher, power menu, wallpaper picker; whether the launcher opens on hover
 What is shared: link, kind, name, time left and downloads (JSON)
 What it does

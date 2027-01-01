@@ -152,8 +152,8 @@ pub fn fetch(edition: &str) -> Result<Meanings, String> {
         .get(&format!("{API}{edition}"))
         .header("User-Agent", concat!("mandara-shell/", env!("CARGO_PKG_VERSION")))
         .call()
-        .map_err(|e| tf("Request failed: {error}", &[("error", &e)]))?;
-    let body = response.body_mut().with_config().limit(MAX_BYTES).read_to_string().map_err(|e| tf("Request failed: {error}", &[("error", &e)]))?;
+        .map_err(|e| crate::web_api::unanswered(&e))?;
+    let body = response.body_mut().with_config().limit(MAX_BYTES).read_to_string().map_err(|e| crate::web_api::unanswered(&e))?;
     let map = parse_edition(&body, &wanted())?;
     store(edition, &map);
     Ok(map)

@@ -738,6 +738,56 @@ upload, written straight into its mapped memory, and the globals are uploaded
 only when they differ from what the buffer holds. Paths, which are written
 while the frame is recorded, keep their own uploads.
 
+## 35. Glass (`lens.rs`, `pane.rs`, `shaders_glass.wgsl`, `shaders_lens.wgsl`, `shaders_pane.wgsl`, `wgpu_renderer.rs`)
+
+**Lenses** (`gpui::LensSprite`, gpui patch 41). Pieces of one order never
+overlap and form a round. A round that bends anything ends the render pass,
+copies the pixels under its pieces side by side into one small texture, softens
+those that are frosted there, half the size at a time, and goes on with the
+frame. Pieces that only add colour and light are blended into the pass that is
+open: no copy, no texture, no second pass. At most 512 pieces are drawn in a
+frame.
+
+**Panes** (`gpui::PaneSprite`). One draw per sheet: horizontal bands that
+enclose its shapes, so the empty parts between them cost nothing. The shader
+finds the distance to the joined shapes, bends and splits the picture at the
+rim, mixes the clear picture with a softened size of it (one and four samples
+inside, four more for the colour around it), holds its lightness in the pane's band
+and adds the light of the rim. A window has room for the panes it draws, from 2
+up to 256, and uploads those that changed in one piece.
+
+Nothing exists until a frame draws glass: each pipeline is made when it is
+first needed and shared by the windows of a device, the lens texture is as
+large as the largest round (a few hundred kilobytes for a few controls). That
+texture goes 1.5 s after the last frame that needed it, as does all else a
+window holds for lenses and panes; the pipelines stay with the device. While
+frames follow one another, one allocates nothing, and one whose glass didn't change uploads
+nothing.
+
+The frame is copied from the swapchain image itself where the surface allows
+it. A window opened while controls are glass (`gpui::set_glass_controls`) has
+`COPY_SRC` from the start; one that was open already is set up again at the
+first lens that bends.
+Where it can't be, such glass is drawn with its colour and light alone.
+
+* Tests: `lens::tests` (planning of rounds and copies), `pane::tests` (bands
+  and the uniform block) and, in the headless renderer, those whose names
+  contain `glass`, `lens` or `pane`: bending, light alone, joined drops, frost,
+  held highlights, clipping, opacity, glass on glass, what is released and
+  when. `LENS_SHEET=sheet.png LENS_PICTURE=wallpaper.png cargo test lens --
+  --ignored` draws samples over a picture.
+
+## 36. Windows share large images (`wgpu_atlas.rs`, `wgpu_context.rs`)
+
+Upstream gives every window an atlas of its own, so a picture shown in five
+windows is uploaded and held five times. An image with a texture to itself
+(longer than 512 px) is now held once per device: a window that shows one
+another window holds takes that texture, without an upload. The windows' own
+references keep it, and it goes with the last of them. `AtlasBackend::insert`
+is told which image it gets.
+
+* Test: `windows_share_a_large_picture`.
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid
