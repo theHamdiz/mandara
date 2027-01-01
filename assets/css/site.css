@@ -330,6 +330,12 @@ h1, h2, h3 { text-wrap: balance; }
 .facts-note { max-width: 70ch; margin-top: 24px; font-size: 14px; color: var(--muted); }
 .facts-note a { color: var(--ink); }
 
+/* ── Reasons ──────────────────────────────────────────────────────────── */
+
+.reason-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(40px, 4vw, 64px) clamp(32px, 4vw, 72px); list-style: none; padding: 0; }
+.reason { display: flex; flex-direction: column; gap: 14px; padding-top: 24px; border-top: 1px solid var(--rim); }
+.reason p { max-width: 46ch; color: var(--muted); font-size: 16px; line-height: 1.55; }
+
 /* ── Sections ─────────────────────────────────────────────────────────── */
 
 .section { max-width: var(--wrap); margin-inline: auto; padding: var(--chapter-gap) var(--gutter) 0; }
@@ -851,6 +857,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
   .install-main, .nix, .bsd, .imm, .cli, .first, .build-shot, .build-rules, .build-code, .build-start { grid-column: span 12; }
   .files-app { flex-direction: column; align-items: flex-start; }
   .foot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .reason-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fact-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fact:nth-child(3) { padding-left: 0; border-left: 0; }
   .fact:nth-child(n + 3) { border-top: 1px solid var(--rim); }
@@ -859,7 +866,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
   .social, .island-cta { width: 44px; padding: 0; justify-content: center; }
   .social span, .island-cta span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .hero-arabic { display: none; }
-  .keybinds, .questions { grid-template-columns: minmax(0, 1fr); }
+  .keybinds, .questions, .reason-list { grid-template-columns: minmax(0, 1fr); }
   .stages { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .departure { grid-template-columns: minmax(0, 1fr) auto; }
   .dep-status { grid-column: 1 / -1; }
