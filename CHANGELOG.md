@@ -30,8 +30,9 @@ gives you your old login screen back.
   could leave no working login screen at all. Now the one you used before (SDDM,
   GDM, LightDM, another greetd greeter or the text login) comes back first. If
   it isn't installed any more, another one you have takes over. The `.deb`,
-  `.rpm` and Arch packages do the same when you remove them. Want to keep Mandara
-  Login? Use `mandara uninstall --keep-login-screen`.
+  `.rpm` and Arch packages do the same when you remove them; restart afterwards
+  instead of logging out. Want to keep Mandara Login? Use
+  `mandara uninstall --keep-login-screen`.
 
 ## 0.83.0 — 2026-12-31
 
