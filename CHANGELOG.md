@@ -82,6 +82,11 @@ one.
 - **Moving the depth clock by command works at once.** Setting the desktop's
   widgets with `mandara msg config set` left the large clock where it was until
   the next start.
+- **A click in the notification center opens the message.** Once its popup was
+  gone, a click there could start the app a second time, QQ for one. The app now
+  opens the conversation itself, and the buttons on a card keep working too,
+  until you or the app dismiss it. Apps that ask for a fixed time still get it.
+  Thanks to @fouc3.
 
 ### Under the hood
 

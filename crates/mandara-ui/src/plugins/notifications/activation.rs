@@ -112,15 +112,18 @@ fn show(notification: &Source, destination: Destination<'_>, cx: &mut App) {
 }
 
 /// Preserve sender actions and raise a known window, or resolve a safe desktop
-/// fallback off the UI thread when the sender did not supply a default action.
-pub(super) fn open(notification: Source, cx: &mut App) {
+/// fallback off the UI thread when the sender did not supply a default action
+/// or is no longer there to answer it.
+pub(super) fn open(mut notification: Source, cx: &mut App) {
+    let mut answer = None;
     if notification.default_action {
         // Asked for while the surface that was clicked is still there.
         let token = cx.activation_token();
         close_center(cx);
         // The shell answers its own notifications itself.
         super::shell_action(notification.id, "default", cx);
-        super::send(cx, NotificationCommand::Invoke { id: notification.id, action: "default".into(), token });
+        let invoke = NotificationCommand::Invoke { id: notification.id, action: "default".into(), token };
+        answer = crate::hub::hub(cx).read(cx).notification_service.as_ref().map(|service| service.request(invoke));
     }
     let windows = crate::windows::windows(cx);
     if let Some(Destination::Window(id)) = windows.as_ref().and_then(|windows| resolve(&notification, &[], &windows.read(cx).state.toplevels)) {
@@ -129,6 +132,10 @@ pub(super) fn open(notification: Source, cx: &mut App) {
     }
     let entries = cx.background_executor().spawn(async { crate::apps::discover() });
     cx.spawn(async move |cx| {
+        notification.default_action = match answer {
+            Some(answer) => answer.recv().await.is_ok_and(|done| done.is_ok()),
+            None => false,
+        };
         let entries = entries.await;
         cx.update(|cx| {
             let windows = crate::windows::windows(cx);
