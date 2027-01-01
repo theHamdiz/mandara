@@ -39,11 +39,17 @@ pub fn style(cfg: &ShellConfig, id: &str) -> GameStyle {
 /// The card a game lies on, for its surface and look at width scale `u`.
 pub fn plate(surface: &Surface, style: GameStyle, p: &MandaraPalette, u: f32) -> Div {
     let radius = crate::style::card_radius();
+    let on_glass = crate::glass::lies_on_glass(p);
     match (style, surface) {
+        // (On the desktop it has its surface's pane, in the sidebar that
+        // one's: [`crate::cards::Root`].)
+        (_, Surface::Desktop { .. }) if on_glass => div(),
+        (GameStyle::Glass, Surface::Sidebar) if on_glass => div().rounded(px(radius)).bg(p.surface_container.hsla()),
         (_, Surface::Panel(_)) | (GameStyle::Minimal, _) => div(),
         (GameStyle::Glass, Surface::Sidebar) => crate::cards::now_playing::glass(p, radius, 1.0),
         (GameStyle::Glass, _) => crate::cards::now_playing::glass(p, radius * u, 1.0),
         (GameStyle::Solid, Surface::Sidebar) => div().rounded(px(radius)).bg(p.surface_container.hsla()),
+        (GameStyle::Solid, _) if crate::m3::on() => crate::cards::now_playing::glass(p, radius * u, 1.0),
         (GameStyle::Solid, _) => div().rounded(px(radius * u)).bg(p.surface_container.hsla()).shadow(crate::plugins::panel_fx::elevation(p, 1.0)),
     }
 }
@@ -86,14 +92,15 @@ pub fn foot(id: &'static str, cell: f32, look: Look) -> Div {
             .focus_visible(move |s| s.bg(hover.hsla()).border_color(ring.hsla()))
             .when_some(tint, |el, tint| el.bg(tint.hsla()))
             .hover(move |s| s.bg(hover.hsla()))
-            .text_size(px(text::LABEL))
+            .text_size(px(text::label()))
             .font_weight(FontWeight::MEDIUM)
             .text_color(color.hsla())
             .child(icon(glyph, FOOT_ICON_PX, color))
             .child(div().min_w(px(0.0)).truncate().child(label))
     };
-    let quiet = look.quiet_on(p.surface_container);
-    let (color, tint) = if small(cell) { (ensure_contrast(look.accent, p.surface_container.mix(look.accent, FOOT_TINT_ALPHA), READABLE), Some(look.accent.with_alpha(FOOT_TINT_ALPHA))) } else { (quiet, None) };
+    let card = crate::glass::opaque(p.surface_container, p);
+    let quiet = look.quiet_on(card);
+    let (color, tint) = if small(cell) { (ensure_contrast(look.accent, card.tinted(look.accent, FOOT_TINT_ALPHA), READABLE), Some(look.accent.with_alpha(FOOT_TINT_ALPHA))) } else { (quiet, None) };
     div()
         .h(px(FOOT_H))
         .flex_none()

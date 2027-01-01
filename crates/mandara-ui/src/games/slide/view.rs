@@ -300,7 +300,7 @@ pub fn key_action(key: &str, command: bool, shift: bool, choosing: bool) -> Opti
 
 /// A tile's colour: a quiet tint, closer to the accent once in place.
 pub fn tile_color(placed: bool, accent: Color, p: &MandaraPalette) -> Color {
-    p.surface_container_high.mix(accent, if placed { TINT.1 } else { TINT.0 })
+    crate::glass::opaque(p.surface_container_high, p).tinted(accent, if placed { TINT.1 } else { TINT.0 })
 }
 
 impl GameView for SlideView {
@@ -352,7 +352,7 @@ impl Render for SlideView {
         }
         self.catch_up(cx);
         self.forget_choice(cx);
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
         let model = self.frame.model.clone();
         let m = model.read(cx);
         let animate = m.settings.animations && !mandara_core::spring::motion_profile().reduce;

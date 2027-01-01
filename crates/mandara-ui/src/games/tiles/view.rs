@@ -338,7 +338,7 @@ pub fn key_action(key: &str, command: bool) -> Option<TileKey> {
 /// accent at 2048, turning the hue past it.
 pub fn tile_color(exp: u8, accent: Color, p: &MandaraPalette) -> Color {
     let t = (f32::from(exp.saturating_sub(1)) / f32::from(WIN_EXPONENT - 1)).min(1.0);
-    let base = p.surface_container_high.mix(accent, RAMP_START + RAMP_SPAN * t);
+    let base = crate::glass::opaque(p.surface_container_high, p).tinted(accent, RAMP_START + RAMP_SPAN * t);
     let swing = if p.is_dark { LIGHTNESS_SWING } else { -LIGHTNESS_SWING * LIGHT_SWING_SHARE } * (1.0 - t);
     let c = base.lighten(swing);
     if exp > WIN_EXPONENT { c.rotate_hue(HUE_STEP_DEG * f32::from(exp - WIN_EXPONENT)) } else { c }
@@ -360,7 +360,7 @@ fn label(exp: u8) -> &'static str {
 
 impl Render for TilesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
         let (u, style) = self.geometry(cx);
         let (w, h) = size(u);
         if let Surface::Panel(p) = &self.surface {
@@ -440,7 +440,7 @@ impl TilesView {
                 .bg(p.surface_container_high.hsla())
                 .hover(|st| st.opacity(HOVER_OPACITY))
                 .when(!enabled, |el| el.opacity(super::super::chrome::OFF_OPACITY))
-                .child(icon(glyph, s(BUTTON) * crate::kit::metrics::ICON_BUTTON_GLYPH, p.on_surface_variant))
+                .child(icon(glyph, s(BUTTON) * crate::kit::metrics::icon_button_glyph(), p.on_surface_variant))
         };
         let can_undo = m.settings.undo && g.undo.is_some();
         div()

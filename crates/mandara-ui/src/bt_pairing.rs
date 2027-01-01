@@ -23,6 +23,7 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use crate::bidi::Bidi as _;
+use crate::m3::dialog;
 use crate::first_frame::{self, FirstFrame};
 use crate::icons::icon;
 
@@ -374,6 +375,7 @@ impl Render for PairingDialog {
                     .bg(p.primary.with_alpha(TINT_ALPHA).hsla())
                     .border_1()
                     .border_color(p.primary.with_alpha(TINT_BORDER_ALPHA).hsla())
+                    .map(|el| dialog::emblem(el, &p))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -402,6 +404,7 @@ impl Render for PairingDialog {
                         .border_1()
                         .border_color(p.outline.with_alpha(OUTLINE_ALPHA).hsla())
                         .shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow))
+                        .map(|el| dialog::field(el, &p))
                         .row()
                         .items_center()
                         .gap(px(GAP_PX))
@@ -431,6 +434,7 @@ impl Render for PairingDialog {
             .text_color(p.on_primary.hsla())
             .bg(mandara_core::oklab_gradient(GRADIENT_DEG, p.accent_gradient_start, p.accent_gradient_end))
             .shadow(vec![shadow(p.primary_glow.with_alpha(GLOW_ALPHA).hsla(), GLOW_BLUR_PX, GLOW_Y_PX)])
+            .map(|el| dialog::confirm(el, &p))
             .opacity(if ready { 1.0 } else { DISABLED_ALPHA })
             .cursor_pointer()
             .child(accept)
@@ -443,8 +447,7 @@ impl Render for PairingDialog {
             .flex()
             .items_center()
             .text_size(px(BODY_PX))
-            .bg(p.surface_container_high.hsla())
-            .hover(|s| s.opacity(HINT_ALPHA))
+            .map(|el| dialog::dismiss(el, &p, |el| el.bg(p.surface_container_high.hsla()).hover(|s| s.opacity(HINT_ALPHA))))
             .cursor_pointer()
             .child(reject)
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.answer(false, cx)));
@@ -459,10 +462,11 @@ impl Render for PairingDialog {
             .opacity(shown)
             .p(px(CARD_PAD_PX))
             .rounded(px(crate::style::radius(CARD_RADIUS_PX)))
-            .bg(p.surface_container.with_alpha(CARD_ALPHA).hsla())
+            .bg(p.surface_container.fade(CARD_ALPHA).hsla())
             .border_1()
             .border_color(p.outline.with_alpha(OUTLINE_ALPHA).hsla())
             .shadow(card_shadows)
+            .map(|el| dialog::dialog(el, &p))
             .flex()
             .flex_col()
             .gap(px(CARD_GAP_PX))

@@ -38,6 +38,7 @@ use mandara_core::spring::{MotionScope, motion_profile, time_scale};
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::glass::Bodied as _;
 use super::ring_geom::{self as geom, Arc, Hit, Nav, Ring};
 use super::{Action, Entry};
 use crate::kit::text;
@@ -147,7 +148,7 @@ pub struct Item {
 
 impl Item {
     pub fn new(entry: Entry) -> Self {
-        let path = SharedString::from(format!("icons/{}.svg", entry.icon));
+        let path = crate::icons::path(entry.icon);
         let hint = match &entry.hint {
             Some(super::Hint::Text(text)) => (!text.is_empty()).then(|| text.clone()),
             Some(super::Hint::Keys(keys)) => {
@@ -379,10 +380,19 @@ struct Ink {
     close: Color,
     fg: Color,
     dim: Color,
+    /// What stands on the lit button, and its glyph when it warns.
+    lit: Color,
+    /// The discs are panes of glass, drawn under all this.
+    clear: bool,
+    /// Material: flat tonal discs, and light only where the pointer is.
+    flat: bool,
 }
 
 impl Ink {
-    fn new(palette: &MandaraPalette, opacity: f32) -> Self {
+    fn new(palette: &MandaraPalette, opacity: f32, clear: bool) -> Self {
+        if crate::m3::on() {
+            return Self::material(palette);
+        }
         // Chromatic glass: the frame colour with a breath of the accent.
         let frame = crate::shell::frame_color(palette).mix(palette.primary, GLASS_TINT);
         let accent = readable(palette.primary, palette);
@@ -392,12 +402,37 @@ impl Ink {
             accent,
             arc: frame.mix(accent, ARC_TINT).with_alpha(1.0),
             glow: accent.with_alpha(glow),
-            hub: frame.lighten(HUB_LIFT).with_alpha(opacity.max(0.9)),
+            hub: if clear { palette.surface_container_high } else { frame.lighten(HUB_LIFT).with_alpha(opacity.max(0.9)) },
             groove: palette.on_surface.with_alpha(GROOVE_ALPHA),
             socket: palette.on_surface.with_alpha(if palette.is_dark { SOCKET_ALPHA.0 } else { SOCKET_ALPHA.1 }),
             close: palette.urgent_coral,
             fg: palette.on_surface,
             dim: palette.on_surface_variant,
+            lit: accent,
+            clear,
+            flat: false,
+        }
+    }
+
+    /// A round floating toolbar: its buttons rest without a container, the
+    /// pointed one stands on the secondary one.
+    fn material(palette: &MandaraPalette) -> Self {
+        use crate::m3::Tone;
+        let (chosen, hub) = (Tone::secondary_container(palette), Tone::surface_highest(palette));
+        Self {
+            glass: crate::m3::menu_fill(palette),
+            accent: palette.primary,
+            arc: chosen.bg,
+            glow: Color::TRANSPARENT,
+            hub: hub.bg,
+            groove: Color::TRANSPARENT,
+            socket: Color::TRANSPARENT,
+            close: palette.urgent_coral,
+            fg: palette.on_surface,
+            dim: palette.on_surface_variant,
+            lit: chosen.fg,
+            clear: false,
+            flat: true,
         }
     }
 }
@@ -422,12 +457,15 @@ fn shadows(window: &mut Window, b: Bounds<Pixels>, r: f32, list: &[BoxShadow], a
 }
 
 /// A glass disc: elevation, the sheen, the rim.
-fn glass_disc(window: &mut Window, c: (f32, f32), r: f32, base: Color, drop: &[BoxShadow], rim: &[BoxShadow], a: f32) {
+fn glass_disc(window: &mut Window, c: (f32, f32), r: f32, base: Color, drop: &[BoxShadow], rim: &[BoxShadow], a: f32, flat: bool) {
     if r <= 0.0 || a <= 0.0 {
         return;
     }
     let b = disc_bounds(c, r);
     shadows(window, b, r, drop, a, false);
+    if flat {
+        return window.paint_quad(fill(b, base.with_alpha(base.alpha() * a).hsla()).corner_radii(px(r)));
+    }
     let (lift, sink) = SHEEN;
     let top = base.lighten(lift);
     let bottom = base.lighten(sink);
@@ -464,10 +502,12 @@ fn paint(s: &Scene, ink: &Ink, shade: &Shade, origin: Point<Pixels>, window: &mu
     let ring = &s.ring;
     // 1 · the glass.
     let outer = ring.outer * scale;
-    glass_disc(window, c, outer, ink.glass, &shade.plate, &shade.rim, a);
+    if !ink.clear {
+        glass_disc(window, c, outer, ink.glass, &shade.plate, &shade.rim, a, ink.flat);
+    }
     // 2 · the groove round the hub.
     let groove = ring.inner * scale;
-    if groove > 1.0 {
+    if groove > 1.0 && !ink.flat {
         let b = disc_bounds(c, groove);
         window.paint_quad(quad(b, Corners::all(px(groove)), transparent_black(), Edges::all(px(1.0)), ink.groove.with_alpha(ink.groove.alpha() * a).hsla(), BorderStyle::Solid));
     }
@@ -484,12 +524,12 @@ fn paint(s: &Scene, ink: &Ink, shade: &Shade, origin: Point<Pixels>, window: &mu
         }
     }
     // 4 · the outer rings' pearls.
-    for os in s.outers.iter().flatten() {
+    for os in s.outers.iter().flatten().filter(|_| !ink.clear) {
         for j in 0..os.arc.n {
             let (p, q) = s.pearl(os, j);
             let pa = s.alpha * q.clamp(0.0, 1.0);
             let pr = os.arc.item / 2.0 * (0.5 + 0.5 * q.min(1.1));
-            glass_disc(window, (p.0 + o.0, p.1 + o.1), pr, ink.glass, &shade.pearl, &shade.rim, pa);
+            glass_disc(window, (p.0 + o.0, p.1 + o.1), pr, ink.glass, &shade.pearl, &shade.rim, pa, ink.flat);
         }
     }
     // 5 · the selection, following the pointer's angle on springs: a lit
@@ -502,11 +542,13 @@ fn paint(s: &Scene, ink: &Ink, shade: &Shade, origin: Point<Pixels>, window: &mu
         let mid = geom::polar(c, radius * scale, angle);
         let mid = (mid.0, mid.1 - lift * main);
         let r = thick / 2.0 * (0.72 + 0.28 * on) * scale;
-        let glow = BoxShadow { color: ink.glow.with_alpha(ink.glow.alpha() * on * a).hsla(), offset: point(px(0.0), px(0.0)), blur_radius: px(GLOW_BLUR), spread_radius: px(0.0), inset: false };
         let gb = disc_bounds(mid, r);
-        window.paint_drop_shadows(gb, Corners::all(px(r)), std::slice::from_ref(&glow));
+        let glow = BoxShadow { color: ink.glow.with_alpha(ink.glow.alpha() * on * a).hsla(), offset: point(px(0.0), px(0.0)), blur_radius: px(GLOW_BLUR), spread_radius: px(0.0), inset: false };
+        if !ink.flat {
+            window.paint_drop_shadows(gb, Corners::all(px(r)), std::slice::from_ref(&glow));
+        }
         window.paint_quad(fill(gb, ink.arc.with_alpha(a.min(1.0)).hsla()).corner_radii(px(r)));
-        if main > 0.01 {
+        if main > 0.01 && !ink.flat {
             let span = span * (0.4 + 0.6 * on) * main;
             let strip = outer - STRIP_INSET;
             let sm = geom::polar(c, strip, angle);
@@ -522,31 +564,52 @@ fn paint(s: &Scene, ink: &Ink, shade: &Shade, origin: Point<Pixels>, window: &mu
         (Sel::Hub, _) => ink.hub.mix(ink.accent, HUB_CLOSE_TINT),
         _ => ink.hub,
     };
-    glass_disc(window, c, hub, base, &[], &shade.rim, a);
+    glass_disc(window, c, hub, base, &[], if ink.clear { &[] } else { &shade.rim }, a, ink.flat);
 }
 
 /// The whole ring for `s` as positioned children of a box whose top-left
 /// is the scene's origin.
-fn draw(s: Scene, items: &[Item], outer_items: [&[Item]; MAX_LEVELS], palette: &MandaraPalette, shade: Rc<Shade>, ui_font: SharedString) -> Div {
-    let ink = Ink::new(palette, s.opacity);
+fn draw(s: Scene, items: &[Item], outer_items: [&[Item]; MAX_LEVELS], palette: &MandaraPalette, behind: Option<&crate::glass::Behind>, shade: Rc<Shade>, ui_font: SharedString) -> Div {
+    let ink = Ink::new(palette, s.opacity, behind.is_some());
     let scale = s.scale();
     let a = s.alpha * (s.p * 1.6).clamp(0.0, 1.0);
     let paint_ink = ink;
+    let plate = shade.clone();
     let layer = canvas(|_, _, _| {}, move |bounds, (), window, _| paint(&s, &paint_ink, &shade, bounds.origin, window)).absolute().top_0().left_0().size_full();
-    let mut root = div().absolute().top_0().left_0().size_full().font_family(ui_font).child(layer);
+    let mut root = div().absolute().top_0().left_0().size_full().font_family(ui_font);
+    if let Some(behind) = behind {
+        let disc = |c: (f32, f32), r: f32, drop: &[BoxShadow], a: f32| {
+            div().absolute().left(px(c.0 - r)).top(px(c.1 - r)).size(px(2.0 * r)).rounded_full().shadow(drop.to_vec()).opacity(a).child(behind.pane(px(r)))
+        };
+        if a > 0.0 {
+            root = root.child(disc(s.center, s.ring.outer * scale, &plate.plate, a));
+        }
+        for os in s.outers.iter().flatten() {
+            for j in 0..os.arc.n {
+                let (p, q) = s.pearl(os, j);
+                let pa = s.alpha * q.clamp(0.0, 1.0);
+                if pa > 0.0 {
+                    root = root.child(disc(p, os.arc.item / 2.0 * (0.5 + 0.5 * q.min(1.1)), &plate.pearl, pa));
+                }
+            }
+        }
+    }
+    root = root.child(layer);
 
     // Anti-banding grain over the glass.
     let outer_r = s.ring.outer * scale;
-    root = root.child(
-        img(ImageSource::Render(mandara_core::material::grain_image()))
-            .absolute()
-            .left(px(s.center.0 - outer_r))
-            .top(px(s.center.1 - outer_r))
-            .size(px(2.0 * outer_r))
-            .rounded_full()
-            .object_fit(ObjectFit::Fill)
-            .opacity(a),
-    );
+    if behind.is_none() && !ink.flat {
+        root = root.child(
+            img(ImageSource::Render(mandara_core::material::grain_image()))
+                .absolute()
+                .left(px(s.center.0 - outer_r))
+                .top(px(s.center.1 - outer_r))
+                .size(px(2.0 * outer_r))
+                .rounded_full()
+                .object_fit(ObjectFit::Fill)
+                .opacity(a),
+        );
+    }
 
     // The icons (and captions).
     let glyph = s.ring.item * GLYPH_RATIO;
@@ -560,7 +623,7 @@ fn draw(s: Scene, items: &[Item], outer_items: [&[Item]; MAX_LEVELS], palette: &
             _ => k,
         };
         let lit = k > 0.0 && it.entry.enabled;
-        let tint = if it.entry.danger { palette.urgent_coral } else if lit { ink.dim.mix(ink.accent, k) } else { ink.dim };
+        let tint = if it.entry.danger && !(ink.flat && lit) { ink.close } else if lit { ink.dim.mix(ink.lit, k) } else { ink.dim };
         let g = glyph * (0.6 + 0.4 * q.min(1.1)) * (1.0 + GLYPH_SWELL * if lit { k } else { 0.0 });
         let ia = s.alpha * (q * 1.8).clamp(0.0, 1.0) * if it.entry.enabled { 1.0 } else { DISABLED_ALPHA };
         let lift = s.lift();
@@ -573,7 +636,7 @@ fn draw(s: Scene, items: &[Item], outer_items: [&[Item]; MAX_LEVELS], palette: &
                     .top(px(y + glyph / 2.0 - lift + 3.0))
                     .w(px(geom::CAPTION_W))
                     .h(px(geom::CAPTION_H))
-                    .text_size(px(text::CAPTION))
+                    .text_size(px(text::caption()))
                     .text_center()
                     .truncate()
                     .text_color((if lit { ink.fg } else { ink.dim }).hsla())
@@ -594,7 +657,7 @@ fn draw(s: Scene, items: &[Item], outer_items: [&[Item]; MAX_LEVELS], palette: &
                 Some(c) if c.parent == j => k.max(PARENT_LIT * c.presence.clamp(0.0, 1.0)),
                 _ => k,
             };
-            let tint = ink.dim.mix(ink.accent, k);
+            let tint = ink.dim.mix(ink.lit, k);
             let gs = g * (0.6 + 0.4 * q.min(1.1)) * (1.0 + GLYPH_SWELL * k);
             root = root.child(svg().path(it.path.clone()).absolute().left(px(x - gs / 2.0)).top(px(y - gs / 2.0)).size(px(gs)).text_color(tint.hsla()).opacity(s.alpha * q.clamp(0.0, 1.0)));
         }
@@ -619,13 +682,13 @@ fn draw(s: Scene, items: &[Item], outer_items: [&[Item]; MAX_LEVELS], palette: &
                 .flex_col()
                 .items_center()
                 .gap(px(HUB_TEXT_GAP))
-                .child(div().w_full().min_w_0().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).line_height(px(HUB_LINE_H)).whitespace_normal().text_center().line_clamp(usize::from(box_layout.lines)).text_color((if e.danger { palette.urgent_coral } else { ink.fg }).hsla()).child(crate::bidi::editable_paragraph(e.label.clone(), it.label_layout.get_or_init(Default::default))))
-                .when(box_layout.hint, |el| el.children(it.hint.as_ref().map(|hint| div().w_full().min_w_0().text_size(px(text::LABEL)).line_height(px(super::KEY_H)).whitespace_normal().text_center().line_clamp(1).text_color(ink.dim.hsla()).child(crate::bidi::editable_paragraph(hint.clone(), it.hint_layout.get_or_init(Default::default))))))
+                .child(div().w_full().min_w_0().text_size(px(text::body())).font_weight(FontWeight::MEDIUM).line_height(px(HUB_LINE_H)).whitespace_normal().text_center().line_clamp(usize::from(box_layout.lines)).text_color((if e.danger { ink.close } else { ink.fg }).hsla()).child(crate::bidi::editable_paragraph(e.label.clone(), it.label_layout.get_or_init(Default::default))))
+                .when(box_layout.hint, |el| el.children(it.hint.as_ref().map(|hint| div().w_full().min_w_0().text_size(px(text::label())).line_height(px(super::KEY_H)).whitespace_normal().text_center().line_clamp(1).text_color(ink.dim.hsla()).child(crate::bidi::editable_paragraph(hint.clone(), it.hint_layout.get_or_init(Default::default))))))
                 .into_any_element()
         }
         // Names around the ring: the hub keeps a keybind, else "close".
         Some(it) => match &it.entry.hint {
-            Some(super::Hint::Keys(_)) if box_layout.lines > 0 => div().w_full().min_w_0().text_size(px(text::LABEL)).line_height(px(super::KEY_H)).whitespace_normal().text_center().line_clamp(1).text_color(ink.dim.hsla()).child(crate::bidi::editable_paragraph(it.hint.clone().unwrap_or_default(), it.hint_layout.get_or_init(Default::default))).into_any_element(),
+            Some(super::Hint::Keys(_)) if box_layout.lines > 0 => div().w_full().min_w_0().text_size(px(text::label())).line_height(px(super::KEY_H)).whitespace_normal().text_center().line_clamp(1).text_color(ink.dim.hsla()).child(crate::bidi::editable_paragraph(it.hint.clone().unwrap_or_default(), it.hint_layout.get_or_init(Default::default))).into_any_element(),
             _ => close_glyph(s.sel, s.depth, &ink),
         },
         None => close_glyph(s.sel, s.depth, &ink),
@@ -642,7 +705,7 @@ fn draw(s: Scene, items: &[Item], outer_items: [&[Item]; MAX_LEVELS], palette: &
             Sel::Main(i) => (s.ring.angle(i), s.ring.outer * scale),
             _ => (geom::TOP, s.ring.outer),
         };
-        root = root.child(around_label(s.center, edge, theta, &it.entry, palette, &ink, a));
+        root = root.child(around_label(s.center, edge, theta, &it.entry, palette, behind, &ink, a));
     }
     root
 }
@@ -659,7 +722,7 @@ fn close_glyph(sel: Sel, depth: u8, ink: &Ink) -> AnyElement {
     crate::icons::icon("close", CLOSE_GLYPH, c).into_any_element()
 }
 
-fn around_label(c: (f32, f32), edge: f32, theta: f32, e: &Entry, palette: &MandaraPalette, ink: &Ink, a: f32) -> AnyElement {
+fn around_label(c: (f32, f32), edge: f32, theta: f32, e: &Entry, palette: &MandaraPalette, behind: Option<&crate::glass::Behind>, ink: &Ink, a: f32) -> AnyElement {
     let ((x, y), (hx, vy)) = geom::label_anchor(c, edge, LABEL_GAP, theta);
     let left = match hx {
         1 => x,
@@ -672,16 +735,18 @@ fn around_label(c: (f32, f32), edge: f32, theta: f32, e: &Entry, palette: &Manda
         _ => y - LABEL_H / 2.0,
     };
     let mut shadow = elevation(palette, a);
-    shadow.extend(rim(palette));
+    if behind.is_none() {
+        shadow.extend(rim(palette));
+    }
     let pill = div()
         .h(px(LABEL_H))
         .px(px(LABEL_PAD))
         .rounded_full()
-        .bg(ink.glass.with_alpha(ink.glass.alpha().max(0.92)).hsla())
+        .bodied(behind, LABEL_H / 2.0, ink.glass.with_alpha(ink.glass.alpha().max(0.92)).hsla())
         .shadow(shadow)
         .flex()
         .items_center()
-        .text_size(px(text::BODY_S))
+        .text_size(px(text::body_s()))
         .font_weight(FontWeight::MEDIUM)
         .text_color(ink.fg.hsla())
         .child(crate::bidi::paragraph(e.label.clone()));
@@ -1292,7 +1357,8 @@ impl RingMenu {
 impl Render for RingMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _frame = crate::plugins::diagnostics::frame(cx.entity_id().as_u64());
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
+        let behind = crate::glass::behind_whole(&palette, window, cx);
         let vp = window.viewport_size();
         let screen = (f32::from(vp.width), f32::from(vp.height));
         if screen.0 >= 1.0 && screen.1 >= 1.0 && ((screen.0 - self.size.0).abs() > 0.5 || (screen.1 - self.size.1).abs() > 0.5) {
@@ -1312,7 +1378,7 @@ impl Render for RingMenu {
         let font = crate::fonts::fonts(cx).ui.clone();
         let scene = self.scene();
         let outer_items = [self.level_items(0), self.level_items(1)];
-        let ring = draw(scene, &self.items, outer_items, &palette, shade, font);
+        let ring = draw(scene, &self.items, outer_items, &palette, behind.as_ref(), shade, font);
         let hot = match self.sel {
             Sel::Main(i) => self.items.get(i).is_some_and(|it| it.entry.enabled),
             Sel::Outer(..) | Sel::Hub => true,
@@ -1509,7 +1575,7 @@ impl Preview {
         let scene = Scene { ring: self.ring, center: self.center, p, alpha: 1.0, t, closing: false, sel, arc, outers, depth: depth as u8, labels: self.labels, opacity: self.opacity };
         let font = crate::fonts::fonts(cx).ui.clone();
         let shelf_items = self.shelf.map_or(&[][..], |g| self.tree.items(Some(g)));
-        draw(scene, &self.items, [self.tree.items(None), shelf_items], palette, shade, font).into_any_element()
+        draw(scene, &self.items, [self.tree.items(None), shelf_items], palette, None, shade, font).into_any_element()
     }
 
     /// Whether a replay at time `t` still moves.

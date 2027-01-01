@@ -22,6 +22,7 @@ mod launcher_agent;
 mod launcher_data;
 mod launcher_hint;
 mod launcher_looks;
+mod launcher_material;
 mod pin_drag;
 
 use crate::bidi::Bidi as _;
@@ -64,19 +65,29 @@ const REFOCUS_SETTLE: std::time::Duration = std::time::Duration::from_millis(50)
 /// Text caret blink half-period (platform convention).
 const CARET_BLINK: std::time::Duration = std::time::Duration::from_millis(530);
 
-const ROW_H: f32 = 52.0;
+fn row_h() -> f32 {
+    crate::m3::or(52.0, 64.0)
+}
 /// Row height in the compact list.
-const ROW_H_COMPACT: f32 = 38.0;
+fn row_h_compact() -> f32 {
+    crate::m3::or(38.0, 50.0)
+}
 /// Emoji glyph size in result rows.
-const EMOJI_LEAD_PX: f32 = 24.0;
+fn emoji_lead_px() -> f32 {
+    crate::m3::or(24.0, 26.0)
+}
 /// Corner radius of image thumbnails in result rows.
 const THUMB_RADIUS: f32 = 8.0;
 /// Highest screen dim behind the launcher.
 const DIM_MAX: f32 = 0.7;
 /// Leading tile of a result row (normal / compact), its corner radius and
 /// glyph sizes as fractions of the tile.
-const ROW_LEAD_PX: f32 = 34.0;
-const ROW_LEAD_COMPACT_PX: f32 = 26.0;
+fn row_lead_px() -> f32 {
+    crate::m3::or(34.0, 40.0)
+}
+fn row_lead_compact_px() -> f32 {
+    crate::m3::or(26.0, 32.0)
+}
 const LEAD_RADIUS_FRAC: f32 = 0.3;
 const LEAD_ICON_FRAC: f32 = 0.53;
 const APP_ICON_FRAC: f32 = 0.88;
@@ -84,8 +95,12 @@ const APP_ICON_FRAC: f32 = 0.88;
 const LEAVE_SLACK_PX: f32 = 24.0;
 /// Results kept per query (the visible window scrolls through them).
 const MAX_RESULTS: usize = 48;
-const SEARCH_H: f32 = 52.0;
-const PAD: f32 = 14.0;
+fn search_h() -> f32 {
+    crate::m3::or(52.0, 56.0)
+}
+fn pad() -> f32 {
+    crate::m3::or(14.0, 16.0)
+}
 /// Slightly under-damped (ζ ≈ 0.6) so the drawer springs up with a touch of
 /// overshoot (`[panels] spring` overrides it, as for panels).
 const DRAWER_SPRING: SpringConfig = SpringConfig::new(320.0, 21.5, 1.0);
@@ -3210,7 +3225,7 @@ impl LauncherView {
             cascade: (1.0, (0.0, -1.0)),
             mode: None,
             card_h: SpringValue::new(0.0, launcher_looks::CARD_SPRING),
-            field_px: text::BODY + 1.0,
+            field_px: text::body() + 1.0,
             icons: IconLedger::default(),
             scale: window.scale_factor(),
             released: false,
@@ -4492,9 +4507,20 @@ impl LauncherView {
                 tf("{expression} · Enter copies", &[("expression", &crate::bidi::ltr_isolate(expr))]),
             ),
         };
+        let material = crate::m3::on();
         let fg = crate::plugins::panel_fx::readable(palette.primary, palette)
             .best_on(Color::hex("#ffffff"), Color::hex("#101010"));
-        let (title_c, sub_c, badge_bg, badge_fg) = if on_accent {
+        let (title_c, sub_c, badge_bg, badge_fg) = if material {
+            // The chosen row is the secondary container.
+            let (ink, soft) = match i == self.selected {
+                true => {
+                    let fg = crate::m3::Tone::secondary_container(palette).fg;
+                    (fg, fg)
+                }
+                false => (palette.on_surface, palette.on_surface_variant),
+            };
+            (ink, soft, ink.with_alpha(0.0), soft)
+        } else if on_accent {
             (
                 fg,
                 fg.with_alpha(launcher_looks::SUB_ON_ACCENT_ALPHA),
@@ -4512,10 +4538,12 @@ impl LauncherView {
         let el = div()
             .id(("row", i))
             .h(px(row_h))
-            .px(px(12.0))
+            // Material's segments end a hair before the next.
+            .when(material, |el| el.pb(px(crate::m3::LIST_GAP)))
+            .px(px(crate::m3::or(12.0, 16.0)))
             .row()
             .items_center()
-            .gap(px(12.0))
+            .gap(px(crate::m3::or(12.0, 16.0)))
             .cursor_pointer()
             .child(lead)
             .child(
@@ -4527,8 +4555,9 @@ impl LauncherView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(text::BODY))
-                            .when(on_accent, |el| el.text_color(title_c.hsla()))
+                            .text_size(px(text::body()))
+                            .when(material, |el| crate::m3::set(el, crate::m3::BODY_LARGE))
+                            .when(on_accent || material, |el| el.text_color(title_c.hsla()))
                             .child(result_line(title)),
                     )
                     .when(
@@ -4539,7 +4568,8 @@ impl LauncherView {
                             el.child(
                                 div()
                                     .truncate()
-                                    .text_size(px(text::LABEL))
+                                    .text_size(px(text::label()))
+                                    .when(material, |el| crate::m3::set(el, crate::m3::BODY_MEDIUM))
                                     .text_color(sub_c.hsla())
                                     .child(result_line(sub)),
                             )
@@ -4550,13 +4580,16 @@ impl LauncherView {
                 el.child(
                     div()
                         .flex_none()
-                        .px(px(8.0))
                         .h(px(20.0))
                         .rounded_full()
                         .flex()
                         .items_center()
-                        .bg(badge_bg.hsla())
                         .text_size(px(10.5))
+                        // Material's trailing text stands on the segment.
+                        .map(|el| match material {
+                            true => crate::m3::set(el, crate::m3::LABEL_MEDIUM),
+                            false => el.px(px(8.0)).bg(badge_bg.hsla()),
+                        })
                         .text_color(badge_fg.hsla())
                         .child(b),
                 )
@@ -4889,6 +4922,14 @@ impl LauncherView {
         let shape = crate::icon_shape::current(cx);
         let corner = crate::icon_shape::radius(shape, size)
             .unwrap_or_else(|| crate::style::radius(size * LEAD_RADIUS_FRAC));
+        // On a segment the tiles are the secondary container.
+        let (seat, ink) = match crate::m3::on() {
+            true => {
+                let tone = crate::m3::Tone::secondary_container(palette);
+                (tone.bg, tone.fg)
+            }
+            false => (palette.surface_container_high, palette.primary),
+        };
         let tile = || {
             div()
                 .size(px(size))
@@ -4928,8 +4969,8 @@ impl LauncherView {
                 None => monogram(&app.name, size, corner, palette).into_any_element(),
             },
             Item::Entry(e) => tile()
-                .bg(palette.surface_container_high.hsla())
-                .child(icon(e.icon, size * LEAD_ICON_FRAC, palette.primary))
+                .bg(seat.hsla())
+                .child(icon(e.icon, size * LEAD_ICON_FRAC, ink))
                 .into_any_element(),
             Item::Calc { .. } => tile()
                 .bg(palette.primary_container.hsla())
@@ -4938,8 +4979,8 @@ impl LauncherView {
                 .into_any_element(),
             Item::Hit(h) => match &h.lead {
                 Lead::Glyph(g) => tile()
-                    .bg(palette.surface_container_high.hsla())
-                    .text_size(px(EMOJI_LEAD_PX * size / ROW_LEAD_PX))
+                    .bg(seat.hsla())
+                    .text_size(px(emoji_lead_px() * size / row_lead_px()))
                     .child(g.clone())
                     .into_any_element(),
                 Lead::AppIcon(id) => {
@@ -4965,8 +5006,8 @@ impl LauncherView {
                     crate::icon_shape::plate(shape, size, fill, icon)
                 }
                 Lead::Icon(name) => tile()
-                    .bg(palette.surface_container_high.hsla())
-                    .child(icon(name, size * LEAD_ICON_FRAC, palette.primary))
+                    .bg(seat.hsla())
+                    .child(icon(name, size * LEAD_ICON_FRAC, ink))
                     .into_any_element(),
                 Lead::Picture(path) => match self.picture(path, size * self.scale, cx) {
                     Some(picture) => img(picture).size(px(size)).flex_none().into_any_element(),
@@ -4980,7 +5021,7 @@ impl LauncherView {
                         .object_fit(ObjectFit::Cover)
                         .into_any_element(),
                     None => tile()
-                        .bg(palette.surface_container_high.hsla())
+                        .bg(seat.hsla())
                         .child(icon(
                             "image",
                             size * LEAD_ICON_FRAC,
@@ -5049,7 +5090,7 @@ impl Render for LauncherView {
         for (path, edge) in self.icons.begin_frame() {
             crate::icon_raster::forget_edge(&path, edge, window, cx);
         }
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
         let f = fonts(cx);
         let cfg = config(cx).read(cx).snapshot();
         // The launcher's grain and the cards' (results, previews).
@@ -5076,17 +5117,20 @@ impl Render for LauncherView {
         let look = self.look.clone();
         let viewport = window.viewport_size();
         let (sw, sh) = (f32::from(viewport.width), f32::from(viewport.height));
-        let row_h = if look.compact { ROW_H_COMPACT } else { ROW_H };
+        let row_h = if look.compact { row_h_compact() } else { row_h() };
         let lead_px = if look.compact {
-            ROW_LEAD_COMPACT_PX
+            row_lead_compact_px()
         } else {
-            ROW_LEAD_PX
+            row_lead_px()
         };
         let grid = self.grid_active();
         let grouped = !grid && !self.sections.is_empty();
         let chips = grid && look.grid_categories && !self.categories.is_empty();
-        let chips_h = if chips {
-            launcher_looks::CHIPS_H + LIST_GAP
+        // Material shows what a query can start with as chips.
+        let material = crate::m3::on();
+        let starts = material && !grid && !look.compact;
+        let chips_h = if chips || starts {
+            launcher_looks::chips_h() + LIST_GAP
         } else {
             0.0
         };
@@ -5096,8 +5140,9 @@ impl Render for LauncherView {
             0.0
         };
         // Rows: as many results as configured, as fit the height setting.
-        let chrome = PAD * 2.0 + LIST_GAP + SEARCH_H + chips_h + hints_h;
-        let fit = ((look.size().1 - chrome) / row_h).floor().max(0.0) as usize;
+        let chrome = pad() * 2.0 + LIST_GAP + search_h() + chips_h + hints_h;
+        let most_h = crate::launcher_place::most_h(&look);
+        let fit = ((most_h - chrome) / row_h).floor().max(0.0) as usize;
         let max_rows = cfg.launcher.max_results.clamp(3, 12).min(fit).max(MIN_ROWS);
         let n = self.count();
         let output = self.output.as_deref();
@@ -5120,10 +5165,10 @@ impl Render for LauncherView {
             )
             .rect
             .w;
-            launcher_looks::grid_geom(width - PAD * 2.0, look.grid_icon(), look.grid_columns)
+            launcher_looks::grid_geom(width - pad() * 2.0, look.grid_icon(), look.grid_columns)
         });
         let lay = if grouped {
-            launcher_looks::list_layout(n, &self.sections, row_h, launcher_looks::HEADER_H)
+            launcher_looks::list_layout(n, &self.sections, row_h, launcher_looks::header_h())
         } else {
             Default::default()
         };
@@ -5131,7 +5176,7 @@ impl Render for LauncherView {
         let (list_h, first_visible, shown, cell_h) = if let Some(g) = g {
             self.grid_cols = g.cols;
             let total_rows = n.div_ceil(g.cols).max(1);
-            let room = (look.size().1 - chrome).max(g.tile_h);
+            let room = (most_h - chrome).max(g.tile_h);
             let vis_rows = ((room / g.tile_h).floor() as usize).max(1).min(total_rows);
             (vis_rows as f32 * g.tile_h, 0, 0, g.tile_h)
         } else if grouped {
@@ -5196,9 +5241,9 @@ impl Render for LauncherView {
                 let above = if lay
                     .headers
                     .iter()
-                    .any(|(y, _)| (top - launcher_looks::HEADER_H - y).abs() < 0.5)
+                    .any(|(y, _)| (top - launcher_looks::header_h() - y).abs() < 0.5)
                 {
-                    launcher_looks::HEADER_H
+                    launcher_looks::header_h()
                 } else {
                     0.0
                 };
@@ -5305,8 +5350,14 @@ impl Render for LauncherView {
             // choreography), thinning a touch; at rest it is the row.
             let hl_v = self.highlight.velocity()[0];
             let (hl_top, hl_h) = choreo.stretch_span(self.highlight.value(), cell_h, hl_v);
-            let hl_w = place.rect.w - PAD * 2.0;
+            let hl_w = place.rect.w - pad() * 2.0;
             let hl_thin = choreo.thinned(hl_w, hl_v);
+            let list = match material {
+                true => list
+                    .children(launcher_material::segments(0.0, self.results.len().min(shown), row_h, f32::INFINITY, self.highlight.value(), &palette))
+                    .when(!self.results.is_empty(), |el| el.child(launcher_material::chosen(self.highlight.value(), row_h, &palette))),
+                false => list,
+            };
             list.child(
                 div()
                     .absolute()
@@ -5316,7 +5367,7 @@ impl Render for LauncherView {
                     .h(px(hl_h))
                     .rounded(px(crate::style::radius(16.0)))
                     .bg(palette.on_surface.with_alpha(0.08).hsla())
-                    .when(self.results.is_empty(), |el| el.opacity(0.0)),
+                    .when(material || self.results.is_empty(), |el| el.opacity(0.0)),
             )
             .when(self.results.is_empty(), |el| {
                 el.child(
@@ -5331,19 +5382,28 @@ impl Render for LauncherView {
             })
             .child(div().flex().flex_col().children(rows_el))
         };
-        let chips_el = chips.then(|| self.chips_element(&palette, None, window, cx));
+        let chips_el = if starts {
+            Some(self.starts_element(&palette, cx))
+        } else {
+            chips.then(|| self.chips_element(&palette, None, window, cx))
+        };
         let hints_el = look
             .hints
             .then(|| self.classic_hints(grid, chips, &palette));
-        self.field_px = text::BODY + 1.0;
-        let hint = self.prefix_help(text::BODY + 1.0);
+        self.field_px = text::body() + 1.0;
+        let hint = match starts {
+            true => gpui::SharedString::new_static(t(launcher_material::PLACEHOLDER)),
+            false => self.prefix_help(text::body() + 1.0),
+        };
         // The search field in the input design picked under Themes →
         // Components (always focused while the launcher is open).
-        let input = crate::style::input_design();
-        let search = div().h(px(SEARCH_H)).px(px(16.0));
-        let search = if input == crate::components::InputDesign::Classic {
+        let input = crate::components::inputs::search_design();
+        let search = div().flex_none().h(px(search_h())).px(px(16.0));
+        let search = if material {
+            launcher_material::search_bar(search, &palette)
+        } else if input == crate::components::InputDesign::Classic {
             search
-                .rounded(px(crate::style::radius(SEARCH_H / 2.0)))
+                .rounded(px(crate::style::radius(search_h() / 2.0)))
                 .bg(palette.surface_container_high.hsla())
                 .border_2()
                 .border_color(palette.primary.with_alpha(0.55).hsla())
@@ -5353,11 +5413,11 @@ impl Render for LauncherView {
         let search = search
             .row()
             .items_center()
-            .gap(px(10.0))
+            .gap(px(crate::m3::or(10.0, 12.0)))
             .id("launcher-search")
             .cursor_text()
-            .child(icon("search", 18.0, palette.on_surface_variant))
-            .child(self.query_field(text::BODY + 1.0, hint, &palette, true, cx))
+            .child(icon("search", crate::m3::or(18.0, launcher_material::SEARCH_ICON_PX), palette.on_surface_variant))
+            .child(self.query_field(text::body() + 1.0, hint, &palette, true, cx))
             // Clicking the field focuses it and puts the caret where you clicked.
             .on_mouse_down(
                 MouseButton::Left,
@@ -5405,7 +5465,7 @@ impl Render for LauncherView {
             .top(px(body_y - y + ey + ly))
             .w(px(rest.w))
             .h(px(full_h))
-            .p(px(PAD))
+            .p(px(pad()))
             .flex()
             .gap(px(LIST_GAP))
             .opacity(((progress - 0.3) / 0.5).clamp(0.0, 1.0));
@@ -5430,18 +5490,17 @@ impl Render for LauncherView {
         let (fill, seam) = panel_fill(&cfg, &palette, joined);
         let radius = crate::style::panel_radius(cfg.bar());
         let scale = window.scale_factor();
+        let behind = crate::glass::behind(self.output.as_deref().unwrap_or_default(), (0.0, 0.0), &palette, window, cx);
         let surface = match (place.join, place.edge) {
             (Join::Flares | Join::Flush, Some(edge)) => {
                 let (edge, sy) = match edge {
                     LauncherEdge::Top => (Edge::Top, y - seam),
                     LauncherEdge::Bottom => (Edge::Bottom, y),
                 };
-                place.drawer(cur, radius, scale).element(
-                    edge,
-                    Rect::new(x, sy, cur.w, h + seam),
-                    fill,
-                    scale,
-                )
+                match &behind {
+                    Some(behind) => behind.drawer((x, y, cur.w, h), edge, radius, place.flare.min(h)).into_any_element(),
+                    None => place.drawer(cur, radius, scale).element(edge, Rect::new(x, sy, cur.w, h + seam), fill, scale),
+                }
             }
             _ => {
                 // Morphing out of a floating pill: the pill's radius first.
@@ -5455,20 +5514,15 @@ impl Render for LauncherView {
                     .w(px(cur.w))
                     .h(px(h))
                     .rounded(px(r))
-                    .bg(fill)
-                    .border(px(crate::plugins::panel_fx::edge_px()))
-                    .border_color(
-                        crate::plugins::panel_fx::surface_edge(
-                            &palette,
-                            cfg.theme.adjustments.rim_intensity,
-                        )
-                        .hsla(),
-                    )
                     .shadow(crate::plugins::panel_fx::elevation_scaled(
                         &palette,
                         progress,
                         cfg.panels.shadow_strength,
                     ))
+                    .map(|el| match &behind {
+                        Some(behind) => el.child(behind.pane(px(r))),
+                        None => el.bg(fill).border(px(crate::plugins::panel_fx::edge_px())).border_color(crate::plugins::panel_fx::surface_edge(&palette, cfg.theme.adjustments.rim_intensity).hsla()),
+                    })
                     .into_any_element()
             }
         };
@@ -7341,7 +7395,7 @@ mod tests {
                 cascade: (1.0, (0.0, -1.0)),
                 mode: None,
                 card_h: SpringValue::new(0.0, launcher_looks::CARD_SPRING),
-                field_px: text::BODY + 1.0,
+                field_px: text::body() + 1.0,
                 icons: IconLedger::default(),
                 scale: 1.0,
                 released: false,

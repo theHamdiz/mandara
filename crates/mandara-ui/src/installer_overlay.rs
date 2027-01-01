@@ -600,10 +600,11 @@ impl Render for InstallerOverlay {
             .opacity(shown)
             .rounded(px(crate::style::radius(radius)))
             .overflow_hidden()
-            .bg(p.surface_container.with_alpha(CARD_ALPHA).hsla())
+            .bg(p.surface_container.fade(CARD_ALPHA).hsla())
             .border_1()
             .border_color(p.outline.with_alpha(OUTLINE_ALPHA).hsla())
             .shadow(shadows)
+            .map(|el| if crate::m3::on() { el.bg(p.surface_container_high.hsla()).border_0().shadow(crate::plugins::panel_fx::elevation(&p, 1.0)) } else { el })
             .children(card_layer)
             .children(pill_layer)
             .child(self.mask.region());
@@ -703,7 +704,8 @@ fn button(id: &'static str, label: impl Into<SharedString>, primary: bool, focus
 fn sized_button(id: &'static str, label: impl Into<SharedString>, primary: bool, focused: bool, (h, pad, text): (f32, f32, f32), p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
     use crate::components::buttons::{Ink, designed};
     let hover = p.on_surface.with_alpha(HOVER_ALPHA);
-    let ink = if primary { Ink { bg: Some(p.accent_gradient_start), hover: p.accent_gradient_start.mix(p.on_primary, HOVER_ALPHA), outline: None } } else { Ink { bg: Some(p.surface_container_high), hover, outline: None } };
+    let (strong, quiet) = if crate::m3::on() { (p.primary, crate::m3::Tone::surface_highest(p).bg) } else { (p.accent_gradient_start, p.surface_container_high) };
+    let ink = if primary { Ink { bg: Some(strong), hover: strong.mix(p.on_primary, HOVER_ALPHA), outline: None } } else { Ink { bg: Some(quiet), hover, outline: None } };
     let el = div().id(id).h(px(h)).px(px(pad)).flex_none();
     let el = designed(el, id, h, false, ink, Some(p), |el| {
         if primary {

@@ -16,9 +16,13 @@
 //! config observer when the provider settings or the agent switch change
 //! while it is open.
 
+use std::rc::Rc;
+
 use gpui::SharedString;
 use mandara_config::workflow::LauncherProviders;
 use mandara_i18n::{Lang, t, tf, tk};
+
+use super::launcher_material::Start;
 
 /// Between two entries of the help.
 const SEPARATOR: &str = " · ";
@@ -103,6 +107,8 @@ pub(super) struct PrefixHelp {
     /// Bumped whenever the providers or the agent switch change.
     revision: u64,
     cached: Option<Composed>,
+    /// Material's chips for the same settings, and their revision.
+    starts: Option<(u64, Rc<[Start]>)>,
 }
 
 impl PrefixHelp {
@@ -110,6 +116,18 @@ impl PrefixHelp {
     /// composes again.
     pub(super) fn invalidate(&mut self) {
         self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// The same as chips, gathered once per revision.
+    pub(super) fn starts(&mut self, providers: &LauncherProviders, agent: bool) -> Rc<[Start]> {
+        match &self.starts {
+            Some((revision, starts)) if *revision == self.revision => starts.clone(),
+            _ => {
+                let starts: Rc<[Start]> = super::launcher_material::starts(providers, agent).into();
+                self.starts = Some((self.revision, starts.clone()));
+                starts
+            }
+        }
     }
 
     /// The help for a field `width` px wide (as laid out last frame) at
@@ -272,7 +290,7 @@ mod tests {
             2,
             "one search field per renderer"
         );
-        assert!(classic.contains("let hint = self.prefix_help(text::BODY + 1.0);"));
+        assert!(classic.contains("false => self.prefix_help(text::body() + 1.0),"));
         assert!(looks.contains("None => self.prefix_help(BAR_TEXT),"));
     }
 

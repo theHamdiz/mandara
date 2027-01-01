@@ -16,6 +16,7 @@ use super::Settings;
 use super::images::MAX_ASPECT;
 use super::model::{self, HEAD_ITEMS, Model, Reader, Row, Shared};
 use super::panel::{MEDIA_W, age, badge, changed, count, covered, open_link, picture, problem, stat};
+use crate::components::notice::{Level, notice};
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{alpha, icon_button, text, tokens};
@@ -101,14 +102,14 @@ fn post_block(m: &mut Model, settings: &Settings, p: &MandaraPalette, scale: f32
     let Some(post) = reader.post.clone() else {
         return div().pb(px(tokens::MD)).child(match &reader.error {
             Some(error) => problem(error, p, |_, cx| with_model(cx, |m| if let Some(want) = m.want { m.reload_post(want) })),
-            None => div().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(t("Opening the post…")).into_any_element(),
+            None => div().text_size(px(text::body_s())).text_color(p.on_surface_variant.hsla()).child(t("Opening the post…")).into_any_element(),
         }).into_any_element();
     };
     let revealed = reader.revealed;
     let gallery = reader.gallery.min(post.media.len().saturating_sub(1));
     let is_covered = covered(&post, settings, revealed);
     let mut column = div().w_full().pb(px(tokens::MD)).flex().flex_col().gap(px(tokens::SM))
-        .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).child(crate::bidi::paragraph(post.title.to_string())));
+        .child(div().text_size(px(text::title())).font_weight(FontWeight::SEMIBOLD).child(crate::bidi::paragraph(post.title.to_string())));
     let mut badges = div().row().items_center().gap(px(tokens::SM)).flex_wrap()
         .when(!post.limited, |el| el.child(stat("arrow-up", count(post.score), p)).child(stat("message", count(post.comments as i64), p)))
         .child(stat("clock", age(post.created, now), p));
@@ -129,9 +130,9 @@ fn post_block(m: &mut Model, settings: &Settings, p: &MandaraPalette, scale: f32
         if post.media.len() > 1 {
             let last = post.media.len() - 1;
             frame = frame.child(div().absolute().bottom(px(tokens::SM)).left_0().right_0().flex().justify_center()
-                .child(div().row().items_center().gap(px(tokens::SM)).px(px(tokens::SM)).rounded_full().bg(p.surface_container.with_alpha(alpha::SECONDARY_TEXT).hsla())
+                .child(div().row().items_center().gap(px(tokens::SM)).px(px(tokens::SM)).rounded_full().bg(crate::glass::opaque(p.surface_container, p).with_alpha(alpha::SECONDARY_TEXT).hsla())
                     .child(icon_button("reddit-gallery-prev", crate::bidi::dir_icon("chevron-left"), GALLERY_BUTTON_PX, p.on_surface, None, move |_, cx| with_model(cx, |m| if let Some(r) = &mut m.reader { r.gallery = r.gallery.saturating_sub(1) })))
-                    .child(div().font_features(crate::fonts::tabular_nums()).text_size(px(text::LABEL)).child(format!("{} / {}", gallery + 1, last + 1)))
+                    .child(div().font_features(crate::fonts::tabular_nums()).text_size(px(text::label())).child(format!("{} / {}", gallery + 1, last + 1)))
                     .child(icon_button("reddit-gallery-next", crate::bidi::dir_icon("chevron-right"), GALLERY_BUTTON_PX, p.on_surface, None, move |_, cx| with_model(cx, |m| if let Some(r) = &mut m.reader { r.gallery = (r.gallery + 1).min(last) })))));
         }
         column = column.child(frame);
@@ -146,7 +147,7 @@ fn post_block(m: &mut Model, settings: &Settings, p: &MandaraPalette, scale: f32
         if is_covered {
             column = column.child(glass_card(p).p(px(tokens::MD)).row().items_center().gap(px(tokens::SM))
                 .child(icon("eye-off", crate::kit::metrics::TILE_ICON, p.on_surface_variant))
-                .child(div().flex_1().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(t("This post's text is covered")))
+                .child(div().flex_1().text_size(px(text::body_s())).text_color(p.on_surface_variant.hsla()).child(t("This post's text is covered")))
                 .child(pill_button("reddit-reveal-text", Some("eye"), t("Show"), readable(p.primary, p), p, |_, cx| with_model(cx, |m| if let Some(r) = &mut m.reader { r.revealed = true })).focusable().tab_index(0)));
         } else {
             let rcx = RenderCx { id: SharedString::from(format!("reddit-post-{}", post.id)), on_toggle: None, mono: mono.clone() };
@@ -164,7 +165,7 @@ fn outside(post: &Post, icon_name: &'static str, label: impl Into<SharedString>,
     let url = post.url.as_deref().map_or_else(|| mandara_services::reddit::web_link(&post.permalink), str::to_owned);
     glass_card(p).p(px(tokens::MD)).row().items_center().gap(px(tokens::MD))
         .child(icon(icon_name, crate::kit::metrics::TILE_ICON, readable(p.secondary, p)))
-        .child(div().flex_1().min_w_0().text_size(px(text::BODY_S)).truncate().child(label.into()))
+        .child(div().flex_1().min_w_0().text_size(px(text::body_s())).truncate().child(label.into()))
         .child(pill_button("reddit-outside", Some("external"), action, readable(p.primary, p), p, move |_, _| open_link(url.clone())).focusable().tab_index(0))
         .into_any_element()
 }
@@ -176,19 +177,19 @@ fn comments_header(m: &Model, p: &MandaraPalette) -> AnyElement {
     let mut column = div().w_full().pb(px(tokens::SM)).flex().flex_col().gap(px(tokens::XS))
         .child(div().row().items_center().gap(px(tokens::SM))
             .child(icon("message", crate::kit::metrics::TILE_ICON, readable(p.primary, p)))
-            .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(if reader.limited { t("Comments").to_string() } else { tf("{count} comments", &[("count", &count(total as i64))]) })));
+            .child(div().text_size(px(text::body())).font_weight(FontWeight::SEMIBOLD).child(if reader.limited { t("Comments").to_string() } else { tf("{count} comments", &[("count", &count(total as i64))]) })));
     if reader.loading {
-        column = column.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(t("Loading comments…")));
+        column = column.child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(t("Loading comments…")));
     } else if let Some(error) = &reader.error && reader.post.is_some() {
-        column = column.child(div().text_size(px(text::LABEL)).text_color(readable(p.warning_amber, p).hsla()).child(error.to_string()));
+        column = column.child(notice(Level::Error, error.to_string()).draw(p));
     } else if reader.rows.is_empty() {
-        column = column.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(t("No comments yet")));
+        column = column.child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(t("No comments yet")));
     }
     if reader.limited && !reader.loading {
-        column = column.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Limited mode shows comments as one list, without scores or replies' structure"))));
+        column = column.child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Limited mode shows comments as one list, without scores or replies' structure"))));
     }
     if reader.truncated {
-        column = column.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("This thread is very long; open it on Reddit to read the rest"))));
+        column = column.child(div().text_size(px(text::label())).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("This thread is very long; open it on Reddit to read the rest"))));
     }
     column.into_any_element()
 }
@@ -224,7 +225,7 @@ fn comment(reader: &Reader, c: &model::CommentRow, index: usize, p: &MandaraPale
     let folded = reader.collapsed.contains(&c.id);
     let id = c.id.clone();
     let mut head = div().id(("reddit-fold", index)).focusable().tab_index(0).cursor_pointer()
-        .row().items_center().gap(px(tokens::XS)).text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla())
+        .row().items_center().gap(px(tokens::XS)).text_size(px(text::label())).text_color(p.on_surface_variant.hsla())
         .hover(|s| s.opacity(alpha::SECONDARY_TEXT))
         .child(icon(if folded { crate::bidi::dir_icon("chevron-right") } else { "chevron-down" }, crate::kit::metrics::TILE_ICON * alpha::SECONDARY_TEXT, p.on_surface_variant))
         .child(div().font_weight(FontWeight::SEMIBOLD).text_color(if c.op { readable(p.primary, p).hsla() } else { p.on_surface.hsla() }).truncate().child(format!("u/{}", c.author)));
@@ -246,7 +247,7 @@ fn comment(reader: &Reader, c: &model::CommentRow, index: usize, p: &MandaraPale
     let mut column = div().w_full().flex().flex_col().gap(px(tokens::XS)).child(head);
     if !folded {
         let rcx = RenderCx { id: SharedString::from(format!("reddit-c-{}", c.id)), on_toggle: None, mono: mono.clone() };
-        column = column.child(div().text_size(px(text::BODY_S)).child(crate::markdown::render(c.body.shown(reader.revealed), p, &rcx)));
+        column = column.child(div().text_size(px(text::body_s())).child(crate::markdown::render(c.body.shown(reader.revealed), p, &rcx)));
         if c.body.has_spoilers() && !reader.revealed {
             column = column.child(pill_button(("reddit-spoiler", index), Some("eye"), t("Reveal spoilers"), readable(p.primary, p), p,
                 |_, cx| with_model(cx, |m| if let Some(r) = &mut m.reader { r.revealed = true })).focusable().tab_index(0));

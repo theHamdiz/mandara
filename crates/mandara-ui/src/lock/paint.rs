@@ -367,6 +367,10 @@ impl TextPainter {
         let named = |face: &cosmic_text::fontdb::FaceInfo| face.families.iter().any(|(name, _)| name == wanted);
         let family: Arc<str> = if self.fonts.db().faces().any(named) {
             wanted.into()
+        } else if wanted == crate::fonts::M3_FONT {
+            // The typeface that comes with Mandara, borrowed from the program.
+            self.fonts.db_mut().load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(crate::fonts::BUNDLED_FACE)));
+            wanted.into()
         } else {
             let installed: Vec<String> = self.fonts.db().faces().filter_map(|face| face.families.first().map(|(name, _)| name.clone())).collect();
             crate::fonts::ui_family(&installed, wanted).as_ref().into()
@@ -856,6 +860,15 @@ fn joins(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Material's typeface draws the lock screen on a system without it.
+    #[test]
+    fn the_bundled_typeface_needs_no_installing() {
+        let mut painter = TextPainter::new();
+        assert_eq!(&*painter.family(crate::fonts::M3_FONT), crate::fonts::M3_FONT);
+        let face = painter.face(crate::fonts::M3_FONT, 400).expect("loaded");
+        assert!(painter.covers(face, '7'));
+    }
+
     #[test]
     fn joining_scripts_are_never_letter_spaced() {
         assert!(super::joins("أيام حتى") && super::joins("ܫܠܡܐ") && super::joins("ᠮᠣᠩᠭᠣᠯ"));
