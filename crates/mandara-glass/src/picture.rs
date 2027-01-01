@@ -179,7 +179,11 @@ fn toward((suits, not): (f32, f32), other: f32) -> f32 {
 impl Coat {
     /// Glass in the colour `tint` under text with the WCAG luminance `text`.
     pub fn new(tint: Tint, text: f32, dark: bool) -> Self {
-        let gray = |luminance: f32| luminance.clamp(0.0, 1.0).sqrt();
+        // The gray of a WCAG luminance: sRGB's own curve.
+        let gray = |luminance: f32| {
+            let l = luminance.clamp(0.0, 1.0);
+            if l <= 0.003_130_8 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 }
+        };
         let (low, high) = if dark {
             (0.0, gray((text + 0.05) / READABLE - 0.05).clamp(DARK_HIGH.0, DARK_HIGH.1))
         } else {
@@ -196,6 +200,13 @@ impl Coat {
 
 fn worst(band: GlassBand) -> f32 {
     if band.low > 0.0 { band.low } else { band.high }
+}
+
+/// WCAG's luminance of a colour, for what the tests check.
+#[cfg(test)]
+pub(crate) fn luminance(rgb: [f32; 3]) -> f32 {
+    let linear = |v: f32| if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
 }
 
 #[cfg(test)]
@@ -263,10 +274,10 @@ mod tests {
         // (A gray's luminance is at most its square: text reads better still.)
         let worst = |text, dark| Coat::new([0.0; 4], text, dark).worst();
         for text in [0.6, 0.85, 1.0] {
-            assert!(contrast(text, worst(text, true).powi(2)) >= READABLE - 0.01, "{text}");
+            assert!(contrast(text, luminance([worst(text, true); 3])) >= READABLE - 0.01, "{text}");
         }
         for text in [0.0, 0.01, 0.08] {
-            assert!(contrast(text, worst(text, false).powi(2)) >= READABLE - 0.01, "{text}");
+            assert!(contrast(text, luminance([worst(text, false); 3])) >= READABLE - 0.01, "{text}");
         }
         // Text that is faint anyway doesn't make the glass a solid plate.
         assert_eq!((worst(0.1, true), worst(0.4, false)), (DARK_HIGH.0, LIGHT_LOW.1));

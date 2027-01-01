@@ -49,6 +49,8 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(15);
 const LAST_START: Duration = Duration::from_secs(1);
 /// Display discovery, apply and confirmation each have a bounded protocol wait.
 const DISPLAY_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
+/// Joining a network answers once it is joined, or not.
+const NETWORK_REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 /// Model transfers may be large; body-stall limits remain in the downloader.
 const MODEL_REPLY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// Icon and cursor theme downloads can be ~100 MB on a slow link; the
@@ -82,6 +84,7 @@ fn reply_timeout(args: &[String]) -> Duration {
         // where every file is read before it is removed.
         (Some("fonts"), Some("install" | "remove" | "sources" | "reload")) => THEME_REPLY_TIMEOUT,
         (Some("display"), _) => DISPLAY_REPLY_TIMEOUT,
+        (Some("network"), Some("wifi")) => NETWORK_REPLY_TIMEOUT,
         (Some("icons" | "cursor"), Some("install" | "import")) => THEME_REPLY_TIMEOUT,
         // Boot look downloads themes, waits for your password and rebuilds
         // the initramfs; a change still running is answered with its id.

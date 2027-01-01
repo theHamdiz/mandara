@@ -1694,8 +1694,8 @@ pub struct BarConfig {
     /// Clicks on empty bar space reach the windows below (no main menu on
     /// right-click there).
     pub click_through: bool,
-    /// What right-clicking empty bar space opens (the main menu, or the
-    /// desktop's menu).
+    /// What right-clicking empty bar space opens (the main menu, the
+    /// desktop's menu, the shortcuts menu, or nothing).
     pub right_click: crate::surfaces::BarRightClick,
     /// A right-click in the gaps of a split bar (between and around its
     /// pills, island or tiles, anywhere in the strip the bar takes along

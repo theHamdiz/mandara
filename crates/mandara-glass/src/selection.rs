@@ -6,6 +6,7 @@
 //! both where the option is.
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{App, Bounds, Corners, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, Window, point};
@@ -14,27 +15,36 @@ use crate::flow::{Flow, Shape};
 use crate::material::{self, Optics};
 use crate::sheet::filling;
 
-/// Marks laid out but not painted yet; far more than a frame has.
-const PLACES: usize = 128;
-
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, Default)]
 enum Place {
+    #[default]
     None,
     /// The chosen option: where it is in the window, and which it is.
     Option(Bounds<Pixels>, usize),
     Shape(Shape),
 }
 
+/// What [`Under`], [`Over`] and [`Chosen`] share, kept with the window for as
+/// long as the mark is drawn.
+#[derive(Default)]
+pub struct Mark {
+    place: Cell<Place>,
+    flow: Cell<Option<Flow>>,
+}
+
 thread_local! {
-    static PLACE: RefCell<[Place; PLACES]> = const { RefCell::new([Place::None; PLACES]) };
     /// The mark whose options are being laid out.
-    static CURRENT: Cell<usize> = const { Cell::new(0) };
-    static NEXT: Cell<usize> = const { Cell::new(0) };
+    static CURRENT: RefCell<Option<Rc<Mark>>> = const { RefCell::new(None) };
+}
+
+fn current() -> Option<Rc<Mark>> {
+    CURRENT.with_borrow(Clone::clone)
 }
 
 /// The mark of a choice. Its parent is `relative` and holds [`Under`] first,
 /// then the options, the chosen one with a [`Chosen`] in it, then [`Over`].
-/// One choice doesn't lie inside an option of another.
+/// One choice doesn't lie inside an option of another, and no option is a
+/// cached view of its own: the chosen one tells its place on every frame.
 pub fn selection(id: impl Into<ElementId>, fill: Hsla) -> (Under, Over) {
     (Under { id: id.into(), fill, radius: None, clipped: false, opacity: 1.0, line: None }, Over { radius: None, clipped: false })
 }
@@ -112,14 +122,6 @@ impl Over {
     }
 }
 
-fn place(slot: usize) -> Place {
-    PLACE.with_borrow(|places| places[slot])
-}
-
-fn set_place(slot: usize, to: Place) {
-    PLACE.with_borrow_mut(|places| places[slot] = to);
-}
-
 /// Runs `paint` inside `bounds` only, if `clipped`.
 fn within(window: &mut Window, clipped: bool, bounds: Bounds<Pixels>, paint: impl FnOnce(&mut Window)) {
     let mask = clipped.then(|| gpui::ContentMask::rect(bounds));
@@ -138,7 +140,7 @@ macro_rules! fills_parent {
 
         impl Element for $element {
             type RequestLayoutState = ();
-            type PrepaintState = usize;
+            type PrepaintState = Option<Rc<Mark>>;
 
             fn id(&self) -> Option<ElementId> {
                 ($id)(self)
@@ -152,12 +154,14 @@ macro_rules! fills_parent {
                 (window.request_layout(filling(), [], cx), ())
             }
 
-            fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), _: &mut Window, _: &mut App) -> usize {
-                self.place(bounds)
+            fn prepaint(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, _: &mut App) -> Option<Rc<Mark>> {
+                self.place(id, bounds, window)
             }
 
-            fn paint(&mut self, id: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), slot: &mut usize, window: &mut Window, _: &mut App) {
-                self.draw(id, bounds, *slot, window);
+            fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), mark: &mut Option<Rc<Mark>>, window: &mut Window, _: &mut App) {
+                if let Some(mark) = mark {
+                    self.draw(mark, bounds, window);
+                }
             }
         }
     };
@@ -168,26 +172,33 @@ fills_parent!(Over, |_: &Over| None);
 fills_parent!(Chosen, |_: &Chosen| None);
 
 impl Under {
-    fn place(&self, _: Bounds<Pixels>) -> usize {
-        let slot = NEXT.get();
-        NEXT.set((slot + 1) % PLACES);
-        CURRENT.set(slot);
-        set_place(slot, Place::None);
-        slot
+    fn place(&self, id: Option<&GlobalElementId>, _: Bounds<Pixels>, window: &mut Window) -> Option<Rc<Mark>> {
+        let mark = id.map(|id| {
+            window.with_element_state(id, |mark: Option<Rc<Mark>>, _| {
+                let mark = mark.unwrap_or_default();
+                (mark.clone(), mark)
+            })
+        });
+        if let Some(mark) = &mark {
+            mark.place.set(Place::None);
+        }
+        CURRENT.set(mark.clone());
+        mark
     }
 
-    fn draw(&self, id: Option<&GlobalElementId>, bounds: Bounds<Pixels>, slot: usize, window: &mut Window) {
-        let (Some(id), Place::Option(option, chosen)) = (id, place(slot)) else {
+    fn draw(&self, mark: &Mark, bounds: Bounds<Pixels>, window: &mut Window) {
+        let Place::Option(option, chosen) = mark.place.get() else {
+            // Nothing is chosen: the next mark appears where it belongs.
+            mark.flow.set(None);
             return;
         };
         // Kept relative to the parent, so scrolling isn't motion.
         let at = Bounds::new(option.origin - bounds.origin, option.size);
-        let (mut shape, moving) = window.with_element_state(id, |flow: Option<Flow>, _| {
-            let mut flow = flow.unwrap_or_else(|| Flow::new(chosen, at));
-            flow.go(chosen, at);
-            let moving = flow.step(Instant::now());
-            ((flow.shape(), moving), flow)
-        });
+        let mut flow = mark.flow.take().unwrap_or_else(|| Flow::new(chosen, at));
+        flow.go(chosen, at);
+        let moving = flow.step(Instant::now());
+        let mut shape = flow.shape();
+        mark.flow.set(Some(flow));
         if moving {
             window.request_animation_frame();
         }
@@ -201,7 +212,7 @@ impl Under {
             within(window, self.clipped, bounds, |window| window.paint_quad(bar));
             return;
         }
-        set_place(slot, Place::Shape(shape));
+        mark.place.set(Place::Shape(shape));
         let rest = (1.0 - shape.lift) * self.opacity;
         if rest > 0.0 {
             within(window, self.clipped, bounds, |window| material::paint_shape(window, &shape, self.radius, self.fill.opacity(rest), Optics::Light(rest)));
@@ -210,12 +221,12 @@ impl Under {
 }
 
 impl Over {
-    fn place(&self, _: Bounds<Pixels>) -> usize {
-        CURRENT.get()
+    fn place(&self, _: Option<&GlobalElementId>, _: Bounds<Pixels>, _: &mut Window) -> Option<Rc<Mark>> {
+        current()
     }
 
-    fn draw(&self, _: Option<&GlobalElementId>, bounds: Bounds<Pixels>, slot: usize, window: &mut Window) {
-        let Place::Shape(shape) = place(slot) else {
+    fn draw(&self, mark: &Mark, bounds: Bounds<Pixels>, window: &mut Window) {
+        let Place::Shape(shape) = mark.place.get() else {
             return;
         };
         if shape.lift > 0.0 {
@@ -225,13 +236,16 @@ impl Over {
 }
 
 impl Chosen {
-    fn place(&self, bounds: Bounds<Pixels>) -> usize {
-        let slot = CURRENT.get();
-        set_place(slot, Place::Option(bounds, self.0));
-        slot
+    fn place(&self, _: Option<&GlobalElementId>, bounds: Bounds<Pixels>, _: &mut Window) -> Option<Rc<Mark>> {
+        CURRENT.with_borrow(|mark| {
+            if let Some(mark) = mark {
+                mark.place.set(Place::Option(bounds, self.0));
+            }
+        });
+        None
     }
 
-    fn draw(&self, _: Option<&GlobalElementId>, _: Bounds<Pixels>, _: usize, _: &mut Window) {}
+    fn draw(&self, _: &Mark, _: Bounds<Pixels>, _: &mut Window) {}
 }
 
 #[cfg(test)]

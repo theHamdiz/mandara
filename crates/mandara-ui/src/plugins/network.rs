@@ -191,6 +191,21 @@ fn send(cx: &mut App, command: NetworkCommand) {
     }
 }
 
+/// Joins `ssid`, and says so when that fails.
+fn join(ssid: String, cx: &mut App) {
+    let Some(service) = hub(cx).read(cx).network_service.clone() else { return };
+    let answer = service.request(NetworkCommand::Connect { ssid: ssid.clone(), password: None });
+    cx.spawn(async move |cx| {
+        if let Ok(Err(why)) = answer.recv().await {
+            cx.update(|cx| {
+                let summary = tf("Couldn't connect to {host}", &[("host", &ssid)]);
+                super::notifications::send(cx, mandara_services::NotificationCommand::Post { app: t("Network").into(), icon: "wifi-off".into(), summary, body: why });
+            });
+        }
+    })
+    .detach();
+}
+
 /// A small pill switch (shared with other plugins).
 pub fn switch(on: bool, palette: &MandaraPalette) -> impl IntoElement {
     panel_fx::switch(on, palette)
@@ -624,7 +639,7 @@ fn ap_row(
                 ),
         )
         .child(div().flex_none().text_size(px(text::label())).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(t("Connect")))
-        .on_click(move |_, _, cx| send(cx, NetworkCommand::Connect { ssid: ssid.clone(), password: None }))
+        .on_click(move |_, _, cx| join(ssid.clone(), cx))
 }
 
 /// Height of the networks scroller: at most `visible` rows, or all of them

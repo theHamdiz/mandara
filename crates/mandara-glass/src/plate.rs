@@ -65,7 +65,7 @@ impl Plate {
     }
 
     /// Changes with anything that changes its pixels.
-    pub fn key(&self) -> [u64; 11] {
+    pub fn key(&self) -> [u64; 12] {
         let pair = |a: f32, b: f32| u64::from(a.to_bits()) << 32 | u64::from(b.to_bits());
         let (p, m, band) = (&self.backdrop.place, &self.material, &self.coat.band);
         let ([r, g, b, a], [or, og, ob, oa]) = (self.coat.tint, self.backdrop.outside);
@@ -76,6 +76,7 @@ impl Plate {
             pair(r, g),
             pair(b, a),
             pair(band.low, band.high),
+            pair(band.shoulder, band.colour),
             pair(m.bend, m.dispersion),
             pair(m.light, m.tint),
             pair(m.blur, self.scale),
@@ -344,7 +345,8 @@ impl<'a> Optics<'a> {
         let band = self.style.band;
         if uv.iter().any(|v| !(0.0..=1.0).contains(v)) {
             let [r, g, b, a] = self.outside;
-            return tone(mix(rgb, [r, g, b], a), [r, g, b], band);
+            let seen = mix(rgb, [r, g, b], a);
+            return tone(seen, seen, band);
         }
         let around = if band.low > 0.0 || band.high < 1.0 { self.spline(PANE_LEVELS - 1, uv) } else { rgb };
         tone(rgb, around, band)
@@ -410,9 +412,22 @@ fn tone(rgb: Rgb, around: Rgb, band: gpui::GlassBand) -> Rgb {
         let (own, near) = ((rgb[c] - y) * own, (around[c] - wide) * near);
         sat(to + (own + (near - own) * lost) * band.colour)
     });
-    let seen = dot(shown.map(|c| c * c)).sqrt();
-    let held = shown.map(|c| c * (band.high / seen.max(1e-3)).min(1.0));
-    mix(held, [1.0; 3], sat((band.low - seen) / (1.0 - seen).max(1e-3)))
+    let held = if band.high < 1.0 { shown.map(|c| c * (luminance([band.high; 3]) / luminance(shown).max(1e-4)).sqrt().min(1.0)) } else { shown };
+    if band.low > 0.0 { mix(held, [1.0; 3], whiter(held, band.low)) } else { held }
+}
+
+/// WCAG's luminance, its curve as a polynomial.
+fn luminance(rgb: Rgb) -> f32 {
+    dot(rgb.map(|c| c * (c * (c * 0.305_306 + 0.682_171_1) + 0.012_522_9)))
+}
+
+/// How much white makes `rgb` weigh as much as the gray `low`, each channel
+/// by its square (a little less than WCAG, so never short of it).
+fn whiter(rgb: Rgb, low: f32) -> f32 {
+    let white = rgb.map(|c| 1.0 - c);
+    let (a, b) = (dot(white.map(|c| c * c)), dot([rgb[0] * white[0], rgb[1] * white[1], rgb[2] * white[2]]));
+    let short = low * low - dot(rgb.map(|c| c * c));
+    sat(((b * b + a * short).max(0.0).sqrt() - b) / a.max(1e-4))
 }
 
 #[cfg(test)]
@@ -450,6 +465,47 @@ mod tests {
                 assert!(if dark { gray <= worst + 12.0 } else { gray >= worst - 12.0 }, "{p:?} against {worst}");
             }
         }
+    }
+
+    /// The strongest colours, where a gray says least about what is read on.
+    #[test]
+    fn text_reads_on_every_colour_the_glass_shows() {
+        let contrast = |a: f32, b: f32| (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        let corners = (1..8).map(|i| [i & 1, i >> 1 & 1, i >> 2 & 1].map(|on| on as f32));
+        let colours: Vec<Rgb> = corners.flat_map(|c| [0.25, 0.5, 0.75, 1.0].map(|v| c.map(|on| on * v))).collect();
+        for (text, dark) in [(0.08, false), (0.01, false), (0.9, true), (0.75, true)] {
+            let band = Coat::new([0.0; 4], text, dark).band;
+            for &rgb in &colours {
+                let shown = tone(rgb, rgb, band);
+                let real = contrast(text, crate::picture::luminance(shown));
+                assert!(real >= 4.48, "{rgb:?} under {text}: {shown:?} gives {real}");
+            }
+        }
+    }
+
+    #[test]
+    fn its_key_changes_with_all_that_changes_its_colours() {
+        let plate = plate(&image::RgbImage::from_pixel(8, 4, image::Rgb([90, 90, 90])), true, 1.0);
+        let other = |change: &dyn Fn(&mut gpui::GlassBand)| {
+            let mut other = plate.clone();
+            change(&mut other.coat.band);
+            other
+        };
+        assert!(plate == other(&|_| {}));
+        assert!(plate != other(&|band| band.shoulder += 1.0));
+        assert!(plate != other(&|band| band.colour += 0.1));
+    }
+
+    /// What no wallpaper covers and nothing fills has no colour to give.
+    #[test]
+    fn a_clear_outside_lends_no_colour() {
+        let picture = image::RgbImage::from_pixel(8, 4, image::Rgb([240, 235, 230]));
+        let beside = |outside| {
+            let mut plate = plate(&picture, true, 1.0);
+            plate.backdrop.outside = outside;
+            painted(&plate, (500.0, 20.0), (40, 40))
+        };
+        assert_eq!(beside([0.0; 4]), beside([0.0, 0.0, 1.0, 0.0]));
     }
 
     #[test]

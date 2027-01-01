@@ -370,6 +370,7 @@ impl ConfigStore {
             );
         }
         crate::plugin_switches::keep_greater(&disk.plugins, &mut merged);
+        crate::bar_menu::close_empty_shared(&mut merged);
         Ok(merged)
     }
 
@@ -382,6 +383,7 @@ impl ConfigStore {
         crate::plugin_switches::reconcile(&self.current.plugins, &mut next.plugins);
         crate::bar_styles::settle_side_gap(&self.current, &mut next);
         next.language_changed(&self.current);
+        crate::bar_menu::settle(&self.current, &mut next);
         if next.general.locale != self.current.general.locale || next.looks != self.current.looks {
             crate::looks::follow_direction(&mut next);
         }
@@ -547,13 +549,15 @@ impl ConfigStore {
             );
         }
         crate::plugin_switches::keep_greater(&cfg.plugins, &mut next);
+        crate::bar_menu::close_empty_shared(&mut next);
         // A gap the file changed under a style that kept its record was set by
         // hand: it is yours now, as it would be set in Studio.
         if crate::bar_styles::side_gap_unsettled(&self.current, &next) {
             crate::bar_styles::settle_side_gap(&self.current, Arc::make_mut(&mut next));
         }
-        // So was a design language written into the file: the bars follow it.
-        if next.style.language != self.current.style.language && next.bars == self.current.bars {
+        // So was a design language written into the file: the bars follow it
+        // (those another program already brought along stay as they are).
+        if next.style.language != self.current.style.language {
             Arc::make_mut(&mut next).language_changed(&self.current);
         }
         // A previous rename may have published these edits before its sync failed.
@@ -1938,6 +1942,31 @@ mod tests {
         assert_eq!(after["bars"]["main"]["layout"].as_str(), Some(FUTURE_LAYOUT));
         assert_eq!(after["bars"]["main"]["height"].as_float(), Some(40.0));
         assert_eq!(after["motion"]["mass"].as_float(), Some(2.0));
+    }
+
+    /// One process chose the shortcuts menu while another switched its rows
+    /// off: together they would open a menu with nothing in it.
+    #[test]
+    fn two_edits_never_add_up_to_an_empty_menu() {
+        use crate::surfaces::BarRightClick;
+        for reload in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("config.toml");
+            let mut mine = ConfigStore::open(&path).unwrap();
+            mine.update(|c| c.bar_mut().height = 41.0);
+            mine.flush().unwrap();
+            let mut other = ConfigStore::open(&path).unwrap();
+            other.update(|c| c.bar_mut().right_click = BarRightClick::Menu);
+            other.flush().unwrap();
+            mine.update(|c| (0..c.bar_menu.items().len()).for_each(|row| c.bar_menu.set_enabled(row, false)));
+            assert_eq!(mine.get().bar().right_click, BarRightClick::MainMenu);
+            if reload {
+                mine.reload_from_disk().unwrap();
+            } else {
+                mine.flush().unwrap();
+            }
+            assert_eq!(mine.get().bar().right_click, BarRightClick::None, "reloaded: {reload}");
+        }
     }
 
     /// The graceful restart saves before it replies and again before it

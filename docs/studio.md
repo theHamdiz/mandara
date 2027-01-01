@@ -480,7 +480,8 @@ and verifies models, and provides a dry-run test bench. See
   per-app mixer (the row of the player the media panel
   follows sets that player's own volume when it allows it, as in the shell),
   default devices you can rename and hide, per-app outputs (calls to the
-  headset, music to speakers), volume step and 100 % / 150 % ceiling,
+  headset, music to speakers), volume step and 100 % / 150 % ceiling
+  (on Plasma also Plasma's own, see [Plasma](install.md#plasma--kwin)),
   ignored media players, shell sounds with previews, and the equalizer
   when its plugin is on (presets, a preset per output, your presets with
   import and export).
