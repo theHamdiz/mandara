@@ -336,16 +336,17 @@ Arm Linux with glibc, on a home-folder install:
   `mandara update con apply`.
 - **Make it your terminal:** **Use as my terminal** in the same row, or choose
   it in Studio → Applications → Defaults.
-- **What it installs:** con's latest release, checked against its
+- **What it installs:** con's latest stable release for your system, checked against
+  its
   `SHA256SUMS-linux.txt`, in `~/.local/share/mandara/apps/con`, with its desktop
-  entry and icon in `~/.local/share`. con's releases are betas for now.
+  entry and icon in `~/.local/share`.
 - **How it starts:** as a plain terminal, with con's AI panel closed until you
   open it, and in *CaskaydiaCove Nerd Font Mono*, Mandara's own monospace font,
   if it's installed. A font you chose in con wins, and Mandara never writes con's
   settings.
 - **Your colors:** switch con on in Studio → Templates → Mandara apps, then
   choose *mandara* once in con's settings, under Appearance. Open windows follow
-  your theme from con 0.1.0-beta.249; older versions after a restart.
+  your theme immediately. If you use a build older than 0.1.0-beta.249, restart con.
 - **Updates:** with Mandara's other checks, from Studio → About or
   `mandara update con apply`. `mandara msg apps con off` (`[apps] con = false`)
   stops them. This copy never updates itself.
