@@ -639,7 +639,7 @@ fn panel_view(p: PanelCx, panel_size: Rc<PanelSize>, apps_tap: Rc<RefCell<AppsTa
         let band_slice = bands.as_ref().map(|b| &b[..]);
         if crate::m3::on() {
             let spectrum = external.as_ref().map(|external| (external, band_slice));
-            return material::Frame { state: s, sound, spectrum, host: host.as_deref(), devices: (out_devices, in_devices), rows: &rows, row: &rc }.draw(&p, &sheet, cx);
+            return material::Frame { state: s, sound, spectrum, host: host.as_deref(), devices: (out_devices, in_devices), rows: &rows, limit: lim, row: &rc }.draw(&p, &sheet, cx);
         }
         let (apps, apps_h) = apps_card(&rows, &rc, r, MAX_PANEL_H - base_h - GAP - APPS_CARD_CHROME_H, host.as_deref().zip(external.as_ref()).map(|(host, external)| (host, external, band_slice)), cx);
         panel_size.beside.set(Beside { devices: picker_h, apps: apps_list_h(&rows, None) });

@@ -187,6 +187,7 @@
 "Each runs a program or opens a menu of yours. A new one goes on this bar; drag it wherever you like." = "それぞれプログラムを実行するか、自分のメニューを開きます。新しいボタンはこのバーに置かれ、好きな場所へドラッグできます。"
 "For what Mandara itself opens. Other apps go by “Opens files and links”." = "Mandara 自身が開くもの用です。ほかのアプリは「ファイルとリンクを開くアプリ」に従います。"
 "Kept: {paths}" = "残したもの: {paths}"
+"Liquid glass decides how clear this is: Themes → Liquid glass" = "透明度はリキッドガラスで決まります：テーマ → リキッドガラス"
 "Larger" = "大きく"
 "Main menu's home page" = "メインメニューのホーム"
 "Main menu's tiles" = "メインメニューのタイル"

@@ -27,6 +27,7 @@
 "Hyprland has no workspace for this place" = "এই জায়গার জন্য Hyprland-এ কোনো কর্মক্ষেত্র নেই"
 "Keep the widgets and their visualizers moving while tiled or fullscreen windows cover the desktop; off saves the GPU while they can't be seen" = "টাইল বা ফুলস্ক্রিন উইন্ডো ডেস্কটপ ঢেকে রাখলেও উইজেট ও তাদের ভিজ্যুয়ালাইজার চলতে থাকে; বন্ধ থাকলে অদৃশ্য থাকাকালীন GPU সাশ্রয় হয়"
 "Kept: {paths}" = "রাখা হয়েছে: {paths}"
+"Liquid glass decides how clear this is: Themes → Liquid glass" = "এটি কতটা স্বচ্ছ তা তরল কাচ ঠিক করে: থিম → তরল কাচ"
 "Larger" = "বড়"
 "Main menu's home page" = "মূল মেনুর হোম পৃষ্ঠা"
 "Main menu's tiles" = "মূল মেনুর টাইল"

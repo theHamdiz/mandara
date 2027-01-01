@@ -27,6 +27,7 @@
 "Hyprland has no workspace for this place" = "Hyprland برای این مکان فضای کاری ندارد"
 "Keep the widgets and their visualizers moving while tiled or fullscreen windows cover the desktop; off saves the GPU while they can't be seen" = "ویجت‌ها و نمایشگرهایشان وقتی پنجره‌های کاشی یا تمام‌صفحه رومیزی را می‌پوشانند به کار ادامه می‌دهند؛ خاموش یعنی صرفه‌جویی در GPU وقتی دیده نمی‌شوند"
 "Kept: {paths}" = "نگه داشته شد: {paths}"
+"Liquid glass decides how clear this is: Themes → Liquid glass" = "شفافیت آن را «شیشه‌ی مایع» تعیین می‌کند: تم‌ها ← شیشه‌ی مایع"
 "Larger" = "بزرگ‌تر"
 "Main menu's home page" = "صفحهٔ خانهٔ منوی اصلی"
 "Main menu's tiles" = "کاشی‌های منوی اصلی"

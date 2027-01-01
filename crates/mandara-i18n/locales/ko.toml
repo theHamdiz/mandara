@@ -27,6 +27,7 @@
 "Hyprland has no workspace for this place" = "이 위치에 대한 Hyprland 작업 공간이 없습니다"
 "Keep the widgets and their visualizers moving while tiled or fullscreen windows cover the desktop; off saves the GPU while they can't be seen" = "타일 또는 전체 화면 창이 데스크톱을 덮고 있어도 위젯과 시각화가 계속 움직입니다. 끄면 보이지 않는 동안 GPU를 아낍니다"
 "Kept: {paths}" = "유지됨: {paths}"
+"Liquid glass decides how clear this is: Themes → Liquid glass" = "투명도는 리퀴드 글래스에서 정합니다: 테마 → 리퀴드 글래스"
 "Larger" = "크게"
 "Main menu's home page" = "기본 메뉴의 홈 페이지"
 "Main menu's tiles" = "기본 메뉴의 타일"

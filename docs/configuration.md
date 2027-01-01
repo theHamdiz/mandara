@@ -1842,9 +1842,12 @@ blur = 0.4        # 0–1: how blurred things are behind it
 
 * **Glass shows what Mandara draws**: your wallpaper, and the labels, tracks and
   covers under a control. On Wayland no app can see the windows of another, so a
-  panel in front of one still shows your wallpaper. Without a wallpaper drawn by
-  Mandara, or with a tiled one, bars and panels keep the fill, opacity and blur
-  you chose.
+  panel in front of one still shows your wallpaper.
+* **These settings decide how clear everything is**, all surfaces alike. The
+  opacity, blur and material you gave a bar, the dock, a panel, notifications or
+  a widget's plate wait for you until you choose another design language; Studio
+  says so in their place. They still count without a wallpaper drawn by Mandara
+  or with a tiled one, where there is nothing to bend.
 * **Text stays readable.** Glass tones down what is behind it where text needs
   it, and the colours of text and icons adapt to what they lie on. Password,
   keyring and admin prompts stay solid on purpose.

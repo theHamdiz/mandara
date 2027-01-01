@@ -1242,6 +1242,12 @@ fn agenda_row(i: usize, r: &AgendaRow, accent: Color, palette: &MandaraPalette, 
     controls::action(row.cursor_pointer().hover(move |s| s.bg(hover.hsla())), palette, Rc::new(move |_, cx| event_form::open_own(&uid, cx))).into_any_element()
 }
 
+/// The height a panel gets on a screen `screen` px high, at most `most` of it
+/// (`panels.max_height`).
+fn room(screen: f32, most: f32) -> f32 {
+    (screen - SCREEN_MARGIN_PX).min((screen - SCREEN_MARGIN_PX / 2.0) * most)
+}
+
 /// Whether the hero shows, and the panel's height, with `below` px under the
 /// month and `room` px on the screen. Only the open form pushes it out.
 fn panel_height(month: f32, below: f32, form: bool, room: f32) -> (bool, f32) {
@@ -1308,7 +1314,7 @@ pub(super) fn view(p: PanelCx, size_cell: Rc<Cell<Size<Pixels>>>, focus: FocusHa
             None => 0.0,
         };
         let month_h = month_height(&o);
-        let room = f32::from(window.viewport_size().height) - SCREEN_MARGIN_PX;
+        let room = room(f32::from(window.viewport_size().height), cfg.panels.max_height());
         let (show_hero, want_h) = panel_height(month_h, below, form.is_some(), room);
         let want = size(px(width), px(want_h));
         if size_cell.get() != want {
@@ -1316,7 +1322,7 @@ pub(super) fn view(p: PanelCx, size_cell: Rc<Cell<Size<Pixels>>>, focus: FocusHa
         }
         let frame = GridFrame { grid: &c.grid, dots: &c.dots, today, selected, view, slide, week_numbers, add: form.is_none() && cfg.calendar.enabled, opts: o };
         // Blocks keep their height while a low screen scrolls them.
-        let scrolls = form.is_some() && want_h > room;
+        let scrolls = want_h > room;
         let block = |i| reveal_box(&p, i).when(scrolls, |el| el.flex_none());
         div()
             .id("clock-panel")
@@ -1336,7 +1342,7 @@ pub(super) fn view(p: PanelCx, size_cell: Rc<Cell<Size<Pixels>>>, focus: FocusHa
                     cx.stop_propagation();
                 }
             })
-            // A screen too low for the form scrolls it.
+            // A screen too low for the form or the agenda scrolls them.
             .when(scrolls, |el| el.overflow_y_scroll())
             .when(show_hero, |el| el.child(block(0).child(hero(&c.hero, palette, radius, num_font(&o, cx), cx))))
             .child(block(1).child(month_card(frame, palette, radius, cx)))
@@ -1365,6 +1371,7 @@ mod tests {
         let bare = PAD_PX * 2.0 + 300.0 + 200.0;
         let whole = bare + hero_h_px() + GAP_PX;
         assert_eq!(panel_height(300.0, 200.0, true, whole), (true, whole));
+        assert!(room(800.0, 0.92) < 700.0 && room(2160.0, 0.5) < 1080.0, "never more than the shell gives it");
         assert_eq!(panel_height(300.0, 200.0, true, whole - 1.0), (false, bare));
         assert_eq!(panel_height(300.0, 200.0, false, whole - 1.0), (true, whole), "the month alone stays as it was");
     }

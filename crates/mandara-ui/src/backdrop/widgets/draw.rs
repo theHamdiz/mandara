@@ -320,7 +320,8 @@ pub fn paint(pm: &mut PixmapMut<'_>, text: &mut TextPainter, comp: &Composition,
     }
     for m in &marks {
         if let (MarkKind::Plate { x, y, w, h, radius, rim, shape }, Some((glass, origin))) = (&m.kind, st.glass)
-            && *rim > 0.0
+            // (A photo's paper stays paper.)
+            && *rim > 0.0 && m.ink != InkRole::Paper
         {
             let (x, y) = (x + shift.0, y + shift.1);
             let path = if shape.is_rect() { lp::rounded_rect(x, y, *w, *h, *radius) } else { shape.skia_path(x, y, *w, *h) };

@@ -4700,6 +4700,7 @@ Links it into ~/.config/Kvantum and runs kvantummanager --set Mandara
 Linux & open source
 Liquid
 Liquid glass
+Liquid glass decides how clear this is: Themes → Liquid glass
 Liquid metal: shapes stretch as they travel and round off at rest
 Liquid stretch
 Liquid wave

@@ -112,19 +112,35 @@ impl Size {
     /// tall handle. The handle stands over the slider's box, so rows that
     /// hold one keep their height.
     pub fn drawn(self) -> Dims {
-        let d = self.dims();
-        match self {
-            Size::Standard if crate::m3::on() => Dims { track_h: 16.0, handle_h: 32.0, gap: 6.0, ..d },
-            _ => d,
+        self.drawn_in(crate::m3::on(), crate::style::glass_controls())
+    }
+
+    fn drawn_in(self, material: bool, glass: bool) -> Dims {
+        let mut d = self.dims();
+        if self == Size::Standard {
+            if material {
+                (d.track_h, d.handle_h, d.gap) = (16.0, 32.0, 6.0);
+            }
+            if glass {
+                // Its knob is wide, and stays inside the slider.
+                let half = glass_size(self).0 / 2.0;
+                (d.start_inset, d.end_inset) = (half, half);
+            }
         }
+        d
     }
 
     /// Where values sit along the slider: the handle's centre runs from
     /// `start_inset` to `end_inset` from the ends, so a press puts it under
     /// the pointer.
-    pub const fn track(self) -> Track {
-        let d = self.dims();
-        Track { start_inset: d.start_inset, end_inset: d.end_inset }
+    pub fn track(self) -> Track {
+        self.drawn().track()
+    }
+}
+
+impl Dims {
+    fn track(&self) -> Track {
+        Track { start_inset: self.start_inset, end_inset: self.end_inset }
     }
 }
 
@@ -415,9 +431,9 @@ fn glass_x(width: f32, v: f32, size: Size) -> f32 {
         let lo = ICON_END_PX + KNOB_ICON_GAP_PX + half;
         return value_x(v, width).clamp(lo, (width - KNOB_END_PAD_PX - half).max(lo));
     }
-    let d = size.drawn();
-    let x = d.start_inset + v * (width - d.start_inset - d.end_inset).max(0.0);
-    x.clamp(half.min(width / 2.0), (width - half).max(width / 2.0))
+    // (One too short for its knob holds it in the middle.)
+    let half = half.min(width / 2.0);
+    half + v * (width - half * 2.0)
 }
 
 /// Paints a glass knob centred on `x`, `y` of a slider at `origin`, `press`
@@ -1114,13 +1130,26 @@ mod tests {
             assert!(d.start_inset >= d.handle_w / 2.0 && d.end_inset >= d.handle_w / 2.0, "{size:?}: the handle never leaves the slider");
             assert!(d.stop_dot < d.track_h, "{size:?}: the stop dot fits the track");
             // At value 0 the handle's centre is under the pointer at the start inset.
-            let t = size.track();
+            let t = d.track();
             assert_eq!(t.position_of(0.0, 0.0, 300.0, false), d.start_inset);
             assert_eq!(t.position_of(1.0, 0.0, 300.0, false), 300.0 - d.end_inset);
         }
         // The thick slider's fill always holds its icon.
         let large = Size::Large.dims();
         assert!(large.start_inset - large.handle_w / 2.0 - large.gap >= ICON_INSET_PX + ICON_PX);
+    }
+
+    /// A press puts the thin slider's glass knob under the pointer, at the
+    /// ends too.
+    #[test]
+    fn a_glass_knob_is_where_the_pointer_is() {
+        for material in [false, true] {
+            let track = Size::Standard.drawn_in(material, true).track();
+            for v in [0.0, 0.1, 0.5, 1.0] {
+                assert!((track.position_of(v, 0.0, 200.0, false) - glass_x(200.0, v, Size::Standard)).abs() < 0.01, "{v}");
+            }
+        }
+        assert_eq!(glass_x(10.0, 1.0, Size::Standard), 5.0, "one too short for its knob");
     }
 
     /// The classic thick slider is v0.22.0's: the same metrics, the handle
