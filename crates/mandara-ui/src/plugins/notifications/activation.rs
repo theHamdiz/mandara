@@ -111,6 +111,11 @@ fn show(notification: &Source, destination: Destination<'_>, cx: &mut App) {
     }
 }
 
+/// Whether the sender got its action.
+async fn answered(answer: async_channel::Receiver<Result<String, String>>) -> bool {
+    answer.recv().await.is_ok_and(|done| done.is_ok())
+}
+
 /// Preserve sender actions and raise a known window, or resolve a safe desktop
 /// fallback off the UI thread when the sender did not supply a default action
 /// or is no longer there to answer it.
@@ -128,12 +133,18 @@ pub(super) fn open(mut notification: Source, cx: &mut App) {
     let windows = crate::windows::windows(cx);
     if let Some(Destination::Window(id)) = windows.as_ref().and_then(|windows| resolve(&notification, &[], &windows.read(cx).state.toplevels)) {
         show(&notification, Destination::Window(id), cx);
+        if let Some(answer) = answer {
+            cx.spawn(async move |cx| {
+                if !answered(answer).await { cx.update(|cx| super::send(cx, NotificationCommand::Dismiss(notification.id))); }
+            }).detach();
+        }
         return;
     }
     let entries = cx.background_executor().spawn(async { crate::apps::discover() });
     cx.spawn(async move |cx| {
+        let asked = answer.is_some();
         notification.default_action = match answer {
-            Some(answer) => answer.recv().await.is_ok_and(|done| done.is_ok()),
+            Some(answer) => answered(answer).await,
             None => false,
         };
         let entries = entries.await;
@@ -143,7 +154,13 @@ pub(super) fn open(mut notification: Source, cx: &mut App) {
                 let list = windows.as_ref().map(|windows| &windows.read(cx).state.toplevels[..]).unwrap_or_default();
                 resolve(&notification, &entries, list)
             };
-            if let Some(destination) = destination { show(&notification, destination, cx); }
+            match destination {
+                Some(destination) => show(&notification, destination, cx),
+                // Nobody answers and there is nothing to open: the click
+                // still deals with the entry.
+                None if asked && !notification.default_action => super::send(cx, NotificationCommand::Dismiss(notification.id)),
+                None => {}
+            }
         });
     }).detach();
 }

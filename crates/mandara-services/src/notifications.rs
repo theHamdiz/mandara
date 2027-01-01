@@ -127,10 +127,10 @@ impl Notification {
 
     /// The popup leaves the screen and the entry stays. Its sender still
     /// answers it, unless it asked for an end after a time of its own.
-    fn leave_screen(&mut self, closing: &Closing) {
+    fn leave_screen(&mut self, reason: u32, closing: &Closing) {
         self.popup = false;
         if self.expire_timeout > 0 {
-            closing.tell(self, EXPIRED);
+            closing.tell(self, reason);
             self.end();
         }
     }
@@ -788,7 +788,7 @@ fn shell_post(app: String, icon: String, summary: String, body: String, note: St
 fn expire(items: &mut Vec<Notification>, id: u32, closing: &Closing) {
     closing.remove(items, EXPIRED, |n| n.id == id && n.transient);
     if let Some(n) = items.iter_mut().find(|n| n.id == id) {
-        n.leave_screen(closing);
+        n.leave_screen(EXPIRED, closing);
     }
 }
 
@@ -1067,7 +1067,7 @@ pub fn spawn_notification_service() -> NotificationService {
                             match st.items.iter_mut().find(|n| n.id == id) {
                                 Some(n) if keep_dismissed && n.popup && !n.transient => {
                                     n.read = true;
-                                    n.leave_screen(&shared.closing);
+                                    n.leave_screen(DISMISSED, &shared.closing);
                                 }
                                 _ => shared.closing.remove(&mut st.items, DISMISSED, |n| n.id == id),
                             }

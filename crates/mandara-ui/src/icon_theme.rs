@@ -237,9 +237,10 @@ struct ThemeDir {
 }
 
 struct Folders {
-    /// In the order a plain icon is looked for.
     all: Box<[Folder]>,
-    /// Places in `all`, in the order a symbolic one is looked for.
+    /// Places in `all`, in the order a plain icon is looked for.
+    plain: Box<[u16]>,
+    /// The same for a symbolic one.
     symbolic: Box<[u16]>,
 }
 
@@ -272,7 +273,8 @@ impl ThemeDir {
         if symbolic {
             return folders.symbolic.iter().find_map(|i| there(&folders.all[usize::from(*i)], "-symbolic.svg"));
         }
-        folders.all.iter().find_map(|f| {
+        folders.plain.iter().find_map(|i| {
+            let f = &folders.all[usize::from(*i)];
             let [first, second] = if f.png_first { [".png", ".svg"] } else { [".svg", ".png"] };
             there(f, first).or_else(|| there(f, second))
         })
@@ -299,23 +301,31 @@ impl Folders {
                 }
             }
         }
-        found.sort_by_cached_key(|(path, size)| plain_order(path, *size));
-        // `24x24@2x` is often a link to `24x24`, one visit is enough, and
-        // most of the folders hicolor declares hold nothing at all.
-        let mut seen = std::collections::HashSet::new();
-        found.retain(|(path, _)| {
-            use std::os::unix::fs::MetadataExt as _;
-            let path = dir.join(path);
-            std::fs::metadata(&path).is_ok_and(|m| m.is_dir() && seen.insert((m.dev(), m.ino()))) && std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
-        });
-        found.truncate(usize::from(u16::MAX));
-        let mut symbolic: Vec<u16> = (0..).zip(&found).filter(|(_, (path, size))| holds_symbolic(path, *size)).map(|(i, _)| i).collect();
-        symbolic.sort_by_cached_key(|i| {
-            let (path, size) = &found[usize::from(*i)];
-            symbolic_order(path, *size)
-        });
-        let all = found.into_iter().map(|(path, _)| Folder { png_first: sized_apps(&path).is_some(), path: path.into() }).collect();
-        Self { all, symbolic: symbolic.into() }
+        // Most of the folders hicolor declares hold nothing at all. One that
+        // can't be listed may still open what is in it.
+        let found: Vec<(String, Size, (u64, u64))> = found
+            .into_iter()
+            .filter_map(|(path, size)| {
+                use std::os::unix::fs::MetadataExt as _;
+                let at = dir.join(&path);
+                let meta = std::fs::metadata(&at).ok().filter(std::fs::Metadata::is_dir)?;
+                let empty = std::fs::read_dir(at).is_ok_and(|mut entries| entries.next().is_none());
+                (!empty).then(|| (path, size, (meta.dev(), meta.ino())))
+            })
+            .take(usize::from(u16::MAX))
+            .collect();
+        // `24x24@2x` is often a link to `24x24`: one visit is enough, under
+        // the name that comes first in the order.
+        let places = |order: fn(&str, Size) -> Order, holds: fn(&str, Size) -> bool| -> Box<[u16]> {
+            let mut places: Vec<u16> = (0..).zip(&found).filter(|(_, (path, size, _))| holds(path, *size)).map(|(i, _)| i).collect();
+            places.sort_by_cached_key(|i| order(&found[usize::from(*i)].0, found[usize::from(*i)].1));
+            let mut seen = std::collections::HashSet::new();
+            places.retain(|i| seen.insert(found[usize::from(*i)].2));
+            places.into()
+        };
+        let (plain, symbolic) = (places(plain_order, |_, _| true), places(symbolic_order, holds_symbolic));
+        let all = found.into_iter().map(|(path, ..)| Folder { png_first: sized_apps(&path).is_some(), path: path.into() }).collect();
+        Self { all, plain, symbolic }
     }
 }
 
@@ -635,6 +645,12 @@ mod tests {
         assert_eq!(lookup_in(theme, "night-light", true), Some(sized));
         let own = icon(theme, "symbolic/status/night-light-symbolic.svg");
         assert_eq!(lookup_in(theme, "night-light", true), Some(own));
+        // The symbolic folder may be a link to one of the big ones.
+        let linked = tempfile::tempdir().unwrap();
+        icon(linked.path(), "64/apps/pen-symbolic.svg");
+        std::fs::create_dir(linked.path().join("symbolic")).unwrap();
+        std::os::unix::fs::symlink("../64/apps", linked.path().join("symbolic/apps")).unwrap();
+        assert_eq!(lookup_in(linked.path(), "pen", true), Some(linked.path().join("symbolic/apps/pen-symbolic.svg")));
         // A layout only the index explains.
         let deep = icon(theme, "panel/small/round/eye.svg");
         assert_eq!(lookup_in(theme, "eye", false), None);

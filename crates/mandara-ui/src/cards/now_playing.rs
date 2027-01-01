@@ -80,11 +80,10 @@ pub fn card_size(opts: &NowPlayingOptions, k: f32) -> (f32, f32) {
 /// second or more for a pixel; on a short one the line would visibly jump.
 fn progress_tick(state: &MediaState, now: Instant, line: f32) -> Duration {
     let second = Duration::from_secs_f32((ONE_SECOND - state.position_now(now).as_secs_f32().fract()).max(0.0)).min(PROGRESS_TICK);
-    let pixel = state.length.filter(|length| !length.is_zero()).map(|length| length.div_f32(line.max(1.0)));
-    match pixel {
-        Some(pixel) if pixel < PROGRESS_TICK => second.min(pixel.max(PROGRESS_TICK_MIN)),
-        _ => second,
-    }
+    // How fast a line of that length moves depends on the playback speed too.
+    let speed = line.max(1.0) * (state.rate as f32).max(f32::EPSILON);
+    let pixel = state.length.filter(|length| !length.is_zero()).map_or(PROGRESS_TICK, |length| Duration::try_from_secs_f32(length.as_secs_f32() / speed).unwrap_or(PROGRESS_TICK));
+    second.min(pixel).max(PROGRESS_TICK_MIN)
 }
 
 pub struct NowPlayingView {
@@ -354,15 +353,22 @@ mod tests {
             (state.position_at, state.status) = (now, PlaybackStatus::Playing);
             state
         };
-        let line = 200.0;
+        let ms = |state: &MediaState| (progress_tick(state, now, 200.0).as_secs_f32() * 1000.0).round() as u32;
         // Four minutes: a pixel takes longer than a second.
-        assert_eq!(progress_tick(&at(3_250, Some(240)), now, line), Duration::from_millis(750));
+        assert_eq!(ms(&at(3_250, Some(240))), 750);
         // Twenty seconds: a pixel every tenth, and the time's own second.
-        assert_eq!(progress_tick(&at(3_250, Some(20)), now, line), Duration::from_millis(100));
-        assert_eq!(progress_tick(&at(3_950, Some(20)), now, line).as_secs_f32().mul_add(1000.0, 0.5) as u32, 50);
+        assert_eq!(ms(&at(3_250, Some(20))), 100);
+        assert_eq!(ms(&at(3_950, Some(20))), 50);
+        assert_eq!(ms(&at(3_990, Some(20))), 50, "two redraws never follow each other at once");
+        // Twice the speed, twice the pixels.
+        let mut fast = at(3_250, Some(40));
+        fast.rate = 2.0;
+        assert_eq!(ms(&fast), 100);
+        fast.rate = 0.0;
+        assert_eq!(ms(&fast), 750);
         // Never a stream of frames, whatever a player reports.
-        assert_eq!(progress_tick(&at(0, Some(1)), now, line), PROGRESS_TICK_MIN);
-        assert_eq!(progress_tick(&at(250, None), now, line), Duration::from_millis(750));
+        assert_eq!(ms(&at(0, Some(1))), 50);
+        assert_eq!(ms(&at(250, None)), 750);
     }
 
     #[test]
