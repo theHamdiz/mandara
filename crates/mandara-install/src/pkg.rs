@@ -95,6 +95,23 @@ impl PackageManager {
     pub fn install_argv<S: AsRef<str>>(self, packages: &[S]) -> Vec<String> {
         self.install_prefix().iter().map(|a| a.to_string()).chain(packages.iter().map(|p| p.as_ref().to_string())).collect()
     }
+
+    /// The command a person types to install `package` (as root): it asks
+    /// before it installs.
+    pub fn by_hand_argv(self, package: &str) -> Vec<String> {
+        let prefix: &[&str] = match self {
+            PackageManager::Pacman => &["pacman", "-S"],
+            PackageManager::AptGet => &["apt", "install"],
+            PackageManager::Dnf => &["dnf", "install"],
+            PackageManager::Zypper => &["zypper", "install"],
+            PackageManager::Xbps => &["xbps-install", "-S"],
+            PackageManager::Apk => &["apk", "add"],
+            PackageManager::Emerge => &["emerge"],
+            PackageManager::Eopkg => &["eopkg", "install"],
+            PackageManager::Pkg => &["pkg", "install"],
+        };
+        prefix.iter().copied().chain([package]).map(String::from).collect()
+    }
 }
 
 /// How a user process gets root for one command.
@@ -173,6 +190,15 @@ mod tests {
         assert_eq!(PackageManager::Emerge.install_argv(&["gui-libs/greetd"]), ["emerge", "--noreplace", "gui-libs/greetd"]);
         assert_eq!(PackageManager::Eopkg.install_argv(&pkgs), ["eopkg", "install", "-y", "greetd", "cage"]);
         assert_eq!(PackageManager::Pkg.install_argv(&["seatd", "cage"]), ["env", "ASSUME_ALWAYS_YES=yes", "pkg", "install", "-y", "seatd", "cage"]);
+    }
+
+    #[test]
+    fn commands_to_type_ask_first() {
+        for pm in PackageManager::ALL {
+            let argv = pm.by_hand_argv("niri");
+            assert!(argv.last().is_some_and(|p| p == "niri") && !argv.iter().any(|a| a == "-y" || a.contains('=') || a.contains("noconfirm")), "{argv:?}");
+        }
+        assert_eq!(PackageManager::AptGet.by_hand_argv("sway"), ["apt", "install", "sway"]);
     }
 
     #[test]
