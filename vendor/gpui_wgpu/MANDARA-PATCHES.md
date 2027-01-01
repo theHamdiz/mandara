@@ -790,6 +790,24 @@ is told which image it gets.
 
 * Test: `windows_share_a_large_picture`.
 
+## 37. Saying what changed (`damage.rs`, `wgpu_context.rs`, `wgpu_renderer.rs`, `Cargo.toml`)
+
+Every present marked the whole surface as changed. Mandara's bar is a
+screen-sized surface that is clear apart from the bar, so each tick of its
+clock had the compositor compose the whole screen again. The device is now
+opened with `VK_KHR_incremental_present` where the driver has it, and each
+present names up to eight rectangles: what this frame and the last one draw
+(`Scene::drawn_areas`, the gpui copy's patch 43), two pixels wider for
+antialiased edges. One would not do: the bar's surface also draws the
+display's round corners. Beyond it both frames are clear. Frames are still drawn in
+full, and a first frame, a new size, a new surface or a full-size drawing marks
+everything as before. It costs a pass over the frame's primitives and no
+allocation.
+
+`GPUI_WHOLE_FRAMES=1` turns it off, to compare. OpenGL is unchanged.
+
+`ash` is what wgpu itself uses; the lock file gains nothing.
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid

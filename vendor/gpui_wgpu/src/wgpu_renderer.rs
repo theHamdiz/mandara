@@ -532,6 +532,10 @@ pub struct WgpuRenderer {
     surface_copies: bool,
     /// Mandara patch 19: when device-loss recovery may try again.
     recovery: RecoveryPacing,
+    /// Mandara patch 37: what can have changed since the last frame. (Last:
+    /// the surface reads it, and goes before it.)
+    #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "vulkan"))]
+    damage: crate::damage::Damage,
 }
 
 impl WgpuRenderer {
@@ -762,6 +766,8 @@ impl WgpuRenderer {
             needs_redraw: false,
             surface_copies,
             recovery: RecoveryPacing::default(),
+            #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "vulkan"))]
+            damage: crate::damage::Damage::new(&context.device),
         })
     }
 }
@@ -1332,6 +1338,8 @@ impl WgpuRenderer {
 
         if let RendererState::Ready { surface, core } = &self.state {
             surface.configure(&core.resources.device, &self.surface_config);
+            #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "vulkan"))]
+            self.damage.forget();
         }
     }
 
@@ -1370,6 +1378,8 @@ impl WgpuRenderer {
 
         if let RendererState::Ready { surface, core } = &self.state {
             surface.configure(&core.resources.device, &self.surface_config);
+            #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "vulkan"))]
+            self.damage.forget();
         }
     }
 
@@ -1457,6 +1467,8 @@ impl WgpuRenderer {
         if self.surface_copies && !self.surface_config.usage.contains(wgpu::TextureUsages::COPY_SRC) && scene.lenses.iter().any(gpui::LensSprite::bends) {
             self.surface_config.usage |= wgpu::TextureUsages::COPY_SRC;
             surface.configure(&core.resources.device, &self.surface_config);
+            #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "vulkan"))]
+            self.damage.forget();
         }
 
         let frame = match surface.get_current_texture() {
@@ -1465,10 +1477,14 @@ impl WgpuRenderer {
                 // Textures must be destroyed before the surface can be reconfigured.
                 drop(frame);
                 surface.configure(&core.resources.device, &self.surface_config);
+                #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "vulkan"))]
+                self.damage.forget();
                 return false;
             }
             wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
                 surface.configure(&core.resources.device, &self.surface_config);
+                #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "vulkan"))]
+                self.damage.forget();
                 return false;
             }
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
@@ -1503,6 +1519,8 @@ impl WgpuRenderer {
             return false;
         }
 
+        #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "vulkan"))]
+        self.damage.hint(surface, || scene.drawn_areas(), size);
         core.resources.queue.present(frame);
         true
     }
@@ -2926,6 +2944,8 @@ impl WgpuRenderer {
             }
         };
         surface.configure(&core.resources.device, &self.surface_config);
+        #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "vulkan"))]
+        self.damage.forget();
         core.resources.invalidate_intermediate_textures();
         core.resources.release_transitions();
         core.resources.lenses = None;

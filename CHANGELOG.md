@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Mandara gives your compositor much less to draw.
+
+### Improved
+
+- **Less work for the graphics card.** Mandara's bar and its panels lie on a
+  clear surface as large as the display, and each change, even the clock's, had
+  the compositor put the whole screen together again. Mandara now tells it which
+  parts changed. In a test at 2560 × 1440 the compositor's graphics time fell by
+  more than half while panels opened and closed, and further when idle.
+
 ## 0.86.0 — 2027-01-01
 
 Uninstalling now cleans up after itself. Folders open in your file manager
