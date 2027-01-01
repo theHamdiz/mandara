@@ -56,7 +56,7 @@ pub fn plate(surface: &Surface, style: GameStyle, p: &MandaraPalette, u: f32) ->
         (GameStyle::Glass, _) => crate::cards::now_playing::glass(p, radius * u, 1.0),
         (GameStyle::Solid, Surface::Sidebar) => div().rounded(px(radius)).bg(p.surface_container.hsla()),
         (GameStyle::Solid, _) if crate::m3::on() => crate::cards::now_playing::glass(p, radius * u, 1.0),
-        (GameStyle::Solid, _) => div().rounded(px(radius * u)).bg(p.surface_container.hsla()).shadow(crate::plugins::panel_fx::elevation(p, 1.0)),
+        (GameStyle::Solid, _) => div().rounded(px(radius * u)).bg(p.surface_container.hsla()).shadow(crate::cards::elevation(p)),
     }
 }
 
