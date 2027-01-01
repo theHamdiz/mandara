@@ -103,9 +103,29 @@ fn tone(rgb: vec3<f32>, around: vec3<f32>, band: vec4<f32>) -> vec3<f32> {
     let shown = clamp(vec3<f32>(to) + mix(own, near, lost) * band.w, vec3<f32>(0.0), vec3<f32>(1.0));
     // A strong colour weighs more (or less) than its gray: what the eye sees
     // has to stay in the band too.
-    let seen = sqrt(dot(shown * shown, LUMA));
-    let held = shown * min(1.0, band.y / max(seen, 1e-3));
-    return mix(held, vec3<f32>(1.0), clamp((band.x - seen) / max(1.0 - seen, 1e-3), 0.0, 1.0));
+    var held = shown;
+    if (band.y < 1.0) {
+        held *= min(1.0, sqrt(luminance(vec3<f32>(band.y)) / max(luminance(shown), 1e-4)));
+    }
+    if (band.x > 0.0) {
+        held = mix(held, vec3<f32>(1.0), whiter(held, band.x));
+    }
+    return held;
+}
+
+// WCAG's luminance, its curve as a polynomial.
+fn luminance(rgb: vec3<f32>) -> f32 {
+    return dot(rgb * (rgb * (rgb * 0.305306 + 0.6821711) + 0.0125229), LUMA);
+}
+
+// How much white makes `rgb` weigh as much as the gray `low`, each channel by
+// its square (a little less than WCAG, so never short of it).
+fn whiter(rgb: vec3<f32>, low: f32) -> f32 {
+    let white = vec3<f32>(1.0) - rgb;
+    let a = dot(white * white, LUMA);
+    let b = dot(rgb * white, LUMA);
+    let short = low * low - dot(rgb * rgb, LUMA);
+    return saturate((sqrt(max(b * b + a * short, 0.0)) - b) / max(a, 1e-4));
 }
 
 fn over(top: vec3<f32>, alpha: f32, below: vec4<f32>) -> vec4<f32> {
