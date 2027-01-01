@@ -1081,7 +1081,7 @@ fn agenda_card(a: &Agenda, palette: &MandaraPalette, radius: f32, nf: Option<Sha
             .child(icon("calendar", SMALL_ICON_PX, palette.on_surface_variant))
             .child(div().min_w(px(0.0)).truncate().child(a.empty.clone()))
     } else {
-        div().flex().flex_col().gap(px(AGENDA_ROW_GAP_PX)).children(crate::components::lists::items(palette, AGENDA_ROW_GAP_PX, a.rows.iter().enumerate().map(|(i, r)| agenda_row(i, r, accent, palette, nf.clone())).collect()))
+        div().flex().flex_col().gap(px(AGENDA_ROW_GAP_PX)).children(crate::components::lists::items(palette, AGENDA_ROW_GAP_PX, a.rows.iter().enumerate().map(|(i, r)| agenda_row(i, r, accent, palette, nf.clone()))))
     };
     glass_card(palette).rounded(px(radius)).p(px(CARD_PAD_PX)).flex().flex_col().child(head).child(body).into_any_element()
 }

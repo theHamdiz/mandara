@@ -145,7 +145,7 @@ pub fn register(r: &mut PluginRegistry) {
                             continue;
                         }
                         h += tokens::MD + SECTION_H_PX + SECTION_GAP_PX + apps.len() as f32 * (ROW_H + LIST_GAP_PX);
-                        let list = div().flex().flex_col().gap(px(LIST_GAP_PX)).children(crate::components::lists::items(palette, LIST_GAP_PX, apps.iter().map(|a| app_row(a, glyph, palette)).collect()));
+                        let list = div().flex().flex_col().gap(px(LIST_GAP_PX)).children(crate::components::lists::items(palette, LIST_GAP_PX, apps.iter().map(|a| app_row(a, glyph, palette))));
                         col = col.child(reveal(&p, i + 1, div().flex().flex_col().gap(px(SECTION_GAP_PX)).child(section(label, palette, None)).child(list)));
                     }
                 }

@@ -88,14 +88,18 @@ pub fn item_as(design: ListDesign, index: usize, count: usize, spacing: f32, pal
     div().w_full().flex_none().flex().flex_col().child(plate)
 }
 
-/// The rows of one list, `spacing` apart, each through [`item`].
-pub fn items(palette: &MandaraPalette, spacing: f32, rows: Vec<AnyElement>) -> Vec<AnyElement> {
-    let design = crate::style::list_design();
-    if design == ListDesign::Classic {
-        return rows;
-    }
+/// The rows of one list, `spacing` apart, each through [`item`]. They are
+/// made as the list takes them; only their number is known before.
+pub fn items<I>(palette: &MandaraPalette, spacing: f32, rows: I) -> impl ExactSizeIterator<Item = AnyElement>
+where
+    I: IntoIterator<Item: IntoElement, IntoIter: ExactSizeIterator>,
+{
+    let (design, rows) = (crate::style::list_design(), rows.into_iter());
     let count = rows.len();
-    rows.into_iter().enumerate().map(|(i, row)| item_as(design, i, count, spacing, palette, row).into_any_element()).collect()
+    rows.enumerate().map(move |(i, row)| match design {
+        ListDesign::Classic => row.into_any_element(),
+        design => item_as(design, i, count, spacing, palette, row).into_any_element(),
+    })
 }
 
 /// Presses in `row` (id `id`, rounded by `radius` in the classic design)
@@ -123,6 +127,20 @@ mod tests {
         assert_eq!(corners(ListDesign::Grouped, 0, 2, 0.0), Corners::all(px(0.0)));
         assert_eq!(corners(ListDesign::Grouped, 0, 2, -1.0), Corners::all(px(0.0)));
         assert!(gap(ListDesign::Classic) == 0.0 && GROUPED_GAP_PX < SEPARATED_GAP_PX);
+    }
+
+    /// A list makes its rows one at a time, as it takes them.
+    #[test]
+    fn rows_are_made_as_the_list_takes_them() {
+        let made = std::cell::Cell::new(0);
+        let p = mandara_theme::catalog::all()[0].palette(true);
+        let mut rows = items(&p, 0.0, (0..5).map(|_| {
+            made.set(made.get() + 1);
+            div()
+        }));
+        assert_eq!((rows.len(), made.get()), (5, 0));
+        assert!(rows.next().is_some());
+        assert_eq!((rows.len(), made.get()), (4, 1));
     }
 
     /// Text and the secondary text stay readable on a row's plate.

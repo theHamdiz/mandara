@@ -623,7 +623,7 @@ impl View {
                         let list_h = (n as f32).min(VISIBLE_ROWS) * (ROW_H + ROW_GAP_PX) - ROW_GAP_PX;
                         h += GAP + SECTION_H_PX + SECTION_GAP_PX + list_h;
                         let label = tf("Devices · {online} of {total} online", &[("online", &s.online_count()), ("total", &n)]);
-                        let rows: Vec<AnyElement> = s.peers.iter().enumerate().map(|(i, peer)| peer_row(i, peer, palette, cx)).collect();
+                        let rows = s.peers.iter().enumerate().map(|(i, peer)| peer_row(i, peer, palette, cx));
                         let rows = crate::components::lists::items(palette, ROW_GAP_PX, rows);
                         blocks.push(
                             div()

@@ -88,7 +88,10 @@ pub fn list_card(palette: &MandaraPalette, radius: f32, pad: f32) -> Div {
 /// [`scroll_list`] of rows, in the list design picked under Themes →
 /// Components; the rows round themselves with
 /// [`crate::components::lists::radius`].
-pub fn rows_list(id: impl Into<ElementId>, height: f32, gap: f32, rows: Vec<AnyElement>, palette: &MandaraPalette) -> AnyElement {
+pub fn rows_list<I>(id: impl Into<ElementId>, height: f32, gap: f32, rows: I, palette: &MandaraPalette) -> AnyElement
+where
+    I: IntoIterator<Item: gpui::IntoElement, IntoIter: ExactSizeIterator>,
+{
     scroll_list(id, height, gap, crate::components::lists::items(palette, gap, rows))
 }
 
@@ -1284,7 +1287,7 @@ pub fn pill_button_as(
             Some(palette),
         )
     };
-    crate::components::ripple::feedback(el, id, crate::components::buttons::radius(design, PILL_H_PX, 0.0), tint)
+    crate::components::ripple::feedback(el, id, crate::components::buttons::clip_radius(design, PILL_H_PX, false), tint)
         .row()
         .items_center()
         .gap(px(CHIP_GAP_PX))

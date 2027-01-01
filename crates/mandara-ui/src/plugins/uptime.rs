@@ -594,7 +594,7 @@ impl View {
             blocks.push(hero(&m, palette));
             let list_h = (m.rows.len() as f32).min(VISIBLE_ROWS) * (ROW_H + ROW_GAP_PX) - ROW_GAP_PX;
             h += GAP + SECTION_H_PX + SECTION_GAP_PX + list_h;
-            let rows: Vec<AnyElement> = m.rows.iter().map(|r| row_view(r, palette)).collect();
+            let rows = m.rows.iter().map(|r| row_view(r, palette));
             let rows = crate::components::lists::items(palette, ROW_GAP_PX, rows);
             blocks.push(
                 div()

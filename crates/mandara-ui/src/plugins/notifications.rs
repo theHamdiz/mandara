@@ -517,7 +517,7 @@ pub struct CardStyle {
 impl CardStyle {
     /// The notification center and sidebar.
     pub fn list(cfg: &mandara_config::alerts::NotificationsConfig) -> Self {
-        Self { body_lines: BODY_LINES_COMPACT, scale: 1.0, show_actions: true, show_app_name: false, markup: cfg.markup, hide_body: false, click_action: true, design: crate::style::notification_design(), place: None }
+        Self { body_lines: BODY_LINES_COMPACT, scale: 1.0, show_actions: true, show_app_name: crate::style::notification_design() == NotificationDesign::Strip, markup: cfg.markup, hide_body: false, click_action: true, design: crate::style::notification_design(), place: None }
     }
 
     /// Popup toasts.
@@ -723,7 +723,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
     };
     if style.design == NotificationDesign::Strip {
         let (plate, ink) = crate::components::badges::container(if critical { palette.urgent_coral } else { palette.primary }, palette.is_dark);
-        let app = if n.app_name.is_empty() { SharedString::from(t("System")) } else { n.app_name.clone().into() };
+        let app = strip_name(n, style);
         let strip = div()
             .h(z(STRIP_H_PX))
             .flex_none()
@@ -735,7 +735,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
             .bg(plate.hsla())
             .text_color(ink.hsla())
             .child(strip_icon(n, STRIP_ICON_PX * s, plate, ink))
-            .child(div().flex_1().min_w(px(0.0)).truncate().text_size(z(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).child(app))
+            .child(div().flex_1().min_w(px(0.0)).truncate().text_size(z(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).children(app))
             .when(n.repeats > 0, |el| el.child(count(ink.with_alpha(STRIP_COUNT_ALPHA), ink)))
             .when(!n.read, |el| el.child(div().size(z(UNREAD_DOT_PX)).flex_none().rounded_full().bg(ink.hsla())))
             .child(div().flex_none().text_size(z(text::LABEL)).font_features(tabular_nums()).child(ago(n.timestamp)))
@@ -775,6 +775,11 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
         ))
         .child(div().absolute().top(z(DISMISS_INSET_PX)).inset_end(z(DISMISS_INSET_PX)).child(dismiss(palette.on_surface_variant, DISMISS_PX)))
         .into_any_element()
+}
+
+/// The app a strip names, where the card's settings show it.
+fn strip_name(n: &Notification, style: &CardStyle) -> Option<SharedString> {
+    style.show_app_name.then(|| if n.app_name.is_empty() { t("System").into() } else { n.app_name.clone().into() })
 }
 
 /// The picture at the head of a strip: the app's own icon, or a badge in the
@@ -1403,6 +1408,17 @@ mod tests {
         assert_eq!(next_label_change(3601 + 1800), Some(1799));
         assert_eq!(next_label_change(90_000), None);
         assert_eq!(next_label_change(-5), Some(60), "clock skew reads as now");
+    }
+
+    /// A popup's strip names its app only where you show app names.
+    #[test]
+    fn a_strip_names_the_app_only_where_names_are_shown() {
+        use mandara_config::alerts::NotificationsConfig;
+        let n = |app: &str| Notification { app_name: app.into(), ..Default::default() };
+        let style = |show_app_name| CardStyle::toast(&NotificationsConfig { show_app_name, design: NotificationDesign::Strip, ..Default::default() });
+        assert_eq!(strip_name(&n("Mail"), &style(true)).as_deref(), Some("Mail"));
+        assert_eq!(strip_name(&n(""), &style(true)).as_deref(), Some(t("System")));
+        assert_eq!(strip_name(&n("Mail"), &style(false)), None);
     }
 
     #[test]

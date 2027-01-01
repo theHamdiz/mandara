@@ -974,7 +974,7 @@ fn paths(c: &Ctx) -> AnyElement {
         });
         let paths = PATHS.iter().filter(|p| catalog::same_group(&p.group, group)).count();
         col = col.child(section(t(label), palette, Some(caption(digits(tn("1 path", "{n} paths", paths, &[("n", &paths)])), palette).font_features(tabular_nums()).into_any_element()))).child(
-            super::super::panel_fx::list_card(palette, c.radius, tokens::XS).flex().flex_col().children(crate::components::lists::items(palette, 0.0, rows.map(IntoElement::into_any_element).collect())),
+            super::super::panel_fx::list_card(palette, c.radius, tokens::XS).flex().flex_col().children(rows.enumerate().map(|(i, row)| crate::components::lists::item(i, paths, palette, row))),
         );
     }
     col.into_any_element()

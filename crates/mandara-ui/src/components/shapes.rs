@@ -55,15 +55,28 @@ pub struct Frame {
     pub bottom: f32,
 }
 
+/// A plate's outline is its identity: an icon keeps its shape at every size
+/// and in every look, so neither the corner scale nor a setting moves these
+/// shares. Each leaves room for a glyph of half its side.
+///
+/// A little short of the square, so it looks as large as the circle beside
+/// it, and round enough to never pass for a card.
+const SQUIRCLE: Frame = Frame { w: 0.94, h: 0.94, top: 0.32, bottom: 0.32 };
+/// Half its width on top, a full arc; the foot is only softened, so it reads
+/// as standing.
+const ARCH: Frame = Frame { w: 0.9, h: 0.96, top: 0.45, bottom: 0.18 };
+/// As wide as the square, its ends half its height: a full capsule.
+const PILL: Frame = Frame { w: 1.0, h: 0.74, top: 0.37, bottom: 0.37 };
+
 impl Shape {
     pub const ALL: [Shape; 9] = [Shape::Circle, Shape::Cookie, Shape::Clover, Shape::Flower, Shape::Burst, Shape::Sunny, Shape::Squircle, Shape::Arch, Shape::Pill];
 
     /// The one rounded rectangle it is, if it is not made of discs.
     pub const fn frame(self) -> Option<Frame> {
         match self {
-            Shape::Squircle => Some(Frame { w: 0.94, h: 0.94, top: 0.32, bottom: 0.32 }),
-            Shape::Arch => Some(Frame { w: 0.9, h: 0.96, top: 0.45, bottom: 0.18 }),
-            Shape::Pill => Some(Frame { w: 1.0, h: 0.74, top: 0.37, bottom: 0.37 }),
+            Shape::Squircle => Some(SQUIRCLE),
+            Shape::Arch => Some(ARCH),
+            Shape::Pill => Some(PILL),
             _ => None,
         }
     }

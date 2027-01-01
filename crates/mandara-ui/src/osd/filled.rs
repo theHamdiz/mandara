@@ -5,10 +5,10 @@
 //! (`style.progress_design`); the wave stands still and flattens where the
 //! card is nearly empty or full.
 //!
-//! Everything on the card is in the surface's own ink, which reads on both
-//! the card and its tonal fill.
+//! Everything on the card is in the surface's own ink, moved on where a theme
+//! leaves it too close to the card or its tonal fill to read on both.
 
-use gpui::{Bounds, ContentMask, Div, FontWeight, IntoElement, ParentElement as _, Pixels, SharedString, Styled, canvas, div, point, prelude::FluentBuilder as _, px, size};
+use gpui::{Bounds, Div, FontWeight, IntoElement, ParentElement as _, Pixels, SharedString, Styled, canvas, div, point, prelude::FluentBuilder as _, px, size};
 use mandara_core::ToGpui as _;
 use mandara_theme::{Color, MandaraPalette};
 
@@ -39,34 +39,43 @@ const UPRIGHT_TOP_PX: f32 = 16.0;
 /// A silent level's fill: this much of the quiet ink in the card (dark /
 /// light; light themes have less room before their text pales).
 const MUTED_MIX: (f32, f32) = (0.16, 0.1);
+/// What words reach on the card and on its fill (WCAG AA).
+const TEXT_CONTRAST: f32 = 4.5;
 /// The wave along the edge: how far it swings, about how long one wave is,
-/// the step it is drawn in, and the levels it is flat below and above.
+/// and the levels it is flat below and above.
 const WAVE_PX: f32 = 3.0;
 const WAVE_LENGTH_PX: f32 = 32.0;
-const WAVE_STEP_PX: f32 = 1.0;
-/// How round each step is: enough to smooth the steps, too little to fill
-/// the wave's hollows.
-const WAVE_ROUND_PX: f32 = 1.25;
 const WAVE_FLAT: (f32, f32) = (0.04, 0.96);
 const WAVE_EASE: f32 = 0.06;
 
-/// The card's fill, and its badge's plate and glyph.
+/// The card's fill, its badge's plate and glyph, and its words: the main ones
+/// and the quieter line.
 struct Inks {
     fill: Color,
     plate: Color,
     glyph: Color,
+    text: Color,
+    quiet: Color,
 }
 
 fn inks(event: &OsdEvent, level: f32, card: Color, palette: &MandaraPalette) -> Inks {
+    let (fill, plate, glyph) = tones(event, level, card, palette);
+    // The fill runs under the words, so they have to read on both.
+    let read = |ink: Color| palette.stepped(ink, &[card, fill], TEXT_CONTRAST);
+    Inks { fill, plate, glyph, text: read(palette.on_surface), quiet: read(palette.on_surface_variant) }
+}
+
+/// The fill, and the badge's plate and glyph.
+fn tones(event: &OsdEvent, level: f32, card: Color, palette: &MandaraPalette) -> (Color, Color, Color) {
     let low_battery = event.kind == OsdKind::Battery && event.muted;
     if event.muted && !low_battery {
-        return Inks { fill: card.mix(palette.on_surface_variant, if palette.is_dark { MUTED_MIX.0 } else { MUTED_MIX.1 }), plate: palette.on_surface_variant, glyph: palette.surface_container };
+        return (card.mix(palette.on_surface_variant, if palette.is_dark { MUTED_MIX.0 } else { MUTED_MIX.1 }), palette.on_surface_variant, palette.surface_container);
     }
     if level > BOOST_THRESHOLD || low_battery {
         let (fill, ink) = badges::container(palette.warning_amber, palette.is_dark);
-        return Inks { fill, plate: ink, glyph: fill };
+        return (fill, ink, fill);
     }
-    Inks { fill: badges::container(palette.primary, palette.is_dark).0, plate: palette.primary, glyph: palette.on_primary }
+    (badges::container(palette.primary, palette.is_dark).0, palette.primary, palette.on_primary)
 }
 
 /// How full the card is for `event`: its level, or all of it while a switch
@@ -88,7 +97,8 @@ fn swing(at: f32, across: f32, v: f32, s: f32) -> f32 {
     (at / across.max(1.0) * waves * std::f32::consts::TAU).cos() * WAVE_PX * s * calm
 }
 
-/// The fill, painted into the (clipped) card.
+/// The fill, painted into the (clipped) card. No part of it lies over
+/// another, so it may let through what is behind the card.
 fn fill(v: f32, color: Color, upright: bool, s: f32) -> impl IntoElement {
     let wavy = crate::style::progress_design() == ProgressDesign::Wavy;
     let rtl = crate::bidi::rtl();
@@ -99,7 +109,11 @@ fn fill(v: f32, color: Color, upright: bool, s: f32) -> impl IntoElement {
             if v <= 0.0 {
                 return;
             }
-            let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+            // On the screen's own pixels, where the rows of the wave meet.
+            let dpi = window.scale_factor();
+            let snap = |v: Pixels| (f32::from(v) * dpi).round() / dpi;
+            let (left, top) = (snap(b.left()), snap(b.top()));
+            let (w, h) = (snap(b.right()) - left, snap(b.bottom()) - top);
             let (along, across) = if upright { (h, w) } else { (w, h) };
             // `from..to` of the way along, `at..at + thick` across it.
             let strip = |from: f32, to: f32, at: f32, thick: f32| {
@@ -108,29 +122,31 @@ fn fill(v: f32, color: Color, upright: bool, s: f32) -> impl IntoElement {
                     (false, true) => (w - to, at, to - from, thick),
                     (false, false) => (from, at, to - from, thick),
                 };
-                Bounds::new(point(b.origin.x + px(x), b.origin.y + px(y)), size(px(w), px(h)))
+                Bounds::new(point(px(left + x), px(top + y)), size(px(w), px(h)))
             };
             let end = v * along;
             if !wavy || v >= WAVE_FLAT.1 {
                 window.paint_quad(gpui::fill(strip(0.0, end, 0.0, across), color.hsla()));
                 return;
             }
-            // Flat up to the wave's inmost reach, then one rounded strip a
-            // step: together they draw a smooth edge.
-            let (reach, round) = (WAVE_PX * s, WAVE_ROUND_PX);
-            let base = (end - reach - round).max(0.0);
-            window.paint_quad(gpui::fill(strip(0.0, base + round, 0.0, across), color.hsla()));
-            let steps = (across / WAVE_STEP_PX).ceil() as usize;
-            // The outer steps stop at the card's sides.
-            window.with_content_mask(Some(ContentMask { bounds: b, ..ContentMask::default() }), |window| {
-                for i in 0..=steps {
-                    let at = (i as f32 * WAVE_STEP_PX).min(across);
-                    let to = end + swing(at, across, v, s);
-                    if to > base {
-                        window.paint_quad(gpui::fill(strip(base, to, at - round, round * 2.0), color.hsla()).corner_radii(px(round)));
-                    }
+            // Flat up to the wave's inmost reach, then a row for each of the
+            // screen's pixels across. Each ends in a pixel as strong as the
+            // part of it that is filled, which makes the edge smooth.
+            let base = (((end - WAVE_PX * s) * dpi).floor() / dpi).max(0.0);
+            window.paint_quad(gpui::fill(strip(0.0, base, 0.0, across), color.hsla()));
+            let row = 1.0 / dpi;
+            for i in 0..(across * dpi).round() as usize {
+                let at = i as f32 * row;
+                let to = end + swing(at + row / 2.0, across, v, s);
+                let whole = (to * dpi).floor() / dpi;
+                if whole > base {
+                    window.paint_quad(gpui::fill(strip(base, whole, at, row), color.hsla()));
                 }
-            });
+                let part = (to - whole) * dpi;
+                if whole >= base && part > 0.0 {
+                    window.paint_quad(gpui::fill(strip(whole, whole + row, at, row), color.with_alpha(color.alpha() * part).hsla()));
+                }
+            }
         },
     )
     .absolute()
@@ -170,7 +186,9 @@ pub(super) fn card(event: &OsdEvent, value: f32, presence: f32, palette: &Mandar
         .shadow(elevation(palette, presence.clamp(0.0, 1.0)))
         .clip_rounded()
         .text_start()
-        .child(fill(value, inks.fill, upright, s));
+        .text_color(inks.text.hsla())
+        // The fill lets as much through as the card it covers.
+        .child(fill(value, inks.fill.with_alpha(inks.fill.alpha() * look.opacity), upright, s));
     let body = if upright {
         div()
             .size_full()
@@ -189,7 +207,7 @@ pub(super) fn card(event: &OsdEvent, value: f32, presence: f32, palette: &Mandar
             Body::Label => event.lines(),
         };
         // A toggle's detail stands under its title, a label's title over it.
-        let detail = small.map(|line| div().text_size(sz(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(line));
+        let detail = small.map(|line| div().text_size(sz(text::LABEL)).text_color(inks.quiet.hsla()).truncate().child(line));
         let main = div().text_size(sz(text::TITLE)).font_weight(FontWeight::SEMIBOLD).truncate().child(large);
         let lines = div().flex_1().min_w(px(0.0)).flex().flex_col().gap(sz(LINE_GAP_PX));
         let lines = if event.body() == Body::Toggle { lines.child(main).children(detail) } else { lines.children(detail).child(main) };
@@ -239,18 +257,27 @@ mod tests {
     /// Words, number and badge read on the card and on every fill of it.
     #[test]
     fn everything_on_the_card_is_readable() {
-        for def in mandara_theme::catalog::all() {
-            for dark in [true, false] {
-                let p = def.palette(dark);
-                for event in [OsdEvent::brightness(0.5), OsdEvent::new(OsdKind::Volume, OsdPayload { level: Some(1.3), ..Default::default() }), OsdEvent::new(OsdKind::Volume, OsdPayload { level: Some(0.5), off: true, ..Default::default() })] {
-                    let inks = inks(&event, event.level.unwrap_or_default(), p.surface_container, &p);
-                    for ground in [inks.fill, p.surface_container] {
-                        let ratio = p.on_surface.contrast_ratio(ground);
-                        assert!(ratio >= 4.5, "{} dark {dark}: {ratio:.2} on {ground:?}", p.name);
-                    }
-                    let ratio = inks.glyph.contrast_ratio(inks.plate);
-                    assert!(ratio >= 3.0, "{} dark {dark}: glyph {ratio:.2}", p.name);
+        // A theme of your own may leave its text just readable on its
+        // surfaces, and have a primary without a hue.
+        let mut pale = mandara_theme::catalog::all()[0].palette(true);
+        pale.name = "pale ink".into();
+        for (token, hex) in [("primary", "#ffffff"), ("on_surface", "#969696"), ("on_surface_variant", "#7d7d7d")] {
+            assert!(pale.set_token(token, Color::from_hex(hex).unwrap()));
+        }
+        let fill = inks(&OsdEvent::brightness(1.0), 1.0, pale.surface_container, &pale).fill;
+        assert!(pale.on_surface.contrast_ratio(fill) < TEXT_CONTRAST, "the theme's own ink would not do");
+        let built_in = mandara_theme::catalog::all().into_iter().flat_map(|def| [true, false].map(|dark| def.palette(dark)));
+        for (p, own) in built_in.map(|p| (p, true)).chain([(pale, false)]) {
+            let dark = p.is_dark;
+            for event in [OsdEvent::brightness(0.5), OsdEvent::new(OsdKind::Volume, OsdPayload { level: Some(1.3), ..Default::default() }), OsdEvent::new(OsdKind::Volume, OsdPayload { level: Some(0.5), off: true, ..Default::default() })] {
+                let inks = inks(&event, event.level.unwrap_or_default(), p.surface_container, &p);
+                for (ground, ink) in [inks.fill, p.surface_container].into_iter().flat_map(|g| [(g, inks.text), (g, inks.quiet)]) {
+                    let ratio = ink.contrast_ratio(ground);
+                    assert!(ratio >= TEXT_CONTRAST, "{} dark {dark}: {ratio:.2} on {ground:?}", p.name);
                 }
+                assert!(!own || inks.text == p.on_surface, "{} dark {dark}: its own ink reads already", p.name);
+                let ratio = inks.glyph.contrast_ratio(inks.plate);
+                assert!(ratio >= 3.0, "{} dark {dark}: glyph {ratio:.2}", p.name);
             }
         }
     }

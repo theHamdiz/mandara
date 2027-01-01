@@ -1625,7 +1625,7 @@ impl View {
 
             // ── Peripherals ──────────────────────────────────────────────
             if !peripherals.is_empty() {
-                let rows = peripherals.iter().map(|d| peripheral_row(d, peripheral_low, palette)).collect();
+                let rows = peripherals.iter().map(|d| peripheral_row(d, peripheral_low, palette));
                 let list = super::panel_fx::list_card(palette, card_r, PERIPH_CARD_PAD_PX).flex().flex_col().children(crate::components::lists::items(palette, 0.0, rows));
                 let h = SECTION_H + SECTION_GAP + PERIPH_CARD_PAD_PX * 2.0 + PERIPHERAL_H * peripherals.len() as f32;
                 push(div().flex().flex_col().gap(px(SECTION_GAP)).child(section(t("Devices"), palette, None)).child(list).into_any_element(), h, &mut blocks);

@@ -896,7 +896,7 @@ fn stations(shared: &Shared, s: &Settings, search: &Entity<TextField>, palette: 
             dir_rows.push(caption(e.clone(), palette).into_any_element());
         } else {
             dir_rows.push(caption(tf("{n} from radio-browser.info", &[("n", &dir.results.len())]), palette).into_any_element());
-            let found = dir.results.iter().enumerate().map(|(i, f)| found_row(i, f, current.as_deref(), palette)).collect();
+            let found = dir.results.iter().enumerate().map(|(i, f)| found_row(i, f, current.as_deref(), palette));
             dir_rows.extend(crate::components::lists::items(palette, tokens::XS, found));
         }
     }

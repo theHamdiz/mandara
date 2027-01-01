@@ -146,7 +146,8 @@ pub fn tile_radius(on: f32, scale: f32) -> f32 {
 
 /// Shapes a [`tile`] in the tile design picked under Themes → Components
 /// (`style.tile_design`), once everything else is on it. *Morph* springs
-/// its corners only when `active` changes.
+/// its corners only when `active` changes, and what is inside (a press's
+/// wave) is clipped to them as they move.
 pub fn tile_shape(tile: gpui::Stateful<Div>, id: &'static str, active: bool) -> AnyElement {
     tile_shape_as(crate::style::tile_design(), tile, id, active)
 }
@@ -158,6 +159,7 @@ pub fn tile_shape_as(design: crate::components::TileDesign, tile: gpui::Stateful
         return tile.into_any_element();
     }
     let scale = crate::style::radius_scale();
+    let tile = crate::style::ClipRounded::clip_rounded(tile);
     spring(tile, ElementId::NamedChild(std::sync::Arc::new(id.into()), "morph".into()), if active { 1.0 } else { 0.0 }, Feel::DefaultSpatial, move |el, on| el.rounded(px(tile_radius(on, scale)))).into_any_element()
 }
 
@@ -220,8 +222,8 @@ pub fn tile_as(
         .row()
         .items_center()
         .gap(px(tokens::SM + metrics::NUDGE));
-    let wave = if crate::style::tile_design() == crate::components::TileDesign::Morph { tile_radius(0.0, 1.0) } else { radius };
-    crate::components::ripple::feedback(el, id, wave, fg)
+    // A tile that morphs clips the wave further, to its own moving corners.
+    crate::components::ripple::feedback(el, id, radius, fg)
         .map(|el| match badge {
             Some(badge) => el.child(badge),
             None => el.child(icon(icon_name, metrics::TILE_ICON, fg)),
@@ -267,7 +269,7 @@ pub fn icon_button(
     } else {
         crate::components::buttons::dress(el, id.clone(), size, true, crate::components::buttons::Ink { bg, hover: hover_bg, outline: None }, design, None)
     };
-    crate::components::ripple::feedback(el, id, crate::components::buttons::icon_radius(design, size, 0.0), fg)
+    crate::components::ripple::feedback(el, id, crate::components::buttons::clip_radius(design, size, true), fg)
         .flex()
         .items_center()
         .justify_center()

@@ -946,7 +946,7 @@ impl View {
         let cities: AnyElement = if rows.is_empty() {
             empty_state("globe", t("No cities yet"), t("Search below to add a city or time zone"), EMPTY_H, palette).into_any_element()
         } else {
-            super::panel_fx::list_card(palette, radius, CITIES_PAD_PX).flex().flex_col().gap(px(ROW_GAP)).children(crate::components::lists::items(palette, ROW_GAP, rows.iter().map(|row| city_row(row, &c)).collect())).into_any_element()
+            super::panel_fx::list_card(palette, radius, CITIES_PAD_PX).flex().flex_col().gap(px(ROW_GAP)).children(crate::components::lists::items(palette, ROW_GAP, rows.iter().map(|row| city_row(row, &c)))).into_any_element()
         };
         let count = tf("{n} of {max}", &[("n", &list.len()), ("max", &MAX_CITIES)]);
         let search = div()
