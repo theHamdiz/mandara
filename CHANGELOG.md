@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.88.1 — 2027-01-01
+
 On niri, a press on the bar lands where you aimed, and floating windows can be
 recorded.
 
