@@ -11,6 +11,7 @@ use mandara_config::bar_menu::{BarMenuItem, BarMenuItemId, ranges::MAX_CUSTOM};
 use mandara_i18n::t;
 use mandara_plugins::PluginManifest;
 use mandara_theme::MandaraPalette;
+use mandara_ui::bidi::Bidi as _;
 use mandara_ui::state::update_config;
 use std::rc::Rc;
 
