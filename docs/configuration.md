@@ -2025,7 +2025,7 @@ At most 15 tiles are shown.
 
 Panels that open when the pointer rests on a screen edge or corner. None
 exist until you add one, by hand or with
-`mandara msg hoverpanels add volume|controls|clock`, which copies a preset
+`mandara msg hoverpanels add volume|controls|clock|dashboard|session|utilities`, which copies a preset
 into your config for you to change. Studio edits them under Bars → Edges.
 
 ```toml
