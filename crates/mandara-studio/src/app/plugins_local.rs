@@ -1339,7 +1339,7 @@ impl StudioView {
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.local_copy(copy_key.clone(), copy_text.clone(), cx)));
         div()
             .rounded(px(CODE_RADIUS_PX))
-            .bg(p.surface_dim.hsla())
+            .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla())
             .shadow(mandara_core::glass_rim(p.specular_rim_light.with_alpha(0.6), p.specular_rim_shadow.with_alpha(0.4)))
             .row()
             .flex_col()

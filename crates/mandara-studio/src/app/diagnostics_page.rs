@@ -309,7 +309,7 @@ impl StudioView {
                     (t("Shared memory"), get("/categories_kib/shared_memory"), p.secondary),
                 ];
                 let total: f64 = parts.iter().map(|(_, v, _)| v).sum::<f64>().max(1.0);
-                let stacked = div().h(px(DIM_14_PX)).w_full().rounded_full().overflow_hidden().row().bg(p.surface_dim.hsla()).children(parts.iter().filter(|(_, v, _)| *v > 0.0).map(|(_, v, c)| div().h_full().w(gpui::relative((*v / total) as f32)).bg(c.hsla())));
+                let stacked = div().h(px(DIM_14_PX)).w_full().rounded_full().overflow_hidden().row().bg(mandara_ui::glass::recess(p.surface_dim, p).hsla()).children(parts.iter().filter(|(_, v, _)| *v > 0.0).map(|(_, v, c)| div().h_full().w(gpui::relative((*v / total) as f32)).bg(c.hsla())));
                 let legend = div().row().flex_wrap().gap(px(SPACE_14_PX)).children(parts.iter().map(|(label, v, c)| {
                     div().row().items_center().gap(px(SPACE_6_PX)).text_size(px(TEXT_12_PX)).child(div().size(px(DIM_9_PX)).rounded_full().bg(c.hsla())).child(label.to_string()).child(div().font_family(mono.clone()).text_color(p.on_surface_variant.hsla()).child(mib(*v)))
                 }));

@@ -713,7 +713,7 @@ pub(super) fn layout_glyph(
         .h(px(h))
         .flex_none()
         .rounded(px(RADIUS_5_PX))
-        .bg(p.surface_dim.hsla());
+        .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla());
     let Some(layout) = layout else {
         // No rule: an empty frame that says it keeps the default.
         return frame
@@ -1210,7 +1210,7 @@ impl StudioView {
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .rounded(px(RADIUS_14_PX))
-            .bg(p.surface_dim.hsla())
+            .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla())
             .p(px(SPACE_14_PX))
             .font_family(mandara_ui::fonts::fonts(cx).mono.clone())
             .text_size(px(TEXT_11_5_PX))
@@ -2247,7 +2247,7 @@ impl StudioView {
                     .h(px(DIM_10_PX))
                     .w_full()
                     .rounded_full()
-                    .bg(p.surface_dim.hsla())
+                    .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla())
                     .child(
                         div()
                             .h_full()

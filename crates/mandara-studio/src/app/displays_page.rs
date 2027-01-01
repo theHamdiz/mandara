@@ -1118,7 +1118,7 @@ impl StudioView {
             .w(px(canvas_w))
             .h(px(CANVAS_H_PX))
             .rounded(px(RADIUS_16_PX))
-            .bg(p.surface_dim.hsla())
+            .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla())
             .overflow_hidden()
             .on_mouse_move(cx.listener(move |_, e: &MouseMoveEvent, _, cx| {
                 let s = st(cx);

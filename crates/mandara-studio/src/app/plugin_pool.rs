@@ -611,7 +611,7 @@ impl StudioView {
                         .bg(if active {
                             p.primary.hsla()
                         } else {
-                            p.surface_base.hsla()
+                            mandara_ui::glass::recess(p.surface_base, p).hsla()
                         })
                         .text_color(fg.hsla())
                         .when(!active, |el| {
@@ -789,7 +789,7 @@ impl StudioView {
             .bg(if placed {
                 p.primary.with_alpha(ALPHA_8).hsla()
             } else {
-                p.surface_base.hsla()
+                mandara_ui::glass::recess(p.surface_base, p).hsla()
             })
             .border_1()
             .border_color(if placed {
