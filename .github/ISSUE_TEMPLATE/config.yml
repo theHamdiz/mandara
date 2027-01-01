@@ -2,6 +2,9 @@
 # to maintainers. Security never goes through a public issue.
 blank_issues_enabled: false
 contact_links:
+  - name: I want a new plugin
+    url: https://github.com/theHamdiz/mandara/blob/main/PLUGINS.md
+    about: Mandara takes no requests for new plugins. This guide shows how to build and publish your own.
   - name: Security vulnerability
     url: https://github.com/theHamdiz/mandara/security/advisories/new
     about: Report privately through GitHub Security Advisories — never as a public issue. See SECURITY.md.
