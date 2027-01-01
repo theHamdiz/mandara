@@ -310,6 +310,9 @@ pub fn hijri_offset(cfg: &ShellConfig) -> i64 {
     cfg.plugins.setting(crate::plugins::prayer::ID, "hijri_offset", 0)
 }
 
+/// The temperature of a preview without the weather, °C.
+const EXAMPLE_TEMP_C: f32 = 21.0;
+
 /// Today's date line. The Islamic day begins at Maghrib (prayer times from
 /// the Prayer plugin's settings, including its Hijri correction).
 pub fn date_line(cfg: &ShellConfig, show_weather: bool, cx: &App) -> DateLine {
@@ -333,13 +336,17 @@ pub fn date_line(cfg: &ShellConfig, show_weather: bool, cx: &App) -> DateLine {
         });
     let l = depth_lingo(&clock, cfg);
     let weather = show_weather
-        .then(|| crate::hub::hub(cx).read(cx).weather.weather.clone())
+        .then(|| match crate::hub::try_hub(cx) {
+            Some(hub) => hub.read(cx).weather.weather.as_ref().map(|w| (w.condition, w.is_day, w.temp)),
+            // Studio on its own doesn't ask for the weather: an example.
+            None => Some((mandara_services::weather::Condition::PartlyCloudy, true, EXAMPLE_TEMP_C)),
+        })
         .flatten()
-        .map(|w| {
+        .map(|(condition, day, temp)| {
             (
-                crate::plugins::weather::condition_icon(w.condition, w.is_day),
-                l.digits(cfg.units().format_degrees(w.temp)),
-                l.word(w.condition.key()),
+                crate::plugins::weather::condition_icon(condition, day),
+                l.digits(cfg.units().format_degrees(temp)),
+                l.word(condition.key()),
             )
         });
     let calendar = l.calendar;

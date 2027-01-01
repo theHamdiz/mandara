@@ -774,7 +774,7 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
         .depth_clock()
         .map(|(_, c)| DepthLook {
             eastern: desktop::depth_lingo(c, &cfg).eastern,
-            family: (c.look.font != mandara_config::desktop_widgets::FontRole::Display).then(|| widgets::draw::family(&fonts.for_look(Some(&c.look)), c.look.font).to_string()),
+            family: depth_family(c, &fonts),
         })
         .unwrap_or_default();
     // Slideshow changes may have their own transition.
@@ -3169,6 +3169,60 @@ impl ClockFrame {
         let logical = (geom.logical.0 as f32, geom.logical.1 as f32);
         DecorInput { logical, scale120: geom.scale120, cfg: &scene.wallpaper, lines: &self.lines, date: scene.date.as_ref(), ink: self.ink, fonts: &self.fonts, safe: self.safe, pill: self.pill(scene) }
     }
+}
+
+/// The family of the depth clock's digits, unless it is the display face's.
+fn depth_family(clock: &mandara_config::desktop_widgets::ClockWidget, fonts: &FontNames) -> Option<String> {
+    (clock.look.font != mandara_config::desktop_widgets::FontRole::Display).then(|| widgets::draw::family(&fonts.for_look(Some(&clock.look)), clock.look.font).to_string())
+}
+
+/// The depth clock as Studio's preview shows it.
+pub struct DepthPicture {
+    pub image: image::RgbaImage,
+    /// Where it lies on the preview, its pixels.
+    pub rect: Rect,
+    /// The point its place puts on the display, from `rect`'s corner.
+    pub hold: (f32, f32),
+}
+
+/// What a preview of a display is painted for: `width` pixels for its
+/// `logical` size, clear of `safe` (logical px) and over `tone`, a small
+/// copy of its wallpaper.
+pub struct DepthPreview<'a> {
+    pub logical: (f32, f32),
+    pub width: u32,
+    pub safe: Insets,
+    pub tone: Option<&'a RgbImage>,
+    pub primary: Color,
+}
+
+/// Paints `cfg`'s depth clock, its digits and its date pill, as it stands on
+/// that display ([`ClockFrame`]); `None` without one.
+pub fn depth_preview(cfg: &mandara_config::ShellConfig, on: &DepthPreview<'_>, fonts: &FontNames, text: &mut TextPainter, cx: &App) -> Option<DepthPicture> {
+    let (_, clock) = cfg.desktop.widgets.depth_clock()?;
+    let (w, (lw, lh)) = (&cfg.wallpaper, on.logical);
+    let l = desktop::layout_in(lw, lh, w, on.safe);
+    let tone = on.tone.map(|tone| desktop::region_tone(tone, (l.center.0 / lw, l.center.1 / lh), (l.size * TONE_HALF_W_EM / lw, l.block_h * TONE_HALF_H_BLOCK / lh)));
+    let lines = desktop::clock_lines(&chrono::Local::now().naive_local(), w.clock_style, cfg.general.clock_24h, desktop::depth_eastern(cfg));
+    let date = w.show_date.then(|| desktop::date_line(cfg, w.show_weather, cx));
+    let fonts = FontNames { display: depth_family(clock, fonts).unwrap_or_else(|| fonts.display.clone()), ..fonts.clone() };
+    let scale120 = (on.width as f32 / lw * mandara_core::shm_canvas::SCALE_DENOMINATOR as f32).round() as u32;
+    let input = DecorInput { logical: on.logical, scale120, cfg: w, lines: &lines, date: date.as_ref(), ink: desktop::ink_for(tone, on.primary), fonts: &fonts, safe: on.safe, pill: paint::Pill::Own };
+    let geo = DecorGeometry::new(&input, text);
+    let rect = geo.pill.map_or(geo.digits, |pill| geo.digits.union(&pill));
+    let mut all = tiny_skia::Pixmap::new(rect.w, rect.h)?;
+    let mut lay = |at: Rect, draw: &mut dyn FnMut(&mut tiny_skia::PixmapMut<'_>)| {
+        let mut plane = tiny_skia::Pixmap::new(at.w, at.h)?;
+        draw(&mut plane.as_mut());
+        paint::compose(&mut all.as_mut(), &plane, Rect::new(at.x - rect.x, at.y - rect.y, at.w, at.h), 1.0);
+        Some(())
+    };
+    lay(geo.digits, &mut |plane| paint::paint_digits(plane, text, &geo, &input))?;
+    if let Some(pill) = geo.pill {
+        lay(pill, &mut |plane| paint::paint_pill(plane, text, &geo, &input))?;
+    }
+    let hold = (geo.layout.center.0 * geo.scale - rect.x as f32, geo.layout.center.1 * geo.scale - rect.y as f32);
+    Some(DepthPicture { image: widgets::straight(all)?, rect, hold })
 }
 
 /// The depth clock's planes (glow, digits, date pill); returns its

@@ -202,7 +202,7 @@ pub fn card_size(card: &str, widget: &DesktopWidget, output: (f32, f32)) -> (f32
 }
 
 /// Strips run edge to edge and carry no shadow.
-fn is_strip(card: &str) -> bool {
+pub fn is_strip(card: &str) -> bool {
     matches!(card, WAVE | MIRRORED_BARS)
 }
 

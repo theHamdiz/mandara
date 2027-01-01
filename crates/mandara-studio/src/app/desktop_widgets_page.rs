@@ -40,6 +40,7 @@ use mandara_i18n::{Lang, t, tf, tk, tr};
 use mandara_plugins::{DesktopWidgetType, PluginRegistry};
 use mandara_theme::MandaraPalette;
 use mandara_ui::backdrop::paint::FontNames;
+use mandara_ui::backdrop::{DepthPicture, DepthPreview, depth_preview};
 use mandara_ui::backdrop::widgets::{PreviewLayer, pets::Drawn, render_image};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::desktop_plugins::{self as dp, face_label, vis_label};
@@ -54,6 +55,7 @@ use super::compositor_page::{button, card, chip, tip};
 use super::font_picker::FontSelect;
 use super::launcher_page::page_section;
 use super::themes_page::section_head;
+use super::widgets_preview::{Room, Screen};
 use crate::registry::{self, Section, desktop_widgets_settings::WIDGETS};
 use crate::tokens::*;
 use mandara_ui::style::ClipRounded as _;
@@ -65,9 +67,8 @@ const EDITOR_ANCHOR_GIVE_UP: u8 = 60;
 const EDITOR_ANCHOR_SETTLE: std::time::Duration = std::time::Duration::from_millis(32);
 const EDITOR_SCROLL_MARGIN_PX: f32 = SPACE_12_PX;
 
-/// The preview is 16:9 like a screen, at most this wide…
-const PREVIEW_W_PX: f32 = 640.0;
-const PREVIEW_ASPECT: f32 = 9.0 / 16.0;
+/// The preview has the display's own shape within this box…
+const PREVIEW_MOST: (f32, f32) = (640.0, DIM_420_PX);
 /// …and rendered at this many physical pixels per preview pixel (crisp on
 /// HiDPI).
 const PREVIEW_DENSITY: f32 = 2.0;
@@ -86,6 +87,10 @@ const STYLE_TILE_W_PX: f32 = 104.0;
 const STYLE_TILE_H_PX: f32 = 58.0;
 /// Opacity of the box outlines of unselected widgets on the preview.
 const BOX_ALPHA: f32 = 0.35;
+/// A card on the preview: its plate's opacity, and the narrowest that
+/// carries its name beside its icon.
+const CARD_ALPHA: f32 = 0.88;
+const CARD_NAMED_W_PX: f32 = DIM_88_PX;
 /// Opacity of a switched-off widget's chip.
 const DISABLED_OPACITY: f32 = 0.55;
 /// The placed widgets' list beside the preview: its narrowest, and each row.
@@ -103,6 +108,8 @@ struct Layer {
     key: u64,
     image: Arc<RenderImage>,
     geom: PreviewLayer,
+    /// The depth clock: the point of it its place puts on the display.
+    hold: Option<(f32, f32)>,
 }
 
 /// The page's state (kept across renders; one Studio process).
@@ -123,8 +130,13 @@ struct PageState {
     /// The wallpaper's thumbnail `(wallpaper, thumbnail)`; one that failed
     /// isn't tried again until the wallpaper changes.
     thumb: Option<(PathBuf, PathBuf)>,
-    /// `thumb` in small: the widgets take their automatic colours from it.
+    /// The display the preview shows, as last measured.
+    screen: Option<Screen>,
+    /// `thumb` in small, and the part of it a display of this shape shows:
+    /// the widgets take their automatic colours from it.
+    tone_whole: Option<image::RgbImage>,
     tone: Option<image::RgbImage>,
+    tone_aspect: f32,
     thumb_failed: Option<PathBuf>,
     thumb_loading: bool,
     /// The font picker of the selected widget's own font.
@@ -148,6 +160,7 @@ struct Drag {
     grab: (f32, f32),
     size: (f32, f32),
     place: Placement,
+    room: Room,
 }
 
 fn key(v: impl std::fmt::Debug) -> u64 {
@@ -367,10 +380,10 @@ impl StudioView {
     }
 
     /// Starts loading the wallpaper's thumbnail (once per wallpaper; a
-    /// failed one isn't retried).
-    fn load_thumb(&mut self, cfg: &ShellConfig, cx: &mut Context<Self>) {
+    /// failed one isn't retried), for `display`.
+    fn load_thumb(&mut self, cfg: &ShellConfig, display: &str, cx: &mut Context<Self>) {
         let w = &cfg.wallpaper;
-        let wall = mandara_config::desktop::effective_wallpaper(w.path.as_ref(), &w.variants, cfg.displays.primary.as_deref(), cfg.theme.mode.is_dark());
+        let wall = mandara_config::desktop::effective_wallpaper(w.path.as_ref(), &w.variants, Some(display).filter(|name| !name.is_empty()), cfg.theme.mode.is_dark());
         let s = cx.global::<PageState>();
         let Some(path) = wall else { return };
         let have = s.thumb.as_ref().is_some_and(|(w, _)| *w == path);
@@ -380,8 +393,7 @@ impl StudioView {
         cx.global_mut::<PageState>().thumb_loading = true;
         let task = cx.background_executor().spawn(async move {
             let made = mandara_ui::wallpaper::thumbnail(&path).ok();
-            // Only the part the preview shows.
-            let tone = made.as_deref().and_then(mandara_ui::wallpaper::thumbnail_tone).map(|tone| mandara_ui::wallpaper::tone_shown(&tone, PREVIEW_ASPECT));
+            let tone = made.as_deref().and_then(mandara_ui::wallpaper::thumbnail_tone);
             (path, made, tone)
         });
         cx.spawn(async move |this, cx| {
@@ -390,7 +402,7 @@ impl StudioView {
                 let s = cx.global_mut::<PageState>();
                 s.thumb_loading = false;
                 match thumb {
-                    Some(t) => (s.thumb, s.tone) = (Some((path, t)), tone),
+                    Some(t) => (s.thumb, s.tone_whole, s.tone) = (Some((path, t)), tone, None),
                     None => s.thumb_failed = Some(path),
                 }
                 cx.notify();
@@ -401,15 +413,16 @@ impl StudioView {
 
     /// Paints the pictures of the widgets that changed (and drops those of
     /// widgets that went away).
-    fn refresh_layers(&mut self, painted: &[DesktopWidget], frame: (u32, u32), cx: &mut Context<Self>) {
+    fn refresh_layers(&mut self, painted: &[DesktopWidget], clock: Option<&DesktopWidget>, cfg: &ShellConfig, screen: &Screen, frame: (u32, u32), cx: &mut Context<Self>) {
         let primary = mandara_core::theme_entity(cx).read(cx).target().primary;
         let fonts = fonts(cx);
         let minute = chrono::Local::now().timestamp().div_euclid(SECS_PER_MINUTE);
         let lang = mandara_i18n::language();
+        let safe = screen.safe(frame.0 as f32 / screen.size.0);
         let mut retired = Vec::new();
         let s = cx.global_mut::<PageState>();
         s.layers.retain(|id, layer| {
-            let keep = painted.iter().any(|w| w.id == *id);
+            let keep = painted.iter().chain(clock).any(|w| w.id == *id);
             if !keep {
                 retired.push(layer.image.clone());
             }
@@ -421,18 +434,18 @@ impl StudioView {
         let ground = |w: &DesktopWidget, geom: &PreviewLayer, tone: &Option<image::RgbImage>| tone.as_ref().map(|t| geom.ground(&w.place, frame_f, t).to_rgba8());
         for w in painted {
             let content = mandara_ui::backdrop::widgets::content_key(w);
-            let key_on = |under| key((content, primary.to_rgba8(), &fonts, lang, frame, minute, under));
+            let key_on = |under| key((content, primary.to_rgba8(), &fonts, lang, frame, safe, minute, under));
             let k = key_on(s.layers.get(&w.id).and_then(|l| ground(w, &l.geom, &s.tone)));
             if s.layers.get(&w.id).is_some_and(|l| l.key == k) {
                 continue;
             }
             let text = s.painter.get_or_insert_with(TextPainter::new);
             text.set_fallbacks(&fonts.arabic, &fonts.fallbacks);
-            match mandara_ui::backdrop::widgets::preview_layer(w, frame, &fonts, primary, s.tone.as_ref(), text) {
+            match mandara_ui::backdrop::widgets::preview_layer(w, frame, safe, &fonts, primary, s.tone.as_ref(), text) {
                 Some((rgba, geom)) => {
                     let image = render_image(rgba);
                     let key = key_on(ground(w, &geom, &s.tone));
-                    if let Some(old) = s.layers.insert(w.id.clone(), Layer { key, image, geom }) {
+                    if let Some(old) = s.layers.insert(w.id.clone(), Layer { key, image, geom, hold: None }) {
                         retired.push(old.image);
                     }
                 }
@@ -443,7 +456,32 @@ impl StudioView {
                 }
             }
         }
-        if let Some(text) = s.painter.as_mut() {
+        if let Some(w) = clock {
+            let s = cx.global_mut::<PageState>();
+            let wp = &cfg.wallpaper;
+            let k = key((
+                (mandara_ui::backdrop::widgets::content_key(w), &w.place, wp.clock_style, wp.show_date, wp.show_weather, cfg.general.clock_24h, &cfg.datetime),
+                (primary.to_rgba8(), &fonts, lang, frame, safe, minute, s.tone.is_some(), &s.thumb),
+            ));
+            if s.layers.get(&w.id).is_none_or(|l| l.key != k) {
+                let mut text = s.painter.take().unwrap_or_default();
+                let tone = s.tone.take();
+                text.set_fallbacks(&fonts.arabic, &fonts.fallbacks);
+                let on = DepthPreview { logical: screen.size, width: frame.0, safe: screen.safe(1.0), tone: tone.as_ref(), primary };
+                let made = depth_preview(cfg, &on, &fonts, &mut text, cx);
+                let s = cx.global_mut::<PageState>();
+                (s.painter, s.tone) = (Some(text), tone);
+                let old = match made {
+                    Some(DepthPicture { image, rect, hold }) => {
+                        let outer = (rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);
+                        s.layers.insert(w.id.clone(), Layer { key: k, image: render_image(image), geom: PreviewLayer { rect, outer, safe }, hold: Some(hold) })
+                    }
+                    None => s.layers.remove(&w.id),
+                };
+                retired.extend(old.map(|old| old.image));
+            }
+        }
+        if let Some(text) = cx.global_mut::<PageState>().painter.as_mut() {
             text.release_glyphs();
         }
         // Replaced pictures leave the GPU atlas at once.
@@ -453,58 +491,61 @@ impl StudioView {
     }
 
     fn widgets_preview(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
-        let (pw, ph) = (PREVIEW_W_PX, PREVIEW_W_PX * PREVIEW_ASPECT);
+        let selected = cx.global::<PageState>().selected.clone();
+        // A drag keeps the display it started on: nothing is measured while
+        // the pointer moves.
+        let held = cx.global_mut::<PageState>().screen.take().filter(|_| cx.global::<PageState>().drag.is_some());
+        let screen = held.unwrap_or_else(|| {
+            let wanted = selected.as_deref().and_then(|id| cfg.desktop.widgets.get(id)).map_or(&[][..], |w| &w.place.displays);
+            Screen::of(cfg, wanted, cx)
+        });
+        let (pw, ph) = screen.fitted(PREVIEW_MOST);
+        let k = pw / screen.size.0;
         let frame = ((pw * PREVIEW_DENSITY) as u32, (ph * PREVIEW_DENSITY) as u32);
-        let frame_f = (frame.0 as f32, frame.1 as f32);
-        self.load_thumb(cfg, cx);
-        let painted: Vec<DesktopWidget> = cfg.desktop.widgets.items.iter().filter(|w| w.enabled && w.kind.on_wallpaper_plane() && dp::shows(w, cfg, cx)).map(|w| w.clone().following(&cfg.datetime)).collect();
-        self.refresh_layers(&painted, frame, cx);
+        self.load_thumb(cfg, &screen.name, cx);
+        let s = cx.global_mut::<PageState>();
+        // Only the part of the wallpaper the preview shows.
+        if s.tone.is_none() || s.tone_aspect != ph / pw {
+            s.tone_aspect = ph / pw;
+            s.tone = s.tone_whole.as_ref().map(|tone| mandara_ui::wallpaper::tone_shown(tone, ph / pw));
+        }
+        let shown = |w: &&DesktopWidget| w.enabled && dp::shows(w, cfg, cx) && screen.shows(w);
+        let painted: Vec<DesktopWidget> = cfg.desktop.widgets.items.iter().filter(|w| w.kind.on_wallpaper_plane() && !matches!(&w.kind, WidgetKind::Clock(c) if c.face.depth_style().is_some()))
+            .filter(shown)
+            .map(|w| w.clone().following(&cfg.datetime)).collect();
+        let cards: Vec<(&DesktopWidget, Room, (f32, f32))> =
+            dc::enabled_cards(&cfg.desktop.widgets).filter(|(w, _)| shown(w)).filter_map(|(w, card)| screen.card(w, card, mandara_ui::bidi::rtl(), k).map(|(room, size)| (w, room, size))).collect();
+        // The desktop draws one depth clock, and with its own painter.
+        let clock = cfg.desktop.widgets.depth_clock().map(|(w, _)| w).filter(shown);
+        self.refresh_layers(&painted, clock, cfg, &screen, frame, cx);
         let s = cx.global::<PageState>();
         let thumb = s.thumb.as_ref().map(|(_, t)| t.clone());
-        let (selected, drag, bounds) = (s.selected.clone(), s.drag.clone(), s.bounds.clone());
+        let (drag, bounds) = (s.drag.clone(), s.bounds.clone());
+        // A dragged widget is drawn where the pointer has it.
+        let place_of = |w: &DesktopWidget| drag.as_ref().filter(|d| d.id == w.id).map_or_else(|| w.place.clone(), |d| d.place.clone());
         let mut pictures = Vec::new();
         let mut boxes = Vec::new();
-        for w in &painted {
-            let Some(layer) = s.layers.get(&w.id) else { continue;
-            };
-            // A dragged widget is drawn where the pointer has it.
-            let place = drag.as_ref().filter(|d| d.id == w.id).map_or(&w.place, |d| &d.place);
-            let (x, y) = layer.geom.at(place, frame_f);
-            let r = &layer.geom.rect;
-            let (lx, ly, lw, lh) = (x / PREVIEW_DENSITY, y / PREVIEW_DENSITY, r.w as f32 / PREVIEW_DENSITY, r.h as f32 / PREVIEW_DENSITY);
-            pictures.push(img(layer.image.clone()).absolute().left(px(lx)).top(px(ly)).w(px(lw)).h(px(lh)).into_any_element());
-            let (ow, oh) = (layer.geom.outer.2 / PREVIEW_DENSITY, layer.geom.outer.3 / PREVIEW_DENSITY);
-            let on = selected.as_deref() == Some(w.id.as_str());
-            let (grab_id, grab_place) = (w.id.clone(), w.place.clone());
-            boxes.push(
-                div()
-                    .id(SharedString::from(format!("dw-box-{}", w.id)))
-                    .absolute()
-                    .left(px(lx))
-                    .top(px(ly))
-                    .w(px(lw.max(DIM_8_PX)))
-                    .h(px(lh.max(DIM_8_PX)))
-                    .rounded(px(RADIUS_6_PX))
-                    .border_1()
-                    .border_color(if on { p.primary.hsla() } else { p.on_surface.with_alpha(BOX_ALPHA).hsla() })
-                    .when(on, |el| el.bg(p.primary.with_alpha(ALPHA_8).hsla()))
-                    .cursor_grab()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |_, e: &MouseDownEvent, _, cx| {
-                            let b = cx.global::<PageState>().bounds.get();
-                            let (px_, py_) = (f32::from(e.position.x - b.origin.x), f32::from(e.position.y - b.origin.y));
-                            let (ox, oy) = grab_place.origin((pw, ph), (ow, oh));
-                            let s = cx.global_mut::<PageState>();
-                            s.selected = Some(grab_id.clone());
-                            s.drag = Some(Drag { id: grab_id.clone(), grab: (px_ - ox, py_ - oy), size: (ow, oh), place: grab_place.clone() });
-                            cx.stop_propagation();
-                            cx.notify();
-                        }),
-                    )
-                    .into_any_element(),
-            );
+        for w in clock.into_iter().chain(&painted) {
+            let Some(layer) = s.layers.get(&w.id) else { continue };
+            let place = place_of(w);
+            let room = layer.hold.map_or_else(|| screen.plane(k), |(x, y)| screen.centered((x / PREVIEW_DENSITY, y / PREVIEW_DENSITY), k));
+            let (r, outer) = (&layer.geom.rect, layer.geom.outer);
+            let size = (outer.2 / PREVIEW_DENSITY, outer.3 / PREVIEW_DENSITY);
+            let (x, y) = room.at(&place, size);
+            let at = [x + (r.x as f32 - outer.0) / PREVIEW_DENSITY, y + (r.y as f32 - outer.1) / PREVIEW_DENSITY, r.w as f32 / PREVIEW_DENSITY, r.h as f32 / PREVIEW_DENSITY];
+            pictures.push(placed_at(img(layer.image.clone()), at).into_any_element());
+            boxes.push(self.widget_box(w, at, size, room, selected.as_deref() == Some(w.id.as_str()), p, cx));
         }
+        // Cards are live surfaces on the desktop; here each is a plate with
+        // its name, where and as large as it is there.
+        for (w, room, size) in &cards {
+            let (x, y) = room.at(&place_of(w), *size);
+            let at = [x, y, size.0, size.1];
+            pictures.push(card_plate(w, at, p, cx));
+            boxes.push(self.widget_box(w, at, *size, *room, selected.as_deref() == Some(w.id.as_str()), p, cx));
+        }
+        let name = screen.one_of_many().then(|| SharedString::from(screen.name.clone()));
+        cx.global_mut::<PageState>().screen = Some(screen);
         div()
             .id("dw-preview")
             .relative()
@@ -520,20 +561,51 @@ impl StudioView {
                 el.child(img(t).absolute().inset_0().object_fit(gpui::ObjectFit::Cover))
             })
             .children(pictures)
+            // Which of several displays this is.
+            .when_some(name, |el, name| {
+                el.child(
+                    div().absolute().left(px(SPACE_8_PX)).bottom(px(SPACE_8_PX)).px(px(SPACE_8_PX)).py(px(SPACE_3_PX)).rounded(px(RADIUS_6_PX)).bg(mandara_ui::glass::opaque(p.surface_container, p).with_alpha(CARD_ALPHA).hsla()).text_size(px(TEXT_10_5_PX)).text_color(p.on_surface.hsla()).child(name),
+                )
+            })
             .children(boxes)
             .on_mouse_move(cx.listener(move |_, e: &MouseMoveEvent, _, cx| {
                 // Only the picture moves: nothing is painted or written.
-                let Some(mut d) = cx.global::<PageState>().drag.clone() else { return;
-                };
-                let b = cx.global::<PageState>().bounds.get();
+                let s = cx.global_mut::<PageState>();
+                let b = s.bounds.get();
+                let Some(d) = s.drag.as_mut() else { return };
                 let left = f32::from(e.position.x - b.origin.x) - d.grab.0;
                 let top = f32::from(e.position.y - b.origin.y) - d.grab.1;
-                (d.place.x, d.place.y) = d.place.offset_for((pw, ph), d.size, (left, top));
-                cx.global_mut::<PageState>().drag = Some(d);
+                d.place = d.room.moved(&d.place, d.size, (left, top));
                 cx.notify();
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(move |_, _: &MouseUpEvent, _, cx| drop_drag(pw, ph, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(move |_, _: &MouseUpEvent, _, cx| drop_drag(pw, ph, cx)))
+            .on_mouse_up(MouseButton::Left, cx.listener(|_, _: &MouseUpEvent, _, cx| drop_drag(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|_, _: &MouseUpEvent, _, cx| drop_drag(cx)))
+            .into_any_element()
+    }
+
+    /// The outline of a widget on the preview at `at`, to select and drag it
+    /// by; `outer` is the box its place positions in `room`.
+    fn widget_box(&self, w: &DesktopWidget, at: [f32; 4], outer: (f32, f32), room: Room, on: bool, p: &MandaraPalette, cx: &Context<Self>) -> AnyElement {
+        let (grab_id, grab_place) = (w.id.clone(), w.place.clone());
+        placed_at(div().id(SharedString::from(format!("dw-box-{}", w.id))), [at[0], at[1], at[2].max(DIM_8_PX), at[3].max(DIM_8_PX)])
+            .rounded(px(RADIUS_6_PX))
+            .border_1()
+            .border_color(if on { p.primary.hsla() } else { p.on_surface.with_alpha(BOX_ALPHA).hsla() })
+            .when(on, |el| el.bg(p.primary.with_alpha(ALPHA_8).hsla()))
+            .cursor_grab()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_, e: &MouseDownEvent, _, cx| {
+                    let b = cx.global::<PageState>().bounds.get();
+                    let (px_, py_) = (f32::from(e.position.x - b.origin.x), f32::from(e.position.y - b.origin.y));
+                    let (ox, oy) = room.at(&grab_place, outer);
+                    let s = cx.global_mut::<PageState>();
+                    s.selected = Some(grab_id.clone());
+                    s.drag = Some(Drag { id: grab_id.clone(), grab: (px_ - ox, py_ - oy), size: outer, place: grab_place.clone(), room });
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
             .into_any_element()
     }
 
@@ -2088,23 +2160,33 @@ fn choice_row_of(p: &MandaraPalette, label: &str, items: Vec<ChoiceItem>, cx: &C
 
 /// Ends a drag: the widget re-anchors to the anchor nearest its centre,
 /// keeps its place, and the config is written (once).
-fn drop_drag(pw: f32, ph: f32, cx: &mut Context<StudioView>) {
-    let Some(d) = cx.global_mut::<PageState>().drag.take() else { return;
-    };
-    let place = d.place.clone();
-    edit(cx, &d.id, move |w| {
-        let (left, top) = place.origin((pw, ph), d.size);
-        let (cx_f, cy_f) = ((left + d.size.0 / 2.0) / pw, (top + d.size.1 / 2.0) / ph);
-        let pick = |f: f32| {
-            if f < 1.0 / 3.0 { 0 } else if f > 2.0 / 3.0 { 2 } else { 1
-            }
-        };
-        w.place.anchor = Anchor::ALL[pick(cy_f) * 3 + pick(cx_f)];
-        let (x, y) = w.place.offset_for((pw, ph), d.size, (left, top));
-        w.place.x = x;
-        w.place.y = y;
-    });
+fn drop_drag(cx: &mut Context<StudioView>) {
+    let Some(d) = cx.global_mut::<PageState>().drag.take() else { return };
+    let to = d.room.settled(&d.place, d.size);
+    edit(cx, &d.id, move |w| (w.place.anchor, w.place.x, w.place.y) = (to.anchor, to.x, to.y));
     cx.notify();
+}
+
+/// `el` at `at` (`x, y, w, h`) on the preview.
+fn placed_at<E: Styled>(el: E, at: [f32; 4]) -> E {
+    el.absolute().left(px(at[0])).top(px(at[1])).w(px(at[2])).h(px(at[3]))
+}
+
+/// A card on the preview: its plate, with its icon and, where there is
+/// room, its name.
+fn card_plate(w: &DesktopWidget, at: [f32; 4], p: &MandaraPalette, cx: &gpui::App) -> AnyElement {
+    placed_at(div(), at)
+        .rounded(px(RADIUS_6_PX))
+        .overflow_hidden()
+        .bg(mandara_ui::glass::opaque(p.surface_container, p).with_alpha(CARD_ALPHA).hsla())
+        .row()
+        .items_center()
+        .justify_center()
+        .gap(px(SPACE_6_PX))
+        .px(px(SPACE_6_PX))
+        .child(mandara_ui::icons::icon(dp::label(w).1, ICON_12_PX, p.on_surface_variant))
+        .when(at[2] >= CARD_NAMED_W_PX, |el| el.child(div().min_w(px(0.0)).truncate().text_size(px(TEXT_10_5_PX)).text_color(p.on_surface.hsla()).child(widget_label(w, cx))))
+        .into_any_element()
 }
 
 fn edit_field(id: &str, f: impl Fn(&mut DesktopWidget, String) + 'static) -> impl Fn(&mut ShellConfig, String) + 'static {
