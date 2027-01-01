@@ -61,18 +61,23 @@ pub fn layout(w: f32, h: f32, cfg: &WallpaperConfig) -> ClockLayout {
 /// edge pins it to that edge instead.
 pub fn layout_in(w: f32, h: f32, cfg: &WallpaperConfig, safe: Insets) -> ClockLayout {
     let mut l = placed(w, h, cfg);
-    let (dx0, dy0, dx1, dy1) = digit_box(&l, cfg.clock_style);
-    let (x0, y0, x1, y1) = if cfg.show_date {
-        let (px0, _, px1, py1) = pill_box(&l);
-        (dx0.min(px0), dy0, dx1.max(px1), dy1.max(py1))
-    } else {
-        (dx0, dy0, dx1, dy1)
-    };
+    let (x0, y0, x1, y1) = clock_box(&l, cfg);
     let dx = shift_into(x0, x1, safe.left, w - safe.right);
     let dy = shift_into(y0, y1, safe.top, h - safe.bottom);
     l.center = (l.center.0 + dx, l.center.1 + dy);
     l.pill_top += dy;
     l
+}
+
+/// The digits' box, and the date pill's with it: what [`layout_in`] keeps
+/// clear of the edges.
+pub fn clock_box(l: &ClockLayout, cfg: &WallpaperConfig) -> (f32, f32, f32, f32) {
+    let (x0, y0, x1, y1) = digit_box(l, cfg.clock_style);
+    if !cfg.show_date {
+        return (x0, y0, x1, y1);
+    }
+    let (px0, _, px1, py1) = pill_box(l);
+    (x0.min(px0), y0, x1.max(px1), y1.max(py1))
 }
 
 /// How far the span `a..b` must move to lie inside `lo..hi` (centred on it

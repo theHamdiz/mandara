@@ -3181,7 +3181,10 @@ pub struct DepthPicture {
     pub image: image::RgbaImage,
     /// Where it lies on the preview, its pixels.
     pub rect: Rect,
-    /// The point its place puts on the display, from `rect`'s corner.
+    /// The box its place keeps clear of the edges (`x, y, w, h`), there too:
+    /// without the picture's own margins.
+    pub outer: (f32, f32, f32, f32),
+    /// The point its place puts on the display, from `outer`'s corner.
     pub hold: (f32, f32),
 }
 
@@ -3221,8 +3224,10 @@ pub fn depth_preview(cfg: &mandara_config::ShellConfig, on: &DepthPreview<'_>, f
     if let Some(pill) = geo.pill {
         lay(pill, &mut |plane| paint::paint_pill(plane, text, &geo, &input))?;
     }
-    let hold = (geo.layout.center.0 * geo.scale - rect.x as f32, geo.layout.center.1 * geo.scale - rect.y as f32);
-    Some(DepthPicture { image: widgets::straight(all)?, rect, hold })
+    let (x0, y0, x1, y1) = desktop::clock_box(&geo.layout, w);
+    let s = geo.scale;
+    let hold = ((geo.layout.center.0 - x0) * s, (geo.layout.center.1 - y0) * s);
+    Some(DepthPicture { image: widgets::straight(all)?, rect, outer: (x0 * s, y0 * s, (x1 - x0) * s, (y1 - y0) * s), hold })
 }
 
 /// The depth clock's planes (glow, digits, date pill); returns its

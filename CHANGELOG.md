@@ -69,6 +69,18 @@ one.
 - **Whole messages in Studio.** A long answer from a tool, a compiler say, is no
   longer cut after a few lines.
 
+### Fixed
+
+- **Studio's desktop widget preview matches your display.** It has the shape of
+  your own display instead of always 16:9, keeps clear of your bars as the
+  desktop does, and shows cards such as Now playing where they stand, so you can
+  move them there too. A widget dropped on the preview now lands in that place
+  on the desktop. With several displays, it shows the one the selected widget is
+  on. Thanks to @fouc3.
+- **Moving the depth clock by command works at once.** Setting the desktop's
+  widgets with `mandara msg config set` left the large clock where it was until
+  the next start.
+
 ### Under the hood
 
 - Windows that show the same large picture share one copy of it in video memory.
@@ -103,12 +115,6 @@ instead of a terminal, and a display's adaptive sync stays the way you set it.
 
 ### Fixed
 
-- **Studio's desktop widget preview matches your display.** It has the shape of
-  your own display instead of always 16:9, keeps clear of your bars as the
-  desktop does, and shows cards such as Now playing where they stand, so you can
-  move them there too. A widget dropped on the preview now lands in that place
-  on the desktop. With several displays, it shows the one the selected widget is
-  on. Thanks to @fouc3.
 - **The volume no longer jumps back on Plasma.** Plasma's volume keys stop at
   100 %, and pressing one at 130 % threw the volume down to 100 %. Mandara now
   keeps to Plasma's own ceiling. For more, turn on *Raise maximum volume* at the

@@ -108,7 +108,7 @@ struct Layer {
     key: u64,
     image: Arc<RenderImage>,
     geom: PreviewLayer,
-    /// The depth clock: the point of it its place puts on the display.
+    /// The depth clock: the point of its box its place puts on the display.
     hold: Option<(f32, f32)>,
 }
 
@@ -139,6 +139,9 @@ struct PageState {
     tone_aspect: f32,
     thumb_failed: Option<PathBuf>,
     thumb_loading: bool,
+    /// The wallpaper the preview wants now; one that loaded for another
+    /// display isn't kept.
+    thumb_wanted: Option<PathBuf>,
     /// The font picker of the selected widget's own font.
     font_select: Option<(String, Entity<FontSelect>)>,
     /// The room the editor's choices get beside their labels and under
@@ -384,7 +387,12 @@ impl StudioView {
     fn load_thumb(&mut self, cfg: &ShellConfig, display: &str, cx: &mut Context<Self>) {
         let w = &cfg.wallpaper;
         let wall = mandara_config::desktop::effective_wallpaper(w.path.as_ref(), &w.variants, Some(display).filter(|name| !name.is_empty()), cfg.theme.mode.is_dark());
-        let s = cx.global::<PageState>();
+        let s = cx.global_mut::<PageState>();
+        s.thumb_wanted.clone_from(&wall);
+        if wall.is_none() || s.thumb_failed == wall {
+            // Never another display's picture, nor the colors of one.
+            (s.thumb, s.tone_whole, s.tone) = (None, None, None);
+        }
         let Some(path) = wall else { return };
         let have = s.thumb.as_ref().is_some_and(|(w, _)| *w == path);
         if have || s.thumb_loading || s.thumb_failed.as_ref() == Some(&path) {
@@ -402,6 +410,7 @@ impl StudioView {
                 let s = cx.global_mut::<PageState>();
                 s.thumb_loading = false;
                 match thumb {
+                    _ if s.thumb_wanted.as_ref() != Some(&path) => {}
                     Some(t) => (s.thumb, s.tone_whole, s.tone) = (Some((path, t)), tone, None),
                     None => s.thumb_failed = Some(path),
                 }
@@ -472,8 +481,7 @@ impl StudioView {
                 let s = cx.global_mut::<PageState>();
                 (s.painter, s.tone) = (Some(text), tone);
                 let old = match made {
-                    Some(DepthPicture { image, rect, hold }) => {
-                        let outer = (rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);
+                    Some(DepthPicture { image, rect, outer, hold }) => {
                         s.layers.insert(w.id.clone(), Layer { key: k, image: render_image(image), geom: PreviewLayer { rect, outer, safe }, hold: Some(hold) })
                     }
                     None => s.layers.remove(&w.id),

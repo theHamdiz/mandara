@@ -68,7 +68,7 @@ impl Screen {
     }
 
     /// The room of the depth clock on that picture: its place puts the point
-    /// `hold` of its picture on the display.
+    /// `hold` of its box on the display.
     pub fn centered(&self, hold: (f32, f32), k: f32) -> Room {
         Room { frame: (self.size.0 * k, self.size.1 * k), stand: Stand::Centered { safe: self.safe.scaled(k), hold } }
     }
@@ -247,6 +247,27 @@ mod tests {
             near(desktop.at(&place, size), (1200.0, 700.0));
             let (fx, fy) = place.anchor.fraction();
             near(((fx + place.x) * 1706.0, (fy + place.y) * 1066.0), (1350.0, 790.0));
+        }
+    }
+
+    #[test]
+    fn the_depth_clock_stands_where_the_desktop_puts_it() {
+        use mandara_config::{ClockStyle, WallpaperConfig};
+        use mandara_ui::desktop::{clock_box, layout_in};
+        let mut screen = screen((1920.0, 1080.0));
+        screen.safe.top = 80.0;
+        let k = 1.0 / 3.0;
+        for clock_style in [ClockStyle::Stacked, ClockStyle::Classic, ClockStyle::Arabic] {
+            for show_date in [false, true] {
+                for (clock_x, clock_y) in [(0.5, 0.5), (0.5, 0.0), (0.0, 1.0), (1.0, 0.2), (0.3, 0.9)] {
+                    let cfg = WallpaperConfig { clock_style, show_date, clock_x, clock_y, ..WallpaperConfig::default() };
+                    let layout = layout_in(1920.0, 1080.0, &cfg, screen.safe);
+                    let (x0, y0, x1, y1) = clock_box(&layout, &cfg);
+                    let hold = ((layout.center.0 - x0) * k, (layout.center.1 - y0) * k);
+                    let place = Placement { anchor: Anchor::TopLeft, x: clock_x, y: clock_y, ..Placement::default() };
+                    near(screen.centered(hold, k).at(&place, ((x1 - x0) * k, (y1 - y0) * k)), (x0 * k, y0 * k));
+                }
+            }
         }
     }
 
