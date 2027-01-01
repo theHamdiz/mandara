@@ -127,6 +127,12 @@ impl PoolEntry {
     }
 }
 
+pub(super) struct WrongCommand {
+    pub button: String,
+    pub typed: String,
+    pub why: &'static str,
+}
+
 /// Every plugin of the registry, sorted by name, with a stamp of what it
 /// was built from (the plugins and the language).
 #[derive(Default)]
@@ -135,16 +141,13 @@ pub(crate) struct PoolIndex {
     pub entries: Vec<PoolEntry>,
 }
 
-/// A cheap fingerprint of the registry's plugins and the language (no
-/// allocation: it runs every frame the designer is shown).
+/// A cheap fingerprint of the registry and the language, whose words the
+/// index holds (it runs every frame the designer is shown). Every change to a
+/// plugin or to a button of your own registers it anew.
 fn stamp(registry: &PluginRegistry) -> u64 {
     let mut h = std::hash::DefaultHasher::new();
     mandara_i18n::language().code().hash(&mut h);
-    for m in registry.placeable() {
-        m.id.hash(&mut h);
-        m.name.hash(&mut h);
-        m.version.hash(&mut h);
-    }
+    registry.generation.hash(&mut h);
     h.finish()
 }
 
@@ -307,6 +310,8 @@ pub struct Designer {
     pub(super) button: Option<String>,
     /// The page goes to its editor once that is laid out.
     pub(super) show_button: bool,
+    /// A button's command that can't be run as typed, and why.
+    pub(super) wrong_command: Option<WrongCommand>,
 }
 
 // ── Layout ───────────────────────────────────────────────────────────────

@@ -107,7 +107,7 @@ pub fn open_edge(output: &str, which: usize, cx: &mut App) {
 }
 
 /// Opens `rows` as a menu under the bar item just clicked in `window` (a
-/// bar), beside that bar.
+/// bar), beside the bars of that edge.
 pub(crate) fn open_from_chip(rows: Vec<BarMenuItem>, window: &Window, cx: &mut App) {
     let Some(output) = crate::outputs::output_of(window, cx).or_else(|| crate::outputs::focused_monitor(cx)) else {
         return;
@@ -120,10 +120,15 @@ pub(crate) fn open_from_chip(rows: Vec<BarMenuItem>, window: &Window, cx: &mut A
     let at = on_output((f32::from(pointer.x), f32::from(pointer.y)), (f32::from(bar.width), f32::from(bar.height)), size, position);
     let live = crate::bar::gaps::Live::on(&cfg, &output, cx);
     let depth = crate::bar::layout::exclusive_zone;
-    let mut at = beside(at, depth(&live.main_metrics(&cfg, 1.0)), size, position);
+    let radius_scale = 1.0; // (Corners take no room.)
+    let bars = cfg.bars_on_output(&output).map(|(id, bar)| {
+        let zone = if Some(id) == cfg.bars.primary_id() { live.main_metrics(&cfg, radius_scale) } else { live.metrics_of(&cfg, id, bar, false, radius_scale) };
+        (bar.position, depth(&zone), if crate::bar::autohide::reserves(bar) { bar.window_gap() } else { -depth(&zone) })
+    });
+    let mut at = reaches(bars).into_iter().fold(at, |at, (edge, depth)| beside(at, depth, size, edge));
     for (right, edge) in [(false, mandara_config::BarPosition::Left), (true, mandara_config::BarPosition::Right)] {
         if cfg.side_bar_on(right) {
-            at = beside(at, depth(&live.side_metrics(&cfg, right, 1.0)), size, edge);
+            at = beside(at, depth(&live.side_metrics(&cfg, right, radius_scale)), size, edge);
         }
     }
     let vertical = cfg.bar().position.is_vertical();
@@ -138,6 +143,21 @@ fn on_output(at: (f32, f32), bar: (f32, f32), output: (f32, f32), position: mand
         mandara_config::BarPosition::Right => (at.0 + output.0 - bar.0, at.1),
         _ => at,
     }
+}
+
+/// How far the bars reach in from each edge: `bars` are their edge, their
+/// depth and what lies between them and the next one, from the edge inwards.
+/// One that reserves nothing leaves its own room to the next one too.
+fn reaches(bars: impl Iterator<Item = (mandara_config::BarPosition, f32, f32)>) -> [(mandara_config::BarPosition, f32); 4] {
+    use mandara_config::BarPosition::{Bottom, Left, Right, Top};
+    let mut edges = [Top, Bottom, Left, Right].map(|edge| (edge, 0.0, 0.0));
+    for (edge, depth, gap) in bars {
+        for (_, used, reach) in edges.iter_mut().filter(|(e, ..)| *e == edge) {
+            *reach = (*used + depth).max(*reach);
+            *used += depth + gap;
+        }
+    }
+    edges.map(|(edge, _, reach)| (edge, reach))
 }
 
 /// `at`, moved out of a bar that takes `depth` of the output's edge, so that
@@ -520,6 +540,14 @@ mod tests {
         for edge in [Top, Bottom, Left, Right] {
             assert_eq!(beside((900.0, 500.0), 48.0, screen, edge), (900.0, 500.0), "a bar elsewhere leaves it");
         }
+        // Two bars at the top, a gap between them, and an extra one at the left.
+        let stacked = reaches([(Top, 30.0, 4.0), (Left, 48.0, 0.0), (Top, 20.0, 4.0)].into_iter());
+        assert_eq!(stacked, [(Top, 54.0), (Bottom, 0.0), (Left, 48.0), (Right, 0.0)]);
+        // One that hides lies over the next one.
+        assert_eq!(reaches([(Top, 30.0, -30.0), (Top, 20.0, 4.0)].into_iter())[0], (Top, 30.0));
+        let at = |from| stacked.into_iter().fold(from, |at, (edge, depth)| beside(at, depth, screen, edge));
+        assert_eq!(at((900.0, 40.0)), (900.0, 54.0));
+        assert_eq!(at((20.0, 400.0)).0 - half, 48.0 + EDGE);
     }
 
     #[test]

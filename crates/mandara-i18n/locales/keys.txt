@@ -1229,6 +1229,7 @@ Bold ink, paper panels and playful rounded controls.
 Bold palace red: a framed spectrum box, a large clock and calligraphy.
 Bold tonal
 Bold, italic and links in notification text
+Book
 Book {book}, hadith {n}
 Book {n}
 Bookmark
@@ -1270,6 +1271,7 @@ Bounce only while music plays
 Bouncy
 Box
 Box shape
+Branch
 Break every
 Break's over
 Breath period
@@ -3693,6 +3695,7 @@ Health checks with repairs, downloads, caches and backups
 Health checks, downloads, caches and backups
 Heap & buffers
 Hear about desktop changes
+Heart
 Heavier springs move more slowly
 Heavy
 Heavy and gentle: surfaces glide in on a slant, content trailing like a sail
@@ -4655,6 +4658,7 @@ Light / dark
 Light and dark, colors, style, ink and icons
 Light angle
 Light appearance
+Light bulb
 Light cell height
 Light cell spacing
 Light cell width
@@ -4671,6 +4675,7 @@ Light, natural and pleasant: a few physical sounds over freedesktop
 Lighten a burden, cover a fault, help a brother or sister through.
 Lighthouse sweep
 Lightness
+Lightning
 Like my wallpaper
 Limestone
 Limine has no theme folders: it takes colours, a branding line and a wallpaper. Pick a Mandara theme to dress it in.
@@ -5223,6 +5228,7 @@ Meridian
 Meridian draws a hairline underline instead of a box.
 Meridian has no profile picture.
 Mesh gradient
+Message
 Message to send
 Messages
 Metaphysics, Book I
@@ -6499,6 +6505,7 @@ PNG / JPEG / WebP file
 PNG file to write
 PNG, JPEG or WebP. It's cropped to a square and saved at 256 × 256.
 PROCESS
+Package
 Package: installed system-wide by your package manager, for every user.
 Package: {package}
 Packages for the next boot

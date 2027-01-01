@@ -69,8 +69,9 @@ impl MainMenuConfig {
         for item in &self.tiles {
             let usable = match item.id {
                 BarMenuItemId::Custom => {
-                    programs += 1;
-                    programs <= MAX_PROGRAMS && item.check().is_ok()
+                    let fits = programs < MAX_PROGRAMS && item.check().is_ok();
+                    programs += usize::from(fits);
+                    fits
                 }
                 id => TILES.contains(&id) && !rows.iter().any(|row| row.id == id),
             };
@@ -177,6 +178,10 @@ mod tests {
         menu.remove(TILES.len());
         assert!(menu.has_room());
         assert_eq!(menu.rows()[TILES.len()].label, "P1");
+        // One that can't run takes no place of theirs.
+        menu.add(program("Last"));
+        menu.tiles.insert(0, BarMenuItem { label: String::new(), ..program("Broken") });
+        assert_eq!(menu.rows().iter().filter(|row| row.id == BarMenuItemId::Custom).count(), MAX_PROGRAMS);
     }
 
     #[test]

@@ -2,21 +2,26 @@
 //! under the items of a bar, and placed on it like any other item.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, IntoElement, ParentElement, SharedString,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, px,
 };
 use mandara_config::ShellConfig;
 use mandara_config::bar_buttons::{self, BarButton, MAX_BUTTONS};
 use mandara_config::bar_menu::{BarMenuItem, BarMenuItemId, ranges::MAX_CUSTOM};
+use mandara_config::desktop_menu::split_argv;
 use mandara_i18n::t;
 use mandara_plugins::PluginManifest;
 use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::state::update_config;
+use mandara_ui::text_field::TextField;
 use std::rc::Rc;
 
+use super::super::plugin_pool::WrongCommand;
 use super::super::{StudioView, designer, grouped, keyboard, plugin_icon, plugin_tile};
-use super::menus::{custom_form, item_label, item_rows, menu_button, room, small_button};
+use super::BarsTab;
+use super::menus::{custom_error, custom_form, item_label, item_rows, menu_button, room, small_button};
 use crate::tokens::*;
 
 const NEW_NAME: &str = "bar-button-new-name";
@@ -96,6 +101,7 @@ impl StudioView {
             .trailing(
                 small_button(format!("bar-{id}-edit"), if open { "check" } else { "pencil" }, if open { t("Done") } else { t("Edit") }, false, true, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.designer.button = if open { None } else { Some(edit.clone()) };
+                    this.designer.wrong_command = None;
                     cx.notify();
                 })),
             )
@@ -105,20 +111,15 @@ impl StudioView {
     /// What a button is made of, under its row.
     fn bar_button_fields(&mut self, n: usize, id: &str, button: &BarButton, p: &MandaraPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let stack = self.stack_rows;
-        let field = |el: gpui::Entity<mandara_ui::text_field::TextField>| div().w(px(DIM_280_PX)).max_w_full().child(el);
+        let field = |el: Entity<TextField>| div().w(px(DIM_280_PX)).max_w_full().child(el);
         let name_id = id.to_string();
         let name = self.list_field(format!("bar-button-name-{id}"), &button.name, t("Name, e.g. Files"), Rc::new(move |c, value| {
             if let Some(button) = c.bar_buttons.get_mut(&name_id) {
                 button.name = value;
             }
         }), cx);
-        let line_id = id.to_string();
-        let line = self.list_field(format!("bar-button-command-{id}"), &button.command_line(), "nautilus --new-window", Rc::new(move |c, value| {
-            // (With a quote still open, what it ran before stays.)
-            if let (Some(button), Ok(command)) = (c.bar_buttons.get_mut(&line_id), mandara_config::desktop_menu::split_argv(&value)) {
-                button.command = command;
-            }
-        }), cx);
+        let line = self.bar_button_command(id, button, cx);
+        let wrong = self.designer.wrong_command.as_ref().filter(|wrong| wrong.button == id).map(|wrong| wrong.why);
         let named = button.show_name;
         let icon_id = id.to_string();
         let icons = super::super::desktop_page::icon_choices("bar-button-icon", mandara_ui::bar_buttons::icon_of(button), p, cx, move |_, icon, cx| {
@@ -144,6 +145,7 @@ impl StudioView {
             grouped::row(None, t("Icon")).trailing(icons).render(true, SharedString::default(), p),
             grouped::row(None, t("Program")).caption(t("What a click runs while the menu below is empty.")).trailing(field(line)).render(stack, SharedString::default(), p),
         ];
+        rows.extend(wrong.map(|why| div().px(px(GROUP_ROW_PAD_X_PX)).pb(px(SPACE_12_PX)).child(notice(Level::Error, why).draw(p)).into_any_element()));
         rows.extend(item_rows(
             "bar-button-item",
             &button.items,
@@ -176,8 +178,47 @@ impl StudioView {
         rows
     }
 
+    /// The field for what button `id` runs. A command that can't be taken
+    /// apart stays in it, with the reason under it, and what the button ran
+    /// before stays too.
+    fn bar_button_command(&mut self, id: &str, button: &BarButton, cx: &mut Context<Self>) -> Entity<TextField> {
+        let wrong = self.designer.wrong_command.as_ref().filter(|wrong| wrong.button == id);
+        let shown = wrong.map_or_else(|| button.command_line(), |wrong| wrong.typed.clone());
+        let key = format!("bar-button-command-{id}");
+        if let Some(field) = self.list_fields.get(&key) {
+            field.update(cx, |field, _| field.sync(&shown));
+            return field.clone();
+        }
+        let (view, id) = (cx.entity().downgrade(), id.to_string());
+        let field = cx.new(|cx| {
+            TextField::new(shown, "nautilus --new-window", false, Rc::new(move |typed, _, cx| {
+                let wrong = match split_argv(&typed) {
+                    Ok(command) => {
+                        let id = id.clone();
+                        update_config(cx, move |c| {
+                            if let Some(button) = c.bar_buttons.get_mut(&id) {
+                                button.command = command;
+                            }
+                        });
+                        None
+                    }
+                    Err(error) => Some(WrongCommand { button: id.clone(), typed, why: custom_error(error) }),
+                };
+                let _ = view.update(cx, |this, cx| {
+                    this.designer.wrong_command = wrong;
+                    cx.notify();
+                });
+            }), cx)
+        });
+        self.list_fields.insert(key, field.clone());
+        field
+    }
+
     /// Opens the editor of button `id`, further down the page, and goes there.
     pub(crate) fn edit_bar_button(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.bars_tab != BarsTab::Items {
+            self.show_bars_tab(BarsTab::Items, cx);
+        }
         self.designer.button = Some(id.to_owned());
         self.designer.show_button = true;
         cx.notify();
@@ -187,12 +228,21 @@ impl StudioView {
     pub(crate) fn delete_bar_button(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.designer.button.as_deref() == Some(id) {
             self.designer.button = None;
+            self.designer.wrong_command = None;
         }
         for field in ["name", "command"] {
             self.list_fields.remove(&format!("bar-button-{field}-{id}"));
         }
+        // A plugin with the same id is what the bars hold: it stays there.
+        let placed = own(id, cx).is_some();
         let id = id.to_string();
-        update_config(cx, move |c| bar_buttons::remove(c, &id));
+        update_config(cx, move |c| {
+            if placed {
+                bar_buttons::remove(c, &id);
+            } else {
+                c.bar_buttons.remove(&id);
+            }
+        });
         cx.notify();
     }
 }

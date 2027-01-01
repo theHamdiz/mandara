@@ -92,7 +92,24 @@ impl super::page_tabs::PageTab for DesktopTab {
 }
 
 /// Icons offered for a custom item (none of them the AI sparkles).
-const CUSTOM_ICONS: [&str; 16] = ["terminal", "folder", "globe", "music", "camera", "note", "book", "package", "download", "search", "home", "git-branch", "heart", "message", "lightbulb", "zap"];
+const CUSTOM_ICONS: [(&str, &str); 16] = [
+    ("terminal", tk("Terminal")),
+    ("folder", tk("Folder")),
+    ("globe", tk("Internet")),
+    ("music", tk("Music")),
+    ("camera", tk("Camera")),
+    ("note", tk("Note")),
+    ("book", tk("Book")),
+    ("package", tk("Package")),
+    ("download", tk("Download")),
+    ("search", tk("Search")),
+    ("home", tk("Home")),
+    ("git-branch", tk("Branch")),
+    ("heart", tk("Heart")),
+    ("message", tk("Message")),
+    ("lightbulb", tk("Light bulb")),
+    ("zap", tk("Lightning")),
+];
 /// Text inputs of the "Add an item" form.
 const LABEL_INPUT: &str = "desktop-menu-custom-label";
 const COMMAND_INPUT: &str = "desktop-menu-custom-command";
@@ -203,7 +220,7 @@ pub(super) fn icon_choices(
     pick: impl Fn(&mut StudioView, &'static str, &mut Context<StudioView>) + Clone + 'static,
 ) -> gpui::Div {
     let mut icons = div().row().flex_wrap().gap(px(SPACE_4_PX));
-    for g in CUSTOM_ICONS {
+    for (g, name) in CUSTOM_ICONS {
         let on = g == chosen;
         let pick = pick.clone();
         icons = icons.child(
@@ -214,6 +231,9 @@ pub(super) fn icon_choices(
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .role(gpui::Role::RadioButton)
+                .aria_selected(on)
+                .aria_label(t(name))
                 .bg(if on { p.primary.with_alpha(ALPHA_16) } else { p.on_surface.with_alpha(ALPHA_5) }.hsla())
                 .when(on, |el| el.border_1().border_color(p.primary.with_alpha(ALPHA_55).hsla()))
                 .hover(|s| s.bg(p.primary.with_alpha(ALPHA_12).hsla()))
@@ -474,7 +494,7 @@ impl StudioView {
     /// "Add an item": a name, an icon and a program with its arguments.
     fn custom_item_form(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let full = cfg.desktop.menu.custom_count() >= ranges::MAX_CUSTOM;
-        let chosen = st(cx).icon.unwrap_or(CUSTOM_ICONS[0]);
+        let chosen = st(cx).icon.unwrap_or(CUSTOM_ICONS[0].0);
         let name = super::form::input(LABEL_INPUT, t("Name, e.g. Files"), false, cx);
         let command = super::form::input(COMMAND_INPUT, t("Program and arguments, e.g. nautilus --new-window"), false, cx);
         let icons = icon_choices("desktop-menu-icon", chosen, p, cx, |_, g, cx| {
@@ -484,7 +504,7 @@ impl StudioView {
         let add = button("desktop-menu-add", "plus", if full { t("The menu has its most custom items") } else { t("Add item") }, !full, p).when(!full, |el| {
             el.on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                 let (label, line) = (super::form::value(LABEL_INPUT, cx), super::form::value(COMMAND_INPUT, cx));
-                let icon = st(cx).icon.unwrap_or(CUSTOM_ICONS[0]);
+                let icon = st(cx).icon.unwrap_or(CUSTOM_ICONS[0].0);
                 match MenuItem::custom(&label, icon, &line) {
                     Ok(item) => {
                         update_config(cx, move |c| {
@@ -539,6 +559,6 @@ mod tests {
         for e in [CustomError::NoLabel, CustomError::LongLabel, CustomError::NoCommand, CustomError::TooManyArgs, CustomError::LongArg, CustomError::Nul, CustomError::Unclosed] {
             assert!(!custom_error(e).is_empty());
         }
-        assert!(CUSTOM_ICONS.iter().all(|g| mandara_ui::icons::ICON_NAMES.contains(g) && !g.contains("spark")), "bundled icons, no AI sparkles");
+        assert!(CUSTOM_ICONS.iter().all(|(g, _)| mandara_ui::icons::ICON_NAMES.contains(g) && !g.contains("spark")), "bundled icons, no AI sparkles");
     }
 }

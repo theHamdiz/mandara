@@ -91,7 +91,8 @@ pub fn add(buttons: &mut BarButtons, button: BarButton) -> Option<String> {
     Some(id)
 }
 
-/// Removes button `id` and its places on every bar and sidebar.
+/// Removes button `id` and its places on every bar and sidebar. (One that
+/// shares its id with a plugin has none: what is placed is the plugin.)
 pub fn remove(config: &mut ShellConfig, id: &str) {
     if config.bar_buttons.remove(id).is_none() {
         return;

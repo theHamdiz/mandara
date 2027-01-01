@@ -482,9 +482,12 @@ impl Tiles {
     }
 }
 
-/// Tiles side by side: a fourth once three would need a fifth row.
+/// Rows of tiles that fit the page, which is as tall as the menu's rail.
+const APPS_MAX_ROWS: usize = 4;
+
+/// Tiles side by side: a fourth once three would need more rows than fit.
 fn per_row(tiles: usize) -> usize {
-    if tiles > TILES_PER_ROW * 4 { TILES_PER_ROW + 1 } else { TILES_PER_ROW }
+    if tiles > TILES_PER_ROW * APPS_MAX_ROWS { TILES_PER_ROW + 1 } else { TILES_PER_ROW }
 }
 
 const LOOK: &[Action] = &[
@@ -1364,7 +1367,7 @@ fn tiles(
         for (c, a) in chunk.iter().enumerate() {
             let id = ("menu-tile", r * columns + c);
             if crate::m3::on() {
-                row = row.child(material::action(id, a, palette).on_click(a.clicked()));
+                row = row.child(material::action(id, a, actions.len().div_ceil(columns) == APPS_MAX_ROWS, palette).on_click(a.clicked()));
                 continue;
             }
             let tile = div()
@@ -2163,7 +2166,7 @@ mod tests {
         let keys: std::collections::HashSet<_> = now.iter().map(MenuTile::key).collect();
         assert_eq!(keys.len(), now.len(), "each has its own glow");
         for count in 1..=main_menu::TILES.len() + main_menu::MAX_PROGRAMS + 1 {
-            assert!(count.div_ceil(per_row(count)) <= 4, "{count}: four rows fit");
+            assert!(count.div_ceil(per_row(count)) <= APPS_MAX_ROWS, "{count}: the rows fit");
         }
     }
 

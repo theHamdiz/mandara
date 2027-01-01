@@ -107,11 +107,26 @@ impl BarConfig {
         }
     }
 
-    /// Changes how `id` is drawn; what is as the bar has it is not kept.
-    pub fn edit_item_look(&mut self, id: &str, change: impl FnOnce(&mut ItemLook)) {
-        let mut look = ItemLook { capsule: self.item_capsule_choice(id), ..self.item_look(id) };
-        change(&mut look);
+    /// Gives item `id` the capsule `capsule`.
+    pub fn set_item_capsule(&mut self, id: &str, capsule: ItemCapsule) {
         self.item_capsule.retain(|c| c != id);
+        self.keep_item_look(id, ItemLook { capsule, ..self.item_look(id) });
+    }
+
+    /// Draws item `id`'s icon at `icon_scale` times the bar's size; its
+    /// capsule stays as it is.
+    pub fn set_item_icon_scale(&mut self, id: &str, icon_scale: f32) {
+        self.keep_item_look(id, ItemLook { icon_scale, ..self.item_look(id) });
+    }
+
+    /// Draws item `id` as the bar has it.
+    pub fn reset_item_look(&mut self, id: &str) {
+        self.item_capsule.retain(|c| c != id);
+        self.item_looks.remove(id);
+    }
+
+    /// What is as the bar has it is not written down.
+    fn keep_item_look(&mut self, id: &str, look: ItemLook) {
         if look == ItemLook::default() {
             self.item_looks.remove(id);
         } else {
@@ -127,14 +142,14 @@ mod tests {
     #[test]
     fn one_item_differs_and_leaves_nothing_behind() {
         let mut bar = BarConfig::default();
-        bar.edit_item_look("clock", |look| look.capsule = ItemCapsule::Accent);
+        bar.set_item_capsule("clock", ItemCapsule::Accent);
         assert!(bar.item_has_capsule("clock") && !bar.item_has_capsule("media") && bar.single_capsules());
         bar.item_capsules = true;
-        bar.edit_item_look("clock", |look| look.capsule = ItemCapsule::None);
+        bar.set_item_capsule("clock", ItemCapsule::None);
         assert!(!bar.item_has_capsule("clock") && bar.item_has_capsule("media") && !bar.single_capsules());
-        bar.edit_item_look("clock", |look| look.icon_scale = 1.2);
+        bar.set_item_icon_scale("clock", 1.2);
         assert_eq!(bar.item_look("clock"), ItemLook { capsule: ItemCapsule::None, icon_scale: 1.2 });
-        bar.edit_item_look("clock", |look| *look = ItemLook::default());
+        bar.reset_item_look("clock");
         assert_eq!(bar, BarConfig { item_capsules: true, ..BarConfig::default() });
     }
 
@@ -142,9 +157,11 @@ mod tests {
     fn a_capsule_switched_on_before_keeps_its_colour() {
         let mut bar = BarConfig { item_capsule: vec!["clock".into()], capsule_fill: BarCapsuleFill::Container, ..BarConfig::default() };
         assert_eq!(bar.item_capsule_choice("clock"), ItemCapsule::Container);
-        bar.edit_item_look("clock", |look| look.icon_scale = 1.1);
-        assert!(bar.item_capsule.is_empty());
-        assert_eq!(bar.item_look("clock").capsule, ItemCapsule::Container);
+        bar.set_item_icon_scale("clock", 1.1);
+        assert_eq!((bar.item_capsule.len(), bar.item_look("clock").capsule), (1, ItemCapsule::Bar), "a size says nothing about the capsule");
+        bar.set_item_capsule("clock", ItemCapsule::Soft);
+        assert_eq!((bar.item_capsule.len(), bar.item_look("clock").capsule), (0, ItemCapsule::Soft));
+        assert_eq!(bar.item_look("clock").icon_scale, 1.1);
         bar.clear_single_capsules();
         assert!(!bar.item_has_capsule("clock"));
         assert_eq!(bar.item_look("clock").icon_scale, 1.1, "its size stays");

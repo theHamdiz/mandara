@@ -32,7 +32,7 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-fn custom_error(e: CustomError) -> &'static str {
+pub(super) fn custom_error(e: CustomError) -> &'static str {
     match e {
         CustomError::NoLabel => t("Give the item a name"),
         CustomError::LongLabel => t("The name is too long"),

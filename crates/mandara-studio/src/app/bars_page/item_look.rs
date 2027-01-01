@@ -4,7 +4,7 @@
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, ClickEvent, Context, IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px};
 use mandara_core::ToGpui as _;
-use mandara_config::ShellConfig;
+use mandara_config::{BarConfig, ShellConfig};
 use mandara_config::bar_item_look::{ItemCapsule, ItemLook};
 use mandara_config::surfaces::ranges;
 use mandara_i18n::{t, tk};
@@ -70,7 +70,7 @@ impl StudioView {
             .map(|(n, fill)| {
                 let id = shown.clone();
                 ChoiceItem::new(SharedString::from(format!("bar-item-capsule-{n}")), t(capsule_name(fill)), fill == capsule, move |_, _, cx| {
-                    edit(cx, &id, move |look| look.capsule = fill);
+                    edit(cx, &id, move |bar, id| bar.set_item_capsule(id, fill));
                 })
             })
             .collect();
@@ -90,7 +90,7 @@ impl StudioView {
             let id = shown.clone();
             size = size.trailing(
                 small_button(format!("bar-item-icon-{key}"), glyph, hint, false, can, p)
-                    .when_some(can.then_some(id), |el, id| el.on_click(move |_, _, cx| edit(cx, &id, move |look| look.icon_scale = next))),
+                    .when_some(can.then_some(id), |el, id| el.on_click(move |_, _, cx| edit(cx, &id, move |bar, id| bar.set_item_icon_scale(id, next)))),
             );
         }
         rows.push(size.render(false, SharedString::default(), p));
@@ -98,7 +98,7 @@ impl StudioView {
         let changed = capsule != ItemCapsule::Bar || look != ItemLook::default();
         let reset = changed.then(|| {
             button("bar-item-reset", "refresh", t("Reset"), false, p)
-                .on_click(move |_: &ClickEvent, _, cx| edit(cx, &shown, |look| *look = ItemLook::default()))
+                .on_click(move |_: &ClickEvent, _, cx| edit(cx, &shown, BarConfig::reset_item_look))
                 .into_any_element()
         });
         let about = t("Pick an item to change what is under it and the size of its icon, without changing the rest of the bar.");
@@ -112,9 +112,9 @@ impl StudioView {
     }
 }
 
-fn edit(cx: &mut gpui::App, id: &str, change: impl FnOnce(&mut ItemLook) + 'static) {
+fn edit(cx: &mut gpui::App, id: &str, change: impl FnOnce(&mut BarConfig, &str) + 'static) {
     let id = id.to_owned();
-    update_config(cx, move |c| edit_selected_bar(c, |bar| bar.edit_item_look(&id, change)));
+    update_config(cx, move |c| edit_selected_bar(c, |bar| change(bar, &id)));
 }
 
 /// The part of a row a choice may take beside its label.
