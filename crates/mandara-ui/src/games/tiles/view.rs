@@ -360,8 +360,8 @@ fn label(exp: u8) -> &'static str {
 
 impl Render for TilesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = crate::glass::surface_palette(window, cx);
         let (u, style) = self.geometry(cx);
+        let palette = sidebar_card::palette(&self.surface, style, window, cx);
         let (w, h) = size(u);
         if let Surface::Panel(p) = &self.surface {
             if p.progress() > 0.0 && self.opened.drawn(attention::panel_open(crate::plugins::tiles::ID, cx)) {

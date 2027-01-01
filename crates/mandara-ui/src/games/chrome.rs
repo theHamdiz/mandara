@@ -364,6 +364,11 @@ impl<T: Played + Game> Frame<T> {
         }
     }
 
+    /// The view's colours in this `style`.
+    pub fn palette(&self, style: GameStyle, window: &mut Window, cx: &mut App) -> MandaraPalette {
+        sidebar_card::palette(&self.surface, style, window, cx)
+    }
+
     /// Per-frame upkeep before the view draws at `card` size: focus as the
     /// panel opens, the desktop's input region, loading the save and the
     /// clock's next tick. `false`: the panel is closed, draw nothing.

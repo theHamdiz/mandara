@@ -2755,6 +2755,8 @@ pub struct LauncherView {
     /// The search field's prefix help, shared by every look
     /// ([`launcher_hint`]).
     hint: launcher_hint::PrefixHelp,
+    /// The chips under the search bar.
+    chip_strip: crate::hstrip::HStrip,
     shell: Entity<ShellState>,
     focus: FocusHandle,
     query: String,
@@ -3176,6 +3178,7 @@ impl LauncherView {
             app_menu: None,
             app_menu_hold: false,
             hint: Default::default(),
+            chip_strip: Default::default(),
             shell,
             focus,
             query: String::new(),
@@ -7346,6 +7349,7 @@ mod tests {
                 app_menu: None,
                 app_menu_hold: false,
                 hint: Default::default(),
+                chip_strip: Default::default(),
                 shell,
                 focus: cx.focus_handle(),
                 query: String::new(),

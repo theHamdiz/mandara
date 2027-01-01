@@ -423,8 +423,8 @@ fn marks(s: &Sudoku, g: &Game) -> Marks {
 
 impl Render for SudokuView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = crate::glass::surface_palette(window, cx);
         let (u, style) = self.geometry(cx);
+        let palette = sidebar_card::palette(&self.surface, style, window, cx);
         let (w, h) = size(u);
         if let Surface::Panel(p) = &self.surface {
             // Take the keyboard as the panel opens.

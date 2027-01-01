@@ -440,7 +440,7 @@ impl Render for MinesView {
         }
         self.catch_up(cx);
         self.forget_choice(cx);
-        let palette = crate::glass::surface_palette(window, cx);
+        let palette = self.frame.palette(style, window, cx);
         let model = self.frame.model.clone();
         let m = model.read(cx);
         let look = Look { p: &palette, accent: m.settings.accent.color(&palette), u };

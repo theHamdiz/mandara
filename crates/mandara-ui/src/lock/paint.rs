@@ -864,6 +864,9 @@ mod tests {
     #[test]
     fn the_bundled_typeface_needs_no_installing() {
         let mut painter = TextPainter::new();
+        let installed: Vec<_> = painter.fonts.db().faces().filter(|face| face.families.iter().any(|(name, _)| name == crate::fonts::M3_FONT)).map(|face| face.id).collect();
+        installed.into_iter().for_each(|id| painter.fonts.db_mut().remove_face(id));
+        assert!(painter.face(crate::fonts::M3_FONT, 400).is_none_or(|id| !painter.fonts.db().face(id).is_some_and(|face| face.families[0].0 == crate::fonts::M3_FONT)));
         assert_eq!(&*painter.family(crate::fonts::M3_FONT), crate::fonts::M3_FONT);
         let face = painter.face(crate::fonts::M3_FONT, 400).expect("loaded");
         assert!(painter.covers(face, '7'));
