@@ -262,16 +262,22 @@ pub struct Arc {
 
 /// Steps of the segmented ring.
 pub const RING_SEGMENTS: usize = 12;
-/// The gap between the fill and the track (Material's track-active space)
-/// and between segments, radians.
-const RING_GAP_RAD: f32 = 0.22;
+/// The space between the round ends of the fill and the track, as a share of
+/// the stroke (Material's track-active space), and the gap between segments,
+/// radians.
+const RING_GAP: f32 = 1.0;
 const RING_SEGMENT_GAP_RAD: f32 = 0.14;
 /// Dots around a ring (the Dots design).
 pub const RING_DOTS: usize = 16;
-/// The wavy ring: waves around a full turn, and the amplitude as a share
-/// of the stroke.
-pub const RING_WAVES: f32 = 10.0;
-const RING_WAVE_AMPLITUDE: f32 = 0.45;
+/// The wavy ring, as shares of its stroke: the length of a wave and how far
+/// it swings either way (Material's 15 and 1.6 for a stroke of 4).
+const RING_WAVE_LENGTH: f32 = 3.75;
+const RING_WAVE_SWING: f32 = 0.4;
+/// A ring with a smaller mid radius than this, as on the bar, stays plain:
+/// a wave there is a squiggle.
+const RING_WAVE_FROM_PX: f32 = 12.0;
+/// The fewest and the most waves around a full turn.
+const RING_WAVES: (f32, f32) = (6.0, 12.0);
 
 /// One mark of a progress ring, in painting order.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -287,22 +293,24 @@ pub enum RingMark {
 /// arcs of the arc designs, the dots of the Dots design. Every ring
 /// painter draws exactly these ([`crate::icons::paint_ring`]), so no
 /// caller can leave a design blank or draw one design's marks as another's.
-/// At most [`RING_SEGMENTS`] + 1 arcs or [`RING_DOTS`] dots, nothing
-/// allocated.
-pub fn ring_marks(design: ProgressDesign, v: f32) -> impl Iterator<Item = RingMark> {
+/// `stroke` is the line's share of the ring's radius. At most
+/// [`RING_SEGMENTS`] + 1 arcs or [`RING_DOTS`] dots, nothing allocated.
+pub fn ring_marks(design: ProgressDesign, v: f32, stroke: f32) -> impl Iterator<Item = RingMark> {
     let dots = (design == ProgressDesign::Dots).then(|| ring_dots(v)).into_iter().flatten();
-    ring_arcs(design, v).map(RingMark::Arc).chain(dots.map(|(angle, lit)| RingMark::Dot { angle, lit }))
+    ring_arcs(design, v, stroke).map(RingMark::Arc).chain(dots.map(|(angle, lit)| RingMark::Dot { angle, lit }))
 }
 
 /// The arcs of a ring at `v` (`0..=1`) in `design`: at most
 /// [`RING_SEGMENTS`] + 1 of them, nothing allocated. The Dots design draws
 /// no arcs, only its [`ring_dots`]. Painters take [`ring_marks`].
-fn ring_arcs(design: ProgressDesign, v: f32) -> impl Iterator<Item = Arc> {
+fn ring_arcs(design: ProgressDesign, v: f32, stroke: f32) -> impl Iterator<Item = Arc> {
     use std::f32::consts::{FRAC_PI_2, TAU};
     let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
     let start = -FRAC_PI_2;
     let filled = TAU * v;
-    let gapped = matches!(design, ProgressDesign::Material | ProgressDesign::Wavy);
+    let gapped = round_ends(design);
+    // The round ends reach half a stroke past the arc on either side.
+    let gap = stroke * (1.0 + RING_GAP);
     let fill_kind = if design == ProgressDesign::Wavy { ArcKind::Wave } else { ArcKind::Fill };
     // Classic: the whole track, the fill over it.
     let classic = (design == ProgressDesign::Classic).then_some(Arc { kind: ArcKind::Track, from: 0.0, sweep: TAU });
@@ -311,7 +319,7 @@ fn ring_arcs(design: ProgressDesign, v: f32) -> impl Iterator<Item = Arc> {
     let hairline = (design == ProgressDesign::Rail).then_some(Arc { kind: ArcKind::Hairline, from: 0.0, sweep: TAU });
     // Material and Wavy: the track from past the fill to short of its start.
     let track = gapped.then(|| {
-        let (from, sweep) = if v > 0.005 { (start + filled + RING_GAP_RAD, TAU - filled - 2.0 * RING_GAP_RAD) } else { (start, TAU) };
+        let (from, sweep) = if v > 0.005 { (start + filled + gap, TAU - filled - 2.0 * gap) } else { (start, TAU) };
         Arc { kind: ArcKind::Track, from, sweep }
     }).filter(|a| a.sweep > 0.0);
     let segments = if design == ProgressDesign::Segmented { RING_SEGMENTS } else { 0 };
@@ -337,10 +345,19 @@ fn ring_dots(v: f32) -> impl Iterator<Item = (f32, bool)> {
     (0..RING_DOTS).map(move |i| (-FRAC_PI_2 + TAU * i as f32 / RING_DOTS as f32, i < on))
 }
 
-/// The wavy ring's radius at angle `a` for a ring of mid radius `r` and
-/// stroke `stroke` (the wave stays inside `r ± stroke`).
-pub fn ring_wave_radius(a: f32, r: f32, stroke: f32) -> f32 {
-    r + stroke * RING_WAVE_AMPLITUDE * (RING_WAVES * a).sin()
+/// Whether the arcs of a ring in `design` end round, a gap apart.
+pub fn round_ends(design: ProgressDesign) -> bool {
+    matches!(design, ProgressDesign::Material | ProgressDesign::Wavy)
+}
+
+/// How far a ring of mid radius `r` swings either side of its middle.
+pub fn ring_swing(design: ProgressDesign, r: f32, stroke: f32) -> f32 {
+    if design == ProgressDesign::Wavy && r >= RING_WAVE_FROM_PX { stroke * RING_WAVE_SWING } else { 0.0 }
+}
+
+/// Whole waves around a wavy ring of mid radius `r`, so it closes smoothly.
+pub fn ring_waves(r: f32, stroke: f32) -> f32 {
+    (std::f32::consts::TAU * r / (stroke * RING_WAVE_LENGTH).max(f32::EPSILON)).round().clamp(RING_WAVES.0, RING_WAVES.1)
 }
 
 #[cfg(test)]
@@ -353,7 +370,7 @@ mod tests {
         for design in ProgressDesign::ALL {
             for i in 0..=20 {
                 let v = i as f32 / 20.0;
-                let arcs: Vec<Arc> = ring_arcs(design, v).collect();
+                let arcs: Vec<Arc> = ring_arcs(design, v, 0.1).collect();
                 assert!(arcs.len() <= RING_SEGMENTS + 1, "{design:?}");
                 let fill: f32 = arcs.iter().filter(|a| !matches!(a.kind, ArcKind::Track | ArcKind::Hairline)).map(|a| a.sweep).sum();
                 for a in &arcs {
@@ -386,12 +403,30 @@ mod tests {
         assert_eq!(ring_dots(0.0).filter(|d| d.1).count(), 0);
         assert_eq!(ring_dots(0.01).filter(|d| d.1).count(), 1, "anything lights the first dot");
         assert_eq!(ring_dots(1.0).filter(|d| d.1).count(), RING_DOTS);
-        // Inside the ring's stroke band whatever the angle.
-        for k in 0..360 {
-            let a = k as f32 / 360.0 * TAU;
-            let r = ring_wave_radius(a, 10.0, 2.0);
-            assert!((r - 10.0).abs() <= 2.0 * RING_WAVE_AMPLITUDE + 1e-4);
+    }
+
+    /// From the smallest ring on the bar to a panel's: round ends never
+    /// touch, and the wave has neither corners nor a seam.
+    #[test]
+    fn rings_keep_their_gap_and_their_waves_at_any_size() {
+        use std::f32::consts::TAU;
+        for (r, stroke) in [(7.0, 2.0), (8.0, 2.5), (22.0, 4.0), (52.0, 3.0), (80.0, 10.0)] {
+            for design in [ProgressDesign::Material, ProgressDesign::Wavy] {
+                let arcs: Vec<Arc> = ring_arcs(design, 0.4, stroke / r).collect();
+                let (track, fill) = (arcs[0], arcs[1]);
+                assert_eq!(track.kind, ArcKind::Track);
+                let between = (track.from - fill.from - fill.sweep) * r - stroke;
+                assert!((between - stroke * RING_GAP).abs() < 1e-3, "{design:?} {r}: {between}");
+            }
+            let waves = ring_waves(r, stroke);
+            assert_eq!(waves.fract(), 0.0);
+            assert!((RING_WAVES.0..=RING_WAVES.1).contains(&waves));
+            // A wave is always longer than the line is thick.
+            assert!(TAU * r / waves > stroke * 2.0, "{r}: {waves}");
         }
+        assert_eq!(ring_swing(ProgressDesign::Material, 20.0, 4.0), 0.0);
+        assert_eq!(ring_swing(ProgressDesign::Wavy, 20.0, 4.0), 1.6);
+        assert_eq!(ring_swing(ProgressDesign::Wavy, 6.0, 2.0), 0.0);
     }
 
     /// Only a full value lights the last step; any value above zero lights
@@ -446,7 +481,7 @@ mod tests {
         use std::f32::consts::TAU;
         for design in ProgressDesign::ALL {
             for v in [0.0, 1e-4, 0.25, 0.5, 0.91, 0.999, 1.0] {
-                let marks: Vec<RingMark> = ring_marks(design, v).collect();
+                let marks: Vec<RingMark> = ring_marks(design, v, 0.1).collect();
                 assert!(!marks.is_empty(), "{design:?} at {v}: a blank ring");
                 let arcs = || marks.iter().filter_map(|m| if let RingMark::Arc(a) = m { Some(*a) } else { None });
                 let dots: Vec<bool> = marks.iter().filter_map(|m| if let RingMark::Dot { lit, .. } = m { Some(*lit) } else { None }).collect();

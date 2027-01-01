@@ -100,7 +100,7 @@ pub fn plate(shape: Shape, side: f32, plate: Color, glyph: impl gpui::IntoElemen
         .flex()
         .items_center()
         .justify_center()
-        .child(canvas(|_, _, _| {}, move |b, _, window, _| shapes::paint(window, b, shape, plate)).absolute().top_0().left_0().size_full())
+        .child(canvas(|_, _, _| {}, move |b, _, window, cx| shapes::paint(window, b, shape, plate, cx)).absolute().top_0().left_0().size_full())
         .child(glyph)
 }
 

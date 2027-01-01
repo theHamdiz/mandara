@@ -59,7 +59,7 @@ pub fn metrics_joined(cfg: &ShellConfig, right: bool, joined: bool, radius_scale
         chip_gap: sb.chip_spacing(),
         center: sb.align,
         floating_frame: !joined && layout == mandara_config::BarLayout::MinimalEdge,
-        panel_pad: cfg.panels.padding_for(layout.is_attached(), cfg.style.borders),
+        panel_pad: cfg.panel_padding(layout.is_attached()),
         vertical: true,
         // It runs down the screen in every language.
         rtl: false,

@@ -475,7 +475,7 @@ fn on_event(serial: u64, event: Event, cx: &mut App) {
         }
         // Even a stopped queue may have finished a font before.
         if changed {
-            mandara_ui::font_library::reload(|c| c.studio_typography(), |_, _| {}, cx);
+            mandara_ui::font_library::reload(|c| c.drawn_studio_typography(), |_, _| {}, cx);
             tell_shell(cx);
         }
     }

@@ -156,7 +156,7 @@ pub struct FloatingView {
 
 fn chrome(cfg: &ShellConfig) -> Chrome {
     Chrome {
-        pad: cfg.panels.padding_for(false, cfg.style.borders),
+        pad: cfg.panel_padding(false),
         strip: STRIP_PX,
         margin: EDGE_MARGIN_PX,
     }
@@ -714,6 +714,7 @@ impl FloatingView {
         card: &Card,
         cfg: &ShellConfig,
         palette: &mandara_theme::MandaraPalette,
+        behind: Option<&crate::glass::Behind>,
         panels_font: SharedString,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -873,11 +874,12 @@ impl FloatingView {
             .h(b.size.height)
             .opacity(a)
             .rounded(px(radius))
-            .bg(fill.hsla())
-            .border(px(crate::plugins::panel_fx::edge_px()))
-            .border_color(surface_edge(palette, cfg.theme.adjustments.rim_intensity).hsla())
             .shadow(elevation_scaled(palette, a, cfg.panels.shadow_strength))
             .overflow_hidden()
+            .map(|el| match behind {
+                Some(behind) => el.child(behind.pane(px(radius))),
+                None => el.bg(fill.hsla()).border(px(crate::plugins::panel_fx::edge_px())).border_color(surface_edge(palette, cfg.theme.adjustments.rim_intensity).hsla()),
+            })
             // Presses on a card never reach the typing catcher.
             .occlude()
             .track_focus(&card.focus)
@@ -909,8 +911,8 @@ impl FloatingView {
                 }),
             )
             .child(grip)
-            .child(mandara_core::legible(fill.hsla(), None, content))
-            .child(mandara_core::legible(fill.hsla(), None, strip))
+            .child(crate::glass::legible_on(behind, fill.hsla(), content))
+            .child(crate::glass::legible_on(behind, fill.hsla(), strip))
             .child(resize)
             .into_any_element()
     }
@@ -926,7 +928,8 @@ impl Render for FloatingView {
         let _motion = mandara_core::spring::MotionScope::new(
             mandara_config::motion::surface_speed(cfg.motion.surfaces.panels),
         );
-        let palette = mandara_core::frame_palette(window, cx);
+        let palette = crate::glass::surface_palette(window, cx);
+        let behind = (!self.cards.is_empty()).then(|| crate::glass::behind(&self.output, (0.0, 0.0), &palette, window, cx)).flatten();
         let f = fonts(cx);
         let viewport = window.viewport_size();
         if f32::from(viewport.width) > 1.0 {
@@ -1009,7 +1012,7 @@ impl Render for FloatingView {
         let cards: Vec<AnyElement> = self
             .cards
             .iter()
-            .map(|c| self.card_element(c, &cfg, &palette, f.panels.clone(), window, cx))
+            .map(|c| self.card_element(c, &cfg, &palette, behind.as_ref(), f.panels.clone(), window, cx))
             .collect();
         // The input region: the cards as drawn this frame, or everything.
         let rects: Vec<crate::dismiss::Rect> = self

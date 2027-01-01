@@ -27,6 +27,7 @@ use mandara_core::{ToGpui as _, oklab_gradient};
 use mandara_theme::{Color, MandaraPalette};
 
 use super::ButtonDesign;
+use super::glass::Lit as _;
 use super::motion::{self, Feel};
 use super::surfaces::Surface as _;
 
@@ -182,7 +183,7 @@ pub fn clip_radius(design: ButtonDesign, h: f32, icon: bool) -> f32 {
 /// This is how one-off buttons across the shell join the designs.
 pub fn designed(el: Stateful<Div>, id: impl Into<ElementId>, h: f32, icon: bool, ink: Ink, palette: Option<&MandaraPalette>, classic: impl FnOnce(Stateful<Div>) -> Stateful<Div>) -> Stateful<Div> {
     match crate::style::button_design() {
-        ButtonDesign::Classic => classic(el),
+        ButtonDesign::Classic => super::glass::lit_as_styled(classic(el), h),
         design => dress(el, id.into(), h, icon, ink, design, palette),
     }
 }
@@ -201,11 +202,11 @@ pub fn dress(el: Stateful<Div>, id: ElementId, h: f32, icon: bool, ink: Ink, des
         ButtonDesign::Classic => el,
         ButtonDesign::Square => {
             let hover = ink.hover;
-            outline(el.rounded(px(r(0.0))).when_some(ink.bg, |el, bg| el.bg(bg.hsla())).hover(move |s| s.bg(hover.hsla())))
+            outline(el.rounded(px(r(0.0))).when_some(ink.bg, |el, bg| el.bg(bg.hsla()).lit(px(r(0.0)))).hover(move |s| s.bg(hover.hsla())))
         }
         ButtonDesign::Elevated => {
             let hover = ink.hover;
-            let el = outline(el.rounded(px(r(0.0))).when_some(ink.bg, |el, bg| el.bg(bg.hsla())));
+            let el = outline(el.rounded(px(r(0.0))).when_some(ink.bg, |el, bg| el.bg(bg.hsla()).lit(px(r(0.0)))));
             if let Some(palette) = palette.filter(|_| crate::style::shadows() && ink.bg.is_some()) {
                 let elevation = |k: f32| crate::plugins::panel_fx::elevation_scaled(palette, 1.0, k);
                 let (rest, lifted, held) = (elevation(ELEVATION.0), elevation(ELEVATION.1), elevation(ELEVATION.2));
@@ -217,9 +218,10 @@ pub fn dress(el: Stateful<Div>, id: ElementId, h: f32, icon: bool, ink: Ink, des
         ButtonDesign::Expressive => {
             let held = motion::held(&id);
             let (bg, hover, edge) = (ink.bg.map(|c| c.hsla()).unwrap_or_else(gpui::transparent_black), ink.hover.hsla(), ink.outline.map(|c| c.hsla()));
+            let filled = ink.bg.is_some();
             let layer = div().absolute().top_0().left_0().size_full().group_hover(SharedString::new_static(GROUP), move |s| s.bg(hover));
             let layer = motion::spring(layer, MORPH_KEY, if held { 1.0 } else { 0.0 }, Feel::FastSpatial, move |el, t| {
-                el.rounded(px(r(t))).bg(bg).when_some(edge, |el, c| el.border_1().border_color(c))
+                el.rounded(px(r(t))).bg(bg).when_some(edge, |el, c| el.border_1().border_color(c)).when(filled, |el| el.lit(px(r(t))))
             });
             motion::track_press(el.relative().group(SharedString::new_static(GROUP)), id).child(layer)
         }
@@ -231,17 +233,21 @@ pub fn dress(el: Stateful<Div>, id: ElementId, h: f32, icon: bool, ink: Ink, des
                 None => el.hover(move |s| s.bg(hover.hsla())),
                 Some(bg) => {
                     let dark = palette.map_or(bg.lightness() < GLASS_DARK_BELOW, |p| p.is_dark);
-                    el.bg(glass_fill(bg, 0.0)).shadow(glass_rim(dark)).hover(move |s| s.bg(glass_fill(hover, GLASS_HOVER_LIFT)))
+                    let el = el.bg(glass_fill(bg, 0.0));
+                    let el = if crate::style::glass_controls() { el.lit(px(r(0.0))) } else { el.shadow(glass_rim(dark)) };
+                    el.hover(move |s| s.bg(glass_fill(hover, GLASS_HOVER_LIFT)))
                 }
             }
         }
         ButtonDesign::Leaf => {
             let held = motion::held(&id);
             let (bg, hover, edge) = (ink.bg.map(|c| c.hsla()).unwrap_or_else(gpui::transparent_black), ink.hover.hsla(), ink.outline.map(|c| c.hsla()));
+            let filled = ink.bg.is_some();
             let (scale, rtl) = (crate::style::radius_scale(), crate::bidi::rtl());
             let layer = div().absolute().top_0().left_0().size_full().group_hover(SharedString::new_static(GROUP), move |s| s.bg(hover));
             let layer = motion::spring(layer, MORPH_KEY, if held { 1.0 } else { 0.0 }, Feel::FastSpatial, move |el, t| {
-                el.with_corners(corners_at_scale(design, h, t, scale, icon, rtl)).bg(bg).when_some(edge, |el, c| el.border_1().border_color(c))
+                let corners = corners_at_scale(design, h, t, scale, icon, rtl);
+                el.with_corners(corners).bg(bg).when_some(edge, |el, c| el.border_1().border_color(c)).when(filled, |el| el.lit(corners))
             });
             // The button's own corners follow the resting leaf (its focus
             // and clip outline).

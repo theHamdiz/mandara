@@ -108,12 +108,39 @@ impl Size {
         }
     }
 
+    /// [`Self::dims`] as drawn: Material's slider is a thicker track with a
+    /// tall handle. The handle stands over the slider's box, so rows that
+    /// hold one keep their height.
+    pub fn drawn(self) -> Dims {
+        self.drawn_in(crate::m3::on(), crate::style::glass_controls())
+    }
+
+    fn drawn_in(self, material: bool, glass: bool) -> Dims {
+        let mut d = self.dims();
+        if self == Size::Standard {
+            if material {
+                (d.track_h, d.handle_h, d.gap) = (16.0, 32.0, 6.0);
+            }
+            if glass {
+                // Its knob is wide, and stays inside the slider.
+                let half = glass_size(self).0 / 2.0;
+                (d.start_inset, d.end_inset) = (half, half);
+            }
+        }
+        d
+    }
+
     /// Where values sit along the slider: the handle's centre runs from
     /// `start_inset` to `end_inset` from the ends, so a press puts it under
     /// the pointer.
-    pub const fn track(self) -> Track {
-        let d = self.dims();
-        Track { start_inset: d.start_inset, end_inset: d.end_inset }
+    pub fn track(self) -> Track {
+        self.drawn().track()
+    }
+}
+
+impl Dims {
+    fn track(&self) -> Track {
+        Track { start_inset: self.start_inset, end_inset: self.end_inset }
     }
 }
 
@@ -362,6 +389,8 @@ fn open_fill_end(v: f32, width: f32) -> f32 {
     (value_x(v, width) + Size::Large.dims().end_inset * v).min(width)
 }
 
+/// A glass knob, width and height: a thick slider's, and a thin one's.
+const GLASS_KNOB_PX: ((f32, f32), (f32, f32)) = ((40.0, 28.0), (26.0, 18.0));
 /// The thick slider's icon ends here, from the reading start.
 const ICON_END_PX: f32 = ICON_INSET_PX + ICON_PX;
 
@@ -383,6 +412,36 @@ pub fn pill_pieces(width: f32, v: f32, press: f32) -> [Piece; 3] {
     let kr = kw.min(kh) / 2.0;
     let knob = Piece { kind: PieceKind::Knob, x: centre - kw / 2.0, y: (d.h - kh) / 2.0, w: kw, h: kh, start_r: kr, end_r: kr };
     [rest, fill, knob]
+}
+
+/// A glass knob's width and height.
+fn glass_size(size: Size) -> (f32, f32) {
+    match size {
+        Size::Large => (GLASS_KNOB_PX.0.0, GLASS_KNOB_PX.0.1),
+        Size::Standard => (GLASS_KNOB_PX.1.0, GLASS_KNOB_PX.1.1),
+    }
+}
+
+/// Where a glass knob's centre is at value `v` on a slider `width` wide, from
+/// the reading start: on the fill's end, clear of the icon and inside the
+/// slider.
+fn glass_x(width: f32, v: f32, size: Size) -> f32 {
+    let half = glass_size(size).0 / 2.0;
+    if size == Size::Large {
+        let lo = ICON_END_PX + KNOB_ICON_GAP_PX + half;
+        return value_x(v, width).clamp(lo, (width - KNOB_END_PAD_PX - half).max(lo));
+    }
+    // (One too short for its knob holds it in the middle.)
+    let half = half.min(width / 2.0);
+    half + v * (width - half * 2.0)
+}
+
+/// Paints a glass knob centred on `x`, `y` of a slider at `origin`, `press`
+/// of the way to held.
+#[expect(clippy::too_many_arguments, reason = "one knob, three sliders")]
+fn glass_knob(window: &mut Window, origin: gpui::Point<Pixels>, x: f32, y: f32, (w, h): (f32, f32), ink: Color, press: f32, upright: bool) {
+    let at = Bounds::new(point(origin.x + px(x - w / 2.0), origin.y + px(y - h / 2.0)), gpui::size(px(w), px(h)));
+    crate::components::glass::thumb(ink.hsla(), press).upright(upright).paint_at(at, window);
 }
 
 /// The Segmented design at value `v` on a slider `width` wide: [`SEGMENTS`]
@@ -642,21 +701,25 @@ fn paint_piece(window: &mut Window, piece: &Piece, bounds: Bounds<Pixels>, rtl: 
 /// ([`crate::slider_model::bind`]). `on_change` writes a value and returns
 /// the write's completion.
 pub fn slider<R: IntoWrite>(id: ElementId, value: f32, size: Size, look: Look, palette: &MandaraPalette, on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> Stateful<Div> {
-    let d = size.dims();
+    let d = size.drawn();
     let v = crate::slider_model::shown(&id, value).clamp(0.0, 1.0);
     let rtl = crate::bidi::rtl();
     let large = size == Size::Large;
     // Thin sliders always keep the classic look.
     let design = if large { look.design.unwrap_or_else(crate::style::slider_design) } else { SliderDesign::Classic };
-    let handle = crate::style::slider_handle() && design.uses_handle();
+    let glass = crate::style::glass_controls() && design != SliderDesign::Segmented;
+    // A glass knob rides on one unbroken track.
+    let handle = crate::style::slider_handle() && design.uses_handle() && !glass;
     let Press { amount: press, phase, moving } = press_state(&id, crate::slider_model::dragging(&id), design == SliderDesign::Wavy, Instant::now());
 
     let (from, to) = match (large, look.muted) {
         (_, true) => (palette.on_surface_variant.with_alpha(MUTED_FILL.0), palette.on_surface_variant.with_alpha(MUTED_FILL.1)),
+        // Material fills it in one colour.
+        (true, false) if crate::m3::on() => (palette.primary, palette.primary),
         (true, false) => (palette.primary, crate::plugins::panel_fx::partner(palette.primary).with_lightness(palette.primary.lightness())),
         (false, false) => (palette.primary, palette.primary),
     };
-    let inactive = if large { crate::plugins::panel_fx::wash(crate::plugins::panel_fx::WASH_TRACK, palette) } else { palette.surface_container_high };
+    let inactive = if crate::m3::on() { crate::m3::Roles::of(palette).tonal.secondary_container } else if large { crate::plugins::panel_fx::wash(crate::plugins::panel_fx::WASH_TRACK, palette) } else { palette.surface_container_high };
     let on_fill = if look.muted { palette.on_surface } else { palette.on_primary };
     let angle = if rtl { ANGLE_START_TO_END_DEG + HALF_TURN_DEG } else { ANGLE_START_TO_END_DEG };
     let fill = |el: Div| if from == to { el.bg(from.hsla()) } else { el.bg(oklab_gradient(angle, from, to)) };
@@ -734,7 +797,8 @@ pub fn slider<R: IntoWrite>(id: ElementId, value: f32, size: Size, look: Look, p
                     let field = sound_field(width, v, design, handle, phase, presence);
                     paint_piece(window, &sound_cap(&field, presence), bounds, rtl, inks);
                     paint_sound(window, cx, field, style, sound, bounds, rtl, (from, to), rest);
-                    if let Some(marker) = sound_marker(width, v, design, handle, press, presence) {
+                    // (Glass brings its own knob.)
+                    if let Some(marker) = sound_marker(width, v, design, handle, press, presence).filter(|_| !glass) {
                         paint_piece(window, &marker, bounds, rtl, inks);
                     }
                 }
@@ -748,7 +812,7 @@ pub fn slider<R: IntoWrite>(id: ElementId, value: f32, size: Size, look: Look, p
         match design {
         SliderDesign::Pill => Some(
             canvas(|_, _, _| {}, move |bounds, _, window, _| {
-                for piece in pill_pieces(f32::from(bounds.size.width), v, press) {
+                for piece in pill_pieces(f32::from(bounds.size.width), v, press).into_iter().take(if glass { 2 } else { 3 }) {
                     paint_piece(window, &piece, bounds, rtl, inks);
                 }
             })
@@ -791,6 +855,16 @@ pub fn slider<R: IntoWrite>(id: ElementId, value: f32, size: Size, look: Look, p
         // The fill holds the icon at every value, zero too.
         div().absolute().top_0().inset_start(px(ICON_INSET_PX)).h_full().flex().items_center().child(crate::icons::icon(name, ICON_PX, on_fill))
     });
+    let bead = glass.then(|| {
+        canvas(|_, _, _| {}, move |bounds, _, window, _| {
+            let x = glass_x(f32::from(bounds.size.width), v, size);
+            glass_knob(window, bounds.origin, if rtl { f32::from(bounds.size.width) - x } else { x }, d.h / 2.0, glass_size(size), inks.knob, press, false);
+        })
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    });
     let bubble = look.label.filter(|_| press > PRESS_VISIBLE).map(|label| {
         let shown = press.clamp(0.0, 1.0);
         // A slot centred on the handle, standing on the slider's top edge.
@@ -822,6 +896,7 @@ pub fn slider<R: IntoWrite>(id: ElementId, value: f32, size: Size, look: Look, p
         .children(stop)
         .children(drawn)
         .children(icon)
+        .children(bead)
         .children(bubble)
         // Keeps frames coming while the press springs (and the wave flows).
         .child(canvas(|_, _, _| {}, move |_, _, window, _| {
@@ -835,10 +910,11 @@ pub fn slider<R: IntoWrite>(id: ElementId, value: f32, size: Size, look: Look, p
 /// The thin slider standing upright, `length` tall: value 0 at the bottom,
 /// 1 at the top, for a bar on a side edge.
 pub fn upright<R: IntoWrite>(id: ElementId, value: f32, length: f32, palette: &MandaraPalette, on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> Stateful<Div> {
-    let d = Size::Standard.dims();
+    let d = Size::Standard.drawn();
     let v = crate::slider_model::shown(&id, value).clamp(0.0, 1.0);
     let Press { amount: press, moving, .. } = press_state(&id, crate::slider_model::dragging(&id), false, Instant::now());
-    let handle = crate::style::slider_handle();
+    let glass = crate::style::glass_controls();
+    let handle = crate::style::slider_handle() && !glass;
     // Clearance from the handle's centre to each track: none without one.
     let side = if handle { d.handle_w / 2.0 + d.gap } else { 0.0 };
     let track = || div().absolute().left(px((d.h - d.track_h) / 2.0)).w(px(d.track_h)).min_h(px(0.0)).rounded_full();
@@ -860,6 +936,17 @@ pub fn upright<R: IntoWrite>(id: ElementId, value: f32, length: f32, palette: &M
         .cursor_pointer()
         .child(div().absolute().left_0().right_0().top(px(d.end_inset)).bottom(px(d.start_inset)).children(rest).child(active).children(knob))
         .children(stop)
+        .children(glass.then(|| {
+            let ink = crate::components::glass::knob_ink(palette);
+            canvas(|_, _, _| {}, move |bounds, _, window, _| {
+                let (length, (w, h)) = (f32::from(bounds.size.height), glass_size(Size::Standard));
+                glass_knob(window, bounds.origin, d.h / 2.0, length - glass_x(length, v, Size::Standard), (h, w), ink, press, true);
+            })
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        }))
         .child(canvas(|_, _, _| {}, move |_, _, window, _| {
             if moving {
                 window.request_animation_frame();
@@ -969,7 +1056,16 @@ pub fn progress<R: IntoWrite>(id: ElementId, look: Progress, palette: &MandaraPa
             glow(to.with_alpha(PROGRESS_GLOW.0), PROGRESS_GLOW.1, 0.0, 0.0),
             glow(Color::oklch(0.0, 0.0, 0.0).with_alpha(PROGRESS_SHADOW.0), PROGRESS_SHADOW.1, 0.0, PROGRESS_SHADOW.2),
         ];
+        // Glass lifts while it is held, and the track shows through it.
+        let lift = crate::style::glass_controls().then(|| press_state(&id, crate::slider_model::dragging(&id), false, Instant::now()));
         canvas(|_, _, _| {}, move |bounds, _, window, _| {
+            if let Some(press) = lift {
+                if press.moving {
+                    window.request_animation_frame();
+                }
+                crate::components::glass::thumb(ink.hsla(), press.amount).paint_at(bounds, window);
+                return;
+            }
             let corners = gpui::Corners::all(px(knob / 2.0));
             window.paint_drop_shadows(bounds, corners, &shadows);
             window.paint_quad(gpui::fill(bounds, ink.hsla()).corner_radii(corners));
@@ -1034,13 +1130,26 @@ mod tests {
             assert!(d.start_inset >= d.handle_w / 2.0 && d.end_inset >= d.handle_w / 2.0, "{size:?}: the handle never leaves the slider");
             assert!(d.stop_dot < d.track_h, "{size:?}: the stop dot fits the track");
             // At value 0 the handle's centre is under the pointer at the start inset.
-            let t = size.track();
+            let t = d.track();
             assert_eq!(t.position_of(0.0, 0.0, 300.0, false), d.start_inset);
             assert_eq!(t.position_of(1.0, 0.0, 300.0, false), 300.0 - d.end_inset);
         }
         // The thick slider's fill always holds its icon.
         let large = Size::Large.dims();
         assert!(large.start_inset - large.handle_w / 2.0 - large.gap >= ICON_INSET_PX + ICON_PX);
+    }
+
+    /// A press puts the thin slider's glass knob under the pointer, at the
+    /// ends too.
+    #[test]
+    fn a_glass_knob_is_where_the_pointer_is() {
+        for material in [false, true] {
+            let track = Size::Standard.drawn_in(material, true).track();
+            for v in [0.0, 0.1, 0.5, 1.0] {
+                assert!((track.position_of(v, 0.0, 200.0, false) - glass_x(200.0, v, Size::Standard)).abs() < 0.01, "{v}");
+            }
+        }
+        assert_eq!(glass_x(10.0, 1.0, Size::Standard), 5.0, "one too short for its knob");
     }
 
     /// The classic thick slider is v0.22.0's: the same metrics, the handle

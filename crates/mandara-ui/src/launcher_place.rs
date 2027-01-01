@@ -37,6 +37,8 @@ pub const SCREEN_MARGIN: f32 = 24.0;
 const FLARE_CLEARANCE: f32 = 2.0;
 /// The center card starts its scale + fade at this share of its size.
 pub const CENTER_START_SCALE: f32 = 0.92;
+/// How much taller than its setting the launcher may grow in Material.
+const MATERIAL_EXTRA_H: f32 = 48.0;
 /// Screen thirds: a launcher button in a placement's third is "in its zone".
 const ZONE_THIRD: f32 = 1.0 / 3.0;
 
@@ -370,6 +372,12 @@ pub fn for_config(cfg: &mandara_config::ShellConfig, screen: (f32, f32), content
     for_config_with_bar(cfg, screen, content_h, bar_here, None, button, None, &Live::default())
 }
 
+/// The tallest `look` may be drawn: its height setting, and the room
+/// Material's taller rows need to show as many of them.
+pub fn most_h(look: &mandara_config::workflow::LauncherLook) -> f32 {
+    look.size().1 + crate::m3::or(0.0, MATERIAL_EXTRA_H)
+}
+
 /// Resolves a placement using the bar geometry published for this output.
 /// `output` scopes stacked-bar clearance to bars that show there.
 pub fn for_config_with_bar(
@@ -383,7 +391,7 @@ pub fn for_config_with_bar(
     live: &Live,
 ) -> Placement {
     let look = &cfg.launcher.look;
-    let (w, max_h) = look.size();
+    let (w, max_h) = (look.size().0, most_h(look));
     let scale = crate::style::radius_scale();
     let bar = live.main_metrics(cfg, scale);
     let edge_depths = edge_depths_for(cfg, output, scale, live);

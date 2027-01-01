@@ -49,7 +49,8 @@ fn mirrored_icon(name: &'static str, rtl: bool) -> &'static str {
 /// down once the row is `expanded`.
 pub fn disclosure(expanded: bool, side: f32, icon_side: f32, color: mandara_theme::Color) -> gpui::AnyElement {
     let turn = if expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 };
-    let (path, turn) = if rtl() { ("icons/chevron-left.svg", -turn) } else { ("icons/chevron-right.svg", turn) };
+    let (name, turn) = if rtl() { ("chevron-left", -turn) } else { ("chevron-right", turn) };
+    let path = crate::icons::path(name);
     div()
         .size(px(side))
         .flex_none()

@@ -279,7 +279,7 @@ impl StudioView {
         self.fonts.hide_library(cx);
         self.fonts.tab = TypographyTab::default();
         if next == Section::Typography {
-            mandara_ui::font_library::reload(|c| c.studio_typography(), |_, _| {}, cx);
+            mandara_ui::font_library::reload(|c| c.drawn_studio_typography(), |_, _| {}, cx);
         }
     }
 

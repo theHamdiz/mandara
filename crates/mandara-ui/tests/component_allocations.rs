@@ -66,7 +66,7 @@ fn frame(t: f32, w: f32, scale: f32, rtl: bool) -> f32 {
     }
     // Every ring design's marks, as every ring painter draws them.
     for design in ProgressDesign::ALL {
-        for mark in progress::ring_marks(design, t.clamp(0.0, 1.0)) {
+        for mark in progress::ring_marks(design, t.clamp(0.0, 1.0), 0.1) {
             sum += match mark {
                 progress::RingMark::Arc(arc) => arc.from + arc.sweep,
                 progress::RingMark::Dot { angle, lit } => angle + f32::from(u8::from(lit)),

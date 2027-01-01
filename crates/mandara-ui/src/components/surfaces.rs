@@ -247,6 +247,15 @@ pub trait CardSurface: Surface + ParentElement {
                 Some(g) => el.relative().child(g),
                 None => el,
             };
+            // Liquid glass lights the rim itself, also under the children.
+            // (On a panel of glass it is part of that piece: no edge of its own.)
+            if ornament && crate::style::glass_panels() {
+                return el.card_elevation_with(style, Vec::new(), palette, ornament);
+            }
+            if ornament && crate::style::glass_controls() && style != CardStyle::Inset {
+                use super::glass::Lit as _;
+                return el.relative().lit(corners(family, r, crate::bidi::rtl())).card_elevation_with(style, Vec::new(), palette, ornament);
+            }
             return el.card_elevation_with(style, rim, palette, ornament);
         };
         let outline = (style == CardStyle::Outlined).then(|| (palette.outline.with_alpha(OUTLINE_ALPHA), OUTLINE_PX));

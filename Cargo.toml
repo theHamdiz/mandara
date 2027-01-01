@@ -53,6 +53,7 @@ type_complexity = "allow"
 [workspace.dependencies]
 # Internal crates
 mandara-core = { path = "crates/mandara-core" }
+mandara-glass = { path = "crates/mandara-glass" }
 mandara-config = { path = "crates/mandara-config" }
 mandara-theme = { path = "crates/mandara-theme" }
 mandara-compositor = { path = "crates/mandara-compositor" }

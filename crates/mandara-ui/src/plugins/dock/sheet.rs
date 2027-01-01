@@ -23,6 +23,7 @@ use gpui::{AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement
 use mandara_core::{FrameClock, SpringConfig, SpringValue, SurfaceRole, ToGpui};
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::glass::Bodied as _;
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::text;
@@ -38,14 +39,31 @@ const CLOSE_DEADLINE: Duration = Duration::from_millis(900);
 const GLASS_MIN_ALPHA: f32 = 0.86;
 /// Item menu geometry.
 pub const MENU_W: f32 = 236.0;
-const MENU_ROW_H: f32 = 30.0;
-const MENU_PAD: f32 = 6.0;
-const MENU_SEP_H: f32 = 7.0;
-const MENU_RADIUS: f32 = 12.0;
-const MENU_ROW_RADIUS: f32 = 8.0;
-const MENU_ROW_PAD: f32 = 9.0;
-const MENU_GAP: f32 = 9.0;
-const MENU_GLYPH: f32 = 14.0;
+fn menu_row_h() -> f32 {
+    crate::m3::or(30.0, 44.0)
+}
+fn menu_pad() -> f32 {
+    crate::m3::or(6.0, 8.0)
+}
+fn menu_sep_h() -> f32 {
+    crate::m3::or(7.0, 9.0)
+}
+fn menu_radius() -> f32 {
+    crate::m3::or(12.0, 20.0)
+}
+fn menu_row_radius() -> f32 {
+    crate::m3::or(8.0, 12.0)
+}
+/// Material's: a large container, its rows concentric in it.
+fn menu_row_pad() -> f32 {
+    crate::m3::or(9.0, 12.0)
+}
+fn menu_gap() -> f32 {
+    crate::m3::or(9.0, 12.0)
+}
+fn menu_glyph() -> f32 {
+    crate::m3::or(14.0, 20.0)
+}
 pub const MENU_EDGE: f32 = 8.0;
 const DIVIDER_ALPHA: f32 = 0.08;
 const HOVER_ALPHA: f32 = 0.08;
@@ -223,7 +241,7 @@ pub type MenuHandler<V> = Rc<dyn Fn(&mut V, usize, &mut Window, &mut Context<V>)
 
 /// Height of a menu of `rows`.
 pub fn menu_height(rows: &[MenuRow]) -> f32 {
-    MENU_PAD * 2.0 + rows.len() as f32 * MENU_ROW_H + rows.iter().filter(|r| r.sep).count() as f32 * MENU_SEP_H
+    menu_pad() * 2.0 + rows.len() as f32 * menu_row_h() + rows.iter().filter(|r| r.sep).count() as f32 * menu_sep_h()
 }
 
 /// How the rows of a menu that keys move through are marked: the row marked
@@ -242,40 +260,45 @@ pub fn menu_child(rows: &[MenuRow], row: usize) -> usize {
 
 /// An item menu at `at` (surface coordinates, kept on `screen`); a click
 /// on row `i` calls `on(i)`.
-pub fn item_menu<V: 'static>(rows: Vec<MenuRow>, at: (f32, f32), screen: (f32, f32), palette: &MandaraPalette, fill: Color, on: MenuHandler<V>, cx: &mut Context<V>) -> AnyElement {
+pub fn item_menu<V: 'static>(rows: Vec<MenuRow>, at: (f32, f32), screen: (f32, f32), palette: &MandaraPalette, behind: Option<&crate::glass::Behind>, fill: Color, on: MenuHandler<V>, cx: &mut Context<V>) -> AnyElement {
     let h = menu_height(&rows);
     // It opens towards the reading end of the pointer.
     let left = if crate::bidi::rtl() { at.0 - MENU_W } else { at.0 };
     let x = left.clamp(MENU_EDGE, (screen.0 - MENU_W - MENU_EDGE).max(MENU_EDGE));
     let y = if at.1 + h + MENU_EDGE > screen.1 { (at.1 - h).max(MENU_EDGE) } else { at.1 };
-    menu_card(&rows, (x, y, MENU_W, h), None, palette, fill, on, cx).into_any_element()
+    menu_card(&rows, (x, y, MENU_W, h), None, palette, behind, fill, on, cx).into_any_element()
 }
 
 /// The card of an item menu, filling `rect` (surface coordinates). Without
 /// `marks` the pointer alone marks a row.
-pub fn menu_card<V: 'static>(rows: &[MenuRow], rect: (f32, f32, f32, f32), marks: Option<MenuMarks<V>>, palette: &MandaraPalette, fill: Color, on: MenuHandler<V>, cx: &mut Context<V>) -> gpui::Stateful<gpui::Div> {
+pub fn menu_card<V: 'static>(rows: &[MenuRow], rect: (f32, f32, f32, f32), marks: Option<MenuMarks<V>>, palette: &MandaraPalette, behind: Option<&crate::glass::Behind>, fill: Color, on: MenuHandler<V>, cx: &mut Context<V>) -> gpui::Stateful<gpui::Div> {
     let (x, y, w, h) = rect;
     let accent = readable(palette.primary, palette);
+    // Material's menu: larger corners, its own container, and groups a gap
+    // apart instead of ruled off.
+    let material = crate::style::material();
+    let (radius, row_radius) = (crate::style::radius(menu_radius()), crate::style::radius(menu_row_radius()));
+    let fill = if material { palette.surface_container } else { fill.mix(crate::glass::opaque(palette.surface_container_high, palette), MENU_LIFT) };
     let mut list = div().id("dock-item-menu-rows").flex().flex_col();
     if let Some(marks) = marks.as_ref().filter(|_| h < menu_height(rows)) {
         list = list.size_full().overflow_y_scroll().track_scroll(&marks.scroll);
     }
     for (i, r) in rows.iter().enumerate() {
         if r.sep {
-            list = list.child(div().h(px(MENU_SEP_H)).flex_none().flex().items_center().child(div().w_full().h(px(1.0)).bg(palette.on_surface.with_alpha(DIVIDER_ALPHA).hsla())));
+            list = list.child(div().h(px(menu_sep_h())).flex_none().flex().items_center().when(!material, |el| el.child(div().w_full().h(px(1.0)).bg(palette.on_surface.with_alpha(DIVIDER_ALPHA).hsla()))));
         }
         let tint = if r.danger { palette.urgent_coral } else { palette.on_surface_variant };
         let on = on.clone();
         list = list.child(
             div()
                 .id(("dock-item-menu", i))
-                .h(px(MENU_ROW_H))
+                .h(px(menu_row_h()))
                 .flex_none()
-                .px(px(MENU_ROW_PAD))
-                .rounded(px(crate::style::radius(MENU_ROW_RADIUS)))
+                .px(px(menu_row_pad()))
+                .rounded(px(row_radius))
                 .row()
                 .items_center()
-                .gap(px(MENU_GAP))
+                .gap(px(menu_gap()))
                 .cursor_pointer()
                 .map(|el| match &marks {
                     None => el.hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())),
@@ -294,9 +317,9 @@ pub fn menu_card<V: 'static>(rows: &[MenuRow], rect: (f32, f32, f32, f32), marks
                             }))
                     }
                 })
-                .child(icon(r.glyph, MENU_GLYPH, tint))
-                .child(div().flex_1().min_w(px(0.0)).text_start().truncate().text_size(px(text::BODY_S)).when(r.danger, |el| el.text_color(palette.urgent_coral.hsla())).child(r.label.clone()))
-                .when_some(r.check, |el, on| el.child(div().size(px(MENU_GLYPH)).when(on, |el| el.child(icon("check", MENU_GLYPH, accent)))))
+                .child(icon(r.glyph, menu_glyph(), tint))
+                .child(div().flex_1().min_w(px(0.0)).text_start().truncate().map(|el| if material { crate::m3::menu_text(el) } else { el.text_size(px(text::body_s())) }).when(r.danger, |el| el.text_color(palette.urgent_coral.hsla())).child(r.label.clone()))
+                .when_some(r.check, |el, on| el.child(div().size(px(menu_glyph())).when(on, |el| el.child(icon("check", menu_glyph(), accent)))))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| on(this, i, window, cx))),
         );
@@ -309,9 +332,9 @@ pub fn menu_card<V: 'static>(rows: &[MenuRow], rect: (f32, f32, f32, f32), marks
         .top(px(y))
         .w(px(w))
         .h(px(h))
-        .p(px(MENU_PAD))
-        .rounded(px(crate::style::radius(MENU_RADIUS)))
-        .bg(fill.mix(palette.surface_container_high, MENU_LIFT).hsla())
+        .p(px(menu_pad()))
+        .rounded(px(radius))
+        .bodied(behind, radius, fill.hsla())
         .shadow(panel_shadow(palette, 1.0))
         .font_weight(FontWeight::NORMAL)
         .child(list)
@@ -475,7 +498,7 @@ mod tests {
     #[test]
     fn menus_are_as_tall_as_their_rows() {
         let rows = vec![MenuRow::new("Open", "play"), MenuRow::new("Trash", "trash").sep().danger()];
-        assert_eq!(menu_height(&rows), MENU_PAD * 2.0 + MENU_ROW_H * 2.0 + MENU_SEP_H);
+        assert_eq!(menu_height(&rows), menu_pad() * 2.0 + menu_row_h() * 2.0 + menu_sep_h());
         assert_eq!((menu_child(&rows, 0), menu_child(&rows, 1)), (0, 2), "the hairline is a child of the list too");
     }
 

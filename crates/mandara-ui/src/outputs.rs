@@ -56,6 +56,41 @@ pub fn display_for(name: &str, cx: &App) -> Option<DisplayId> {
     paired(cx).into_iter().find(|(_, g)| g.as_ref().is_some_and(|g| g.name == name)).map(|(id, _)| id)
 }
 
+/// What [`name_of`] worked out, for the displays measured as `of`.
+#[derive(Default)]
+struct Names {
+    of: Vec<OutputGeometry>,
+    found: Vec<(DisplayKey, gpui::SharedString)>,
+}
+
+thread_local! {
+    static NAMES: std::cell::RefCell<Names> = std::cell::RefCell::default();
+}
+
+/// [`output_of`] for what runs every frame: pairing displays with outputs is
+/// done once per display, until they are measured differently.
+pub fn name_of(window: &gpui::Window, cx: &App) -> Option<gpui::SharedString> {
+    // (Not by its number alone: another display can get that of one that went.)
+    let key = DisplayKey::of(window.display(cx)?.as_ref());
+    let known = NAMES.with_borrow_mut(|names| {
+        with_geometries(cx, |now| {
+            if names.of != now {
+                (names.of, names.found) = (now.to_vec(), Vec::new());
+            }
+        });
+        names.found.iter().find(|(display, _)| *display == key).map(|(_, name)| name.clone())
+    });
+    if known.is_some() {
+        return known;
+    }
+    let name: gpui::SharedString = output_of(window, cx)?.into();
+    // (A display that just came or went may be in one list only so far.)
+    if cx.displays().len() == with_geometries(cx, <[_]>::len) {
+        NAMES.with_borrow_mut(|names| names.found.push((key, name.clone())));
+    }
+    Some(name)
+}
+
 /// The output a window is on now, by name.
 pub fn output_of(window: &gpui::Window, cx: &App) -> Option<String> {
     let id = window.display(cx)?.id();

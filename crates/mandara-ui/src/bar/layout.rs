@@ -210,7 +210,7 @@ impl Metrics {
             center: bar.center_align,
             floating_frame: layout.is_full_width() && bar.floating_frame && frame <= 0.0 && !joined,
             panel_gap: cfg.panels.gap(),
-            panel_pad: cfg.panels.padding_for(layout.is_attached(), cfg.style.borders),
+            panel_pad: cfg.panel_padding(layout.is_attached()),
             panel_width_scale: cfg.panels.width_scale(),
             panel_max_height: cfg.panels.max_height(),
             anchor: cfg.panels.anchor,

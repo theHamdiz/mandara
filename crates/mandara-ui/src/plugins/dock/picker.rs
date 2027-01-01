@@ -125,9 +125,12 @@ impl DockPicker {
                     });
                 }),
                 cx,
-            )
+            ).search().height(SEARCH_H)
         });
-        search.update(cx, |f, cx| f.focus(window, cx));
+        search.update(cx, |f, cx| {
+            f.set_font(None, Some(text::body()));
+            f.focus(window, cx);
+        });
         let results = rank_apps(&apps, "");
         Self { apps, query: String::new(), results, selected, search, focus: cx.focus_handle(), scroll: ScrollHandle::new(), sheet: super::sheet::Sheet::new(OPEN_SPRING) }
     }
@@ -196,7 +199,7 @@ impl Render for DockPicker {
                     .when(checked, |el| el.bg(accent.with_alpha(SELECTED_ALPHA).hsla()))
                     .hover(|s| s.bg(hover))
                     .child(crate::plugins::workspaces::app_icon(a.wm_class.as_deref().unwrap_or(&a.id), TILE_ICON, palette.on_surface, false, &palette))
-                    .child(div().w_full().px(px(GAP / 2.0)).text_center().truncate().text_size(px(text::LABEL)).child(crate::kit::ellipsize(&a.name, NAME_CHARS)))
+                    .child(div().w_full().px(px(GAP / 2.0)).text_center().truncate().text_size(px(text::label())).child(crate::kit::ellipsize(&a.name, NAME_CHARS)))
                     .child(
                         div()
                             .absolute()
@@ -252,7 +255,7 @@ impl Render for DockPicker {
                     .flex()
                     .flex_col()
                     .gap(px(GAP))
-                    .child(div().row().items_center().gap(px(GAP)).child(icon("plus", text::BODY, accent)).child(div().font_weight(FontWeight::SEMIBOLD).child(t("Add apps to the Dock"))))
+                    .child(div().row().items_center().gap(px(GAP)).child(icon("plus", text::body(), accent)).child(div().font_weight(FontWeight::SEMIBOLD).child(t("Add apps to the Dock"))))
                     .child(div().h(px(SEARCH_H)).child(self.search.clone()))
                     .child(
                         div()
@@ -270,7 +273,7 @@ impl Render for DockPicker {
                             .row()
                             .items_center()
                             .justify_between()
-                            .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(t("Checked apps stay in the Dock")))
+                            .child(div().text_size(px(text::label())).text_color(palette.on_surface_variant.hsla()).child(t("Checked apps stay in the Dock")))
                             .child(
                                 div()
                                     .id("picker-apply")
@@ -283,7 +286,7 @@ impl Render for DockPicker {
                                     .bg(accent.hsla())
                                     .text_color(accent.best_on(mandara_theme::Color::hex("#ffffff"), mandara_theme::Color::hex("#101010")).hsla())
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(text::BODY_S))
+                                    .text_size(px(text::body_s()))
                                     .child(label)
                                     .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
                             ),

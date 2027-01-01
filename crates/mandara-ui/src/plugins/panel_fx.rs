@@ -10,7 +10,7 @@
 
 mod redraw;
 pub use redraw::{BEAT, redraw_in, redraw_on_beat};
-pub(super) mod controls;
+pub(crate) mod controls;
 pub(super) mod visibility;
 
 use crate::bidi::Bidi as _;
@@ -40,16 +40,29 @@ use crate::slider_visualizer::External;
 // Spacing steps and text sizes live in `crate::kit::{tokens, text}`; these
 // are the panel-specific ones. Alpha pairs are `(dark, light)` theme.
 
+// The old names, until every panel uses the ones below.
+pub const SECTION_H_PX: f32 = 18.0;
+pub const HEADER_H: f32 = 38.0;
+pub const HEADER_CHIP_PX: f32 = 36.0;
+pub const PILL_H_PX: f32 = 28.0;
+pub const CHIP_H_PX: f32 = 24.0;
+
 /// Corner radius of a chromatic-glass card.
 pub const CARD_RADIUS_PX: f32 = 18.0;
 /// Smallest radius a card nested in a panel may get.
 pub const MIN_INNER_RADIUS_PX: f32 = 8.0;
 /// Height of a section label row.
-pub const SECTION_H_PX: f32 = 18.0;
+pub fn section_h_px() -> f32 {
+    if crate::m3::on() { 28.0 } else { 18.0 }
+}
 /// Height of [`header`].
-pub const HEADER_H: f32 = 38.0;
+pub fn header_h() -> f32 {
+    if crate::m3::on() { 56.0 } else { 38.0 }
+}
 /// Side of the gradient icon chip in a panel [`header`].
-pub const HEADER_CHIP_PX: f32 = 36.0;
+pub fn header_chip_px() -> f32 {
+    if crate::m3::on() { 44.0 } else { 36.0 }
+}
 /// Header icon chip corner radius as a fraction of its side.
 const ICON_CHIP_RADIUS_FRAC: f32 = 0.34;
 /// Header icon glyph size as a fraction of its chip.
@@ -57,17 +70,23 @@ const ICON_CHIP_GLYPH_FRAC: f32 = 0.53;
 /// Header gap between the icon chip and the titles.
 const HEADER_GAP_PX: f32 = 12.0;
 /// Height of a value [`chip`].
-pub const CHIP_H_PX: f32 = 24.0;
+pub fn chip_h_px() -> f32 {
+    if crate::m3::on() { 32.0 } else { 24.0 }
+}
 const CHIP_PAD_X_PX: f32 = 9.0;
 const CHIP_GAP_PX: f32 = 5.0;
 /// Small glyphs inside chips, links and buttons.
 pub const SMALL_ICON_PX: f32 = 12.0;
 /// Height of a [`pill_button`].
-pub const PILL_H_PX: f32 = 28.0;
+pub fn pill_h_px() -> f32 {
+    if crate::m3::on() { 32.0 } else { 28.0 }
+}
 const PILL_PAD_X_PX: f32 = 11.0;
 pub(crate) const PILL_ICON_PX: f32 = 13.0;
 /// Pill label size: half a step above the label size.
-const PILL_TEXT_PX: f32 = text::LABEL + 0.5;
+fn pill_text_px() -> f32 {
+    text::label() + 0.5
+}
 /// Height of a text link / "show more" pill.
 pub const LINK_H_PX: f32 = 20.0;
 /// Horizontal padding of a text link pill.
@@ -363,7 +382,7 @@ impl PanelShape {
         let attached = cfg.bar_layout().is_attached();
         let r = crate::style::concentric(
             crate::style::panel_radius(bar),
-            cfg.panels.padding_for(attached, cfg.style.borders),
+            cfg.panel_padding(attached),
         );
         // (Beside a side bar the panel's top and bottom are both free.)
         if attached && !vertical {
@@ -395,7 +414,7 @@ impl PanelShape {
     /// Concentric radius for a card inset `pad` from the panel edge.
     pub fn inner(self, pad: f32) -> f32 {
         crate::style::concentric(self.top.max(self.bottom), pad)
-            .max(crate::style::radius(MIN_INNER_RADIUS_PX))
+            .max(crate::style::radius(crate::m3::or(MIN_INNER_RADIUS_PX, crate::m3::CORNER_L_PLUS)))
     }
 }
 
@@ -703,18 +722,19 @@ pub const ANGLE_DIAGONAL_DEG: f32 = 135.0;
 /// A chromatic-glass card: tonal container fill with a faint vertical sheen
 /// and the specular rim.
 pub fn glass_card(palette: &MandaraPalette) -> Div {
+    use crate::components::surfaces::{CardSurface as _, Fill};
     let base = palette.surface_container;
-    let (top, bottom) = if palette.is_dark {
-        SHEEN_DARK
+    let fill = if crate::m3::on() {
+        Fill(crate::m3::Tone::surface(palette).bg, None)
     } else {
-        SHEEN_LIGHT
+        let (top, bottom) = if palette.is_dark { SHEEN_DARK } else { SHEEN_LIGHT };
+        Fill(base.lighten(top), Some(base.lighten(bottom)))
     };
     // Children (art, hover fills, bands) are clipped to the rounded corners.
     // Shaped and lifted in the card designs of Themes → Components.
-    use crate::components::surfaces::{CardSurface as _, Fill};
     div().clipped_card_surface(
-        crate::style::radius(CARD_RADIUS_PX),
-        Fill(base.lighten(top), Some(base.lighten(bottom))),
+        crate::style::radius(crate::style::or_material(CARD_RADIUS_PX, CARD_RADIUS_PX, crate::m3::CORNER_L_PLUS)),
+        fill,
         rim(palette),
         palette,
     )
@@ -737,14 +757,19 @@ pub fn section(label: &'static str, palette: &MandaraPalette, trailing: Option<A
         .row()
         .items_center()
         .justify_between()
-        .h(px(SECTION_H_PX))
-        .child(
-            div()
-                .text_size(px(text::LABEL))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(palette.on_surface_variant.hsla())
-                .child(label),
-        )
+        .h(px(section_h_px()))
+        .map(|el| {
+            if crate::m3::on() {
+                return el.px(px(crate::kit::tokens::XS)).child(crate::m3::line(crate::m3::label(label), crate::m3::TITLE_SMALL, palette.primary));
+            }
+            el.child(
+                div()
+                    .text_size(px(text::label()))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(palette.on_surface_variant.hsla())
+                    .child(label),
+            )
+        })
         .when_some(trailing, |el, t| el.child(t))
 }
 
@@ -759,13 +784,16 @@ pub fn chip(
 ) -> Div {
     use crate::components::ChipDesign;
     let design = crate::style::chip_design();
+    if crate::m3::on() && design == ChipDesign::Connected {
+        return crate::m3::chip(icon_name, value, tint, palette);
+    }
     let classic = design == ChipDesign::Classic;
     let tabs = design == ChipDesign::Tabs;
     div()
-        .h(px(CHIP_H_PX))
+        .h(px(chip_h_px()))
         .px(px(CHIP_PAD_X_PX))
         .when(classic, |el| {
-            el.rounded_full().bg(wash(WASH_SOFT, palette).hsla())
+            crate::components::glass::Lit::lit(el.rounded_full().bg(wash(WASH_SOFT, palette).hsla()), px(chip_h_px() / 2.0))
         })
         // Tabs: a label over a hairline.
         .when(tabs, |el| {
@@ -773,7 +801,7 @@ pub fn chip(
                 .border_color(crate::components::chips::tab_line(palette).hsla())
         })
         .when(!classic && !tabs, |el| {
-            el.rounded(px(crate::components::chips::chip_radius(design, CHIP_H_PX)))
+            el.rounded(px(crate::components::chips::chip_radius(design, chip_h_px())))
                 .border_1()
                 .border_color(crate::components::chips::outline(palette).hsla())
         })
@@ -782,7 +810,7 @@ pub fn chip(
         .gap(px(CHIP_GAP_PX))
         .flex_none()
         .font_features(tabular_nums())
-        .text_size(px(text::LABEL))
+        .text_size(px(text::label()))
         .text_color(palette.on_surface_variant.hsla())
         .child(icon(icon_name, SMALL_ICON_PX, tint))
         .child(value.into())
@@ -1102,12 +1130,16 @@ pub fn header(
     palette: &MandaraPalette,
     trailing: Option<AnyElement>,
 ) -> Div {
+    if crate::m3::on() {
+        let subtitle: SharedString = subtitle.into();
+        return crate::m3::top_bar(title, (!subtitle.is_empty()).then_some(subtitle), trailing, palette);
+    }
     div()
-        .h(px(HEADER_H))
+        .h(px(header_h()))
         .row()
         .items_center()
         .gap(px(HEADER_GAP_PX))
-        .child(icon_chip(icon_name, accent, HEADER_CHIP_PX, palette))
+        .child(icon_chip(icon_name, accent, header_chip_px(), palette))
         .child(
             div()
                 .flex_1()
@@ -1116,7 +1148,7 @@ pub fn header(
                 .flex_col()
                 .child(
                     div()
-                        .text_size(px(text::TITLE))
+                        .text_size(px(text::title()))
                         .font_weight(FontWeight::SEMIBOLD)
                         .whitespace_nowrap()
                         .truncate()
@@ -1124,7 +1156,7 @@ pub fn header(
                 )
                 .child(
                     div()
-                        .text_size(px(text::LABEL))
+                        .text_size(px(text::label()))
                         .text_color(palette.on_surface_variant.hsla())
                         .truncate()
                         .child(crate::bidi::paragraph(subtitle)),
@@ -1145,6 +1177,9 @@ const SWITCH_GLOW: (f32, f32) = (0.35, 6.0);
 /// A pill switch with a gradient track when on, in the toggle design picked
 /// under Themes → Components (`style.toggle_design`).
 pub fn switch(on: bool, palette: &MandaraPalette) -> Div {
+    if crate::m3::on() && crate::style::toggle_design() == crate::components::ToggleDesign::Material {
+        return crate::m3::switch(on, palette);
+    }
     switch_as(crate::style::toggle_design(), on, palette)
 }
 
@@ -1154,7 +1189,7 @@ pub fn switch_as(
     on: bool,
     palette: &MandaraPalette,
 ) -> Div {
-    if design != crate::components::ToggleDesign::Classic {
+    if design != crate::components::ToggleDesign::Classic || crate::style::glass_controls() {
         return crate::components::toggles::switch(on, design, palette);
     }
     let accent = readable(palette.primary, palette);
@@ -1258,25 +1293,28 @@ pub fn pill_button_as(
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> gpui::Stateful<Div> {
     use gpui::{InteractiveElement as _, StatefulInteractiveElement as _};
-    let bg = tint.with_alpha(alpha(TINT_FILL, palette));
-    let hover = tint.with_alpha(alpha(TINT_HOVER, palette));
+    let (bg, hover, tint) = if crate::style::material() {
+        // Material's tonal button: the accent's container and its content.
+        let (container, content) = crate::components::badges::container(tint, palette.is_dark);
+        (container, container.mix(content, crate::components::tonal::HOVER), content)
+    } else {
+        (tint.with_alpha(alpha(TINT_FILL, palette)), tint.with_alpha(alpha(TINT_HOVER, palette)), tint)
+    };
     let id: gpui::ElementId = id.into();
     let el = div()
         .id(id.clone())
-        .h(px(PILL_H_PX))
-        .px(px(PILL_PAD_X_PX))
+        .h(px(pill_h_px()))
+        .px(px(crate::m3::or(PILL_PAD_X_PX, crate::kit::tokens::MD)))
         .flex_none();
     // Themes → Components → Buttons: a designed shape is drawn before the
     // label (it may sit behind it); the classic pill is this one.
     let el = if design == crate::components::ButtonDesign::Classic {
-        el.rounded_full()
-            .bg(bg.hsla())
-            .hover(move |s| s.bg(hover.hsla()))
+        crate::components::glass::Lit::lit(el.rounded_full().bg(bg.hsla()).hover(move |s| s.bg(hover.hsla())), px(pill_h_px() / 2.0))
     } else {
         crate::components::buttons::dress(
             el,
             id.clone(),
-            PILL_H_PX,
+            pill_h_px(),
             false,
             crate::components::buttons::Ink {
                 bg: Some(bg),
@@ -1287,15 +1325,15 @@ pub fn pill_button_as(
             Some(palette),
         )
     };
-    crate::components::ripple::feedback(el, id, crate::components::buttons::clip_radius(design, PILL_H_PX, false), tint)
+    crate::components::ripple::feedback(el, id, crate::components::buttons::clip_radius(design, pill_h_px(), false), tint)
         .row()
         .items_center()
         .gap(px(CHIP_GAP_PX))
         .cursor_pointer()
-        .text_size(px(PILL_TEXT_PX))
-        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(crate::m3::or(pill_text_px(), crate::m3::LABEL_LARGE.px)))
+        .font_weight(if crate::m3::on() { crate::m3::LABEL_LARGE.weight } else { FontWeight::SEMIBOLD })
         .text_color(tint.hsla())
-        .when_some(icon_name, |el, i| el.child(icon(i, PILL_ICON_PX, tint)))
+        .when_some(icon_name, |el, i| el.child(icon(i, crate::m3::or(PILL_ICON_PX, 18.0), tint)))
         .child(label.into())
         .on_click(move |_, window, cx| on_click(window, cx))
 }
@@ -1310,6 +1348,8 @@ const EMPTY_GAP_PX: f32 = 4.0;
 const EMPTY_TITLE_GAP_PX: f32 = 8.0;
 /// GPUI's default golden-ratio line height, shared by both text nodes.
 const EMPTY_TEXT_LEADING: f32 = std::f32::consts::GOLDEN_RATIO;
+/// Material's shape, as a share of the rings it stands in for.
+const EMPTY_SHAPE_SHARE: f32 = 0.84;
 /// The rings never shrink below this, nor the glyph below its share of it.
 const EMPTY_RINGS_MIN_PX: f32 = 32.0;
 const EMPTY_ICON_MIN_PX: f32 = 14.0;
@@ -1319,7 +1359,7 @@ const EMPTY_ICON_MIN_PX: f32 = 14.0;
 /// centred in its rings and the rings never run into the title.
 fn empty_rings_px(height: f32) -> f32 {
     let text =
-        EMPTY_GAP_PX * 2.0 + EMPTY_TITLE_GAP_PX + (text::BODY + text::BODY_S) * EMPTY_TEXT_LEADING;
+        EMPTY_GAP_PX * 2.0 + EMPTY_TITLE_GAP_PX + (text::body() + text::body_s()) * EMPTY_TEXT_LEADING;
     (height - text).clamp(EMPTY_RINGS_MIN_PX, EMPTY_RINGS_PX)
 }
 
@@ -1332,6 +1372,7 @@ pub fn empty_state(
     height: f32,
     palette: &MandaraPalette,
 ) -> Div {
+    let hint: SharedString = hint.into();
     let accent = readable(palette.primary, palette);
     let ring = empty_rings_px(height);
     let k = ring / EMPTY_RINGS_PX;
@@ -1360,6 +1401,17 @@ pub fn empty_state(
                         .bg(accent.with_alpha(a).hsla())
                 }),
         );
+    let glyph = (EMPTY_ICON_PX * k).max(EMPTY_ICON_MIN_PX);
+    let picture = if crate::style::material() {
+        use crate::components::badges;
+        // One soft shape stands in for the rings, the same in every panel.
+        let (plate, ink) = badges::container(palette.primary, palette.is_dark);
+        let side = ring * EMPTY_SHAPE_SHARE;
+        Some(badges::plate(crate::components::shapes::Shape::Cookie, side, plate, icon(icon_name, glyph, ink)).into_any_element())
+    } else {
+        None
+    };
+    let picture = picture.unwrap_or_else(|| rings.child(icon(icon_name, glyph, accent)).into_any_element());
     div()
         .h(px(height))
         .flex()
@@ -1367,32 +1419,30 @@ pub fn empty_state(
         .items_center()
         .justify_center()
         .gap(px(EMPTY_GAP_PX))
-        .child(rings.child(icon(
-            icon_name,
-            (EMPTY_ICON_PX * k).max(EMPTY_ICON_MIN_PX),
-            accent,
-        )))
+        .child(picture)
         .child(
             div()
                 .flex_none()
                 .max_w_full()
                 .text_center()
                 .mt(px(EMPTY_TITLE_GAP_PX))
-                .text_size(px(text::BODY))
+                .text_size(px(text::body()))
                 .line_height(gpui::relative(EMPTY_TEXT_LEADING))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(crate::bidi::paragraph(title)),
         )
-        .child(
-            div()
-                .flex_none()
-                .max_w_full()
-                .text_center()
-                .text_size(px(text::BODY_S))
-                .line_height(gpui::relative(EMPTY_TEXT_LEADING))
-                .text_color(palette.on_surface_variant.hsla())
-                .child(crate::bidi::paragraph(hint)),
-        )
+        .when(!hint.is_empty(), |el| {
+            el.child(
+                div()
+                    .flex_none()
+                    .max_w_full()
+                    .text_center()
+                    .text_size(px(text::body_s()))
+                    .line_height(gpui::relative(EMPTY_TEXT_LEADING))
+                    .text_color(palette.on_surface_variant.hsla())
+                    .child(crate::bidi::paragraph(hint)),
+            )
+        })
 }
 
 /// A thick slider ([`crate::slider`], the large size): a rounded pill
@@ -1593,7 +1643,7 @@ mod tests {
 
     #[test]
     fn empty_state_rings_fit_short_panels() {
-        let actual_lines: f32 = [text::BODY, text::BODY_S]
+        let actual_lines: f32 = [text::body(), text::body_s()]
             .into_iter()
             .map(|size| f32::from(gpui::phi().to_pixels(px(size).into(), px(size))))
             .sum();
