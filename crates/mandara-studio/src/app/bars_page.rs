@@ -19,6 +19,7 @@ use crate::tokens::*;
 
 mod builder;
 mod buttons;
+mod item_look;
 mod menus;
 pub(super) mod sidebars;
 
@@ -178,6 +179,7 @@ impl StudioView {
                 p,
                 cx,
             )),
+            BarsTab::Look => body.extend(self.bar_item_looks(view, p, cx)),
             BarsTab::Behaviour => body.push(self.bar_menu_editor(view, p, cx)),
             _ => {}
         }

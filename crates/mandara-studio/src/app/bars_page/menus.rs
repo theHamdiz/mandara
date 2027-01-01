@@ -15,7 +15,7 @@ use mandara_ui::state::update_config;
 
 use super::super::StudioView;
 use super::super::apps_page::icon_button;
-use super::super::compositor_page::{button, chip, heading};
+use super::super::compositor_page::{button, heading};
 use super::super::grouped;
 use mandara_config::desktop_menu::CustomError;
 use crate::tokens::*;
@@ -98,7 +98,7 @@ fn edge_name(edge: EdgeSide) -> &'static str {
 }
 
 /// Edits the bar selected on the Bars page, not always the primary bar.
-fn edit_selected_bar(
+pub(super) fn edit_selected_bar(
     c: &mut ShellConfig,
     edit: impl FnOnce(&mut mandara_config::schema::BarConfig),
 ) {
@@ -155,13 +155,7 @@ impl StudioView {
             grouped::header(t("Shortcuts menu"), Some(t("What the menu offers, top to bottom. Add your own programs at the end.").into()), vec![opens], p),
             grouped::group(rows, true, p),
         );
-        div()
-            .row()
-            .flex_col()
-            .gap(px(SPACE_26_PX))
-            .child(menu)
-            .children(item_capsules(cfg, p, cx))
-            .into_any_element()
+        menu.into_any_element()
     }
 
     /// The saved profiles the menu doesn't have yet, to add with a click.
@@ -339,46 +333,6 @@ pub(super) fn small_button(id: String, glyph: &'static str, hint: &'static str, 
         .role(gpui::Role::Button)
         .aria_label(hint)
         .when(!on, |el| el.opacity(OFF_ALPHA).cursor_default())
-}
-
-/// The bar's items, each a chip that is on while it has its own capsule.
-fn item_capsules(cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<StudioView>) -> Option<AnyElement> {
-    let bar = cfg.bar();
-    let chips: Vec<AnyElement> = [&bar.left, &bar.center, &bar.right]
-        .into_iter()
-        .flatten()
-        .enumerate()
-        .map(|(n, id)| {
-            let on = bar.item_capsule.contains(id);
-            let name = cx.global::<mandara_plugins::PluginRegistry>().manifest(id).map_or_else(|| id.clone(), |m| m.display_name().to_string());
-            let id = id.clone();
-            super::super::keyboard::switch_role(super::super::keyboard::key_target(chip(format!("bar-capsule-{n}"), name.clone(), on, p), p), name, on)
-                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                    let id = id.clone();
-                    update_config(cx, move |c| {
-                        edit_selected_bar(c, |bar| {
-                            if let Some(at) = bar.item_capsule.iter().position(|x| *x == id) {
-                                bar.item_capsule.remove(at);
-                            } else {
-                                bar.item_capsule.push(id);
-                            }
-                        });
-                    });
-                }))
-                .into_any_element()
-        })
-        .collect();
-    if chips.is_empty() {
-        return None;
-    }
-    let body = div().px(px(GROUP_ROW_PAD_X_PX)).py(px(SPACE_14_PX)).row().flex_wrap().gap(px(SPACE_8_PX)).children(chips);
-    Some(
-        grouped::section(
-            grouped::header(t("Capsule on one item"), Some(t("A capsule under just these bar items, without turning capsules on for the whole group.").into()), Vec::new(), p),
-            grouped::group(vec![body.into_any_element()], false, p),
-        )
-        .into_any_element(),
-    )
 }
 
 /// A menu's items as rows of a group: move, remove (your own) and switch.

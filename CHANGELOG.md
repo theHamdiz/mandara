@@ -38,6 +38,9 @@ instead of a terminal, and a display's adaptive sync stays the way you set it.
   Mandara's shortcuts. Give it a name and an icon and drag it anywhere on a bar
   or a regular sidebar. Thanks to @lezer90, whose
   [pull request](https://github.com/theHamdiz/mandara/pull/639) had the idea.
+- **One bar item can stand out, or step back.** Studio → Bars → Appearance →
+  *Single items* gives any item a capsule color of its own, no capsule at all, or
+  a larger or smaller icon. Also an idea from @lezer90.
 - **Turn the bar's right-click off.** Studio → Bars → Behaviour → *Right-click on
   empty bar space* has a new choice, **Nothing**. The main menu then opens only
   from its button or your shortcut. Switching off every row of the shortcuts menu

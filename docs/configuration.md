@@ -1237,6 +1237,19 @@ icon_fill = "accent"     # match (capsule_fill) | accent | tertiary: solid tones
 item_inset = 6           # 0–14: space between the items and the bar's long edges (default 3)
 ```
 
+One item can differ from the rest of its bar (Studio → Bars → Appearance →
+*Single items*):
+
+```toml
+[bars.main.item_looks.clock]
+capsule = "accent"   # bar (the default) | none | soft | container | accent
+icon_scale = 1.15    # 0.75–1.6, times the bar's own icon size
+```
+
+`none` also takes the capsule off one item of a bar with `item_capsules` on. A
+plugin that isn't on the bar can have an entry; it counts once it is placed.
+A regular sidebar's items don't read this.
+
 An icon-sized item (about as long as it is thick) takes `icon_shape`; any
 shape but `match` also makes it square, so it reads as a round button. The
 round Material 3 Expressive shapes are smooth outlines, drawn the same on a
@@ -1500,7 +1513,8 @@ main-menu`.
 profile to, or extend with a program. With every row off there is no menu to
 open, so the right-click is set to *Nothing*; choosing the shortcuts menu again
 brings Mandara's own rows back (switch yours on again yourself). `[bar] item_capsule` lists plugin
-ids that wear a capsule of their own. `[[edges.menus]]` adds a hover
+ids that wear a capsule in the bar's own color; `[bars.<id>.item_looks.<plugin>]`
+gives one a color or none. `[[edges.menus]]` adds a hover
 menu or the sidebar on a screen edge (`open = "menu"` or `"sidebar"`).
 A split bar (glass pills, the island, the micro pill, the notch, and the
 *Segmented* and *Tile dock* styles built from them) has gaps between its

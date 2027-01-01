@@ -680,7 +680,7 @@ fn apply_preset_in(c: &mut ShellConfig, p: &Preset, replace_items: bool, known: 
             if p.capsules {
                 c.bar_mut().item_capsules = false;
                 // A capsule left on one item also hides the zone capsules.
-                c.bar_mut().item_capsule.clear();
+                c.bar_mut().clear_single_capsules();
             }
         }
     }

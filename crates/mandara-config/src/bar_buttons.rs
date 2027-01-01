@@ -99,6 +99,7 @@ pub fn remove(config: &mut ShellConfig, id: &str) {
     config.take_plugin_places(id);
     for bar in config.bars.bars.values_mut() {
         bar.item_capsule.retain(|placed| placed != id);
+        bar.item_looks.remove(id);
         bar.yours.retain(|placed| placed != id);
     }
     for right in [false, true] {

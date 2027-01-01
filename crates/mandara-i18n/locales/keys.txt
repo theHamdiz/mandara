@@ -175,7 +175,6 @@ A brief pill when volume, brightness, keyboard layout and more change
 A bright, macOS-inspired desktop look with matching icons
 A broader grant overlaps this access. Review that grant and the native details first.
 A bundled Mandara icon by name, such as sun or timer
-A capsule under just these bar items, without turning capsules on for the whole group.
 A card for the sidebar, or none.
 A cat, a dog, a rabbit or a fox, soap bubbles, a photo frame and stickers on the desktop
 A cel-shaded comic desktop: thick ink outlines, hard shadows, halftone shading, bold colour and bouncy motion.
@@ -1430,7 +1429,6 @@ Caps Lock is on
 Caps Lock, Num Lock and Scroll Lock
 Capsule
 Capsule colour
-Capsule on one item
 Capsule outline
 Capsule strength
 Capsules
@@ -4525,6 +4523,7 @@ Large icons, or rows with each app's description
 Large leading top and trailing bottom corners, small ones between
 Large text size
 Large text weight
+Larger
 Larger screens are scaled down to fit; smaller ones keep their size
 Largest
 Largest image
@@ -6666,6 +6665,7 @@ Pick a window
 Pick a window for this rule
 Pick a window to make a rule for
 Pick an icon theme folder or an archive (.tar.gz, .tar.xz, .tar.zst, .tar.bz2 or .zip)
+Pick an item to change what is under it and the size of its icon, without changing the rest of the bar.
 Pick any pixel on screen
 Pick colors from the screen, with formats, tonal ramps and contrast
 Pick one from your folder below; it fades in on the desktop.
@@ -8321,6 +8321,7 @@ Simplified Han
 Simplify, simplify.
 Simulate
 Since the link came up
+Single items
 Sinhala
 Sits between the glass pills of the bar at the bottom. The icons shrink to fit; where there is too little room, the dock goes above the bar
 Six
@@ -8387,6 +8388,7 @@ Small
 Small good deeds, done sincerely and kept up, are the most beloved.
 Small, crisp corners
 Small, even points like a sun's
+Smaller
 Smallest
 Smallest download
 Smallest exact file

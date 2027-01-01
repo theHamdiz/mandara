@@ -1761,6 +1761,9 @@ pub struct BarConfig {
     /// off. Ignored for an id that is not on the bar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub item_capsule: Vec<String>,
+    /// How single items differ from the rest (`[bars.<bar>.item_looks.<id>]`).
+    #[serde(default)]
+    pub item_looks: crate::bar_item_look::ItemLooks,
     /// Colour of the group and item capsules.
     pub capsule_fill: crate::surfaces::BarCapsuleFill,
     /// Strength of the capsule fill (multiplier of its shipped alpha).
@@ -1913,11 +1916,6 @@ impl BarConfig {
             .clamp(self.item_inset, surfaces::defaults::BAR_ITEM_INSET_PX)
     }
 
-    /// Whether `id` wears a capsule of its own: every item, or just this id.
-    pub fn item_has_capsule(&self, id: &str) -> bool {
-        self.item_capsules || self.item_capsule.iter().any(|c| c == id)
-    }
-
     /// Thickness of the screen frame (0 when it is off). A side bar frames
     /// the other three edges; a flush top or bottom edge frame frames the
     /// edges it doesn't cover (drawn only by the full-width styles).
@@ -1992,6 +1990,7 @@ impl Default for BarConfig {
             font_weight: 0,
             item_capsules: false,
             item_capsule: Vec::new(),
+            item_looks: Default::default(),
             capsule_fill: crate::surfaces::BarCapsuleFill::default(),
             capsule_strength: 1.0,
             capsule_outline: false,

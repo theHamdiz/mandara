@@ -301,6 +301,8 @@ pub struct Designer {
     matcher: Option<Matcher>,
     pub(crate) menu: Option<Menu>,
     appear: Appear,
+    /// The item whose own look the Look tab shows (`None`: the first).
+    pub(super) item: Option<String>,
     /// The bar button of your own being edited ([`super::bars_page`]).
     pub(super) button: Option<String>,
     /// The page goes to its editor once that is laid out.
