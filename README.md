@@ -120,7 +120,7 @@ and tick off tasks where they sit.
    updates.
 3. **See every change.** Mandara Studio's 34 pages preview settings live.
    Its font library installs free fonts, each shown in its own face.
-   Save bar arrangements as profiles and pick from eleven
+   Save bar arrangements as profiles and pick from twelve
    [motion presets](docs/motion.md).
 4. **Colours that belong together.** Hand-tuned themes or a palette from your
    wallpaper, optionally shared with Ghostty, GTK 3/4, Qt 5/6, Kvantum, Zed,

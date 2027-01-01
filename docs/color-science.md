@@ -1,7 +1,7 @@
 # Color science
 
 - **Material You** palettes (HCT/CAM16: Tonal Spot, Vibrant, Expressive,
-  Fidelity, Fruit Salad, Monochrome) from your wallpaper. Seeds are re-ranked
+  Fidelity, Fruit Salad, Monochrome, Neutral, Content, Rainbow) from your wallpaper. Seeds are re-ranked
   so vivid colors lead, never a grey sky.
 - **Mandara presets** inspired by Alexandria: *Mandara Corniche*, *Montaza
   Twilight*, *Mandara Obsidian*, *Qaitbay Citadel*, *Pharos Night* and
@@ -40,6 +40,6 @@
   `~/.cache/wal/colors.json` if you don't use pywal) and `userChrome.css`
   there can be `@import`ed from your profile's `chrome/userChrome.css`.
   See [App themes](app-themes.md) for the additional apps' activation steps.
-- **Accessibility & style**: high-contrast mode (WCAG AAA text on every
-  surface), corner roundness, shadows, panel edges, backdrop dim, text
+- **Accessibility & style**: three contrast levels (standard, medium, and high with
+  WCAG AAA text on every surface), corner roundness, shadows, panel edges, backdrop dim, text
   weight and a global animation-speed multiplier.

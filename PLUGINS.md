@@ -647,7 +647,7 @@ switch, the weather and audio ring on the desktop clock, visualizers (they
 capture sound), window previews in the switcher (they capture windows),
 the app name on notifications and the source badges in the launcher (a
 plugin could hide who it is), what the launcher remembers or catches,
-high contrast and reduced motion (your accessibility choices), motion
+contrast and reduced motion (your accessibility choices), motion
 presets for the compositor's windows, and where floating panels sit.
 A `/bar/…` pointer changes every bar at once (reading it reads the primary
 bar); `/bars/<id>/…` names one bar, and a scope naming one bar never
