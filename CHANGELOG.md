@@ -12,9 +12,6 @@ widgets, Studio and every plugin. Messages in panels are easier to read in all
 three, and the weather's clouds are softer. Nothing else changes until you pick
 one.
 
-Uninstalling now cleans up after itself. Folders open in your file manager
-instead of a terminal, and a display's adaptive sync stays the way you set it.
-
 ### New
 
 - **A design language for everything.** Studio → Themes opens with a choice of
@@ -44,10 +41,6 @@ instead of a terminal, and a display's adaptive sync stays the way you set it.
 - **The main menu is yours to arrange.** Studio → Bars → Drop-down panels
   reorders and hides the tiles of Apps & tools, adds your own programs to them,
   and hides the Home cards you don't use. A third idea from @lezer90.
-- **Turn the bar's right-click off.** Studio → Bars → Behaviour → *Right-click on
-  empty bar space* has a new choice, **Nothing**. The main menu then opens only
-  from its button or your shortcut. Switching off every row of the shortcuts menu
-  sets it too, so the setting always says what a right-click does.
 
 ### Improved
 
@@ -69,6 +62,28 @@ instead of a terminal, and a display's adaptive sync stays the way you set it.
   part that is left, and the *Wavy* ones carry an even wave.
 - **Whole messages in Studio.** A long answer from a tool, a compiler say, is no
   longer cut after a few lines.
+
+### Under the hood
+
+- Windows that show the same large picture share one copy of it in video memory.
+- Measured at 2560×1440: the new designs leave Mandara's own look as light as it
+  was. Liquid glass takes about 6 MB more memory and 20 MB more video memory, only
+  while it is on.
+
+## 0.86.0 — 2027-01-01
+
+Uninstalling now cleans up after itself. Folders open in your file manager
+instead of a terminal, and a display's adaptive sync stays the way you set it.
+
+### New
+
+- **Turn the bar's right-click off.** Studio → Bars → Behaviour → *Right-click on
+  empty bar space* has a new choice, **Nothing**. The main menu then opens only
+  from its button or your shortcut. Switching off every row of the shortcuts menu
+  sets it too, so the setting always says what a right-click does.
+
+### Improved
+
 - **A clean goodbye.** `mandara uninstall` also removes its cache, its admin
   helper, its `PATH` lines and what it set in other apps, which get back the
   colors, icons, fonts and sounds they had before. It asks whether to delete your
@@ -101,13 +116,6 @@ instead of a terminal, and a display's adaptive sync stays the way you set it.
 - **Network rows keep Connect on the right edge.** Long network names no longer
   push the Connect control off the row; every row's control lines up on the
   same trailing edge, clear of the panel's scrollbars. Thanks to @tekwiz99.
-
-### Under the hood
-
-- Windows that show the same large picture share one copy of it in video memory.
-- Measured at 2560×1440: the new designs leave Mandara's own look as light as it
-  was. Liquid glass takes about 6 MB more memory and 20 MB more video memory, only
-  while it is on.
 
 ## 0.85.1 — 2027-01-01
 
