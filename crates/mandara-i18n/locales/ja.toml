@@ -13019,6 +13019,7 @@
 "The others you can name there: {compositors}" = "そこで指定できるほかのもの：{compositors}"
 "To have it installed for you, run the same command again with this at the end: {option}" = "代わりにインストールするには、同じコマンドの最後にこれを付けてもう一度実行してください：{option}"
 "To install Mandara now and add a compositor later, use {option}." = "今 Mandara をインストールしてコンポジターをあとで追加するには、{option} を使ってください。"
+"Mandara can't run in this session. Log out and choose {session} on your login screen." = "このセッションでは Mandara は動きません。ログアウトして、ログイン画面で {session} を選んでください。"
 "You're using {desktop} now, where Mandara can't run. Log out and choose {session} on your login screen." = "現在お使いの {desktop} では Mandara は動きません。ログアウトして、ログイン画面で {session} を選んでください。"
 "You're using {desktop}, which Mandara can't run on. A compositor becomes another choice on your login screen." = "お使いの {desktop} では Mandara は動きません。コンポジターはログイン画面の新しい選択肢になります。"
 "{compositor} couldn't be installed, so Mandara wasn't installed either." = "{compositor} をインストールできなかったため、Mandara もインストールされていません。"

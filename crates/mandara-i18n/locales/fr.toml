@@ -13018,6 +13018,7 @@
 "The others you can name there: {compositors}" = "Les autres que vous pouvez y indiquer : {compositors}"
 "To have it installed for you, run the same command again with this at the end: {option}" = "Pour qu’il soit installé pour vous, relancez la même commande avec ceci à la fin : {option}"
 "To install Mandara now and add a compositor later, use {option}." = "Pour installer Mandara maintenant et ajouter un compositeur plus tard, utilisez {option}."
+"Mandara can't run in this session. Log out and choose {session} on your login screen." = "Mandara ne peut pas fonctionner dans cette session. Déconnectez-vous et choisissez {session} sur votre écran de connexion."
 "You're using {desktop} now, where Mandara can't run. Log out and choose {session} on your login screen." = "Vous utilisez actuellement {desktop}, où Mandara ne peut pas fonctionner. Déconnectez-vous et choisissez {session} sur votre écran de connexion."
 "You're using {desktop}, which Mandara can't run on. A compositor becomes another choice on your login screen." = "Vous utilisez {desktop}, sur lequel Mandara ne peut pas fonctionner. Un compositeur devient un choix de plus sur votre écran de connexion."
 "{compositor} couldn't be installed, so Mandara wasn't installed either." = "{compositor} n’a pas pu être installé, Mandara ne l’a donc pas été non plus."

@@ -12676,6 +12676,7 @@
 "The others you can name there: {compositors}" = "Vingine unavyoweza kutaja hapo: {compositors}"
 "To have it installed for you, run the same command again with this at the end: {option}" = "Ili usakinishiwe, endesha amri ileile tena ukiongeza hii mwishoni: {option}"
 "To install Mandara now and add a compositor later, use {option}." = "Ili kusakinisha Mandara sasa na kuongeza kikamilishaji baadaye, tumia {option}."
+"Mandara can't run in this session. Log out and choose {session} on your login screen." = "Mandara haiwezi kuendeshwa kwenye kipindi hiki. Toka, kisha uchague {session} kwenye skrini ya kuingia."
 "You're using {desktop} now, where Mandara can't run. Log out and choose {session} on your login screen." = "Sasa unatumia {desktop}, ambapo Mandara haiwezi kuendeshwa. Toka, kisha uchague {session} kwenye skrini ya kuingia."
 "You're using {desktop}, which Mandara can't run on. A compositor becomes another choice on your login screen." = "Unatumia {desktop}, ambayo Mandara haiwezi kuendeshwa juu yake. Kikamilishaji kitakuwa chaguo jingine kwenye skrini yako ya kuingia."
 "{compositor} couldn't be installed, so Mandara wasn't installed either." = "{compositor} haikuweza kusakinishwa, kwa hiyo Mandara pia haikusakinishwa."

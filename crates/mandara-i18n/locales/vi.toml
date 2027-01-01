@@ -12676,6 +12676,7 @@
 "The others you can name there: {compositors}" = "Những cái khác bạn có thể ghi ở đó: {compositors}"
 "To have it installed for you, run the same command again with this at the end: {option}" = "Để được cài giúp, hãy chạy lại đúng lệnh đó và thêm phần này vào cuối: {option}"
 "To install Mandara now and add a compositor later, use {option}." = "Để cài Mandara ngay và thêm compositor sau, hãy dùng {option}."
+"Mandara can't run in this session. Log out and choose {session} on your login screen." = "Mandara không chạy được trong phiên này. Hãy đăng xuất và chọn {session} ở màn hình đăng nhập."
 "You're using {desktop} now, where Mandara can't run. Log out and choose {session} on your login screen." = "Bạn đang dùng {desktop}, nơi Mandara không chạy được. Hãy đăng xuất và chọn {session} ở màn hình đăng nhập."
 "You're using {desktop}, which Mandara can't run on. A compositor becomes another choice on your login screen." = "Bạn đang dùng {desktop}, Mandara không chạy được trên đó. Compositor sẽ là một lựa chọn nữa ở màn hình đăng nhập của bạn."
 "{compositor} couldn't be installed, so Mandara wasn't installed either." = "Không cài được {compositor}, nên Mandara cũng chưa được cài."

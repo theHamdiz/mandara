@@ -13017,6 +13017,7 @@
 "The others you can name there: {compositors}" = "Orada yazabileceğiniz diğerleri: {compositors}"
 "To have it installed for you, run the same command again with this at the end: {option}" = "Sizin için kurulmasını istiyorsanız aynı komutu sonuna şunu ekleyerek yeniden çalıştırın: {option}"
 "To install Mandara now and add a compositor later, use {option}." = "Mandara'yı şimdi kurup birleştiriciyi sonra eklemek için {option} kullanın."
+"Mandara can't run in this session. Log out and choose {session} on your login screen." = "Mandara bu oturumda çalışamaz. Oturumu kapatın ve giriş ekranınızda {session} seçin."
 "You're using {desktop} now, where Mandara can't run. Log out and choose {session} on your login screen." = "Şu anda {desktop} kullanıyorsunuz; Mandara orada çalışamaz. Oturumu kapatın ve giriş ekranınızda {session} seçin."
 "You're using {desktop}, which Mandara can't run on. A compositor becomes another choice on your login screen." = "{desktop} kullanıyorsunuz; Mandara onun üzerinde çalışamaz. Birleştirici, giriş ekranınızda bir seçenek daha olur."
 "{compositor} couldn't be installed, so Mandara wasn't installed either." = "{compositor} kurulamadı, bu yüzden Mandara da kurulmadı."

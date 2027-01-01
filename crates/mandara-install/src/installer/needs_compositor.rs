@@ -14,6 +14,7 @@ const WITHOUT: &str = "--without-compositor";
 /// Longest `river -version` may take, and most it may print.
 const VERSION_TIMEOUT: Duration = Duration::from_secs(2);
 const VERSION_BYTES: usize = 1024;
+const RIVER: &str = "river";
 /// River's last line with the protocols Mandara needs.
 const RIVER_CLASSIC: (u32, u32) = (0, 3);
 /// Longest desktop name shown.
@@ -55,7 +56,7 @@ impl Installer<'_> {
             }
             return self.no_compositor(&package.map(|p| (c, p)).into_iter().collect::<Vec<_>>(), Some(c));
         }
-        if self.facts.running.is_some() {
+        if self.facts.running.is_some() && !self.in_newer_river() {
             return Ok(None);
         }
         let mut problems = Vec::new();
@@ -79,7 +80,7 @@ impl Installer<'_> {
         if let Some(desktop) = self.unsupported_desktop() {
             self.say(Level::Info, tf("You're using {desktop}, which Mandara can't run on. A compositor becomes another choice on your login screen.", &[("desktop", &desktop)]));
         }
-        let listed = self.package_manager().is_none_or(|pm| index::missing(pm, &self.facts.root).is_empty());
+        let listed = self.package_manager().is_none_or(|pm| index::can_be_asked(pm, &self.facts.root));
         let mut offered: Vec<Wanted> = Vec::new();
         let mut elsewhere: Vec<&'static str> = Vec::new();
         for c in compositors::SUPPORTED {
@@ -136,7 +137,7 @@ impl Installer<'_> {
     /// Why Mandara can't run on `c` as it is, or `None` when it can.
     fn compositor_problem(&mut self, c: &Compositor) -> Option<String> {
         if self.facts.running == Some(c.id) {
-            return None;
+            return if c.id == RIVER { self.newer_river() } else { None };
         }
         if !c.installed(|p| self.has(p)) {
             if self.arrives_with_next_boot(c) {
@@ -146,9 +147,14 @@ impl Installer<'_> {
         }
         match c.id {
             "kwin" => self.plasma_session_hint(),
-            "river" => self.newer_river(),
+            RIVER => self.newer_river(),
             _ => None,
         }
+    }
+
+    /// Whether this very session is a River without what Mandara needs.
+    fn in_newer_river(&mut self) -> bool {
+        self.facts.running == Some(RIVER) && self.newer_river().is_some()
     }
 
     /// River 0.4 and later dropped what Mandara needs; both lines call
@@ -231,7 +237,7 @@ impl Installer<'_> {
         let pm = self.package_manager()?;
         // Databases that were never downloaded can't be asked; they are
         // brought up to date before anything is installed.
-        if index::missing(pm, &self.facts.root).is_empty()
+        if index::can_be_asked(pm, &self.facts.root)
             && let Some((argv, available)) = index::available_query(pm, package)
             && let Some(out) = self.run(Cmd::from_argv(argv).env("LC_ALL", "C").io(Io::Capture))
         {
@@ -274,15 +280,24 @@ impl Installer<'_> {
     }
 
     /// How to get to Mandara from a session it can't run on: the last
-    /// thing the installer says instead of the command that starts it.
-    pub(super) fn where_to_log_in(&self) -> Option<String> {
+    /// thing the installer says instead of the command that starts it. Names
+    /// a compositor Mandara can run on, as [`Self::required_compositor`]
+    /// judges them.
+    pub(super) fn where_to_log_in(&mut self) -> Option<String> {
+        if self.facts.running.is_some() && !self.in_newer_river() {
+            return None;
+        }
         let named = self.args.compositor.as_deref().and_then(compositors::by_name);
-        let Some(c) = named.or_else(|| compositors::SUPPORTED.iter().find(|c| c.installed(|p| self.has(p)))) else {
-            return self.facts.running.is_none().then(|| t("Install a supported compositor, then choose it on your login screen to use Mandara.").to_string());
+        let usable = named.or_else(|| compositors::SUPPORTED.iter().find(|c| c.installed(|p| self.has(p)) && self.compositor_problem(c).is_none()));
+        let Some(c) = usable else {
+            return Some(t("Install a supported compositor, then choose it on your login screen to use Mandara.").to_string());
         };
-        let desktop = self.unsupported_desktop()?;
         let session = if c.id == "kwin" { "Plasma (Wayland)" } else { c.label };
-        Some(tf("You're using {desktop} now, where Mandara can't run. Log out and choose {session} on your login screen.", &[("desktop", &desktop), ("session", &session)]))
+        if let Some(desktop) = self.unsupported_desktop() {
+            return Some(tf("You're using {desktop} now, where Mandara can't run. Log out and choose {session} on your login screen.", &[("desktop", &desktop), ("session", &session)]));
+        }
+        // A nameless X11 session, or the River in use.
+        (self.facts.x11 || self.facts.running.is_some()).then(|| tf("Mandara can't run in this session. Log out and choose {session} on your login screen.", &[("session", &session)]))
     }
 }
 

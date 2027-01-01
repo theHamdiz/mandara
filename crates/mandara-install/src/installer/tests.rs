@@ -2801,7 +2801,8 @@ fn no_compositor_offers_a_numbered_choice() {
 fn nothing_changed(f: &Fixture, host: &FakeHost) {
     let changing: Vec<String> = host.ran().into_iter().filter(|c| !["pacman -Si ", "apt-cache show ", "apk search ", "river -version", "rpm-ostree status "].iter().any(|query| c.starts_with(query))).collect();
     assert!(changing.is_empty(), "{changing:?}");
-    assert!(!f.home().join(".local/bin/mandara").exists());
+    let left: Vec<PathBuf> = std::fs::read_dir(f.home()).unwrap().flatten().map(|e| e.path()).collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 #[test]
@@ -2968,6 +2969,40 @@ fn a_session_mandara_cannot_run_on_is_sent_to_the_login_screen() {
         assert!(said.is_none_or(|said| text.contains(said)), "{desktop}: {text}");
         assert_eq!(text.contains("You're using"), said.is_some(), "{desktop}: {text}");
     }
+}
+
+/// The advice names a compositor Mandara can run on, in every session it
+/// can't.
+#[test]
+fn the_login_advice_names_a_usable_compositor() {
+    let advice = |programs: &[&str], river: &str, facts: fn(Facts) -> Facts| {
+        let f = Fixture::new();
+        let mut host = FakeHost::with(&[&["pacman", "sudo"], programs].concat());
+        host.stdout.insert("river -version".into(), river.into());
+        let done = run(&mut host, &FakeProbe::default(), facts(f.elsewhere(Family::Arch, "")), InstallArgs { no_greeter: true, no_autostart: true, ..Default::default() });
+        if done.is_err() {
+            nothing_changed(&f, &host);
+        }
+        (done, host.text())
+    };
+    const NIRI: &str = "Mandara can't run in this session. Log out and choose Niri on your login screen.";
+    // X11 without a desktop name.
+    let x11 = |facts| Facts { x11: true, ..facts };
+    let (done, text) = advice(&["niri"], "", x11);
+    assert!(done.is_ok() && text.contains(NIRI) && !text.contains("Start it:"), "{text}");
+    // KWin without Plasma's session comes first in the list, but can't be
+    // chosen on a login screen.
+    let gnome = |facts| Facts { desktop: "GNOME".into(), ..facts };
+    let (done, text) = advice(&["kwin_wayland", "niri"], "", gnome);
+    assert!(done.is_ok() && text.contains("Log out and choose Niri on your login screen."), "{text}");
+    // Started from River itself: 0.3 is fine, 0.4 is not.
+    let river = |facts| Facts { running: Some("river"), ..facts };
+    let (done, text) = advice(&["river"], "0.3.12", river);
+    assert!(done.is_ok() && text.contains("Start it:"), "{text}");
+    let (done, text) = advice(&["river"], "0.4.1", river);
+    assert!(done.is_err() && text.contains("River 0.4 is installed, but Mandara needs River Classic (0.3)."), "{text}");
+    let (done, text) = advice(&["river", "niri"], "0.4.1", river);
+    assert!(done.is_ok() && text.contains(NIRI) && !text.contains("Start it:"), "{text}");
 }
 
 #[test]
