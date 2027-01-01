@@ -19,6 +19,8 @@ use crate::tokens::*;
 
 mod builder;
 mod menus;
+mod overrides;
+pub(super) use overrides::on_a_bar;
 pub(super) mod sidebars;
 
 impl page_tabs::PageTab for BarsTab {

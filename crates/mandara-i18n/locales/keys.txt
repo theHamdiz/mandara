@@ -1105,6 +1105,7 @@ Bar and sidebar
 Bar app icons
 Bar count
 Bar date format
+Bar default
 Bar essentials
 Bar grain
 Bar icons relative to their designed size
@@ -1225,6 +1226,7 @@ Bold ink, paper panels and playful rounded controls.
 Bold palace red: a framed spectrum box, a large clock and calligraphy.
 Bold tonal
 Bold, italic and links in notification text
+Boldness
 Book {book}, hadith {n}
 Book {n}
 Bookmark
@@ -1425,6 +1427,7 @@ Caps Lock, Num Lock and Scroll Lock
 Capsule
 Capsule colour
 Capsule on one item
+Capsule opacity
 Capsule outline
 Capsule strength
 Capsules
@@ -2183,6 +2186,7 @@ Curtains of northern light over a starry night
 Custom
 Custom accent
 Custom bitrate
+Custom capsule colour
 Custom color
 Custom colour
 Custom command
@@ -6178,6 +6182,7 @@ On mains power — the mains timeouts apply
 On right click
 On the Shortness of Life
 On the Statue of Liberty
+On the bar
 On the desktop (later ones on top)
 On this system
 On this tab
@@ -10453,6 +10458,7 @@ Versions, compositor and your changed settings with personal values removed.
 Vertical
 Vertical deck
 Vertical grid
+Vertical nudge
 Vertical offset
 Vertical poem
 Vertical scroller
@@ -10763,6 +10769,7 @@ Wi-Fi, network and VPN
 Wider than it is tall, fully rounded
 Widest name
 Widget kinds come from plugins: switch them on or off in Studio → Plugins (Desktop widgets).
+Widget opacity
 Widget sidebar
 Widgets
 Widgets on the desktop (a widget's own font wins)

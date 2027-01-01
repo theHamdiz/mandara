@@ -1976,6 +1976,31 @@ as the first tab, Overview, and the next save writes the `tabs` shape. The
 tab shown last is state, not config: `$XDG_STATE_HOME/mandara/sidebar.toml`
 (`last_tab = "focus"`).
 
+## Per-widget overrides (`[bar_overrides.<id>]`)
+
+One table per plugin id, applied on every bar. In Studio → Bars, click a
+widget, then **Settings** → **On the bar**.
+
+```toml
+[bar_overrides.clock]
+icon_scale = 1.2    # 0.5 to 2.0, times the bar's icon_scale
+bare = true         # no capsule behind it
+fill = "accent"     # soft | container | accent; leave out to follow the bar
+font = "Inter"      # leave out to follow the bar
+color = "#7aa2f7"   # capsule: a role (primary, secondary, tertiary, text,
+                    # surface, urgent, success, warning) or #rrggbb
+capsule_opacity = 0.6
+outline = true
+outline_color = "primary"
+outline_width = 2.0
+radius = 8.0
+text_color = "text"
+text_scale = 1.1
+weight = 600
+opacity = 0.9       # the whole widget
+nudge = -1.0        # px up or down
+```
+
 ## To-do lists and notes storage
 
 To-dos live in `~/.local/share/mandara/productivity.json`: `lists`

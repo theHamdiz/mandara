@@ -36,6 +36,8 @@ use crate::kit::{reveal, tokens};
 use crate::plugins::dock::DockRoom;
 use crate::state::{ShellState, config, shell};
 
+mod item_look;
+pub use item_look::colour as role_colour;
 mod key_navigation;
 mod placement;
 mod side_bars;
@@ -962,6 +964,7 @@ impl ShellView {
             // move — refresh retained hosts without rebuilding plugins.
             Self::refresh_icon_scales(
                 self.zones.iter_mut().flatten(),
+                &cfg.bar_overrides,
                 cfg.bar().icon_scale(),
                 cx,
             );
@@ -986,7 +989,10 @@ impl ShellView {
             self.zones[zi] = ids
                 .iter()
                 .filter(|id| enabled(id))
-                .filter_map(|id| Self::slot_for(id, vertical, cfg.bar().icon_scale(), &mut pool, &base_cx, window, cx))
+                .filter_map(|id| {
+                    let scale = mandara_config::bar_overrides::icon_scale(&cfg.bar_overrides, id, cfg.bar().icon_scale());
+                    Self::slot_for(id, vertical, scale, &mut pool, &base_cx, window, cx)
+                })
                 .collect();
         }
         // Side bar items always take their column form.
@@ -994,7 +1000,10 @@ impl ShellView {
             self.sides[k / 3].zones[k % 3] = ids
                 .iter()
                 .filter(|id| enabled(id))
-                .filter_map(|id| Self::slot_for(id, true, cfg.bar().icon_scale(), &mut pool, &base_cx, window, cx))
+                .filter_map(|id| {
+                    let scale = mandara_config::bar_overrides::icon_scale(&cfg.bar_overrides, id, cfg.bar().icon_scale());
+                    Self::slot_for(id, true, scale, &mut pool, &base_cx, window, cx)
+                })
                 .collect();
         }
         let notif_id = crate::plugins::notifications::ID;
@@ -1079,10 +1088,12 @@ impl ShellView {
     /// Updates retained chip hosts when only the bar's icon scale changed.
     fn refresh_icon_scales<'a>(
         slots: impl Iterator<Item = &'a mut Slot>,
-        scale: f32,
+        overrides: &mandara_config::bar_overrides::BarOverrides,
+        bar_scale: f32,
         cx: &mut Context<Self>,
     ) {
         for slot in slots {
+            let scale = mandara_config::bar_overrides::icon_scale(overrides, &slot.id, bar_scale);
             if (slot.icon_scale - scale).abs() < f32::EPSILON {
                 continue;
             }
@@ -2746,6 +2757,12 @@ fn capsule_colors(bar: &mandara_config::BarConfig, palette: &MandaraPalette) -> 
     )
 }
 
+/// The items whose override draws no capsule.
+fn bare_ids(cfg: &mandara_config::ShellConfig) -> Vec<String> {
+    let bare = cfg.bar_overrides.iter().filter(|(_, o)| o.bare);
+    bare.map(|(id, _)| id.clone()).collect()
+}
+
 /// The outline width of a bar item's tile or capsule: the ink's when
 /// inked, else the hairline.
 fn item_edge_px() -> f32 {
@@ -4391,6 +4408,8 @@ impl Render for ShellView {
                 && !Self::placed_capsule(cfg.bar(), self.zones.iter().flatten()),
             item_capsules: cfg.bar().item_capsules,
             capsule_ids: cfg.bar().item_capsule.clone(),
+            bare_ids: bare_ids(&cfg),
+            own: item_look::all(&cfg, cfg.bar(), &palette),
             fill: capsule_fill,
             edge: if crate::style::ink_outline() > 0.0 {
                 Some(crate::plugins::panel_fx::ink(&palette))
@@ -4496,8 +4515,9 @@ impl Render for ShellView {
                         let id = slots.and_then(|s| s.get(i)).map(|s| s.id.as_str());
                         visible.push(i);
                         on.push(
-                            look.item_capsules
-                                || id.is_some_and(|id| look.capsule_ids.iter().any(|c| c == id)),
+                            (look.item_capsules
+                                || id.is_some_and(|id| look.capsule_ids.iter().any(|c| c == id)))
+                                && !id.is_some_and(|id| look.bare_ids.iter().any(|b| b == id)),
                         );
                     }
                     // A pill's second row starts a new run of capsules.
@@ -4525,13 +4545,23 @@ impl Render for ShellView {
                 } else {
                     smallvec::SmallVec::new()
                 };
-            for placed in tiles.iter().flatten() {
-                let color = if placed.icon {
+            for (i, placed) in tiles.iter().enumerate() {
+                let Some(placed) = placed else {
+                    continue;
+                };
+                let default = if placed.icon {
                     look.icon_fill
                 } else {
                     look.fill
                 };
-                root = root.child(item_tile(placed, color, look.under, look.edge));
+                let own = self
+                    .zone(z)
+                    .and_then(|s| s.get(i))
+                    .and_then(|s| look.own.iter().find(|(id, _)| *id == s.id));
+                root = root.child(match own {
+                    Some((_, own)) => item_look::tile(placed, default, look.under, look.edge, own),
+                    None => item_tile(placed, default, look.under, look.edge),
+                });
             }
             // Separator marks centred in the gaps between visible chips.
             if look.separator != BarSeparator::None {
@@ -4734,16 +4764,24 @@ impl Render for ShellView {
                         },
                     ),
                 };
+                let own = look.own.iter().find(|(id, _)| *id == slot.id);
+                let own = own.map(|(_, own)| own);
                 root = root.child(
                     div()
                         .absolute()
                         .left(px(x))
-                        .top(px(y))
+                        .top(px(y + own.map_or(0.0, |o| o.nudge)))
                         .w(px(w))
                         .h(px(h))
                         .when(clamped, |el| el.overflow_hidden())
-                        .text_size(px(look.text_px))
-                        .font_weight(look.weight)
+                        .text_size(px(look.text_px * own.map_or(1.0, |o| o.text_scale)))
+                        .font_weight(match own.and_then(|o| o.weight) {
+                            Some(w) => gpui::FontWeight(f32::from(w)),
+                            None => look.weight,
+                        })
+                        .when_some(own.and_then(|o| o.text), |el, c| el.text_color(c.hsla()))
+                        .when_some(own.and_then(|o| o.font.clone()), |el, f| el.font_family(f))
+                        .when_some(own.map(|o| o.opacity), |el, a| el.opacity(a))
                         .when(active, |el| {
                             el.text_color(look.accent.lighten(ACTIVE_TEXT_LIGHTEN).hsla())
                         })

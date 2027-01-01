@@ -8,6 +8,12 @@ About → What's new shows it too.
 
 The website and the README now say plainly what Mandara is for.
 
+### New
+
+- **Each bar item can look its own way.** Give any widget on a bar its own icon
+  size, capsule colour or no capsule at all, font, outline and spacing in its
+  settings sheet, or with `[bar_overrides.<id>]` in `config.toml`.
+
 ### Improved
 
 - **The last shell you'll ever need.** The homepage and the README start with six

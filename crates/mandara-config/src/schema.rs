@@ -108,6 +108,9 @@ pub struct ShellConfig {
     /// The bar's customizable right-click menu (`[bar_menu]`).
     #[serde(default)]
     pub bar_menu: crate::bar_menu::BarMenuConfig,
+    /// Per-widget bar overrides (`[bar_overrides.<id>]`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub bar_overrides: crate::bar_overrides::BarOverrides,
     pub compositor: crate::compositor::CompositorConfig,
     /// Screen colour temperature (`crate::outputs`).
     pub night_light: crate::outputs::NightLightConfig,
