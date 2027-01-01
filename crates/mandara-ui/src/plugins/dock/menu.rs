@@ -581,6 +581,8 @@ impl Render for DockMenu {
         let separators = rows.iter().filter(|r| r.sep).count() as f32;
         let header = !self.space && matches!(self.item.kind, Kind::App | Kind::Stack(_) | Kind::Trash | Kind::Minimized(_));
         let h = menu_pad() * 2.0 + if header { menu_header_h() } else { 0.0 } + rows.iter().map(row_height).sum::<f32>() + separators * menu_separator_h();
+        // An app with many windows: what doesn't fit scrolls.
+        let h = h.min(sh - MENU_GAP * 2.0);
         let (ax, ay, aw, ah) = self.anchor;
         let (x, y) = match self.position {
             DockPosition::Bottom => (ax + aw / 2.0 - menu_w() / 2.0, ay - MENU_GAP - h),
@@ -662,7 +664,7 @@ impl Render for DockMenu {
                                 .when_some(count, |el, c| el.child(div().text_size(px(text::label())).text_color(accent.hsla()).font_features(crate::fonts::tabular_nums()).child(c))),
                         )
                     })
-                    .child(list),
+                    .child(div().id("dock-menu-rows").flex_1().min_h(px(0.0)).overflow_y_scroll().child(list)),
             )
     }
 }

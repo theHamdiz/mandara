@@ -14,5 +14,5 @@ mandara-ui/src/plugins/containers.rs	px	2	container row metrics (fixed design; p
 mandara-ui/src/plugins/screen_time.rs	px	8	screen-time chart geometry (fixed design)
 mandara-ui/src/plugins/updates.rs	px	1	update row metric (fixed design; panels.width_scale applies)
 mandara-ui/src/switcher.rs	px	4	switcher card metrics (thumbnail width and columns are settings)
-mandara-ui/src/text_field.rs	px	5	text field caret / selection metrics (platform convention)
+mandara-ui/src/text_field.rs	px	4	text field caret / selection metrics (platform convention)
 mandara-ui/src/wallpaper.rs	px	19	wallpaper picker card geometry (picker size / focus are settings: wallpaper.picker_size, picker_focus)

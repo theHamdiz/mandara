@@ -2863,7 +2863,7 @@ impl Render for ShellView {
         {
             self.panel_capture = None;
         }
-        let palette = crate::glass::surface_palette(window, cx);
+        let palette = crate::glass::shell_palette(window, cx);
         // Grain for this output's bars, panels and the cards inside them.
         crate::components::grain::prepare(
             crate::components::grain::Slot::Bars,
@@ -3106,19 +3106,21 @@ impl Render for ShellView {
         let ground = clear.as_ref().map(|clear| crate::glass::Ground::of(clear, &glass_coat));
         let text_glass = |on_glass: bool| ground.filter(|_| on_glass);
         let (sheets, blur, surface) = (self.sheets.clone(), self.blur.clone(), self.surface);
-        let clear_layer = |body: Color, opacity: f32, behind: f32, alone: bool| {
+        let clear_layer = |body: Color, opacity: f32, shadow: f32, behind: f32, alone: bool| {
             crate::glass::Layer::Clear(crate::glass::Clear {
                 sheets: sheets.clone(),
                 tint: crate::glass::coat(body, &palette).tint,
                 opacity,
+                shadow,
                 surface,
                 behind,
                 alone,
             })
         };
+        let bar_cast = crate::glass::cast(cfg.bar().shadow, cfg.bar().shadow_strength);
         let bar_layer = |opacity: f32| {
             if clear_bars {
-                clear_layer(bar_fill, opacity, 0.0, false)
+                clear_layer(bar_fill, opacity, bar_cast, 0.0, false)
             } else {
                 crate::glass::Layer::Blur(blur.layer(cfg.bar().blur && bar_fill_h.a < OPAQUE_ALPHA))
             }
@@ -3434,11 +3436,7 @@ impl Render for ShellView {
                 backdrop,
                 merge: crate::glass::join(fillet),
                 coat: glass_coat,
-                shadows: if clear_bars {
-                    bar_shadow.clone()
-                } else {
-                    crate::plugins::panel_fx::elevation_scaled(&palette, 1.0, cfg.panels.shadow_strength)
-                },
+                shadows: crate::plugins::panel_fx::elevation_scaled(&palette, 1.0, 1.0),
                 thickness: m.height,
             }));
         }
@@ -3782,7 +3780,7 @@ impl Render for ShellView {
             // Square along the edge it slides out of.
             let round = |on: bool| px(if on { side_radius } else { 0.0 });
             let side_glass = if clear_panels {
-                clear_layer(fill, 1.0, 0.0, false)
+                clear_layer(fill, 1.0, crate::glass::cast(floating_side, cfg.panels.shadow_strength), 0.0, false)
             } else {
                 crate::glass::Layer::Blur(self.blur.layer(cfg.bar().blur && side_fill.a < OPAQUE_ALPHA))
             };
@@ -3846,7 +3844,7 @@ impl Render for ShellView {
                 side_frost.as_ref(),
                 out,
                 &bar_glass,
-                clear_bars.then_some(&|body: Color| clear_layer(body, 1.0, 0.0, false)),
+                clear_bars.then_some(&|body: Color, shadow: f32| clear_layer(body, 1.0, shadow, 0.0, false)),
             ));
         }
         // Hairline: a 1 px accent line along the bar's inner edge (over the
@@ -4220,7 +4218,7 @@ impl Render for ShellView {
             let panel_glass = if clear_panel {
                 // (Through the bar it came out of, to that bar's outer edge.)
                 let behind = if pm.floating_frame { pm.height } else { PANEL_BEHIND_PX };
-                clear_layer(fill, panel_fade, behind, !clear_bars)
+                clear_layer(fill, panel_fade, crate::glass::cast(!p_attached, cfg.panels.shadow_strength), behind, !clear_bars)
             } else {
                 crate::glass::Layer::Blur(self.blur.layer(panel_blurred && panel_fill.a < OPAQUE_ALPHA))
             };
@@ -4423,7 +4421,7 @@ impl Render for ShellView {
                 f32::from(radius)
             };
             let glass = if clear_bars {
-                clear_layer(extra_fill, 1.0, 0.0, false)
+                clear_layer(extra_fill, 1.0, crate::glass::cast(extra.bar.shadow, extra.bar.shadow_strength), 0.0, false)
             } else {
                 crate::glass::Layer::Blur(self.blur.layer(extra.bar.blur && fill.a < OPAQUE_ALPHA))
             };
@@ -5089,7 +5087,7 @@ impl Render for ShellView {
             let end = DrawerEnd::flared(depth / 2.0, TAB_FLARE_PX);
             let tab_shown = if clear_panel {
                 // (Overlapping the panel by less than its corner.)
-                clear_layer(fill, panel_fade, panel_radius.min(depth), false).drawer(t.edge, (dx, dy, dw, dh), end, end, scale);
+                clear_layer(fill, panel_fade, crate::glass::cast(!p_attached, cfg.panels.shadow_strength), panel_radius.min(depth), false).drawer(t.edge, (dx, dy, dw, dh), end, end, scale);
                 gpui::transparent_black()
             } else {
                 self.blur

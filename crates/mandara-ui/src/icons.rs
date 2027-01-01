@@ -422,7 +422,8 @@ pub(crate) fn paint_ring(window: &mut Window, bounds: Bounds<Pixels>, design: cr
     for mark in ring_marks(design, value, stroke / (r - swing).max(stroke)) {
         match mark {
             RingMark::Arc(arc) => match arc.kind {
-                ArcKind::Track => stroke_arc_as(window, inner, stroke, arc.from, arc.sweep, track, round),
+                // (All the way round it has no ends: two would show where they meet.)
+                ArcKind::Track => stroke_arc_as(window, inner, stroke, arc.from, arc.sweep, track, round && arc.sweep < TAU),
                 ArcKind::Fill => stroke_arc_as(window, inner, stroke, arc.from, arc.sweep, color, round),
                 ArcKind::Wave => stroke_wave(window, inner, stroke, swing, arc.from, arc.sweep, color),
                 ArcKind::Hairline => hairline_ring(window, bounds, stroke, rail_ink(track)),

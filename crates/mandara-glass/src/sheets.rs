@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{App, Bounds, BoxShadow, Corners, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, PANE_MAX_SHAPES, PaneShape, PaneStyle, Pixels, Position, Rgba, Style, Window, fill};
+use gpui::{App, Bounds, BoxShadow, Corners, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, PANE_MAX_SHAPES, PaneShape, PaneStyle, Pixels, Position, Rgba, Style, Window, fill};
 use smallvec::SmallVec;
 
 use crate::{Backdrop, Coat, material};
@@ -12,7 +12,7 @@ use crate::{Backdrop, Coat, material};
 #[derive(Clone, Debug)]
 pub struct Glass {
     pub backdrop: Backdrop,
-    /// Under every shape.
+    /// Under every shape, at full strength: each casts its own share.
     pub shadows: Vec<BoxShadow>,
     /// The thinnest shape's thickness, logical px: all share one rim.
     pub thickness: f32,
@@ -29,8 +29,9 @@ pub struct Sheets(Rc<RefCell<Shapes>>);
 #[derive(Default)]
 struct Shapes {
     panes: SmallVec<[PaneShape<Pixels>; PANE_MAX_SHAPES]>,
-    /// Which of `panes` are only there for others to flow into.
-    edges: SmallVec<[bool; PANE_MAX_SHAPES]>,
+    /// How strong the shadow of each is: none for those that are only there
+    /// for others to flow into.
+    shadows: SmallVec<[f32; PANE_MAX_SHAPES]>,
 }
 
 impl Sheets {
@@ -38,7 +39,7 @@ impl Sheets {
     pub fn begin(&self) {
         let mut shapes = self.0.borrow_mut();
         shapes.panes.clear();
-        shapes.edges.clear();
+        shapes.shadows.clear();
     }
 
     /// How many shapes this frame has so far.
@@ -52,23 +53,23 @@ impl Sheets {
 
     /// Adds a rounded rectangle, also after [`Self::sheet`]: the sheet paints
     /// what the finished view holds. One that isn't there yet (or any more)
-    /// is skipped.
-    pub fn add(&self, bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>, tint: crate::Tint, opacity: f32) {
-        self.push(PaneShape { bounds, corner_radii, tint, opacity }, false);
+    /// is skipped. `shadow`: how much of the sheet's shadow it casts.
+    pub fn add(&self, bounds: Bounds<Pixels>, corner_radii: Corners<Pixels>, tint: crate::Tint, opacity: f32, shadow: f32) {
+        self.push(PaneShape { bounds, corner_radii, tint, opacity }, shadow);
     }
 
     /// Adds an edge out of sight that other shapes flow into. It casts no
     /// shadow.
     pub fn add_edge(&self, bounds: Bounds<Pixels>, tint: crate::Tint, opacity: f32) {
-        self.push(PaneShape { bounds, corner_radii: Corners::default(), tint, opacity }, true);
+        self.push(PaneShape { bounds, corner_radii: Corners::default(), tint, opacity }, 0.0);
     }
 
-    fn push(&self, mut shape: PaneShape<Pixels>, edge: bool) {
+    fn push(&self, mut shape: PaneShape<Pixels>, shadow: f32) {
         if shape.opacity > 0.0 && !shape.bounds.is_empty() {
             shape.corner_radii = shape.corner_radii.clamp_radii_for_quad_size(shape.bounds.size);
             let mut shapes = self.0.borrow_mut();
             shapes.panes.push(shape);
-            shapes.edges.push(edge);
+            shapes.shadows.push(shadow);
         }
     }
 
@@ -91,6 +92,12 @@ pub(crate) fn paint(window: &mut Window, shapes: &[PaneShape<Pixels>], backdrop:
     // A picture the graphics card won't take is the same every frame.
     static SAID: std::sync::Once = std::sync::Once::new();
     SAID.call_once(|| tracing::warn!("glass is drawn plain: {error}"));
+}
+
+/// A shadow's colour at `strength`, which can be more than full.
+fn cast(mut color: Hsla, strength: f32) -> Hsla {
+    color.a = (color.a * strength).clamp(0.0, 1.0);
+    color
 }
 
 /// How solid a pane is without its picture.
@@ -132,8 +139,8 @@ impl Element for Sheet {
         let style = material::pane_style(*thickness, *merge, backdrop.hold(coat.band), backdrop.density());
         let shapes = self.sheets.0.borrow();
         if !shadows.is_empty() {
-            for (shape, _) in shapes.panes.iter().zip(&shapes.edges).filter(|(_, edge)| !**edge) {
-                let faded: SmallVec<[BoxShadow; 4]> = shadows.iter().map(|shadow| BoxShadow { color: shadow.color.opacity(shape.opacity), ..shadow.clone() }).collect();
+            for (shape, strength) in shapes.panes.iter().zip(&shapes.shadows).filter(|(_, strength)| **strength > 0.0) {
+                let faded: SmallVec<[BoxShadow; 4]> = shadows.iter().map(|shadow| BoxShadow { color: cast(shadow.color, strength * shape.opacity), ..shadow.clone() }).collect();
                 window.paint_drop_shadows(shape.bounds, shape.corner_radii, &faded);
             }
         }
