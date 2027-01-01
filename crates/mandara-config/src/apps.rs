@@ -547,11 +547,12 @@ fn set_default_for(path: &Path, desktops: &[String], category: &AppCategory, des
 }
 
 /// What opens each of `mimes` in every app that asks the system: the first
-/// installed app the lists name for it, this desktop's own before the rest.
+/// app that can be started the lists name for it, this desktop's own before
+/// the rest.
 pub fn defaults_for(mimes: &[&str]) -> Vec<Option<String>> {
     let lists: Vec<_> = crate::open::mimeapps_chain(&current_desktops(), &crate::open::data_dirs()).iter().filter_map(|p| std::fs::read_to_string(p).ok()).map(|text| parse_defaults(&text)).collect();
     let dirs = application_dirs();
-    let installed = |id: &&String| dirs.iter().any(|d| d.join(id).is_file());
+    let installed = |id: &&String| crate::open::entry_in(&dirs, id).is_some();
     mimes.iter().map(|mime| lists.iter().filter_map(|list| list.get(*mime)).flatten().find(installed).cloned()).collect()
 }
 

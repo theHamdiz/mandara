@@ -540,9 +540,10 @@ pub fn remove(layout: &Layout) -> Result<(), String> {
             fs::remove_file(&entry).map_err(|e| format!("{}: {e}", entry.display()))?;
             // A default that is gone leaves folders to whichever app says it
             // opens them, often a terminal.
-            let config = &layout.portals.config_home;
-            for list in layout.portals.desktops.iter().map(|d| format!("{d}-mimeapps.list")).chain(["mimeapps.list".to_string()]) {
-                if let Err(error) = mandara_config::apps::forget_default_at(&config.join(list), id) {
+            // Every desktop's list, not only this one's.
+            let all = fs::read_dir(&layout.portals.config_home).into_iter().flatten().flatten();
+            for list in all.filter(|f| f.file_name().to_str().is_some_and(|name| name == "mimeapps.list" || name.ends_with("-mimeapps.list"))) {
+                if let Err(error) = mandara_config::apps::forget_default_at(&list.path(), id) {
                     tracing::warn!("skwir: {error:#}");
                 }
             }

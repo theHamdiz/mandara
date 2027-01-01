@@ -176,15 +176,23 @@ struct Uninstall {
 /// `(category id, default desktop id)` per category.
 type CategoryDefaults = Rc<[(String, Option<String>)]>;
 
+/// The line under the preferred apps, and what it was worked out from.
+struct InUse {
+    settings: apps::AppsConfig,
+    lang: mandara_i18n::Lang,
+    at: std::time::Instant,
+    text: SharedString,
+}
+
 #[derive(Default)]
 struct AppsStudio {
     tab: Option<AppsTab>,
     entries: Option<Rc<[DesktopEntry]>>,
     /// Current default per category id.
     defaults: Option<CategoryDefaults>,
-    /// What the preferred apps come to, for the settings it was worked out
-    /// for (it reads the app lists).
-    in_use: Option<(apps::AppsConfig, SharedString)>,
+    /// What the preferred apps come to, read again now and then (from the
+    /// app lists, which change behind Studio's back).
+    in_use: Option<InUse>,
     autostart: Option<Rc<[AutostartEntry]>>,
     /// The startup entries are being read for the count alone.
     autostart_counting: bool,
@@ -359,7 +367,6 @@ impl StudioView {
         // defaults and startup entries only while their plugin is on.
         if on && matches!(tab, AppsTab::Defaults | AppsTab::Startup) && s.loaded_at.is_none_or(|t| t.elapsed() > RELOAD) {
             s.defaults = None;
-            s.in_use = None;
             s.autostart = None;
             s.loaded_at = Some(std::time::Instant::now());
         }
@@ -1255,13 +1262,14 @@ impl StudioView {
         let preferred: Vec<&'static Setting> = registry::in_section(Section::Applications).filter(|s| s.group == PREFERRED).collect();
         let rows = self.rows(preferred, cfg, p, cx);
         let a = &cfg.apps;
-        let detected = st(cx).in_use.as_ref().filter(|(settings, _)| settings == a).map(|(_, text)| text.clone()).unwrap_or_else(|| {
+        let lang = mandara_i18n::language();
+        let detected = st(cx).in_use.as_ref().filter(|read| read.settings == *a && read.lang == lang && read.at.elapsed() <= RELOAD).map(|read| read.text.clone()).unwrap_or_else(|| {
             let value = |v: Option<String>| v.unwrap_or_else(|| t("none found").into());
             let text = SharedString::from(tf(
                 "In use: terminal {terminal} · file manager {files} · browser {browser}",
                 &[("terminal", &value(a.terminal_command())), ("files", &value(a.file_manager_command())), ("browser", &a.browser_command().unwrap_or_else(|| t("your default").into()))],
             ));
-            st(cx).in_use = Some((a.clone(), text.clone()));
+            st(cx).in_use = Some(InUse { settings: a.clone(), lang, at: std::time::Instant::now(), text: text.clone() });
             text
         });
         // Off, the plugin's offer takes the place of the defaults; what

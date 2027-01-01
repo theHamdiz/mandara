@@ -781,7 +781,10 @@ impl StudioView {
                     return;
                 }
                 if let Ok(heads) = &result {
-                    s.refresh_draft(as_chosen(heads, &saved));
+                    // While a change is tested, what it asks for is chosen.
+                    let counting = matches!(test, Some((outputs::TestState::Counting, _))) && !s.baseline.is_empty();
+                    let fresh = as_chosen(heads, if counting { &s.baseline } else { &saved });
+                    s.refresh_draft(fresh);
                     s.selected = s.selected.min(heads.len().saturating_sub(1));
                 }
                 match test {

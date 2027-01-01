@@ -246,8 +246,14 @@ fn synced(vrr: VrrMode, kind: Option<CompositorKind>) -> Option<bool> {
     match vrr {
         VrrMode::Off => Some(false),
         VrrMode::On => Some(true),
-        VrrMode::Fullscreen => (!matches!(kind, Some(CompositorKind::Hyprland | CompositorKind::Niri | CompositorKind::Umbriel))).then_some(true),
+        VrrMode::Fullscreen => (!syncs_for_fullscreen(kind)).then_some(true),
     }
+}
+
+/// Compositors that sync for fullscreen windows only when asked to. What
+/// they report is the moment's, not what was chosen.
+fn syncs_for_fullscreen(kind: Option<CompositorKind>) -> bool {
+    matches!(kind, Some(CompositorKind::Hyprland | CompositorKind::Niri | CompositorKind::Umbriel))
 }
 
 /// Plans a configuration: heads without an entry keep their state; unset

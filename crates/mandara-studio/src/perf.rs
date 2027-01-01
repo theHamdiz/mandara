@@ -202,7 +202,9 @@ impl PerfMonitor {
     }
 
     pub fn peak_memory(&self) -> f32 {
-        self.performance_history().map(|u| u.memory_mib).fold(0.0, f32::max)
+        // Of the same figure as the newest reading's.
+        let fair = self.performance_latest().is_some_and(|u| u.fair);
+        self.performance_history().filter(|u| u.fair == fair).map(|u| u.memory_mib).fold(0.0, f32::max)
     }
 
     pub fn peak_vram(&self) -> f32 {
@@ -283,9 +285,9 @@ impl PerfMonitor {
 #[derive(Copy, Clone, Debug, PartialEq)]
 struct Raw {
     ticks: u64,
-    memory_kib: u64,
+    resident_kib: u64,
     /// See [`Usage::fair`].
-    fair: bool,
+    fair_kib: Option<u64>,
     threads: u32,
     vram_kib: Option<u64>,
 }
@@ -295,7 +297,7 @@ struct Raw {
 #[cfg(target_os = "freebsd")]
 fn read_raw(pid: u32) -> Option<Raw> {
     let p = mandara_services::freebsd::procs::one(pid)?;
-    Some(Raw { ticks: p.runtime_us, memory_kib: p.rss / BYTES_PER_KIB, fair: false, threads: p.threads, vram_kib: None })
+    Some(Raw { ticks: p.runtime_us, resident_kib: p.rss / BYTES_PER_KIB, fair_kib: None, threads: p.threads, vram_kib: None })
 }
 
 /// Units of [`Raw::ticks`] per second.
@@ -313,10 +315,8 @@ fn ticks_per_second() -> f32 {
 fn read_raw(pid: u32) -> Option<Raw> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let raw = parse_stat(&stat, &std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?)?;
-    // The fair share, or the resident memory `status` gave where the kernel
-    // tells no more.
-    let share = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok().and_then(|text| kib_field(&text, "Pss:"));
-    Some(Raw { memory_kib: share.unwrap_or(raw.memory_kib), fair: share.is_some(), vram_kib: read_vram_kib(pid), ..raw })
+    let fair_kib = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok().and_then(|text| kib_field(&text, "Pss:"));
+    Some(Raw { fair_kib, vram_kib: read_vram_kib(pid), ..raw })
 }
 
 /// The figure of `key` in the kernel's `Key:   123 kB` lines.
@@ -380,7 +380,7 @@ fn parse_stat(stat: &str, status: &str) -> Option<Raw> {
     let utime: u64 = fields.nth(STAT_UTIME)?.parse().ok()?;
     let stime: u64 = fields.nth(STAT_STIME - STAT_UTIME - 1)?.parse().ok()?;
     let threads: u32 = fields.nth(STAT_THREADS - STAT_STIME - 1)?.parse().ok()?;
-    Some(Raw { ticks: utime + stime, memory_kib: kib_field(status, "VmRSS:").unwrap_or(0), fair: false, threads, vram_kib: None })
+    Some(Raw { ticks: utime + stime, resident_kib: kib_field(status, "VmRSS:").unwrap_or(0), fair_kib: None, threads, vram_kib: None })
 }
 
 /// What `now`'s processes use together. CPU counts those that were there at
@@ -394,10 +394,13 @@ fn usage(prev: Option<&Reading>, now: &Reading, hz: f32) -> Usage {
     });
     let all = || now.each.iter().map(|(_, raw)| raw);
     let vram = all().filter_map(|raw| raw.vram_kib).reduce(|a, b| a + b);
+    // The fair share of all, or the resident memory of all: never both in
+    // one sum.
+    let fair: Option<u64> = all().map(|raw| raw.fair_kib).sum();
     Usage {
         cpu,
-        memory_mib: all().map(|raw| raw.memory_kib).sum::<u64>() as f32 / KIB_PER_MIB,
-        fair: all().all(|raw| raw.fair),
+        memory_mib: fair.unwrap_or_else(|| all().map(|raw| raw.resident_kib).sum()) as f32 / KIB_PER_MIB,
+        fair: fair.is_some(),
         threads: all().map(|raw| raw.threads).sum(),
         vram_mib: vram.map(|kib| kib as f32 / KIB_PER_MIB),
     }
@@ -493,7 +496,7 @@ mod tests {
         let stat = "4242 (mandara (bar)) S 1 4242 4242 0 -1 4194560 100 0 0 0 250 50 0 0 20 0 17 0 123 456 789";
         let status = "Name:\tmandara\nVmRSS:\t  81920 kB\nThreads:\t17\n";
         let raw = parse_stat(stat, status).unwrap();
-        assert_eq!(raw, Raw { ticks: 300, memory_kib: 81920, fair: false, threads: 17, vram_kib: None });
+        assert_eq!(raw, Raw { ticks: 300, resident_kib: 81920, fair_kib: None, threads: 17, vram_kib: None });
     }
 
     #[test]
@@ -623,9 +626,19 @@ mod tests {
     }
 
     #[test]
+    fn a_peak_is_of_the_figure_shown() {
+        let reading = |memory_mib, fair| Usage { cpu: 0.0, memory_mib, threads: 1, vram_mib: None, fair };
+        let mut m = PerfMonitor::default();
+        for (memory, fair) in [(60.0, true), (100.0, false), (55.0, true)] {
+            m.record_read(reading(memory, fair), m.cutoffs());
+        }
+        assert_eq!(m.peak_memory(), 60.0);
+    }
+
+    #[test]
     fn figures_add_up_every_process() {
         let t0 = Instant::now();
-        let raw = |ticks, vram_kib| Raw { ticks, memory_kib: 2048, fair: true, threads: 4, vram_kib };
+        let raw = |ticks, vram_kib| Raw { ticks, resident_kib: 4096, fair_kib: Some(2048), threads: 4, vram_kib };
         let before = Reading { each: vec![(1, raw(100, None)), (2, raw(10, None)), (3, raw(900, None))], at: t0 };
         // 3 has gone, 4 is new: neither has an interval.
         let after = Reading { each: vec![(1, raw(150, Some(1024))), (2, raw(20, None)), (4, raw(5000, Some(1024)))], at: t0 + Duration::from_secs(1) };
@@ -634,8 +647,9 @@ mod tests {
         assert_eq!((u.memory_mib, u.vram_mib, u.threads, u.fair), (6.0, Some(2.0), 12, true));
         assert_eq!(usage(None, &after, 100.0).cpu, 0.0);
         assert_eq!(usage(None, &before, 100.0).vram_mib, None, "no driver reported any");
-        let mixed = Reading { each: vec![(1, raw(1, None)), (2, Raw { fair: false, ..raw(1, None) })], at: t0 };
-        assert!(!usage(None, &mixed, 100.0).fair, "one resident figure makes the sum no fair share");
+        let mixed = Reading { each: vec![(1, raw(1, None)), (2, Raw { fair_kib: None, ..raw(1, None) })], at: t0 };
+        let u = usage(None, &mixed, 100.0);
+        assert_eq!((u.fair, u.memory_mib), (false, 8.0), "what one can't tell, the sum leaves out for all");
     }
 
     /// The fair share never counts more than what is resident.
@@ -643,8 +657,9 @@ mod tests {
     fn reads_own_process() {
         let me = std::process::id();
         let raw = read_raw(me).unwrap();
-        assert!(raw.memory_kib > 0 && raw.threads >= 1);
-        assert_eq!(raw.fair, cfg!(target_os = "linux"));
+        assert!(raw.resident_kib > 0 && raw.threads >= 1);
+        assert_eq!(raw.fair_kib.is_some(), cfg!(target_os = "linux"));
+        assert!(raw.fair_kib.is_none_or(|fair| fair <= raw.resident_kib + 1024));
         assert_eq!(Reading::of(me, [me, u32::MAX]).unwrap().each.len(), 1, "once, and only what runs");
         assert_eq!(kib_field("Rss:    8220 kB\nPss:    4110 kB\nPss_Anon: 1 kB\n", "Pss:"), Some(4110));
     }

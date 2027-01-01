@@ -614,8 +614,13 @@ fn a_removed_copy_is_no_default_any_more() {
     let list = l.portals.config_home.join("mimeapps.list");
     std::fs::create_dir_all(&l.portals.config_home).unwrap();
     std::fs::write(&list, format!("[Default Applications]\ninode/directory={};\ntext/html=firefox.desktop\n", DESKTOP_ENTRIES[0])).unwrap();
+    // Another desktop's own list, too.
+    let kde = list.with_file_name("kde-mimeapps.list");
+    std::fs::copy(&list, &kde).unwrap();
     remove(&l).unwrap();
-    assert_eq!(std::fs::read_to_string(&list).unwrap(), "[Default Applications]\ntext/html=firefox.desktop\n");
+    for list in [list, kde] {
+        assert_eq!(std::fs::read_to_string(&list).unwrap(), "[Default Applications]\ntext/html=firefox.desktop\n");
+    }
 }
 
 #[test]

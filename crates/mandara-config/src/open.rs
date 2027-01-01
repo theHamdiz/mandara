@@ -294,7 +294,7 @@ fn program_name(exec: &str) -> &str {
 
 /// Desktop entry `id` from the first of `app_dirs` holding it, when it can
 /// be launched (not `Hidden`, with an `Exec` line).
-fn entry_in(app_dirs: &[PathBuf], id: &str) -> Option<DesktopEntry> {
+pub(crate) fn entry_in(app_dirs: &[PathBuf], id: &str) -> Option<DesktopEntry> {
     if id.is_empty() || id.contains('/') {
         return None;
     }

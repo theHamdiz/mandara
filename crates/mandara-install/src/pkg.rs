@@ -122,7 +122,7 @@ impl PackageManager {
             PackageManager::Dnf => &["dnf", "remove"],
             PackageManager::Zypper => &["zypper", "remove"],
             PackageManager::Xbps => &["xbps-remove", "-R"],
-            PackageManager::Apk => &["apk", "del"],
+            PackageManager::Apk => &["apk", "del", "--interactive"],
             PackageManager::Emerge => &["emerge", "--ask", "--depclean"],
             PackageManager::Eopkg => &["eopkg", "remove"],
             PackageManager::Pkg => &["pkg", "delete"],
@@ -214,6 +214,10 @@ mod tests {
         for pm in PackageManager::ALL {
             let argv = pm.remove_by_hand_argv(&["greetd", "cage"]);
             assert!(argv.ends_with(&["greetd".into(), "cage".into()]) && !argv.iter().any(|a| a == "-y" || a.contains("noconfirm")), "{argv:?}");
+        }
+        // These don't ask unless they are told to.
+        for (pm, asks) in [(PackageManager::Apk, "--interactive"), (PackageManager::Emerge, "--ask")] {
+            assert!(pm.remove_by_hand_argv(&["cage"]).iter().any(|a| a == asks), "{pm:?}");
         }
     }
 

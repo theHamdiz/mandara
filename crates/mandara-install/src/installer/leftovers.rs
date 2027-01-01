@@ -93,12 +93,15 @@ impl Installer<'_> {
             // Your compositor's config still names the emptied drop-ins,
             // and some don't start without them.
             let generated = self.paths.generated();
-            let done = clear(&generated, files::GENERATED_DROPINS).and_then(|()| clear(config, &["generated"]));
-            self.removed(config, done);
-            let done = clear(data, &DATA_KEPT);
-            self.removed(data, done);
-            let done = clear(state, &[]);
-            self.removed(state, done);
+            let done = clear(&generated, files::GENERATED_DROPINS);
+            self.removed(&generated, done);
+            // One folder may be two of these: what either keeps stays.
+            let kept: [(&PathBuf, &[&str]); 3] = [(config, &["generated"]), (data, &DATA_KEPT), (state, &[])];
+            for (dir, _) in kept {
+                let keep: Vec<&str> = kept.iter().filter(|(other, _)| *other == dir).flat_map(|(_, keep)| keep.iter().copied()).collect();
+                let done = clear(dir, &keep);
+                self.removed(dir, done);
+            }
         }
         let system = SYSTEM.into_iter().chain([I2C_MODULES_LOAD]).map(|p| self.facts.sys(p));
         let kept: Vec<String> = own.iter().cloned().chain(system).filter(|p| p.exists()).map(|p| p.display().to_string()).collect();

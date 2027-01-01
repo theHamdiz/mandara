@@ -179,6 +179,18 @@ fn asked_for(heads: &[Head], vrr: &[(String, VrrMode)]) -> Vec<OutputConfig> {
     heads.iter().map(|head| OutputConfig { vrr: vrr.iter().find(|(name, _)| *name == head.name).map(|(_, vrr)| *vrr), ..head.to_config() }).collect()
 }
 
+/// `heads` to arrange again after a reload: adaptive sync as it was asked
+/// for, or as it is where a compositor reports just that.
+fn to_put_back(heads: &[Head], vrr: &[(String, VrrMode)], kind: Option<CompositorKind>) -> Vec<OutputConfig> {
+    let mut all = asked_for(heads, vrr);
+    if !super::syncs_for_fullscreen(kind) {
+        for (output, head) in all.iter_mut().zip(heads) {
+            output.vrr = output.vrr.or(head.as_shown().vrr);
+        }
+    }
+    all
+}
+
 struct Trial {
     /// What to restore.
     before: Vec<OutputConfig>,
@@ -844,8 +856,8 @@ impl<S: Screens> Trials<S> {
         let _operation = self.operation.lock();
         let live = self.screens.heads().ok();
         let preserved = live.as_ref().filter(|_| preserve_current || self.revision() != expected || self.testing() || self.take_over()).map(|heads| match &*self.slot.lock() {
-            Slot::Trial(trial) => asked_for(heads, &trial.vrr),
-            _ => asked_for(heads, &[]),
+            Slot::Trial(trial) => to_put_back(heads, &trial.vrr, super::detected()),
+            _ => to_put_back(heads, &[], super::detected()),
         });
         let result = reload()?;
         // Always arranged again, even if the monitors still look the same:

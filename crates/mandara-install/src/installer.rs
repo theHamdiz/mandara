@@ -2440,8 +2440,8 @@ impl<'a> Installer<'a> {
         // goes only under the lock: with no folder to lock there was none
         // to remove, and one an install put there since is that install's.
         let mut failed = Vec::new();
-        let shell = (self.dry() || lock.is_some()).then_some(bin);
-        for f in shell.into_iter().chain([self.paths.desktop_entry(), self.paths.icon()]) {
+        let shell = (self.dry() || lock.is_some()).then(|| [mandara_version::companions::backup_path(&bin), bin]);
+        for f in shell.into_iter().flatten().chain([self.paths.desktop_entry(), self.paths.icon()]) {
             if self.dry() {
                 if f.exists() {
                     self.say(Level::Detail, format!("would remove {}", f.display()));

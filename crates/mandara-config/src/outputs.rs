@@ -306,12 +306,17 @@ pub fn identity(name: &str, make: &str, model: &str, serial: &str) -> String {
 
 /// Gives `current` the adaptive sync saved for the same monitors: what a
 /// monitor does right now isn't what was chosen for it.
+/// Two that say they are the same monitor are told apart by their connector.
 pub fn with_saved_vrr(mut current: Vec<OutputConfig>, saved: &[OutputConfig]) -> Vec<OutputConfig> {
-    for output in &mut current {
-        if output.vrr.is_none() {
-            let id = output.identity();
-            output.vrr = saved.iter().find(|old| old.identity() == id).and_then(|old| old.vrr);
+    let ids: Vec<String> = current.iter().map(OutputConfig::identity).collect();
+    for (output, id) in current.iter_mut().zip(&ids) {
+        if output.vrr.is_some() {
+            continue;
         }
+        let same = || saved.iter().filter(|old| old.identity() == *id);
+        let alone = ids.iter().filter(|other| *other == id).count() == 1 && same().count() == 1;
+        let old = same().find(|old| old.name == output.name).or_else(|| same().next().filter(|_| alone));
+        output.vrr = old.and_then(|old| old.vrr);
     }
     current
 }
@@ -546,6 +551,13 @@ mod persistence_tests {
         remember(&mut saved, [OutputConfig { vrr: None, ..before.clone() }]);
         assert_eq!(saved[0].vrr, Some(VrrMode::Fullscreen));
         assert_eq!(with_saved_vrr(vec![OutputConfig { vrr: None, ..before.clone() }], &saved), saved);
+        // Two of the same kind without a serial of their own.
+        let twin = |name: &str, vrr| OutputConfig { name: name.into(), make: "LG".into(), model: "27".into(), serial: "0".into(), vrr, ..Default::default() };
+        let twins = [twin("DP-1", Some(VrrMode::Off)), twin("DP-2", Some(VrrMode::Fullscreen))];
+        let now = |names: [&str; 2]| names.map(|name| twin(name, None)).to_vec();
+        assert_eq!(with_saved_vrr(now(["DP-1", "DP-2"]), &twins), twins);
+        assert_eq!(with_saved_vrr(now(["DP-3", "DP-2"]), &twins), [twin("DP-3", None), twins[1].clone()]);
+        assert_eq!(with_saved_vrr(vec![twin("DP-4", None)], &twins[..1]), [twin("DP-4", Some(VrrMode::Off))], "moved to another port");
         let other = OutputConfig { name: "DP-2".into(), ..Default::default() };
         assert_eq!(with_saved_vrr(vec![other.clone()], &saved), [other]);
         remember(

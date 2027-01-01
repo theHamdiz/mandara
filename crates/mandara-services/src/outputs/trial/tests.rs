@@ -1393,6 +1393,15 @@ fn a_watch_that_ends_while_waiting_for_a_monitor_still_undoes_the_change() {
     assert_eq!((rig.revert(), rig.on()), (Ok(true), is_on("DP-1", 1.5)));
 }
 
+#[test]
+fn a_reload_puts_adaptive_sync_back_where_it_is_known() {
+    let heads = [Head { adaptive_sync: Some(true), ..head("DP-1") }, head("DP-2")];
+    let asked = [("DP-2".to_string(), VrrMode::Fullscreen)];
+    let vrr = |kind| super::to_put_back(&heads, &asked, kind).into_iter().map(|o| o.vrr).collect::<Vec<_>>();
+    assert_eq!(vrr(Some(CompositorKind::Sway)), [Some(VrrMode::On), Some(VrrMode::Fullscreen)]);
+    assert_eq!(vrr(Some(CompositorKind::Hyprland)), [None, Some(VrrMode::Fullscreen)], "it only tells the moment");
+}
+
 // ── Other arrangements ──────────────────────────────────────────────────────
 
 #[test]

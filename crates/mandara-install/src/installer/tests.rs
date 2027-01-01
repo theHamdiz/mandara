@@ -2363,6 +2363,7 @@ fn uninstall_takes_its_leftovers_along() {
             std::fs::write(p, "x").unwrap();
         };
         put(home.join(".local/bin/mandara"));
+        put(home.join(".local/bin/mandara.old"));
         for file in [".config/mandara/config.toml", ".config/mandara/generated/niri.kdl", ".local/share/mandara/notes/a.md", ".local/share/mandara/retired/1/config.kdl", ".local/share/fonts/mandara/a.ttf", ".local/share/fonts/mine.ttf", ".local/state/mandara/stash.json", ".cache/mandara/themes/a.css"] {
             put(home.join(file));
         }
@@ -2402,6 +2403,15 @@ fn uninstall_takes_its_leftovers_along() {
     assert!(!home.join(".config/mandara/config.toml").exists() && home.join(".config/mandara/generated/niri.kdl").is_file());
     assert!(!home.join(".local/share/mandara/notes").exists() && home.join(".local/share/mandara/retired/1/config.kdl").is_file());
     assert!(!home.join(".local/state/mandara").exists() && !home.join(".local/share/fonts/mandara").exists() && home.join(".local/share/fonts/mine.ttf").is_file());
+    // Data and state in one folder: what the data keeps stays.
+    let f = setup();
+    let mut host = FakeHost::with(&["sudo"]);
+    host.answers = Some(true);
+    let probe = FakeProbe::default();
+    let mut installer = Installer::new(&mut host, &probe, f.facts(Family::Arch), InstallArgs { uninstall: true, ..Default::default() });
+    installer.paths.state_dir = installer.paths.data_dir.clone();
+    installer.uninstall().unwrap();
+    assert!(f.home().join(".local/share/mandara/retired/1/config.kdl").is_file() && !f.home().join(".local/share/mandara/notes").exists());
     // Something of another app's couldn't be put back: what it was before
     // is noted in those folders, so they aren't offered.
     let f = setup();
