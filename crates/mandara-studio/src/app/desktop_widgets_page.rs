@@ -494,10 +494,11 @@ impl StudioView {
         let selected = cx.global::<PageState>().selected.clone();
         // A drag keeps the display it started on: nothing is measured while
         // the pointer moves.
-        let held = cx.global_mut::<PageState>().screen.take().filter(|_| cx.global::<PageState>().drag.is_some());
-        let screen = held.unwrap_or_else(|| {
+        let last = cx.global_mut::<PageState>().screen.take();
+        let dragged = cx.global::<PageState>().drag.is_some();
+        let screen = last.as_ref().filter(|_| dragged).cloned().unwrap_or_else(|| {
             let wanted = selected.as_deref().and_then(|id| cfg.desktop.widgets.get(id)).map_or(&[][..], |w| &w.place.displays);
-            Screen::of(cfg, wanted, cx)
+            Screen::of(cfg, wanted, last.as_ref().map(|s| s.name.as_str()), cx)
         });
         let (pw, ph) = screen.fitted(PREVIEW_MOST);
         let k = pw / screen.size.0;

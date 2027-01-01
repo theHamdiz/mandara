@@ -28,12 +28,13 @@ pub(super) struct Screen {
 }
 
 impl Screen {
-    /// The display `wanted` (a widget's own displays) asks for, else the main
-    /// one, else the first.
-    pub fn of(cfg: &ShellConfig, wanted: &[String], cx: &App) -> Self {
+    /// The display to show a widget on that is kept to `wanted` (empty: on
+    /// every one): the one shown `now` if it is there, else its main one,
+    /// else its first.
+    pub fn of(cfg: &ShellConfig, wanted: &[String], now: Option<&str>, cx: &App) -> Self {
         let mut all = mandara_ui::outputs::geometries(cx);
         all.retain(OutputGeometry::has_size);
-        let Some(at) = pick(&all, wanted, cfg.displays.primary.as_deref()) else {
+        let Some(at) = pick(&all, wanted, now, cfg.displays.primary.as_deref()) else {
             return Self { name: String::new(), size: USUAL, safe: Insets::default(), area: [0.0, 0.0, USUAL.0, USUAL.1], others: Vec::new() };
         };
         let shown = all.swap_remove(at);
@@ -96,11 +97,12 @@ impl Screen {
 }
 
 /// The one of `all` to show.
-fn pick(all: &[OutputGeometry], wanted: &[String], primary: Option<&str>) -> Option<usize> {
+fn pick(all: &[OutputGeometry], wanted: &[String], now: Option<&str>, primary: Option<&str>) -> Option<usize> {
     let named = |name: &str| all.iter().position(|o| o.name.eq_ignore_ascii_case(name.trim()));
     let primary = primary.and_then(named);
     let asked = |at: usize| wanted.iter().any(|name| all[at].name.eq_ignore_ascii_case(name));
-    primary.filter(|at| wanted.is_empty() || asked(*at)).or_else(|| wanted.iter().find_map(|name| named(name))).or(primary).or((!all.is_empty()).then_some(0))
+    let right = |at: &usize| wanted.is_empty() || asked(*at);
+    now.and_then(named).filter(right).or(primary.filter(right)).or_else(|| wanted.iter().find_map(|name| named(name))).or(primary).or((!all.is_empty()).then_some(0))
 }
 
 /// Where a box may stand on a picture of the display (the picture's
@@ -265,12 +267,14 @@ mod tests {
         let out = |name: &str| OutputGeometry { name: name.into(), x: 0, y: 0, width: 1920, height: 1080, mode: None };
         let all = [out("DP-1"), out("eDP-1")];
         let on = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        assert_eq!(pick(&all, &[], Some("eDP-1")), Some(1));
-        assert_eq!(pick(&all, &[], None), Some(0));
-        assert_eq!(pick(&all, &on(&["dp-1"]), Some("eDP-1")), Some(0));
-        assert_eq!(pick(&all, &on(&["DP-1", "eDP-1"]), Some("eDP-1")), Some(1));
-        assert_eq!(pick(&all, &on(&["HDMI-A-1"]), Some("eDP-1")), Some(1), "unplugged");
-        assert_eq!(pick(&[], &[], Some("eDP-1")), None);
+        assert_eq!(pick(&all, &[], None, Some("eDP-1")), Some(1));
+        assert_eq!(pick(&all, &[], None, None), Some(0));
+        assert_eq!(pick(&all, &on(&["dp-1"]), None, Some("eDP-1")), Some(0));
+        assert_eq!(pick(&all, &on(&["DP-1", "eDP-1"]), None, Some("eDP-1")), Some(1));
+        assert_eq!(pick(&all, &on(&["HDMI-A-1"]), None, Some("eDP-1")), Some(1), "unplugged");
+        assert_eq!(pick(&all, &[], Some("DP-1"), Some("eDP-1")), Some(0), "stays where it is");
+        assert_eq!(pick(&all, &on(&["eDP-1"]), Some("DP-1"), None), Some(1));
+        assert_eq!(pick(&[], &[], None, Some("eDP-1")), None);
         let mut shown = screen((1920.0, 1080.0));
         shown.others = vec!["DP-1".into()];
         let mut w = DesktopWidget::default();
