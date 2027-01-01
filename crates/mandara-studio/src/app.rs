@@ -134,6 +134,7 @@ pub(crate) use font_library::close as close_fonts;
 pub use typography_page::TypographyTab;
 mod wallgen_logic;
 mod wallgen_page;
+mod widgets_preview;
 pub mod wallpaper_page;
 
 use crate::perf::{self, PerfMonitor};

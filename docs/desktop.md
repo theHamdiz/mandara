@@ -423,7 +423,7 @@ existing widgets. Eligible kinds can also be added to
   Undo, Open in Studio and Done. New widgets start in front of the
   wallpaper's subject and on a free spot, so they show the moment you add
   them. Nothing of it stays in memory once you're done. The same widgets
-  are in Studio → Desktop → Widgets, with a live preview; tiles already on the
+  are in Studio → Desktop → Widgets, with a live preview in your display's shape; tiles already on the
   desktop are ticked, and *Remove duplicates* clears exact copies.
 - A now-playing chip can also ride at the end of the dock.
 

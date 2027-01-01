@@ -384,6 +384,9 @@ impl ConfigStore {
         crate::bar_styles::settle_side_gap(&self.current, &mut next);
         next.language_changed(&self.current);
         crate::bar_menu::settle(&self.current, &mut next);
+        if next.desktop.widgets != self.current.desktop.widgets {
+            crate::desktop_widgets::sync_depth_clock(&mut next);
+        }
         if next.general.locale != self.current.general.locale || next.looks != self.current.looks {
             crate::looks::follow_direction(&mut next);
         }
@@ -1498,6 +1501,24 @@ mod tests {
             super::private_temporary(&path).is_err(),
             "an existing temporary is never followed or truncated"
         );
+    }
+
+    #[test]
+    fn a_new_widget_list_moves_the_depth_clock_at_once() {
+        use crate::desktop_widgets::{Anchor, ClockFace, ClockWidget, DesktopWidget, Placement, WidgetKind};
+        let root = tempfile::tempdir().unwrap();
+        let mut store = ConfigStore::open(root.path().join("config.toml")).unwrap();
+        store.update(|c| {
+            c.desktop.widgets.migrated = true;
+            c.desktop.widgets.items = vec![DesktopWidget {
+                id: "depth-clock".into(),
+                enabled: true,
+                kind: WidgetKind::Clock(ClockWidget { face: ClockFace::Stacked, ..Default::default() }),
+                place: Placement { anchor: Anchor::TopLeft, x: 0.25, y: 0.125, ..Default::default() },
+            }];
+        });
+        let wallpaper = &store.get().wallpaper;
+        assert_eq!((wallpaper.desktop_clock, wallpaper.clock_x, wallpaper.clock_y), (true, 0.25, 0.125));
     }
 
     #[test]

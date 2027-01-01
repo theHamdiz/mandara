@@ -3191,6 +3191,8 @@ pub struct PreviewLayer {
     pub rect: Rect,
     /// `x, y, w, h` of the placed box.
     pub outer: (f32, f32, f32, f32),
+    /// The edges it keeps clear of, frame px.
+    pub safe: Insets,
 }
 
 impl PreviewLayer {
@@ -3201,7 +3203,7 @@ impl PreviewLayer {
         place: &mandara_config::desktop_widgets::Placement,
         frame: (f32, f32),
     ) -> (f32, f32) {
-        let (x, y) = place.origin(frame, (self.outer.2, self.outer.3));
+        let (x, y) = place.origin_in(frame, (self.outer.2, self.outer.3), self.safe);
         (
             x + self.rect.x as f32 - self.outer.0,
             y + self.rect.y as f32 - self.outer.1,
@@ -3230,10 +3232,12 @@ impl PreviewLayer {
 /// [`PreviewLayer`]). Studio and gallery tiles use example scene data.
 /// `tone` is a small copy of the wallpaper it will lie on
 /// ([`crate::wallpaper::thumbnail_tone`]), so its automatic colours are the
-/// desktop's.
+/// desktop's; `safe`, what it keeps clear of there (frame px).
+#[allow(clippy::too_many_arguments)]
 pub fn preview_layer(
     w: &DesktopWidget,
     size: (u32, u32),
+    safe: Insets,
     fonts: &FontNames,
     primary: Color,
     tone: Option<&image::RgbImage>,
@@ -3248,6 +3252,7 @@ pub fn preview_layer(
         &scene,
         None,
         tone,
+        safe,
         text,
         &preview_bands(),
     )
@@ -3267,7 +3272,7 @@ pub fn live_layer(
     text: &mut TextPainter,
     bands: &[f32],
 ) -> Option<(image::RgbaImage, PreviewLayer)> {
-    layer_over(w, size, fonts, primary, scene, sampler, None, text, bands)
+    layer_over(w, size, fonts, primary, scene, sampler, None, Insets::default(), text, bands)
 }
 
 /// [`live_layer`] read against the wallpaper in `tone`.
@@ -3279,6 +3284,7 @@ fn layer_over(
     scene: &WidgetScene,
     sampler: Option<&sysmon::Sampler>,
     tone: Option<&image::RgbImage>,
+    safe: Insets,
     text: &mut TextPainter,
     bands: &[f32],
 ) -> Option<(image::RgbaImage, PreviewLayer)> {
@@ -3294,7 +3300,7 @@ fn layer_over(
         fonts,
         depth: false,
         subject: None,
-        safe: Insets::default(),
+        safe,
     };
     let now = Local::now();
     let output = o.output_rect();
@@ -3330,7 +3336,7 @@ fn layer_over(
             1.0,
         );
     }
-    Some((straight(canvas)?, PreviewLayer { rect: union, outer }))
+    Some((straight(canvas)?, PreviewLayer { rect: union, outer, safe }))
 }
 
 /// A widget preview (all of `items` on a transparent `size` frame, as
@@ -3398,7 +3404,7 @@ pub fn render_image(mut rgba: image::RgbaImage) -> std::sync::Arc<gpui::RenderIm
     ]))
 }
 
-fn straight(canvas: Pixmap) -> Option<image::RgbaImage> {
+pub(super) fn straight(canvas: Pixmap) -> Option<image::RgbaImage> {
     let (w, h) = (canvas.width(), canvas.height());
     let mut img = image::RgbaImage::from_raw(w, h, canvas.take())?;
     for p in img.pixels_mut() {
@@ -3540,7 +3546,7 @@ pub(super) mod tests {
         let fonts = FontNames::default();
         let mut brightness = |level: u8| {
             let tone = image::RgbImage::from_pixel(16, 9, image::Rgb([level; 3]));
-            let (picture, geom) = preview_layer(&w, (640, 360), &fonts, Color::oklch(0.6, 0.12, 220.0), Some(&tone), &mut text).expect("a clock paints");
+            let (picture, geom) = preview_layer(&w, (640, 360), Insets::default(), &fonts, Color::oklch(0.6, 0.12, 220.0), Some(&tone), &mut text).expect("a clock paints");
             assert_eq!(geom.ground(&w.place, (640.0, 360.0), &tone).to_rgba8()[0], level);
             let solid: Vec<u32> = picture.pixels().filter(|p| p.0[3] > 200).map(|p| u32::from(p.0[1])).collect();
             assert!(!solid.is_empty());
