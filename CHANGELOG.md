@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.88.0 — 2027-01-01
+
 A click in the notification center opens the conversation it is about, and more
 of your icon theme shows up.
 
