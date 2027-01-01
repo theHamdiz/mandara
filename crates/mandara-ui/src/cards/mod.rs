@@ -49,6 +49,21 @@ const IGNORE_ZONES: f32 = -1.0;
 /// Transparent room around a card for its soft shadow (outside the input
 /// region, so it never catches clicks).
 pub const SHADOW_PAD_PX: f32 = 14.0;
+/// The most a card's shadow drops.
+const SHADOW_DROP_PX: f32 = 3.0;
+/// How many of its blurs a shadow takes to fade out to the eye.
+const SHADOW_FADE: f32 = 2.6;
+
+/// The soft shadow under a card: a panel's, drawn in until it ends inside
+/// the [`SHADOW_PAD_PX`] around it. A longer one is cut off in a square.
+pub(crate) fn elevation(p: &mandara_theme::MandaraPalette) -> Vec<gpui::BoxShadow> {
+    let mut shadows = crate::plugins::panel_fx::elevation(p, 1.0);
+    for shadow in shadows.iter_mut().filter(|shadow| shadow.blur_radius > px(0.0)) {
+        shadow.offset.y = shadow.offset.y.min(px(SHADOW_DROP_PX));
+        shadow.blur_radius = shadow.blur_radius.min((px(SHADOW_PAD_PX) - shadow.offset.y - shadow.spread_radius) / SHADOW_FADE);
+    }
+    shadows
+}
 
 /// What a visible card needs from the media & audio state.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -874,6 +889,15 @@ mod tests {
             width: w,
             height: h,
             mode: None,
+        }
+    }
+
+    #[test]
+    fn a_card_s_shadow_ends_inside_its_surface() {
+        for p in [true, false].map(mandara_theme::engine::default_palette) {
+            for shadow in elevation(&p).iter().filter(|shadow| shadow.blur_radius > px(0.0)) {
+                assert!(shadow.offset.y + shadow.spread_radius + shadow.blur_radius * SHADOW_FADE <= px(SHADOW_PAD_PX + 0.01), "{shadow:?}");
+            }
         }
     }
 
