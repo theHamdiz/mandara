@@ -36,6 +36,7 @@ use mandara_i18n::{t, tf, tk, tr};
 use mandara_services::icons::catalog::{CATALOG, IconTheme, IconVariant, Style};
 use mandara_services::icons::{self, apply, install};
 use mandara_theme::{Color, MandaraPalette};
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::icons::icon;
 use mandara_ui::state::update_config;
@@ -174,7 +175,7 @@ fn passes(theme: &IconTheme, style: usize, tone: usize, styles: &[Style]) -> boo
 fn strip_bg(p: &MandaraPalette, tint: Option<Color>, dark: bool) -> gpui::Background {
     // Dark variants are shown on a dark strip, light ones on a light one,
     // as they are meant to be seen.
-    let base = if dark { p.surface_dim.mix(Color::from_rgba8(0, 0, 0, u8::MAX), 0.35) } else { p.surface_container_high.mix(Color::from_rgba8(u8::MAX, u8::MAX, u8::MAX, u8::MAX), 0.35) };
+    let base = if dark { p.surface_dim.mix(Color::from_rgba8(0, 0, 0, u8::MAX), 0.35) } else { mandara_ui::glass::opaque(p.surface_container_high, p).tinted(Color::from_rgba8(u8::MAX, u8::MAX, u8::MAX, u8::MAX), 0.35) };
     match tint {
         Some(tint) => mandara_core::oklab_gradient(DIAGONAL_DEG, base, base.mix(tint, STRIP_TINT)),
         None => base.hsla().into(),
@@ -422,7 +423,7 @@ impl StudioView {
         let style_labels: Vec<String> = std::iter::once(t("All").to_string()).chain(styles.iter().map(|s| tr(s.label()))).collect();
         let style_chips = self.filter_chips("icons-style", style_labels, style, set_style, p, cx);
         let tone_chips = self.filter_chips("icons-tone", TONES.iter().map(|l| tr(l)).collect(), tone, set_tone, p, cx);
-        let search = self.gallery_search(ImportKind::Icons, t("Search icon themes…").to_string(), p, cx);
+        let search = self.gallery_search(ImportKind::Icons, t("Search icon themes…").to_string(), cx);
         let toolbar = div().row().flex_wrap().items_center().gap(px(SPACE_12_PX)).child(style_chips).child(div().w(px(BORDER_1_PX)).h(px(DIM_20_PX)).bg(p.outline.with_alpha(ALPHA_30).hsla())).child(tone_chips).child(div().flex_1()).child(search);
         let gallery = self.icons_gallery(cfg, &lists, &styles, p, window, cx);
         let import = self.import_panel(ImportKind::Icons, p, cx);
@@ -453,7 +454,7 @@ impl StudioView {
         let tint = shown.as_deref().and_then(icons::catalog::by_theme_name).map(|(t, _)| rgb(t.swatch)).unwrap_or(p.primary);
         div()
             .rounded(px(RADIUS_22_PX))
-            .bg(mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container, p.surface_container.mix(tint, ALPHA_25)))
+            .bg(mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container, p.surface_container.tinted(tint, ALPHA_25)))
             .shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow))
             .p(px(SPACE_16_PX))
             .row()
@@ -478,7 +479,7 @@ impl StudioView {
             )
             .child(div().py(px(SPACE_8_PX)).child(row))
             .child(div().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(status)))
-            .children(note.map(|(n, error)| div().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(if error { p.urgent_coral.hsla() } else { p.warning_amber.hsla() }).child(mandara_ui::bidi::paragraph(n))))
+            .children(note.map(|(n, error)| notice(if error { Level::Error } else { Level::Warning }, n).draw(p)))
             .into_any_element()
     }
 
@@ -551,7 +552,7 @@ impl StudioView {
                 .child(div().size(px(DIM_40_PX)).rounded(px(RADIUS_12_PX)).bg(tint.hsla()).row().items_center().justify_center().child(icon("folder", ICON_17_PX, tint.best_on(Color::from_rgba8(u8::MAX, u8::MAX, u8::MAX, u8::MAX), Color::from_rgba8(0, 0, 0, u8::MAX)))))
                 .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(t("Preview after download")))
         };
-        let strip = div().h(px(STRIP_H_PX)).rounded(px(RADIUS_16_PX)).bg(if installed { strip_bg(p, Some(tint), variant.dark) } else { mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container_high, p.surface_container_high.mix(tint, STRIP_TINT)) }).overflow_hidden().relative().child(strip_inner.size_full()).when(state == CardState::Active, |el| el.child(active_badge(p)));
+        let strip = div().h(px(STRIP_H_PX)).rounded(px(RADIUS_16_PX)).bg(if installed { strip_bg(p, Some(tint), variant.dark) } else { mandara_core::oklab_gradient(DIAGONAL_DEG, p.surface_container_high, p.surface_container_high.tinted(tint, STRIP_TINT)) }).overflow_hidden().relative().child(strip_inner.size_full()).when(state == CardState::Active, |el| el.child(active_badge(p)));
 
         // Variants as small chips (a dark dot marks variants for dark panels).
         let rtl = mandara_i18n::language().is_rtl();

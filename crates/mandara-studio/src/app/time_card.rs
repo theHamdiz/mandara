@@ -363,13 +363,16 @@ impl TimeCard {
                     });
                 }),
                 cx,
-            )
+            ).search()
         });
         self.search = Some(field.clone());
         field
     }
 
     fn button(p: &MandaraPalette, id: impl Into<SharedString>, label: String, ic: &'static str, primary: bool) -> gpui::Stateful<gpui::Div> {
+        if mandara_ui::m3::on() {
+            return super::compositor_page::button(id, ic, label, primary, p);
+        }
         use mandara_ui::components::buttons::{Ink, designed};
         // The classic primary fades on hover; the designs deepen its fill.
         let ink = if primary { Ink { bg: Some(p.primary), hover: p.primary.mix(p.on_primary, ALPHA_8), outline: None } } else { Ink { bg: Some(p.surface_container_high), hover: p.surface_container, outline: None } };
@@ -454,7 +457,7 @@ impl TimeCard {
 
 impl Render for TimeCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = mandara_core::frame_palette(window, cx);
+        let p = mandara_ui::glass::surface_palette(window, cx);
         let place = mandara_ui::state::config(cx).read(cx).get().location.name.clone();
         let location_zone = self.location_zone(cx);
         let mut rows: Vec<AnyElement> = Vec::new();

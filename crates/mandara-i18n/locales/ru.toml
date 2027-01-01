@@ -183,6 +183,7 @@
 "Dark appearance" = "Тёмное оформление"
 "For what Mandara itself opens. Other apps go by “Opens files and links”." = "Для того, что открывает сама Mandara. Остальные приложения следуют «Открывает файлы и ссылки»."
 "Kept: {paths}" = "Оставлено: {paths}"
+"Liquid glass decides how clear this is: Themes → Liquid glass" = "Прозрачность задаёт «Жидкое стекло»: Темы → Жидкое стекло"
 "NetworkManager gave up (reason {reason})." = "NetworkManager прекратил попытки (причина {reason})."
 "Right-clicking empty bar space does nothing" = "Правый щелчок по пустому месту панели ничего не делает"
 "Something Mandara changed in another app couldn't be put back: {error}" = "Не удалось вернуть изменение, сделанное Mandara в другом приложении: {error}"

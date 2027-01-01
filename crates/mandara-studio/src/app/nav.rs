@@ -30,6 +30,7 @@ use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tr};
 use mandara_plugins::PluginRegistry;
 use mandara_theme::MandaraPalette;
+use mandara_ui::components::glass;
 use mandara_ui::icons::icon;
 use mandara_ui::plugins::external::StudioPage;
 use mandara_ui::state::update_config;
@@ -142,6 +143,32 @@ struct NavNow<'a> {
     searching: bool,
 }
 
+/// A row's corners: Material's navigation marks its page with a full pill.
+fn nav_radius(frame: Option<&mandara_config::studio::StudioFrame>, height: f32) -> f32 {
+    let radius = frame.map_or(RADIUS_9_PX, |f| f.nav_radius);
+    if mandara_ui::style::material() { height / 2.0 } else { radius }
+}
+
+/// A row's height.
+fn nav_height(frame: Option<&mandara_config::studio::StudioFrame>) -> f32 {
+    let own = if mandara_ui::style::material() { MATERIAL_NAV_ITEM_H_PX } else { NAV_ITEM_H_PX };
+    frame.map_or(own, |f| f.nav_height)
+}
+
+/// The open page's name, on its mark.
+fn nav_ink(p: &MandaraPalette) -> mandara_theme::Color {
+    if mandara_ui::style::material() {
+        mandara_ui::components::badges::container(p.primary, p.is_dark).1
+    } else {
+        p.primary.lighten(if p.is_dark { NAV_ACTIVE_LIGHTEN_DARK } else { NAV_ACTIVE_LIGHTEN_LIGHT })
+    }
+}
+
+/// The open page's icon.
+fn nav_glyph_ink(p: &MandaraPalette) -> mandara_theme::Color {
+    if mandara_ui::style::material() { nav_ink(p) } else { p.primary }
+}
+
 /// Index of `target`'s row among the sidebar scroller's children: the
 /// spacer, the search, Home, then a header (or the rail's gap) per group
 /// followed by the rows it lists ([`group_open`]; a closed group lists only
@@ -248,6 +275,14 @@ pub(super) fn reveal_in(scroll: &gpui::ScrollHandle, target: gpui::Bounds<gpui::
     )?;
     scroll.set_offset(gpui::point(offset.x, px(y)));
     Some(px(y) - offset.y)
+}
+
+/// Tells a plugin's page from the others in the list, for the glass mark.
+fn plugin_mark(page: &StudioPage) -> usize {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::hash::DefaultHasher::new();
+    (&page.plugin, &page.id).hash(&mut hasher);
+    hasher.finish() as usize
 }
 
 impl StudioView {
@@ -398,10 +433,11 @@ impl StudioView {
     }
 
     fn nav_item(&self, section: Section, rail: bool, frame: Option<&mandara_config::studio::StudioFrame>, hits: Option<&HashMap<Section, usize>>, focused: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
-        let item_h = frame.map_or(NAV_ITEM_H_PX, |f| f.nav_height);
-        let item_radius = frame.map_or(RADIUS_9_PX, |f| f.nav_radius);
+        let item_h = nav_height(frame);
+        let item_radius = nav_radius(frame, item_h);
         let active = section == self.section && self.query.is_empty() && self.plugin_page.is_none();
         let rtl = mandara_i18n::language().is_rtl();
+        let glassy = mandara_ui::style::glass_controls();
         let count = hits.map(|h| h.get(&section).copied().unwrap_or(0));
         div()
             .id(("nav", section as usize))
@@ -415,7 +451,9 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_10_PX))
             .cursor_pointer()
-            .when(active, |el| el.bg(p.primary_container.hsla()).text_color(p.primary.lighten(if p.is_dark { NAV_ACTIVE_LIGHTEN_DARK } else { NAV_ACTIVE_LIGHTEN_LIGHT }).hsla()))
+            .when(active && !glassy, |el| el.bg(p.primary_container.hsla()))
+            .when(active && glassy, |el| el.child(glass::Chosen(section as usize)))
+            .when(active, |el| el.text_color(nav_ink(p).hsla()))
             .when(!active, |el| el.hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla())))
             .when(count == Some(0), |el| el.opacity(NAV_NO_MATCH_ALPHA))
             // Keyboard focus: a short accent bar at the row's leading edge.
@@ -432,7 +470,7 @@ impl StudioView {
                         .bg(p.primary.hsla()),
                 )
             })
-            .child(icon(section.icon(), NAV_ICON_PX, if active { p.primary } else { p.on_surface_variant }))
+            .child(icon(section.icon(), NAV_ICON_PX, if active { nav_glyph_ink(p) } else { p.on_surface_variant }))
             .when(!rail, |el| {
                 el.child(
                     div()
@@ -459,11 +497,12 @@ impl StudioView {
     /// name after it in a quiet caption (in the rail, a small plug on the
     /// icon), so it never passes for one of Studio's pages.
     fn plugin_nav_item(&self, page: &StudioPage, rail: bool, frame: Option<&mandara_config::studio::StudioFrame>, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
-        let item_h = frame.map_or(NAV_ITEM_H_PX, |f| f.nav_height);
-        let item_radius = frame.map_or(RADIUS_9_PX, |f| f.nav_radius);
+        let item_h = nav_height(frame);
+        let item_radius = nav_radius(frame, item_h);
         let active = self.query.is_empty() && self.plugin_page.as_ref().is_some_and(|(pl, pg)| page.plugin == pl.as_str() && page.id == pg.as_str());
         let rtl = mandara_i18n::language().is_rtl();
         let (plugin_id, page_id) = (page.plugin.clone(), page.id.clone());
+        let glassy = mandara_ui::style::glass_controls();
         div()
             .id(plugin_row_id(&page.plugin, &page.id))
             .relative()
@@ -476,9 +515,11 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_10_PX))
             .cursor_pointer()
-            .when(active, |el| el.bg(p.primary_container.hsla()).text_color(p.primary.lighten(if p.is_dark { NAV_ACTIVE_LIGHTEN_DARK } else { NAV_ACTIVE_LIGHTEN_LIGHT }).hsla()))
+            .when(active && !glassy, |el| el.bg(p.primary_container.hsla()))
+            .when(active && glassy, |el| el.child(glass::Chosen(plugin_mark(page))))
+            .when(active, |el| el.text_color(nav_ink(p).hsla()))
             .when(!active, |el| el.hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla())))
-            .child(icon(page.icon, NAV_ICON_PX, if active { p.primary } else { p.on_surface_variant }))
+            .child(icon(page.icon, NAV_ICON_PX, if active { nav_glyph_ink(p) } else { p.on_surface_variant }))
             .when(rail, |el| el.child(div().absolute().inset_end(px(SPACE_4_PX)).bottom(px(SPACE_4_PX)).child(icon("plug", ICON_10_PX, p.on_surface_variant))))
             .when(!rail, |el| {
                 el.child(
@@ -518,7 +559,7 @@ impl StudioView {
             .when(!searching, |el| el.cursor_pointer().hover(|s| s.text_color(p.on_surface.hsla())))
             .child(div().flex_1().min_w(px(0.0)).truncate().when(rtl, |el| el.text_right()).child(tr(group.title())))
             .when(!searching, |el| {
-                el.child(gpui::svg().path("icons/chevron-right.svg").size(px(NAV_CHEVRON_PX)).flex_none().text_color(p.on_surface_variant.hsla()).with_transformation(gpui::Transformation::rotate(gpui::radians(turn))))
+                el.child(gpui::svg().path(mandara_ui::icons::path("chevron-right")).size(px(NAV_CHEVRON_PX)).flex_none().text_color(p.on_surface_variant.hsla()).with_transformation(gpui::Transformation::rotate(gpui::radians(turn))))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_group(group, cx)))
             })
             .into_any_element()
@@ -533,6 +574,8 @@ impl StudioView {
             search_hits(&self.query, &cfg, cx.try_global::<PluginRegistry>())
         });
         let titled = crate::client_controls(window.window_decorations(), registry::running_compositor());
+        let radius = nav_radius(frame, nav_height(frame));
+        let (under, over) = glass::mark(|| "studio-nav-mark".into(), Some(radius), || p.primary_container.hsla()).unzip();
         let mut nav = super::studio_frame::sidebar(div(), frame, titled, p)
             .id("studio-nav")
             .track_focus(&self.nav_focus)
@@ -548,7 +591,8 @@ impl StudioView {
             .when(rail, |el| el.items_center())
             .gap(px(NAV_ITEM_GAP_PX))
             // Preserve row indices used by scroll-into-view as the rail changes.
-            .child(div().h(px(SPACE_4_PX)).flex_none())
+            // (As glass, the row you're on is marked by a drop that flows there.)
+            .child(div().relative().h(px(SPACE_4_PX)).flex_none().children(under))
             // The rail moves the search into the page header; keep the
             // child count stable for scroll-into-view.
             .child(div().flex_none().when(!rail, |el| el.pb(px(SPACE_10_PX)).child(self.search.clone())))
@@ -572,6 +616,7 @@ impl StudioView {
                 }
             }
         }
+        nav = nav.children(over);
         // The sidebar's overlay scroll bar (the wrapper takes its place).
         let bar = mandara_ui::scrollbar::keyed_state("studio-nav");
         mandara_ui::scrollbar::with_scrollbar(nav, &self.nav_scroll, &bar, p).h_full().flex_none().row().flex_col().into_any_element()
@@ -614,7 +659,7 @@ impl StudioView {
     fn home_hero(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let fonts = mandara_ui::fonts::fonts(cx);
         let rtl = mandara_i18n::language().is_rtl();
-        let thumb = cfg.wallpaper.path.clone().and_then(|path| self.wallpaper_assets(&path, cx).0);
+        let thumb = self.wallpaper_thumb_now(cfg, cx);
         let now = chrono::Local::now();
         let greeting = match now.hour() {
             h if (MORNING_FROM_H..AFTERNOON_FROM_H).contains(&h) => t("Good morning"),
@@ -686,7 +731,7 @@ impl StudioView {
             .items_center()
             .justify_center()
             .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
-            .child(gpui::svg().path("icons/chevron-right.svg").size(px(ICON_14_PX)).text_color(p.on_surface_variant.hsla()).when(mandara_i18n::language().is_rtl(), |el| el.with_transformation(gpui::Transformation::rotate(gpui::radians(CHEVRON_RTL_RAD)))))
+            .child(gpui::svg().path(mandara_ui::icons::path("chevron-right")).size(px(ICON_14_PX)).text_color(p.on_surface_variant.hsla()).when(mandara_i18n::language().is_rtl(), |el| el.with_transformation(gpui::Transformation::rotate(gpui::radians(CHEVRON_RTL_RAD)))))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show(Section::Performance, cx)));
         let head = widget_head(t("Shell status"), vec![state, details.into_any_element()]);
         let face = mandara_ui::fonts::fonts(cx).display.clone();
@@ -735,7 +780,7 @@ impl StudioView {
         let fonts = mandara_ui::fonts::fonts(cx);
         let dark = cfg.theme.mode.is_dark();
         let theme = mandara_core::theme_entity(cx).read(cx).target().name.clone();
-        let thumb = cfg.wallpaper.path.clone().and_then(|path| self.wallpaper_assets(&path, cx).0);
+        let thumb = self.wallpaper_thumb_now(cfg, cx);
         let active = match &cfg.theme.source {
             mandara_theme::ThemeSource::Preset { preset } => Some(preset.clone()),
             _ => None,
@@ -811,7 +856,7 @@ impl StudioView {
                     .items_center()
                     .justify_between()
                     .gap(px(SPACE_10_PX))
-                    .child(div().text_size(px(TEXT_13_5_PX)).font_weight(NAV_STRONG).child(mandara_ui::bidi::paragraph(tr(s.label))))
+                    .child(if mandara_ui::m3::on() { super::grouped::titled(div()) } else { div().text_size(px(TEXT_13_5_PX)).font_weight(NAV_STRONG) }.child(mandara_ui::bidi::paragraph(tr(s.label))))
                     .child(control)
                     .into_any_element()
             })
@@ -946,7 +991,7 @@ fn widget_head(title: impl Into<SharedString>, trailing: Vec<AnyElement>) -> Any
         .row()
         .items_center()
         .gap(px(SPACE_10_PX))
-        .child(div().flex_1().min_w(px(0.0)).truncate().text_start().text_size(px(TEXT_15_PX)).font_weight(NAV_STRONG).child(title.into()))
+        .child(div().flex_1().min_w(px(0.0)).truncate().text_start().map(|el| if mandara_ui::m3::on() { mandara_ui::m3::set(el, mandara_ui::m3::TITLE_MEDIUM) } else { el.text_size(px(TEXT_15_PX)).font_weight(NAV_STRONG) }).child(title.into()))
         .children(trailing)
         .into_any_element()
 }

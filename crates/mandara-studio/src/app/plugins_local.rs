@@ -17,6 +17,7 @@
 //! Live: a folder watcher hot-reloads Studio's plugin registry, and the
 //! page rescans whenever the registry's generation moves.
 
+use mandara_ui::components::notice::{ERROR_LINES, Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::style::ClipRounded as _;
 use std::cell::RefCell;
@@ -1265,7 +1266,7 @@ impl StudioView {
                                     .child(mandara_ui::bidi::paragraph(tf("Loaded and initialized in {ms} ms · bar {bar} · panel {panel} · sidebar {sidebar}", &[("ms", &rep.elapsed.as_millis()), ("bar", &mark(rep.bar)), ("panel", &mark(rep.panel)), ("sidebar", &mark(rep.sidebar))]))),
                             )
                         }
-                        TestState::Done(Err(e)) => Some(error_box(&e, p, mono)),
+                        TestState::Done(Err(e)) => Some(notice(Level::Error, e).lines(ERROR_LINES).draw(p)),
                     });
                     inner(p)
                         .row()
@@ -1280,11 +1281,9 @@ impl StudioView {
                                 .gap(px(6.0))
                                 .child(div().row().flex_wrap().items_center().gap(px(8.0)).child(div().text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD).child(r.title)).child(chip_with_icon(glyph, label, color)))
                                 .child(div().font_family(mono.clone()).text_size(px(LABEL_TEXT_PX + 0.5)).text_color(p.on_surface_variant.hsla()).child(r.subtitle))
-                                .when_some(r.detail, |el, d| el.child(if r.detail_is_error { error_box(&d, p, mono) } else { div().text_size(px(BODY_TEXT_PX)).line_height(px(LINE_HEIGHT_PX)).text_color(p.on_surface_variant.hsla()).child(d) }))
+                                .when_some(r.detail, |el, d| el.child(if r.detail_is_error { notice(Level::Error, d).lines(ERROR_LINES).draw(p) } else { div().text_size(px(BODY_TEXT_PX)).line_height(px(LINE_HEIGHT_PX)).text_color(p.on_surface_variant.hsla()).child(d) }))
                                 .when(!r.problems.is_empty(), |el| {
-                                    el.child(div().row().flex_col().gap(px(4.0)).children(r.problems.into_iter().map(|pr| {
-                                        div().row().items_start().gap(px(8.0)).child(div().pt(px(2.0)).child(icon("alert", 12.0, p.warning_amber))).child(div().flex_1().min_w(px(0.0)).text_size(px(SMALL_TEXT_PX + 0.5)).text_color(p.warning_amber.hsla()).child(pr))
-                                    })))
+                                    el.child(div().row().flex_col().gap(px(4.0)).children(r.problems.into_iter().map(|pr| notice(Level::Warning, pr).lines(ERROR_LINES).draw(p))))
                                 })
                                 .children(test_el)
                                 .child(actions),
@@ -1340,7 +1339,7 @@ impl StudioView {
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.local_copy(copy_key.clone(), copy_text.clone(), cx)));
         div()
             .rounded(px(CODE_RADIUS_PX))
-            .bg(p.surface_dim.hsla())
+            .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla())
             .shadow(mandara_core::glass_rim(p.specular_rim_light.with_alpha(0.6), p.specular_rim_shadow.with_alpha(0.4)))
             .row()
             .flex_col()
@@ -1528,7 +1527,7 @@ fn card(p: &MandaraPalette) -> Div {
         .flex_col()
         .gap(px(CARD_GAP_PX))
         .bg(p.surface_container.hsla())
-        .shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow))
+        .when(!mandara_ui::m3::on(), |el| el.shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow)))
 }
 
 /// A recessed block inside a card.
@@ -1553,7 +1552,7 @@ fn section_header(section: LocalSection, subtitle: &'static str, p: &MandaraPale
                 .row()
                 .flex_col()
                 .gap(px(2.0))
-                .child(div().text_size(px(TITLE_TEXT_PX)).font_weight(FontWeight::SEMIBOLD).child(section.title()))
+                .child(if mandara_ui::m3::on() { mandara_ui::m3::set(div(), mandara_ui::m3::TITLE_MEDIUM) } else { div().text_size(px(TITLE_TEXT_PX)).font_weight(FontWeight::SEMIBOLD) }.child(section.title()))
                 .child(div().text_size(px(BODY_TEXT_PX)).line_height(px(LINE_HEIGHT_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(subtitle))),
         )
 }
@@ -1577,6 +1576,9 @@ fn chip_with_icon(glyph: &'static str, text: impl Into<SharedString>, color: Col
 }
 
 fn button(id: String, glyph: &'static str, label: &'static str, primary: bool, p: &MandaraPalette) -> Stateful<Div> {
+    if mandara_ui::m3::on() {
+        return super::compositor_page::button(id, glyph, label, primary, p);
+    }
     use mandara_ui::components::buttons::{Ink, designed};
     let fg = if primary { p.on_primary } else { p.on_surface };
     let bg = if primary { p.primary } else { p.surface_container_high };
@@ -1595,19 +1597,6 @@ fn button(id: String, glyph: &'static str, label: &'static str, primary: bool, p
         .font_weight(FontWeight::MEDIUM)
         .child(icon(glyph, BUTTON_ICON_PX, if primary { p.on_primary } else { p.on_surface_variant }))
         .child(label)
-}
-
-fn error_box(text: &str, p: &MandaraPalette, mono: &SharedString) -> Div {
-    div()
-        .px(px(12.0))
-        .py(px(8.0))
-        .rounded(px(10.0))
-        .bg(p.urgent_coral.with_alpha(TINT_ALPHA - 0.04).hsla())
-        .text_color(p.urgent_coral.hsla())
-        .font_family(mono.clone())
-        .text_size(px(SMALL_TEXT_PX))
-        .line_height(px(16.0))
-        .child(text.to_string())
 }
 
 /// The id of the plugin an entry holds, if it holds one.

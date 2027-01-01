@@ -278,7 +278,7 @@ impl LockPamCard {
 
 impl Render for LockPamCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = mandara_core::frame_palette(window, cx);
+        let p = mandara_ui::glass::surface_palette(window, cx);
         let rows: Vec<AnyElement> = match &self.report {
             None => vec![Self::entry(
                 &p,

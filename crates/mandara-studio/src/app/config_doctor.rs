@@ -669,7 +669,7 @@ impl StudioView {
             div()
                 .ltr_row()
                 .rounded(px(RADIUS_10_PX))
-                .bg(p.surface_dim.hsla())
+                .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla())
                 .px(px(SPACE_12_PX))
                 .py(px(SPACE_8_PX))
                 .font_family(mono.clone())

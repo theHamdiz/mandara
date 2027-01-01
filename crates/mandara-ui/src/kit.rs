@@ -44,12 +44,6 @@ pub mod alpha {
 
 /// Control metrics, in px.
 pub mod metrics {
-    // The old names, until every panel uses the ones below.
-    pub const TILE_H: f32 = 56.0;
-    pub const TILE_BADGE: f32 = 34.0;
-    pub const ICON_BUTTON_GLYPH: f32 = 0.48;
-    pub const ROW_H: f32 = 46.0;
-
     /// Quick-toggle tile height.
     pub fn tile_h() -> f32 {
         if crate::m3::on() { 64.0 } else { 56.0 }
@@ -78,14 +72,6 @@ const SECS_PER_HOUR: u64 = 3600;
 
 /// Text sizes: Mandara's own, or the steps of Material's type scale.
 pub mod text {
-    // The old names, until every panel uses the ones below.
-    pub const CAPTION: f32 = 10.5;
-    pub const LABEL: f32 = 11.0;
-    pub const BODY_S: f32 = 12.0;
-    pub const BODY: f32 = 13.0;
-    pub const TITLE: f32 = 15.0;
-    pub const HEADLINE: f32 = 26.0;
-
     use crate::m3::{BODY_MEDIUM, BODY_SMALL, HEADLINE_MEDIUM, LABEL_MEDIUM, LABEL_SMALL, TITLE_MEDIUM, Type};
 
     fn step(own: f32, material: Type) -> f32 {

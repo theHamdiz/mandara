@@ -523,7 +523,7 @@ impl StudioView {
                 .px(px(SPACE_16_PX))
                 .py(px(SPACE_14_PX))
                 .rounded(px(RADIUS_16_PX))
-                .bg(p.surface_container_high.with_alpha(ALPHA_60).hsla())
+                .bg(p.surface_container_high.fade(ALPHA_60).hsla())
                 .child(div().text_size(px(TEXT_13_PX)).font_weight(FontWeight::SEMIBOLD).child(tf("What's in {version}", &[("version", &r.version)])))
                 .child(super::whats_new::release_notes(&r, p))
         });

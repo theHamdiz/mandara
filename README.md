@@ -158,6 +158,19 @@ and tick off tasks where they sit.
 - **Words that feel familiar.** Twenty-one languages, right-to-left included.
   [Languages](docs/languages.md)
 
+## Three design languages
+
+One switch in Studio → Themes redraws every surface and every plugin. Your
+colours and your layout stay. [How they work](docs/configuration.md#design-languages)
+
+<table>
+<tr>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/design-mandara-light.webp"/><img src="docs/screenshots/design-mandara.webp" alt="The sidebar and the calendar in Mandara’s own design: soft cards with fine edges and a sky over the weather." width="100%"/></picture><br/><sub><b>Mandara</b>: the shell’s own look, with fine edges and soft cards.</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/design-glass-light.webp"/><img src="docs/screenshots/design-glass.webp" alt="The same desktop in liquid glass: the sidebar, the calendar and the dock are clear, and the wallpaper’s waves bend through them." width="100%"/></picture><br/><sub><b>Liquid glass</b>: clear panes that bend your wallpaper.</sub></td>
+<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: light)" srcset="docs/screenshots/design-material-light.webp"/><img src="docs/screenshots/design-material.webp" alt="The same desktop in Material 3: flat tonal cards, round tiles, a flower-shaped date badge and a bar in connected segments." width="100%"/></picture><br/><sub><b>Material 3</b>: tonal surfaces and big round shapes.</sub></td>
+</tr>
+</table>
+
 ## A look around
 
 <table>

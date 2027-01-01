@@ -7,9 +7,9 @@ use gpui::{
 };
 use mandara_config::ShellConfig;
 use mandara_config::bar_menu::{BarMenuItem, BarMenuItemId, EdgeMenu, EdgeOpen, EdgeSide, ranges};
-use mandara_core::ToGpui as _;
 use mandara_i18n::{t, tk};
 use mandara_theme::MandaraPalette;
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::state::update_config;
 
@@ -477,7 +477,7 @@ fn custom_form(
                 .child(field(command, 0.6))
                 .child(button),
         )
-        .when_some(error, |el, text| el.child(div().text_size(px(TEXT_12_PX)).text_color(p.urgent_coral.hsla()).child(mandara_ui::bidi::paragraph(text))))
+        .when_some(error, |el, text| el.child(notice(Level::Error, text).draw(p)))
         .into_any_element()
 }
 

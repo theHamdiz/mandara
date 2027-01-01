@@ -184,6 +184,7 @@
 "Dark appearance" = "गडद देखावा"
 "For what Mandara itself opens. Other apps go by “Opens files and links”." = "Mandara स्वतः जे उघडते त्यासाठी. इतर ॲप्स “फाइल्स आणि लिंक उघडते” यानुसार चालतात."
 "Kept: {paths}" = "ठेवले: {paths}"
+"Liquid glass decides how clear this is: Themes → Liquid glass" = "हे किती पारदर्शक आहे ते द्रव काच ठरवते: थीम → द्रव काच"
 "NetworkManager gave up (reason {reason})." = "NetworkManager ने प्रयत्न सोडला (कारण {reason})."
 "Right-clicking empty bar space does nothing" = "रिकाम्या पट्टी जागेवर उजवे-क्लिक केल्यास काहीही होत नाही"
 "Something Mandara changed in another app couldn't be put back: {error}" = "Mandara ने दुसऱ्या ॲपमध्ये बदललेले काही पूर्ववत करता आले नाही: {error}"

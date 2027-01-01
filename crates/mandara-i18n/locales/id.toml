@@ -23,6 +23,7 @@
 "Hyprland has no workspace for this place" = "Hyprland tidak memiliki ruang kerja untuk tempat ini"
 "Keep the widgets and their visualizers moving while tiled or fullscreen windows cover the desktop; off saves the GPU while they can't be seen" = "Widget dan visualisasinya tetap bergerak saat jendela ubin atau layar penuh menutupi desktop; mati menghemat GPU saat tak terlihat"
 "Kept: {paths}" = "Disimpan: {paths}"
+"Liquid glass decides how clear this is: Themes → Liquid glass" = "Kaca cair menentukan seberapa beningnya: Tema → Kaca cair"
 "Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed." = "Mandara berhenti menunggu setelah {minutes} menit, sebelum perubahan disetujui, jadi tidak ada yang diubah."
 "Install ffmpeg (with SVT-AV1 or libaom) and Mandara converts it for you, or convert it yourself: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm" = "Pasang ffmpeg (dengan SVT-AV1 atau libaom) dan Mandara mengonversinya untuk Anda, atau konversi sendiri: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm"
 "It plays as your wallpaper now." = "Sekarang diputar sebagai wallpaper Anda."

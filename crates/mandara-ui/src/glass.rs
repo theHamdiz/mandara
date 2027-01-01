@@ -539,6 +539,15 @@ pub(crate) fn lies_on_glass(palette: &MandaraPalette) -> bool {
     crate::style::glass_panels() && palette.surface_container.alpha() < 1.0
 }
 
+/// What `fill`, a recess in a card, is on this palette: on glass the recess
+/// shades it, elsewhere it is the fill.
+pub fn recess(fill: Color, palette: &MandaraPalette) -> Color {
+    if lies_on_glass(palette) { fill.with_alpha(RECESS) } else { fill }
+}
+
+/// How dense the shade of a [`recess`] is.
+const RECESS: f32 = 0.3;
+
 /// Faint text keeps this contrast at worst, and is brought there in steps.
 const FAINT_READABLE: f32 = 3.0;
 const INK_STEPS: u32 = 8;

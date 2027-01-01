@@ -21,6 +21,8 @@
 //! `~/.config/mandara/generated/<compositor>` and reloads — the user's own
 //! compositor files are never edited here.
 
+use mandara_ui::components::notice::{Level, notice};
+use mandara_ui::m3;
 use mandara_ui::bidi::Bidi as _;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -80,7 +82,7 @@ pub(super) fn tip(
 ) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
     let (text, bg, fg) = (
         text.into(),
-        p.surface_container_high.hsla(),
+        mandara_ui::glass::opaque(p.surface_container_high, p).hsla(),
         p.on_surface.hsla(),
     );
     move |_, cx| {
@@ -121,12 +123,7 @@ pub(super) fn card(p: &MandaraPalette) -> Div {
 /// A section's title over its card: the same calm header every grouped
 /// page uses (no accent: the accent marks choices and actions).
 pub(super) fn group_title(text: impl Into<SharedString>, p: &MandaraPalette) -> Div {
-    div()
-        .px(px(SPACE_4_PX))
-        .text_size(px(TEXT_15_PX))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(p.on_surface.hsla())
-        .child(text.into())
+    super::grouped::section_title(div().px(px(SPACE_4_PX)).text_color(p.on_surface.hsla()), p).child(text.into())
 }
 
 pub(super) fn heading(
@@ -139,16 +136,10 @@ pub(super) fn heading(
         .flex_col()
         .gap(px(SPACE_3_PX))
         .child(
-            div()
-                .text_size(px(TEXT_14_PX))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title.into()),
+            if m3::on() { m3::set(div(), m3::TITLE_MEDIUM) } else { div().text_size(px(TEXT_14_PX)).font_weight(FontWeight::SEMIBOLD) }.child(title.into()),
         )
         .child(
-            div()
-                .text_size(px(TEXT_12_PX))
-                .line_height(px(LEADING_17_PX))
-                .text_color(p.on_surface_variant.hsla())
+            super::grouped::captioned(div(), p)
                 .child(mandara_ui::bidi::paragraph(detail)),
         )
 }
@@ -197,16 +188,20 @@ pub(super) fn button_as(
     filled: bool,
     p: &MandaraPalette,
 ) -> Stateful<Div> {
-    let (bg, fg) = if filled {
-        (p.primary, p.on_primary)
-    } else {
-        (p.surface_container_high, p.on_surface)
+    let material = m3::on();
+    let (bg, fg) = match (filled, material) {
+        (true, _) => (p.primary, p.on_primary),
+        (false, true) => {
+            let tonal = m3::Tone::secondary_container(p);
+            (tonal.bg, tonal.fg)
+        }
+        (false, false) => (p.surface_container_high, p.on_surface),
     };
     let id: gpui::ElementId = id.into();
-    let el = div().id(id.clone()).h(px(DIM_34_PX)).px(px(SPACE_14_PX));
+    let h = m3::or(DIM_34_PX, MATERIAL_BUTTON_H_PX);
+    let el = div().id(id.clone()).h(px(h)).px(px(m3::or(SPACE_14_PX, SPACE_16_PX)));
     let el = if design == mandara_ui::components::ButtonDesign::Classic {
-        el.rounded_full()
-            .bg(bg.hsla())
+        mandara_ui::components::glass::Lit::lit(el.rounded_full().bg(bg.hsla()), px(h / 2.0))
             .hover(|s| s.opacity(ALPHA_88))
     } else {
         let ink = mandara_ui::components::buttons::Ink {
@@ -214,7 +209,7 @@ pub(super) fn button_as(
             hover: bg.mix(fg, ALPHA_8),
             outline: None,
         };
-        mandara_ui::components::buttons::dress(el, id, DIM_34_PX, false, ink, design, Some(p))
+        mandara_ui::components::buttons::dress(el, id, h, false, ink, design, Some(p))
     };
     el.row()
         .flex_none()
@@ -222,12 +217,11 @@ pub(super) fn button_as(
         .gap(px(SPACE_7_PX))
         .cursor_pointer()
         .text_color(fg.hsla())
-        .text_size(px(TEXT_12_5_PX))
-        .font_weight(FontWeight::MEDIUM)
+        .map(|el| if material { m3::set(el, m3::LABEL_LARGE) } else { el.text_size(px(TEXT_12_5_PX)).font_weight(FontWeight::MEDIUM) })
         .child(icon(
             icon_name,
-            ICON_14_PX,
-            if filled { p.on_primary } else { p.primary },
+            m3::or(ICON_14_PX, MATERIAL_BUTTON_ICON_PX),
+            if filled || material { fg } else { p.primary },
         ))
         .child(label.into())
 }
@@ -255,14 +249,14 @@ pub(super) fn chip_as(
     use mandara_ui::components::{ChipDesign, chips};
     let el = div()
         .id(id.into())
-        .h(px(DIM_30_PX))
-        .px(px(SPACE_12_PX))
+        .h(px(m3::or(DIM_30_PX, DIM_32_PX)))
+        .px(px(m3::or(SPACE_12_PX, SPACE_16_PX)))
         .row()
         .flex_none()
         .items_center()
         .gap(px(SPACE_6_PX))
         .cursor_pointer()
-        .text_size(px(TEXT_12_5_PX));
+        .map(|el| if m3::on() { m3::set(el, m3::LABEL_LARGE) } else { el.text_size(px(TEXT_12_5_PX)) });
     if design == ChipDesign::Classic {
         return el
             .rounded(px(RADIUS_10_PX))
@@ -719,7 +713,7 @@ pub(super) fn layout_glyph(
         .h(px(h))
         .flex_none()
         .rounded(px(RADIUS_5_PX))
-        .bg(p.surface_dim.hsla());
+        .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla());
     let Some(layout) = layout else {
         // No rule: an empty frame that says it keeps the default.
         return frame
@@ -995,7 +989,7 @@ impl StudioView {
                         body.push(match locked(tk("Tag & layout studio")) {
                             Some(why) => why,
                             None => {
-                                let head = super::fold::FoldHead { title: t("Tag & layout studio").into(), preview: t("Pick a tag, then its layout, master share and scroller width. Tags without a rule keep MangoWM's default.").to_string(), badge: None, trailing: None, closed: false };
+                                let head = super::fold::FoldHead { title: t("Tag & layout studio").into(), preview: t("Pick a tag, then its layout, master share and scroller width. Tags without a rule keep MangoWM's default.").to_string(), badge: None, trailing: None, segments: false, closed: false };
                                 self.fold("Tag & layout studio", head, p, cx, |this, cx| this.tag_studio(cfg, p, cx))
                             }
                         });
@@ -1216,7 +1210,7 @@ impl StudioView {
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .rounded(px(RADIUS_14_PX))
-            .bg(p.surface_dim.hsla())
+            .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla())
             .p(px(SPACE_14_PX))
             .font_family(mandara_ui::fonts::fonts(cx).mono.clone())
             .text_size(px(TEXT_11_5_PX))
@@ -1605,10 +1599,7 @@ impl StudioView {
                 .text_color(p.on_surface_variant.hsla())
                 .child(t("Asking the compositor for its windows…"))
                 .into_any_element(),
-            Some(Err(e)) => div()
-                .p(px(SPACE_12_PX))
-                .text_color(p.urgent_coral.hsla())
-                .child(tf("Couldn't list windows: {error}", &[("error", &e)]))
+            Some(Err(e)) => notice(Level::Error, tf("Couldn't list windows: {error}", &[("error", &e)])).draw(p)
                 .into_any_element(),
             Some(Ok(clients)) => {
                 let (scroll, bar) = mandara_ui::scrollbar::keyed("picker-list");
@@ -2256,7 +2247,7 @@ impl StudioView {
                     .h(px(DIM_10_PX))
                     .w_full()
                     .rounded_full()
-                    .bg(p.surface_dim.hsla())
+                    .bg(mandara_ui::glass::recess(p.surface_dim, p).hsla())
                     .child(
                         div()
                             .h_full()

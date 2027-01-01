@@ -38,6 +38,7 @@ use mandara_config::wallgen::{ScheduleMode, WallgenFormat, WallgenKind, WallgenS
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tk, tr};
 use mandara_theme::{Color, MandaraPalette};
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::icons::icon;
 use mandara_ui::plugins::lifecycle::Action;
@@ -366,7 +367,7 @@ impl StudioView {
             }))
         });
         let lead = failed.is_some() || !companion.read(cx).settled();
-        let card = div().row().flex_col().gap(px(SPACE_8_PX)).child(companion).children(failed.map(|e| div().px(px(SPACE_4_PX)).text_size(px(TEXT_12_PX)).text_color(p.urgent_coral.hsla()).child(mandara_ui::bidi::paragraph(e)))).children(retry.map(|r| div().row().child(r)));
+        let card = div().row().flex_col().gap(px(SPACE_8_PX)).child(companion).children(failed.map(|e| notice(Level::Error, e).draw(p))).children(retry.map(|r| div().row().child(r)));
         let (first, last) = if lead { (Some(card), None) } else { (None, Some(card)) };
         div().row().flex_col().gap(px(SPACE_26_PX)).children(first).child(hero).child(styles).child(palette).child(params).child(recent).child(schedule).children(last).into_any_element()
     }
@@ -1033,7 +1034,7 @@ impl StudioView {
             .child(t("Generate wallpaper"))
             .when(!running, |el| {
                 el.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                let p = mandara_core::frame_palette(window, cx);
+                let p = mandara_ui::glass::surface_palette(window, cx);
                 this.wallgen_generate(false, &p, cx);
             }))
             });
@@ -1055,7 +1056,7 @@ impl StudioView {
             .gap(px(SPACE_8_PX))
             .p(px(SPACE_12_PX))
             .rounded(px(RADIUS_16_PX))
-            .bg(p.surface_container_high.with_alpha(ALPHA_60).hsla())
+            .bg(p.surface_container_high.fade(ALPHA_60).hsla())
             .child(
                 div()
                     .row()
@@ -1065,7 +1066,7 @@ impl StudioView {
                     .child(div().flex_1().min_w_0().row().flex_col().child(div().text_size(px(TEXT_13_PX)).font_weight(FontWeight::MEDIUM).child(t("Video loop"))).child(div().truncate().text_size(px(TEXT_11_PX)).text_color(p.on_surface_variant.hsla()).child(tf("Seamless AV1 loop at {size}", &[("size", &mandara_ui::bidi::ltr_isolate(&format!("{vw} × {vh}")))]))))
                     .when(!running, |el| {
                         el.child(pill("wallgen-video", "play", t("Generate loop"), false, p).on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        let p = mandara_core::frame_palette(window, cx);
+                        let p = mandara_ui::glass::surface_palette(window, cx);
                         this.wallgen_generate(true, &p, cx);
                     })))
                     }),

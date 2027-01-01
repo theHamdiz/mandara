@@ -1,5 +1,6 @@
 //! Native shortcut list, keyboard navigation and field editor.
 
+use mandara_ui::components::notice::{ERROR_LINES, Level, notice};
 use mandara_config::compositor::Target;
 
 use super::*;
@@ -41,7 +42,7 @@ impl StudioView {
                         });
                     }),
                     cx,
-                )
+                ).search()
             }));
         }
         if self.native_shortcuts.list_focus.is_none() {
@@ -107,9 +108,7 @@ impl StudioView {
         if let Some(data) = state.data.clone() {
             for (file, error) in &data.session.scan.errors {
                 content = content.child(
-                    div()
-                        .text_color(p.urgent_coral.hsla())
-                        .child(format!("{}: {error}", file.display())),
+                    notice(Level::Error, format!("{}: {error}", file.display())).lines(ERROR_LINES).draw(p),
                 );
             }
             // Nothing to search, count or edit.

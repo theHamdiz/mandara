@@ -59,7 +59,7 @@ impl Strip {
                 .right_0()
                 .h(px(HEIGHT))
                 .rounded_t(px(radius))
-                .bg(p.surface_container_low.with_alpha(self.solid).hsla())
+                .bg(mandara_ui::glass::opaque(p.surface_container_low, p).with_alpha(self.solid).hsla())
                 // What it covers can't be pressed through it, but scrolls.
                 .block_mouse_except_scroll()
                 .row()

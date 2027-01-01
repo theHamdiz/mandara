@@ -4,6 +4,7 @@
 //! (`store_page.rs`) drives the query; Discover's "New & updated" and
 //! "Community picks" shelves reuse the same listing and cards.
 
+use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -724,7 +725,7 @@ impl StudioView {
         };
         let body: AnyElement = match &self.market.results {
             None => div().py(px(SPACE_30_PX)).row().justify_center().text_color(p.on_surface_variant.hsla()).child(t("Searching GitHub…")).into_any_element(),
-            Some(Err(e)) => div().px(px(SPACE_14_PX)).py(px(SPACE_10_PX)).rounded(px(RADIUS_12_PX)).bg(p.urgent_coral.with_alpha(ALPHA_12).hsla()).text_color(p.urgent_coral.hsla()).child(e.clone()).into_any_element(),
+            Some(Err(e)) => notice(Level::Error, e.clone()).draw(p).into_any_element(),
             Some(Ok(found)) => {
                 let items: Vec<_> = found.items.iter().filter(|l| !shown_repos.contains(&l.full_name)).cloned().collect();
                 if items.is_empty() {

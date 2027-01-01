@@ -115,7 +115,7 @@ impl StudioView {
                     });
                 }),
                 cx,
-            )
+            ).search()
         });
         self.sidebar_tabs.search = Some(field.clone());
         field
@@ -148,7 +148,7 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_8_PX))
             .cursor_pointer()
-            .bg(if selected { p.primary.with_alpha(ALPHA_12).hsla() } else { p.surface_base.hsla() })
+            .bg(if selected { p.primary.with_alpha(ALPHA_12).hsla() } else { mandara_ui::glass::recess(p.surface_base, p).hsla() })
             .border_1()
             .border_color(if selected { p.primary.with_alpha(ALPHA_60).hsla() } else { p.on_surface.with_alpha(ALPHA_6).hsla() })
             .child(icon("grid", ICON_12_PX, p.on_surface_variant.with_alpha(ALPHA_60)).into_any_element())

@@ -356,7 +356,7 @@ fn card(person: &Contributor, layout: &Layout, slot: usize, t: f32, p: &MandaraP
         .h(px(now.h))
         .rounded(px(radius))
         .shadow(shadow)
-        .bg(p.surface_container_high.with_alpha(shown).hsla())
+        .bg(mandara_ui::glass::opaque(p.surface_container_high, p).with_alpha(shown).hsla())
         .child(
             div()
                 .absolute()

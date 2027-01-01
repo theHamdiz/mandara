@@ -3,6 +3,7 @@
 //! config), background jobs, an on/off switch, a status note and a Wi-Fi
 //! QR code.
 
+use mandara_ui::components::notice::{ERROR_LINES, Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -28,6 +29,16 @@ impl Global for Inputs {}
 /// A text input whose value lives in Studio (not the config): read it with
 /// [`value`], reset it with [`clear`].
 pub(super) fn input(key: &str, placeholder: &'static str, masked: bool, cx: &mut Context<StudioView>) -> Entity<TextField> {
+    made(key, placeholder, move |f| if masked { f.masked() } else { f }, cx)
+}
+
+/// An [`input`] that narrows a list: a magnifier before the text and a
+/// button that empties it after.
+pub(super) fn search(key: &str, placeholder: &'static str, cx: &mut Context<StudioView>) -> Entity<TextField> {
+    made(key, placeholder, TextField::search, cx)
+}
+
+fn made(key: &str, placeholder: &'static str, finish: impl FnOnce(TextField) -> TextField, cx: &mut Context<StudioView>) -> Entity<TextField> {
     if let Some((f, _)) = cx.default_global::<Inputs>().fields.get(key) {
         return f.clone();
     }
@@ -44,7 +55,7 @@ pub(super) fn input(key: &str, placeholder: &'static str, masked: bool, cx: &mut
             }),
             cx,
         );
-        if masked { f.masked() } else { f }
+        finish(f)
     });
     cx.default_global::<Inputs>().fields.insert(key.to_string(), (field.clone(), String::new()));
     field
@@ -135,22 +146,9 @@ pub(super) fn switch(on: bool, p: &MandaraPalette) -> AnyElement {
     mandara_ui::plugins::network::switch(on, p).into_any_element()
 }
 
-/// A one-line result note (green when fine, coral on errors).
+/// What came of something: done, or what went wrong.
 pub(super) fn note(text: &str, error: bool, p: &MandaraPalette) -> AnyElement {
-    let color = if error { p.urgent_coral } else { p.success_emerald };
-    div()
-        .px(px(SPACE_14_PX))
-        .py(px(SPACE_10_PX))
-        .rounded(px(RADIUS_12_PX))
-        .bg(color.with_alpha(ALPHA_12).hsla())
-        .text_color(color.hsla())
-        .text_size(px(TEXT_12_5_PX))
-        .row()
-        .items_center()
-        .gap(px(SPACE_8_PX))
-        .child(icon(if error { "close" } else { "check" }, ICON_14_PX, color))
-        .child(div().flex_1().min_w_0().child(mandara_ui::bidi::paragraph(text.to_string())))
-        .into_any_element()
+    notice(if error { Level::Error } else { Level::Success }, text.to_owned()).lines(ERROR_LINES).draw(p).into_any_element()
 }
 
 /// QR modules must contrast whatever the theme: dark on light.

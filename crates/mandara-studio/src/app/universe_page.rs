@@ -10,7 +10,7 @@ use std::time::Instant;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, FontWeight, ImageSource,
-    InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement, Pixels, RenderImage, SharedString,
+    InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, RenderImage, SharedString,
     StatefulInteractiveElement, Styled, StyledImage as _, WeakEntity, Window, canvas, div, img, px,
 };
 use mandara_config::ShellConfig;
@@ -280,7 +280,8 @@ impl StudioView {
                 }),
                 cx,
             )
-            .bare()
+            .search()
+            .height(SEARCH_H_PX)
         });
         self.universe.search = Some(field.clone());
         field
@@ -400,18 +401,7 @@ impl StudioView {
                     ),
             )
             .child(
-                div()
-                    .h(px(SEARCH_H_PX))
-                    .px(px(SPACE_12_PX))
-                    .rounded(px(RADIUS_14_PX))
-                    .bg(p.on_surface.with_alpha(ALPHA_5).hsla())
-                    .row()
-                    .items_center()
-                    .gap(px(SPACE_8_PX))
-                    // The whole field takes a click, not only its text.
-                    .on_mouse_down(MouseButton::Left, super::keyboard::focus_field(&search))
-                    .child(icon("search", ICON_14_PX, p.on_surface_variant))
-                    .child(div().flex_1().min_w(px(0.0)).child(search)),
+                search,
             )
             .child(
                 div()
