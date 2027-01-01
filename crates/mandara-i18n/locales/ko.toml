@@ -12778,6 +12778,7 @@
 "The others you can name there: {compositors}" = "거기에 쓸 수 있는 다른 이름: {compositors}"
 "To have it installed for you, run the same command again with this at the end: {option}" = "대신 설치하게 하려면 같은 명령 끝에 다음을 붙여 다시 실행하세요: {option}"
 "To install Mandara now and add a compositor later, use {option}." = "지금 Mandara를 설치하고 컴포지터를 나중에 추가하려면 {option}을(를) 사용하세요."
+"Mandara can't run in this session. Log out and choose {session} on your login screen." = "이 세션에서는 Mandara를 실행할 수 없습니다. 로그아웃한 뒤 로그인 화면에서 {session}을(를) 선택하세요."
 "You're using {desktop} now, where Mandara can't run. Log out and choose {session} on your login screen." = "지금 사용 중인 {desktop}에서는 Mandara를 실행할 수 없습니다. 로그아웃한 뒤 로그인 화면에서 {session}을(를) 선택하세요."
 "You're using {desktop}, which Mandara can't run on. A compositor becomes another choice on your login screen." = "사용 중인 {desktop}에서는 Mandara를 실행할 수 없습니다. 컴포지터는 로그인 화면의 또 다른 선택지가 됩니다."
 "{compositor} couldn't be installed, so Mandara wasn't installed either." = "{compositor}을(를) 설치할 수 없어 Mandara도 설치되지 않았습니다."

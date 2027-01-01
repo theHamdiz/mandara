@@ -4957,6 +4957,7 @@ Mandara can't ask Jay to reload its settings. Edit this binding in ~/.config/jay
 Mandara can't play {name}: {reason}
 Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written.
 Mandara can't read ~/.config/jay/config.toml, so it can't say which lines are missing. Fix this first, then run this command again:
+Mandara can't run in this session. Log out and choose {session} on your login screen.
 Mandara can't run this update here ({command})
 Mandara can't set this on Sway
 Mandara can't set this on scroll

@@ -13056,6 +13056,7 @@
 "The others you can name there: {compositors}" = "Другие, которые можно там указать: {compositors}"
 "To have it installed for you, run the same command again with this at the end: {option}" = "Чтобы он установился автоматически, снова выполните ту же команду, добавив в конце: {option}"
 "To install Mandara now and add a compositor later, use {option}." = "Чтобы установить Mandara сейчас, а композитор добавить позже, используйте {option}."
+"Mandara can't run in this session. Log out and choose {session} on your login screen." = "Mandara не может работать в этом сеансе. Выйдите из сеанса и выберите {session} на экране входа."
 "You're using {desktop} now, where Mandara can't run. Log out and choose {session} on your login screen." = "Сейчас вы используете {desktop}, где Mandara работать не может. Выйдите из сеанса и выберите {session} на экране входа."
 "You're using {desktop}, which Mandara can't run on. A compositor becomes another choice on your login screen." = "Вы используете {desktop}, где Mandara работать не может. Композитор станет ещё одним вариантом на экране входа."
 "{compositor} couldn't be installed, so Mandara wasn't installed either." = "Не удалось установить {compositor}, поэтому Mandara тоже не установлена."

@@ -15,6 +15,9 @@
 //! | dnf, zypper, apk, eopkg | nothing: they fetch metadata themselves | `dnf makecache --refresh`, `zypper refresh`, `apk update`, `eopkg update-repo`, only after an install failed |
 //! | xbps | nothing: `xbps-install -S` syncs on every install | — |
 //! | pkg (FreeBSD) | nothing: `pkg install` updates its catalogue first | `pkg update`, only after an install failed |
+//!
+//! Whether the repositories carry one package is asked separately
+//! ([`available_query`]), only of databases that are there.
 
 use std::path::{Path, PathBuf};
 
@@ -97,6 +100,27 @@ pub fn sync_before_install(pm: PackageManager) -> bool {
 
 /// How apk (2 and 3) says it couldn't read a repository's index.
 const APK_NO_INDEX: &str = "WARNING: ";
+
+/// pkg's folder; its catalogues are `repo-<name>.sqlite` there, or
+/// `repos/<name>/db` since pkg 2.
+const PKG_DB: &str = "/var/db/pkg";
+
+/// Whether [`available_query`]'s answer can be believed: databases that
+/// were never downloaded can't be asked. pkg downloads its own with the
+/// next install ([`missing`] has nothing to report then), but until it did,
+/// its query lists nothing for every package.
+pub fn can_be_asked(pm: PackageManager, root: &Path) -> bool {
+    if pm != PackageManager::Pkg {
+        return missing(pm, root).is_empty();
+    }
+    let entries = |dir: PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let db = sys(root, PKG_DB);
+    let plain = entries(db.clone()).any(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        name.starts_with("repo-") && name.ends_with(".sqlite")
+    });
+    plain || entries(db.join("repos")).any(|e| e.path().join("db").is_file())
+}
 
 /// argv asking, read-only and without root, whether the repositories carry
 /// `package`, and whether the answer is "yes" from the output. `None` when
@@ -289,6 +313,20 @@ mod tests {
                 assert!(!a.iter().any(|w| w == "-Sy"), "{pm:?}: {a:?}");
             }
             assert_eq!(sync_upgrades_system(pm), pm == PackageManager::Pacman);
+        }
+    }
+
+    #[test]
+    fn pkg_is_asked_only_once_it_has_a_catalogue() {
+        for file in [None, Some("var/db/pkg/repo-FreeBSD.sqlite"), Some("var/db/pkg/repos/FreeBSD-ports/db")] {
+            let dir = tempfile::tempdir().unwrap();
+            // Its own list of installed packages is no catalogue.
+            write(dir.path(), "var/db/pkg/local.sqlite", "x");
+            if let Some(file) = file {
+                write(dir.path(), file, "x");
+            }
+            assert_eq!(can_be_asked(PackageManager::Pkg, dir.path()), file.is_some(), "{file:?}");
+            assert!(missing(PackageManager::Pkg, dir.path()).is_empty(), "`pkg install` downloads it itself");
         }
     }
 

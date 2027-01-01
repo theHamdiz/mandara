@@ -12677,6 +12677,7 @@
 "The others you can name there: {compositors}" = "तिथे देता येतील अशी इतर नावे: {compositors}"
 "To have it installed for you, run the same command again with this at the end: {option}" = "ते तुमच्यासाठी बसवण्यासाठी, तीच आज्ञा शेवटी हे जोडून पुन्हा चालवा: {option}"
 "To install Mandara now and add a compositor later, use {option}." = "Mandara आत्ता बसवून कंपोझिटर नंतर जोडण्यासाठी {option} वापरा."
+"Mandara can't run in this session. Log out and choose {session} on your login screen." = "Mandara या सत्रात चालू शकत नाही. लॉग आउट करा आणि लॉगिन स्क्रीनवर {session} निवडा."
 "You're using {desktop} now, where Mandara can't run. Log out and choose {session} on your login screen." = "तुम्ही आत्ता {desktop} वापरत आहात, जिथे Mandara चालू शकत नाही. लॉग आउट करा आणि लॉगिन स्क्रीनवर {session} निवडा."
 "You're using {desktop}, which Mandara can't run on. A compositor becomes another choice on your login screen." = "तुम्ही {desktop} वापरत आहात, ज्यावर Mandara चालू शकत नाही. कंपोझिटर तुमच्या लॉगिन स्क्रीनवर आणखी एक पर्याय बनतो."
 "{compositor} couldn't be installed, so Mandara wasn't installed either." = "{compositor} बसवता आले नाही, म्हणून Mandara देखील बसवले गेले नाही."

@@ -12779,6 +12779,7 @@
 "The others you can name there: {compositors}" = "Yang lain yang bisa Anda sebutkan di sana: {compositors}"
 "To have it installed for you, run the same command again with this at the end: {option}" = "Agar dipasangkan untuk Anda, jalankan perintah yang sama lagi dengan ini di akhir: {option}"
 "To install Mandara now and add a compositor later, use {option}." = "Untuk memasang Mandara sekarang dan menambahkan kompositor nanti, gunakan {option}."
+"Mandara can't run in this session. Log out and choose {session} on your login screen." = "Mandara tidak dapat berjalan di sesi ini. Keluar, lalu pilih {session} di layar masuk."
 "You're using {desktop} now, where Mandara can't run. Log out and choose {session} on your login screen." = "Anda sedang memakai {desktop}, dan Mandara tidak dapat berjalan di sana. Keluar, lalu pilih {session} di layar masuk."
 "You're using {desktop}, which Mandara can't run on. A compositor becomes another choice on your login screen." = "Anda memakai {desktop}, dan Mandara tidak dapat berjalan di atasnya. Kompositor akan menjadi pilihan lain di layar masuk Anda."
 "{compositor} couldn't be installed, so Mandara wasn't installed either." = "{compositor} tidak dapat dipasang, jadi Mandara juga tidak dipasang."

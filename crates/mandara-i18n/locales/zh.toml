@@ -13013,6 +13013,7 @@
 "The others you can name there: {compositors}" = "那里还可以填写：{compositors}"
 "To have it installed for you, run the same command again with this at the end: {option}" = "要让它代为安装，请在同一条命令末尾加上以下内容再次运行：{option}"
 "To install Mandara now and add a compositor later, use {option}." = "若要现在安装 Mandara、稍后再添加合成器，请使用 {option}。"
+"Mandara can't run in this session. Log out and choose {session} on your login screen." = "Mandara 无法在此会话中运行。请注销，然后在登录界面中选择 {session}。"
 "You're using {desktop} now, where Mandara can't run. Log out and choose {session} on your login screen." = "你正在使用 {desktop}，Mandara 无法在其中运行。请注销，然后在登录界面中选择 {session}。"
 "You're using {desktop}, which Mandara can't run on. A compositor becomes another choice on your login screen." = "你正在使用 {desktop}，Mandara 无法在其上运行。合成器会成为登录界面中的另一个选项。"
 "{compositor} couldn't be installed, so Mandara wasn't installed either." = "无法安装 {compositor}，因此 Mandara 也未安装。"

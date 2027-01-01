@@ -13110,6 +13110,7 @@
 "The others you can name there: {compositors}" = "الأخرى التي يمكنك ذكرها هناك: {compositors}"
 "To have it installed for you, run the same command again with this at the end: {option}" = "لتثبيته لك، شغّل الأمر نفسه مجددًا وأضف هذا في نهايته: {option}"
 "To install Mandara now and add a compositor later, use {option}." = "لتثبيت المندرة الآن وإضافة مُركّب نوافذ لاحقًا، استخدم {option}."
+"Mandara can't run in this session. Log out and choose {session} on your login screen." = "لا يمكن للمندرة أن تعمل في هذه الجلسة. سجّل الخروج واختر {session} من شاشة الدخول."
 "You're using {desktop} now, where Mandara can't run. Log out and choose {session} on your login screen." = "تستخدم الآن {desktop}، ولا يمكن للمندرة أن تعمل عليه. سجّل الخروج واختر {session} من شاشة الدخول."
 "You're using {desktop}, which Mandara can't run on. A compositor becomes another choice on your login screen." = "تستخدم {desktop}، ولا يمكن للمندرة أن تعمل عليه. سيظهر مُركّب النوافذ خيارًا إضافيًا في شاشة الدخول."
 "{compositor} couldn't be installed, so Mandara wasn't installed either." = "تعذر تثبيت {compositor}، لذا لم تُثبّت المندرة أيضًا."
