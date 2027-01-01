@@ -87,6 +87,22 @@ pub enum UrgencyLevel {
     Critical,
 }
 
+/// How a notification's card is drawn (`notifications.design`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotificationDesign {
+    /// The app's picture beside its name and the text.
+    #[default]
+    Classic,
+    /// A filled strip across the top with the app and the time, the text
+    /// under it; a critical one's strip is in the urgent colour.
+    Strip,
+}
+
+impl NotificationDesign {
+    pub const ALL: [Self; 2] = [Self::Classic, Self::Strip];
+}
+
 /// The built-in notification server and its popups, history and quiet
 /// modes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -95,6 +111,8 @@ pub struct NotificationsConfig {
     /// Serve `org.freedesktop.Notifications`. Off: another daemon (mako,
     /// swaync, dunst) can own the name; takes effect after a restart.
     pub daemon: bool,
+    /// How popups and the cards of the notification center are drawn.
+    pub design: NotificationDesign,
     pub position: ToastPosition,
     pub max_visible: usize,
     /// Toast width, logical px.
@@ -172,6 +190,7 @@ impl Default for NotificationsConfig {
     fn default() -> Self {
         Self {
             daemon: true,
+            design: NotificationDesign::Classic,
             position: ToastPosition::default(),
             max_visible: defaults::TOAST_MAX_VISIBLE,
             width: defaults::TOAST_WIDTH_PX,
@@ -331,12 +350,29 @@ impl Default for OsdKinds {
     }
 }
 
+/// How an on-screen display is drawn (`osd.design`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OsdDesign {
+    /// A pill with the icon, the name and a slim level bar.
+    #[default]
+    Classic,
+    /// The card is the level: a tonal fill grows across it under the icon's
+    /// badge and a large number.
+    Filled,
+}
+
+impl OsdDesign {
+    pub const ALL: [Self; 2] = [Self::Classic, Self::Filled];
+}
+
 /// On-screen display look and behaviour. The master switch and position
 /// stay in `[general]` (`osd`, `osd_position`) for older configs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OsdConfig {
     pub kinds: OsdKinds,
+    pub design: OsdDesign,
     /// How long the pill stays after the last change, ms.
     pub hold_ms: u64,
     /// Size multiplier.
@@ -355,7 +391,7 @@ pub struct OsdConfig {
 
 impl Default for OsdConfig {
     fn default() -> Self {
-        Self { kinds: OsdKinds::default(), hold_ms: defaults::OSD_HOLD_MS, scale: 1.0, opacity: 1.0, show_value: true, offset_x: 0.0, offset_y: 0.0, hide_plasma: false }
+        Self { kinds: OsdKinds::default(), design: OsdDesign::Classic, hold_ms: defaults::OSD_HOLD_MS, scale: 1.0, opacity: 1.0, show_value: true, offset_x: 0.0, offset_y: 0.0, hide_plasma: false }
     }
 }
 

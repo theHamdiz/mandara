@@ -71,7 +71,11 @@ pub use tidy::tidy_in;
 ///
 /// Format 4 is a Look that brings a whole desktop ([`UserLook::whole_desktop`])
 /// or holds an ornament ([`crate::desktop_widgets::DecorShape::ornament`]).
-pub const FORMAT: u32 = 4;
+///
+/// Format 5 is a Look that uses a design from after format 4 ([`later`]).
+pub const FORMAT: u32 = 5;
+/// The format of a Look that brings a whole desktop.
+const WHOLE_FORMAT: u32 = 4;
 /// The format of every other Look with widgets, which older versions read.
 const WIDGETS_FORMAT: u32 = 3;
 /// The first format whose widgets leave digits and dates to the language.
@@ -79,10 +83,50 @@ const LANGUAGE_FORMAT: u32 = 2;
 /// The format of a Look that holds no widgets, which older versions read.
 const PLAIN_FORMAT: u32 = 1;
 
+/// Settings older versions don't have, and the value a Look has when it says
+/// nothing of one.
+const LATER_STYLE: &[&str] = &["style.list_design", "style.tile_design", "style.badge_shape", "style.press_feedback"];
+
+/// Whether `settings` hold what a version that reads only [`WHOLE_FORMAT`]
+/// doesn't know.
+fn later(settings: &Table) -> bool {
+    let at = |p: &str| crate::profiles::get_path(settings, p);
+    let scheme = at("theme.source.variant").and_then(Value::as_str);
+    LATER_STYLE.iter().chain(looks::LATER_WHOLE_PATHS).chain(&[CONTRAST]).any(|p| at(p).is_some()) || scheme.is_some_and(|v| ["neutral", "content", "rainbow"].contains(&v))
+}
+
+/// The level of contrast, and the switch it was before.
+const CONTRAST: &str = "theme.adjustments.contrast";
+const CONTRAST_SWITCH: &str = "theme.adjustments.high_contrast";
+
+/// High contrast as the switch alone, which every version reads.
+fn plain_contrast(settings: &mut Table) {
+    let at = |p: &str| crate::profiles::get_path(settings, p);
+    if at(CONTRAST).and_then(Value::as_str) == Some("high") && at(CONTRAST_SWITCH).is_some() {
+        crate::profiles::set_path(settings, CONTRAST, None);
+    }
+}
+
+/// Leaves out the [`looks::LATER_WHOLE_PATHS`] that are the default: a Look
+/// that says nothing of them means just that.
+fn drop_later_defaults(settings: &mut Table) {
+    let plain = crate::profiles::to_table(&ShellConfig::default()).unwrap_or_default();
+    for path in looks::LATER_WHOLE_PATHS {
+        let own = crate::profiles::get_path(settings, path);
+        if own.is_some() && own == crate::profiles::get_path(&plain, path) {
+            crate::profiles::set_path(settings, path, None);
+        }
+    }
+    settings.retain(|_, v| v.as_table().is_none_or(|t| !t.is_empty()));
+}
+
 fn format_of(delta: &Delta) -> u32 {
+    if later(&delta.settings) {
+        return FORMAT;
+    }
     let ornament = |w: &DesktopWidget| matches!(&w.kind, WidgetKind::Decoration(d) if d.shape.ornament() || d.across);
     if delta.whole_desktop || delta.widgets.iter().flatten().any(ornament) {
-        FORMAT
+        WHOLE_FORMAT
     } else if delta.widgets.is_some() {
         WIDGETS_FORMAT
     } else {
@@ -251,6 +295,12 @@ impl Delta {
             let target = crate::profiles::bar_path(c, path);
             crate::profiles::set_path(&mut t, &target, None);
         }
+        // The switch from before the levels: the parent's own level is in
+        // the table already, and would win.
+        let at = |p: &str| crate::profiles::get_path(&self.settings, p);
+        if let (Some(Value::Boolean(high)), None) = (at(CONTRAST_SWITCH), at(CONTRAST)) {
+            crate::profiles::set_path(&mut t, CONTRAST, Some(Value::from(if *high { "high" } else { "standard" })));
+        }
         match Value::Table(t).try_into::<ShellConfig>() {
             // Which sliders are visualizers is your choice, also when a Look
             // unsets all of `style`.
@@ -391,6 +441,16 @@ pub fn delta_over(parent: &LookDef, cfg: &ShellConfig) -> Delta {
     if parent.motion.is_some() {
         pin_spring(&mut settings, &projection(cfg));
     }
+    plain_contrast(&mut settings);
+    // No built-in Look says how large titles are, so nothing tells yours
+    // apart from the parent's.
+    let own = projection(cfg);
+    for path in looks::LATER_WHOLE_PATHS.iter().filter(|p| p.starts_with("typography.")) {
+        if let Some(v) = crate::profiles::get_path(&own, path) {
+            crate::profiles::set_path(&mut settings, path, Some(v.clone()));
+        }
+    }
+    drop_later_defaults(&mut settings);
     // The desktop's widgets (the kinds a Look file holds), unless they are
     // still exactly the parent's own.
     let now: Vec<DesktopWidget> = cfg

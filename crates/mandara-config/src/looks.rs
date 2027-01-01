@@ -890,6 +890,7 @@ pub const WHOLE_PATHS: &[&str] = &[
     "grain.bars",
     "grain.launcher",
     "grain.panels",
+    "osd.design",
     "osd.opacity",
     "switcher.style",
     "session_menu.style",
@@ -897,6 +898,7 @@ pub const WHOLE_PATHS: &[&str] = &[
     "session_menu.cards_layout",
     "screen_corners.enabled",
     "screen_corners.radius",
+    "notifications.design",
     "notifications.opacity",
     "notifications.compact",
     "notifications.joined",
@@ -916,7 +918,22 @@ pub const WHOLE_PATHS: &[&str] = &[
     "desktop.menu.animation",
     "wallpaper.transition",
     "wallpaper.picker_style",
+    "typography.display_weight",
+    "typography.display_scale",
 ];
+
+/// Those of [`WHOLE_PATHS`] that came after such Looks did: a file leaves one
+/// out where it is the default, so an older version still reads it, and one
+/// left out is the default, whatever you have there yourself.
+pub(crate) const LATER_WHOLE_PATHS: &[&str] = &["osd.design", "notifications.design", "typography.display_weight", "typography.display_scale"];
+
+/// Puts the [`LATER_WHOLE_PATHS`] of `c` back to their defaults.
+fn reset_later(c: &mut ShellConfig) {
+    c.osd.design = Default::default();
+    c.notifications.design = Default::default();
+    let plain = crate::TypographyConfig::default();
+    (c.typography.display_weight, c.typography.display_scale) = (plain.display_weight, plain.display_scale);
+}
 
 /// The toml leaves under `t` (arrays count as one leaf), as dotted paths.
 pub(crate) fn leaves(t: &Table, prefix: &str, out: &mut Vec<(String, Value)>) {
@@ -1010,7 +1027,8 @@ fn layer_undo(start: &Table, before: &Table, c: &ShellConfig, layer: &crate::use
     leaves(&layer.settings, "", &mut set);
     let mut undo = Vec::new();
     for (path, _) in set {
-        let extra = EXTRA_PATHS.iter().any(|e| path == *e || path.strip_prefix(e).is_some_and(|rest| rest.starts_with('.')));
+        // (What a whole desktop sets there is recorded with the extras.)
+        let extra = layer.whole_desktop && WHOLE_PATHS.contains(&path.as_str()) || EXTRA_PATHS.iter().any(|e| path == *e || path.strip_prefix(e).is_some_and(|rest| rest.starts_with('.')));
         if extra || crate::user_looks::ZONES.contains(&path.as_str()) || !LAYERED.iter().any(|l| path.starts_with(l)) {
             continue;
         }
@@ -1214,6 +1232,7 @@ impl LookDef {
             // How it looks, not what your corners do and where
             // notifications pop up.
             (c.hot_corners, c.notifications.position) = behaviour;
+            reset_later(&mut c);
         }
         // The look's items (its zones, a style's rail), with your own
         // changes to them on top.
