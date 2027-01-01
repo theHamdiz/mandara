@@ -127,11 +127,11 @@ pub(super) fn decode(bytes: Vec<u8>, width: u32, height: u32, blur: bool) -> Opt
     let picture = crate::plugins::render_image::decode_limited(&bytes)?;
     drop(bytes);
     let rgba = if blur {
-        let small = picture.resize_to_fill((width / BLUR_FACTOR).max(1), (height / BLUR_FACTOR).max(1), image::imageops::FilterType::Triangle);
+        let small = mandara_services::fit::fill(&picture, (width / BLUR_FACTOR).max(1), (height / BLUR_FACTOR).max(1), image::imageops::FilterType::Triangle);
         drop(picture);
         image::imageops::resize(&small.into_rgba8(), width, height, image::imageops::FilterType::Triangle)
     } else {
-        let sized = picture.resize_to_fill(width, height, image::imageops::FilterType::Triangle);
+        let sized = mandara_services::fit::fill(&picture, width, height, image::imageops::FilterType::Triangle);
         drop(picture);
         sized.into_rgba8()
     };

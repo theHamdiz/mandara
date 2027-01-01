@@ -296,7 +296,7 @@ pub fn quick_start(dev_dir: &std::path::Path) -> Vec<Step> {
 /// `shell.read:<area>`, `shell.control:<area>` and `plugins.call:<id>` name
 /// their target).
 pub const PERMISSIONS: &[&str] = &[
-    PERMISSION_COMMANDS, "media.read", "media.control", "wallpaper.read", "wallpaper.set", "wallpaper.live", "files.folders", "files.read", "notifications.send", "windows.read", "windows.control", "windows.preview", "workspaces.read", "workspaces.control", "system.read", "clipboard.read", "clipboard.write",
+    PERMISSION_COMMANDS, "media.read", "media.control", "wallpaper.read", "wallpaper.set", "wallpaper.live", "files.folders", "files.read", "notifications.send", "windows.read", "windows.control", "windows.preview", "workspaces.read", "workspaces.control", "system.read", "clipboard.read", "clipboard.write", "clipboard.image", "files.pick", "screen.capture", "camera.use", "pictures",
     "open.web", "osd.show", "theme.control", "events", "timers", "launcher.global", "net:<host>", "net.images", "settings:<pointer>", "shell.read:<area>", "shell.control:<area>", "plugins.call:<id>",
 ];
 
@@ -310,6 +310,7 @@ pub struct Example {
 /// The examples in `plugins/examples`, for the check that tells a plugin
 /// from a republished copy ([`crate::vet`]).
 pub const EXAMPLES: &[Example] = &[
+    Example { id: "code-scanner", name: "Code scanner", description: "Reads QR codes from your screen, a picture or the camera, and makes them from text" },
     Example { id: "moon-phase", name: "Moon phase", description: "Tonight's moon: phase, illumination and days to the next full moon" },
     Example { id: "quick-controls", name: "Quick controls", description: "Volume on any bar, with night light, do not disturb and restart in its panel" },
 ];

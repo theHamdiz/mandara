@@ -464,6 +464,9 @@ impl Render for SudokuView {
         let plate = sidebar_card::plate(&self.surface, style, &palette, u);
         let foot = sidebar_card::has_foot(&self.surface, crate::plugins::sudoku::ID, cx).then(|| sidebar_card::foot(crate::plugins::sudoku::ID, f32::MAX, look));
         let h = h + if foot.is_some() { sidebar_card::FOOT_H + s(GAP) } else { 0.0 };
+        if self.focus.is_focused(window) {
+            crate::floating::note_takes_keys(&self.focus);
+        }
         let root = div()
             .id("sudoku")
             .track_focus(&self.focus)

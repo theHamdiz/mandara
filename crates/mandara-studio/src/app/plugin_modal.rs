@@ -1753,15 +1753,11 @@ impl StudioView {
             PluginOrigin::ThirdParty { .. } => {
                 // Capabilities the person grants are listed with their
                 // switches under Permissions (plugin_grants.rs).
-                let granted_later = |n: &str| {
-                    mandara_plugins::extension::Capability::parse(n).is_ok_and(|c| c.needs_grant())
-                };
-                let mut list: Vec<(Access, &'static str)> = m
-                    .permissions
-                    .iter()
-                    .filter(|n| !granted_later(n))
-                    .map(|n| permission_text(n))
-                    .collect();
+                // Waking up and looking into pictures it was given reach
+                // nothing of the person's.
+                use mandara_plugins::extension::Capability;
+                let listed = |n: &&String| Capability::parse(n).map_or(true, |c| c == Capability::Commands);
+                let mut list: Vec<(Access, &'static str)> = m.permissions.iter().filter(listed).map(|n| permission_text(n)).collect();
                 list.push((Access::Sandboxed, tk("Runs sandboxed: no files, network or devices, with a time limit on every call")));
                 list
             }

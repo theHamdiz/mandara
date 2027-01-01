@@ -386,6 +386,9 @@ impl<T: Played + Game> Frame<T> {
             Surface::Desktop { .. } => crate::cards::now_playing::card_input(&mut self.input, card.0, card.1, window),
             Surface::Sidebar => {}
         }
+        if self.focus.is_focused(window) {
+            crate::floating::note_takes_keys(&self.focus);
+        }
         if !self.model.read(cx).loaded() {
             self.model.update(cx, |m, cx| m.ensure_loaded(cx));
         }

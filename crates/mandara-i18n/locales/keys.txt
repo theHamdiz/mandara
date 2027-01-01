@@ -967,6 +967,7 @@ Ask for a new one at next login
 Ask for your password, then run {command}
 Ask the app for its menu
 Ask the compositor to reload its config
+Ask you for a file or where to save one (it sees only what you choose)
 Ask your local model. Mandara clears this chat when you close the panel. Your server may keep its own history.
 Asked the compositor to reload its config.
 Asked to quit: {name} ({pid})
@@ -1629,6 +1630,7 @@ Choose a boot entry for this item in Studio → Power & idle
 Choose a compositor
 Choose a current path from backups cleanup locations.
 Choose a display from the live wallpaper status.
+Choose a file for {plugin}
 Choose a file to import
 Choose a file…
 Choose a folder for this plugin
@@ -1662,6 +1664,7 @@ Choose another…
 Choose at most 32 source folders, using absolute paths.
 Choose between 1 and {max} reminders a day
 Choose displays
+Choose files for {plugin}
 Choose it again to make it your wallpaper.
 Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll, dwl or zoolander (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
 Choose matching login and lock designs in Studio.
@@ -2003,6 +2006,7 @@ Copy picked colors
 Copy report
 Copy text
 Copy text (Ctrl+T) reads this script; Auto reads both
+Copy text and pictures
 Copy the first matching account's code (cleared from the clipboard after the timeout)
 Copy the id under the app's name into Studio → Plugins → Reddit → Client id.
 Copy the wallpaper
@@ -2627,6 +2631,7 @@ Drag around the QR code · Enter scans the whole screen · Esc cancels
 Drag displays to arrange them
 Drag inside the selection to annotate · Ctrl+Z undo · {enter}
 Drag lock
+Drag over what {plugin} may see · Enter gives it the whole screen · Esc cancels
 Drag the photo to position it.
 Drag to choose the area to record · Enter to start · Esc to cancel
 Drag to reorder. Running apps you keep from the dock's right-click menu show up here too.
@@ -3516,6 +3521,7 @@ Geometric tiles
 George Eliot
 Georgian
 Get
+Get a picture of the part of the screen you select, when you use it
 Get · {size}
 Getting it ready…
 Getting the Qur'an ready…
@@ -7130,6 +7136,7 @@ Read a selected Btrfs mount with administrator approval
 Read a setting by JSON pointer (whole config when omitted)
 Read an installed app's native sandbox grants
 Read and change {setting}
+Read codes and colors in pictures you give it
 Read files inside folders you choose for it
 Read it all
 Read it, build it, fork it
@@ -7729,6 +7736,7 @@ Saturation
 Saturday
 Saturday and Sunday
 Save
+Save a file from {plugin}
 Save a verse or hadith
 Save an article to read it later
 Save articles to read them later; they stay even after they leave their feed.
@@ -7973,6 +7981,7 @@ See all {count}
 See everything you search for in the launcher
 See more on Reddit
 See processor, memory and battery use
+See the picture you copied, when you use it
 See the pictures and projects in folders you choose for it
 See what's playing and its cover
 See your open windows
@@ -10447,6 +10456,7 @@ Use this location publicly
 Use this variation
 Use today, next, prev, +N / -N days, YYYY-MM or YYYY-MM-DD
 Use up to 128 letters, numbers, hyphens or underscores for the snapshot name.
+Use your camera, when you use it and only while it shows what the camera sees
 Use your own stiffness and damping instead of the global motion settings
 Use {zone}
 Use “{font}”

@@ -138,7 +138,7 @@ impl StudioView {
         }
         // Grants add up: what it may read, it could send where it connects.
         let has = |c: &Capability| granted.iter().any(|g| Capability::parse(g).is_ok_and(|g| g == *c));
-        let reads = [Capability::MediaRead, Capability::ClipboardRead, Capability::WindowsRead, Capability::Folders, Capability::FilesRead, Capability::WallpaperRead, Capability::SystemRead, Capability::LauncherGlobal];
+        let reads = [Capability::MediaRead, Capability::ClipboardRead, Capability::WindowsRead, Capability::Folders, Capability::FilesRead, Capability::WallpaperRead, Capability::SystemRead, Capability::LauncherGlobal, Capability::FilesPick, Capability::ScreenCapture, Capability::Camera, Capability::ClipboardImage];
         let online = granted.iter().any(|g| matches!(Capability::parse(g), Ok(Capability::Net(_) | Capability::NetImages)));
         let sees_shell = granted.iter().any(|g| matches!(Capability::parse(g), Ok(Capability::ShellRead(_) | Capability::ShellControl(_))));
         if online && (sees_shell || reads.iter().any(has)) {

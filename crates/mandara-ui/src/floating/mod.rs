@@ -418,6 +418,11 @@ pub fn close(id: &str, cx: &mut App) -> bool {
     true
 }
 
+/// Whether `id`'s card can still be seen: open, or fading out.
+pub(crate) fn shows(id: &str, cx: &App) -> bool {
+    cx.try_global::<Floating>().is_some_and(|f| f.windows.iter().any(|w| w.handle.read(cx).is_ok_and(|v| v.shows(id))))
+}
+
 /// Brings `id`'s card to the front with a little pop.
 pub fn raise(id: &str, cx: &mut App) {
     if let Some(handle) = floating_on(id, cx).and_then(|o| window(&o, cx)) {
@@ -464,6 +469,31 @@ fn forget(id: &str, output: &str, cx: &mut App) {
 }
 
 // ── Keyboard bridge ──────────────────────────────────────────────────────
+
+thread_local! {
+    /// What was focused and takes keys, in any window: see
+    /// [`note_takes_keys`]. Those that are gone are left out with the next
+    /// new one, so it holds as many as there are.
+    static TAKE_KEYS: std::cell::RefCell<Vec<gpui::WeakFocusHandle>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `focus` is typed into (a text field, a game's board) rather than only
+/// pressed: said as it draws focused. A press on it in a floating card
+/// starts typing there.
+pub(crate) fn note_takes_keys(focus: &gpui::FocusHandle) {
+    TAKE_KEYS.with_borrow_mut(|known| {
+        let weak = focus.downgrade();
+        if !known.contains(&weak) {
+            known.retain(|f| f.upgrade().is_some());
+            known.push(weak);
+        }
+    });
+}
+
+/// Whether `focus` said it takes keys.
+fn takes_keys(focus: &gpui::FocusHandle) -> bool {
+    TAKE_KEYS.with_borrow(|known| known.contains(&focus.downgrade()))
+}
 
 /// Opens (or closes) the keyboard bridge into `output`'s floating surface.
 pub(crate) fn set_keyboard(output: &str, wants: bool, cx: &mut App) {

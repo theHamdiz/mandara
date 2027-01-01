@@ -91,11 +91,24 @@ const RED_SHIFT: u32 = 16;
 const GREEN_SHIFT: u32 = 8;
 
 pub type OnColor = Box<dyn FnOnce([u8; 3], &mut App)>;
-pub type OnRegion = Box<dyn FnOnce(image::RgbaImage, &mut App)>;
+/// `None`: nothing was selected, or the screen couldn't be captured.
+pub type OnRegion = Box<dyn FnOnce(Option<image::RgbaImage>, &mut App)>;
 
 enum Purpose {
     Color(Option<OnColor>),
-    Region(Option<OnRegion>),
+    /// What it says at the top, and who waits for the area.
+    Region(gpui::SharedString, Option<OnRegion>),
+}
+
+impl Purpose {
+    /// Tells who waits for an area that there is none.
+    fn give_up(&mut self, cx: &mut App) {
+        if let Self::Region(_, slot) = self
+            && let Some(done) = slot.take()
+        {
+            cx.defer(move |cx| done(None, cx));
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -166,6 +179,8 @@ impl PickView {
         if !demo {
             focus.focus(window, cx);
         }
+        // However it goes: its monitor can be unplugged.
+        cx.on_release(|this, cx| this.purpose.give_up(cx)).detach();
         Self {
             capture: Arc::new(capture),
             frozen,
@@ -212,18 +227,19 @@ impl PickView {
         if self.closing {
             return;
         }
-        if let Purpose::Region(slot) = &mut self.purpose
+        if let Purpose::Region(_, slot) = &mut self.purpose
             && let Some(done) = slot.take()
         {
             let image = crop_logical(&self.capture, self.pixels(), r);
             self.closing = true;
             cx.notify();
-            cx.defer(move |cx| done(image, cx));
+            cx.defer(move |cx| done(Some(image), cx));
         }
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
         self.closing = true;
+        self.purpose.give_up(cx);
         cx.notify();
     }
 
@@ -372,7 +388,7 @@ impl Render for PickView {
             }
         }
         let fade = self.fade.value().clamp(0.0, 1.0);
-        let region_mode = matches!(self.purpose, Purpose::Region(_));
+        let region_mode = matches!(self.purpose, Purpose::Region(..));
         let mut root = div()
             .id("screen-pick")
             .size_full()
@@ -386,7 +402,7 @@ impl Render for PickView {
                 match e.keystroke.key.as_str() {
                     "escape" => this.cancel(cx),
                     "enter" | "space" => {
-                        if matches!(this.purpose, Purpose::Region(_)) {
+                        if matches!(this.purpose, Purpose::Region(..)) {
                             let r = this.selection.filter(|r| r.w >= MIN_REGION && r.h >= MIN_REGION).unwrap_or_else(|| this.full());
                             this.finish_region(r, cx);
                         } else {
@@ -410,7 +426,7 @@ impl Render for PickView {
                 this.nudge = (0, 0);
                 if let Some(start) = this.drag_start {
                     this.selection = Some(Rect::from_points(start, p));
-                } else if matches!(this.purpose, Purpose::Region(_)) {
+                } else if matches!(this.purpose, Purpose::Region(..)) {
                     // Nothing is drawn at the pointer before the drag starts.
                     return;
                 }
@@ -419,7 +435,7 @@ impl Render for PickView {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| {
                 let p = (f32::from(e.position.x), f32::from(e.position.y));
                 this.pointer = Some(p);
-                if matches!(this.purpose, Purpose::Region(_)) {
+                if matches!(this.purpose, Purpose::Region(..)) {
                     this.drag_start = Some(p);
                     this.selection = None;
                 } else {
@@ -465,12 +481,10 @@ impl Render for PickView {
             root = root.child(self.loupe(p, (sw, sh), f.mono.clone(), fade));
         }
 
-        let hint = if self.demo.is_some() {
-            t("Color picker preview")
-        } else if region_mode {
-            t("Drag around the QR code · Enter scans the whole screen · Esc cancels")
-        } else {
-            t("Click to pick · arrows nudge a pixel · scroll zooms · Esc cancels")
+        let hint: gpui::SharedString = match &self.purpose {
+            _ if self.demo.is_some() => t("Color picker preview").into(),
+            Purpose::Region(hint, _) => hint.clone(),
+            Purpose::Color(_) => t("Click to pick · arrows nudge a pixel · scroll zooms · Esc cancels").into(),
         };
         root.child(
             div().absolute().top(px(HINT_TOP_PX)).left_0().w(px(sw)).flex().justify_center().opacity(fade * HINT_OPACITY).child(
@@ -490,7 +504,7 @@ impl Render for PickView {
 }
 
 /// Capture and convert the focused output on a worker before opening its matching picker surface.
-fn open(purpose: Purpose, demo: bool, cx: &mut App) {
+fn open(mut purpose: Purpose, demo: bool, cx: &mut App) {
     let focus = crate::capture_output::Focus::snapshot(cx);
     // Capture, pick the output and convert the frame to BGRA off the UI
     // thread (a 4K frame is ~33 MB: copying it on the foreground stutters).
@@ -506,13 +520,27 @@ fn open(purpose: Purpose, demo: bool, cx: &mut App) {
             Ok(c) => c,
             Err(err) => {
                 tracing::warn!("screen pick: {err}");
+                cx.update(|cx| purpose.give_up(cx));
                 return;
             }
         };
         cx.update(|cx| {
             let keyboard = if demo { KeyboardInteractivity::None } else { KeyboardInteractivity::Exclusive };
             let spec = crate::capture_output::overlay(&capture, cx).with_keyboard(keyboard);
-            let _ = cx.open_window(spec.window_options(), move |window, cx| cx.new(|cx| PickView::new(capture, frozen, purpose, demo, window, cx))).map_err(|e| tracing::error!("screen pick overlay: {e:#}"));
+            // Kept here too: who waits is told when the surface can't open (its
+            // display is gone).
+            let purpose = std::rc::Rc::new(std::cell::RefCell::new(Some(purpose)));
+            let given = purpose.clone();
+            let opened = cx.open_window(spec.window_options(), move |window, cx| {
+                let purpose = given.take().unwrap_or(Purpose::Color(None));
+                cx.new(|cx| PickView::new(capture, frozen, purpose, demo, window, cx))
+            });
+            if let Err(e) = opened {
+                tracing::error!("screen pick overlay: {e:#}");
+                if let Some(mut purpose) = purpose.take() {
+                    purpose.give_up(cx);
+                }
+            }
         });
     })
     .detach();
@@ -529,9 +557,10 @@ pub fn demo_color(cx: &mut App) {
     open(Purpose::Color(None), true, cx);
 }
 
-/// Opens the region selector; `done` receives the cropped area.
-pub fn pick_region(cx: &mut App, done: impl FnOnce(image::RgbaImage, &mut App) + 'static) {
-    open(Purpose::Region(Some(Box::new(done))), false, cx);
+/// Opens the region selector, with `hint` at its top; `done` receives the
+/// selected area as soon as the button is let go, or `None`.
+pub fn pick_region(hint: impl Into<gpui::SharedString>, cx: &mut App, done: impl FnOnce(Option<image::RgbaImage>, &mut App) + 'static) {
+    open(Purpose::Region(hint.into(), Some(Box::new(done))), false, cx);
 }
 
 #[cfg(test)]

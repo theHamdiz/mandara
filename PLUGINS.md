@@ -241,8 +241,12 @@ export!(MyPlugin);
 (the larger response limits below), `ui.pointer` and `ui.item-panel` (the
 pointer on one part of a view, and a panel that opens there), `ui.app-icon`
 (an app's own icon), `ui.window-preview` (a window's live picture), `ui.bar`
-(controls on a bar item, see [On a bar](#on-a-bar)) and `shell.control` (the
-shell's commands, see [Controlling the shell](#controlling-the-shell)). Name the ones you rely on: an older
+(controls on a bar item, see [On a bar](#on-a-bar)), `shell.control` (the
+shell's commands, see [Controlling the shell](#controlling-the-shell)),
+`ui.text-area` and `ui.validation` (longer text, limits and errors, see
+[Text fields](#text-fields)), `ui.image-fit` (a picture shown whole), and
+`files.pick`, `screen.capture`, `camera`, `clipboard.image` and `pictures`
+(see [What the person hands you](#what-the-person-hands-you)). Name the ones you rely on: an older
 Mandara then says what it lacks instead of loading a plugin that half
 works, and plugins that don't name them load exactly as before.
 
@@ -273,18 +277,54 @@ tooltip or image description), `action`, `value`, `min`, `max`, `step`,
 | `scroll` | A vertical scroll area, `style.height` tall. A slim scrollbar shows while it moves or the pointer is at its edge. |
 | `list` | A virtual list: `index` rows of `style.min-height` each (default 36) in a `style.height` viewport. Send only the rows around what's visible as children (rows `value` .. `value + children`); scrolling elsewhere sends a `range(first, count)` event, and rows you haven't sent draw as placeholders. It has the same scrollbar. Mark rows `grow` to fill the width. |
 | `text`, `icon` | A label; a bundled icon by name, or an app's own icon with `text` set to `app:` and its app id (`app:org.mozilla.firefox`), from the person's icon theme. |
-| `button` | `style.tone`: `accent` is your one filled primary action, `muted` a plain text button, anything else a quiet tinted button. Children (an icon) come before `text`. |
+| `button` | `style.tone`: `accent` is your one filled primary action, `muted` a plain text button, anything else a quiet tinted button. Children (an icon) come before `text`, in the button's own ink unless they have a `tone`. |
 | `meter`, `spacer`, `divider` | Progress (`value` 0–1), flexible space, a thin rule. |
-| `input` | A text field: `text` is its value, `hint` its placeholder; sends `text` while typing and `submit` on Enter. |
+| `input` | A text field: `text` is its value, `hint` its placeholder; sends `text` while typing and `submit` on Enter. It can have several lines, a limit, an error and a helper line: see [Text fields](#text-fields). |
 | `toggle` | A switch (on when `value` ≥ 0.5) with `text` as its label; sends `checked`. |
 | `slider` | `min`..`max`, snapping to `step`; sends `number` once per value reached, not per pointer move. It stands upright where its `style.height` is larger than a `style.width` you set, and on a side bar unless its `style.width` is larger than its `style.height`. |
 | `choice` | A segmented control: `options` (`value`, `label`), the chosen one at `index`, raised; sends `choice`. |
-| `image` | A host-issued image handle, drawn at `style.width` × `style.height` with `style.radius`. Pictures are decoded once at the size they're drawn by Mandara's bounded thumbnail worker, never full size. With `image` 0 and `text` set to `window:` and a window's id (from `windows.read`), a live picture of that window: see [Window pictures](#window-pictures). |
+| `image` | A host-issued image handle, drawn at `style.width` × `style.height` with `style.radius`. Pictures are decoded once at the size they're drawn by Mandara's bounded thumbnail worker, never full size. They fill their box; the option `fit` / `contain` shows them whole (feature `ui.image-fit`). With `image` 0 and `text` set to `window:` and a window's id (from `windows.read`), a live picture of that window: see [Window pictures](#window-pictures); with `camera:`, what your camera sees: see [The camera](#the-camera). |
 | `canvas` | Vector `marks` (`rect`, `ellipse`, `line`) in fractions of the canvas, with a tone, opacity and corner radius: bars, rings, sparklines and charts. Without a width a canvas fills its parent. |
 
 Nodes with an `action` are focusable: Enter or Space activates them, and
 other keys arrive as `key` events (with Ctrl, Alt, Shift and Super). A view
 can name a node in `focus` to move keyboard focus there once.
+
+### Text fields
+
+An `input` asks for more through its `options`. The first four need the
+feature `ui.text-area`, the rest `ui.validation`:
+
+| `value` | `label` | What it does |
+|---|---|---|
+| `lines` | 1–24 | The field has several lines and is at least this tall. Enter starts a new line, Ctrl+Enter submits. |
+| `max-lines` | 1–24 | It grows with its text up to this many lines, then the text scrolls inside it. |
+| `enter` | `submit` | Enter submits a field with several lines, and Shift+Enter starts a new one (a chat box). |
+| `max-length` | a number | Typing and pasting stop at this many characters. |
+| `limit` | a number | More characters than this are allowed but shown as an error, so nothing pasted is lost. The field counts: `312 / 300`. |
+| `counter` | `on` or `off` | Shows or hides the count (of `limit`, `max-length`, or only the number). |
+| `error` | why, or empty | The field has an error: its edge, and the reason under it. |
+| `helper` | a line of text | A quiet line under the field. An error takes its place. |
+
+Every design language draws these its own way (Material 3 colours the label
+and the outline, for instance), so never build an error out of text nodes.
+Characters are what people count, not bytes. The `text` event always carries
+the whole text: check it there and set `error` in the next view.
+
+```rust
+fn message(tree: &mut Tree, text: &str) -> u32 {
+    let field = tree.add(Kind::Input, text);
+    let n = tree.node(field);
+    (n.id, n.action, n.hint) = ("message".into(), "message".into(), "Your message".into());
+    n.options = vec![option("lines", "3"), option("max-lines", "8"), option("limit", "300")];
+    if text.contains('\t') {
+        n.options.push(option("error", "Tabs can't be sent."));
+    }
+    field
+}
+```
+
+A field never hides its text behind dots: a plugin can't ask for a password.
 
 ### The pointer on one part
 
@@ -568,8 +608,13 @@ the grant stop drawing. Ask only for what you use.
 | `workspaces.read` | `list`. |
 | `workspaces.control` | `view {workspace 1–32}`. |
 | `system.read` | `resources`, `power`. |
-| `clipboard.read` | `text` → the copied text (needs a user gesture). |
-| `clipboard.write` | `text {text}` copies it. |
+| `clipboard.read` | `text` → the copied text (needs a user gesture), at most 64 KiB; `null` when something else is copied, or a password manager's secret. |
+| `clipboard.write` | `text {text}` copies it; `picture {picture}` copies a picture you may look into. |
+| `clipboard.image` | `picture {codes?}` → the copied picture as `{picture, width, height, codes?}`, or `{picture: null}` when none is copied (needs a user gesture). |
+| `files.pick` | `open {types?, multiple?}` opens the file dialog → `{files: [{name, size, file, picture?}]}`, or `{cancelled: true, files: []}` (needs a user gesture); `read {file, offset?, limit?: 4 to 65536 bytes, as?: "text" or "base64"}` → `{encoding, body, size, offset, next_offset, eof}`; `save {name, text or base64 or picture}` asks where to save → `{saved: true, name}` or `{cancelled: true}` (needs a user gesture). See [What the person hands you](#what-the-person-hands-you). |
+| `screen.capture` | `region {codes?}` freezes the screen and lets the person drag over a part of it → `{picture, width, height, codes?}` of that part, or `{cancelled: true}` (needs a user gesture). |
+| `camera.use` | `cameras` → `{cameras: [{id, name}]}`; `start {camera?, mirror?}` → `{camera, name, width, height}` (needs a user gesture); `scan` → `{codes}` once one is in front of it; `picture {codes?}` → `{picture, width, height, codes?}`; `status`, `stop`. See [The camera](#the-camera). |
+| `pictures` | `codes {picture}` → `{codes: [{format: "qr", text}]}`; `pixels {picture, max?, format?: "rgba" or "gray"}` → `{width, height, format, base64}`; `make {width, height, format?, base64, scale?}` → `{picture, width, height}`. Needs no grant: it only works with pictures the person handed you and your own. |
 | `open.web` | `open {url}`: https only, no user name or password (needs a user gesture). |
 | `osd.show` | `show {title, icon, level 0–100}`. |
 | `theme.control` | `mode {mode: "light" or "dark"}`. |
@@ -583,7 +628,8 @@ the grant stop drawing. Ask only for what you use.
 | `net.images` | `fetch-image {url}` from any public HTTPS website, for plugins that show pictures from many sites (album covers, previews, avatars). The same rules as `net:<host>`: https on port 443, a public DNS name (never an IP address, `localhost` or a local-network name such as `.local`, `.lan` or `.internal`), addresses checked and pinned, no redirects, proxy, user name or password. Only pictures come back, as image handles; any failure to fetch one is the same error, `the picture couldn't be loaded`, so a plugin can't map which names lead into your network. Studio tells the person those sites see which pictures you ask for. |
 | `plugins.call:<id>` | Any operation plugin `<id>` lists in `serves`, with a JSON payload; answered on the next tick (calls never nest). |
 
-**User gestures.** Reading the clipboard, opening a page, setting a
+**User gestures.** Reading the clipboard (its text or picture), opening a
+page, a file dialog, capturing the screen, starting the camera, setting a
 wallpaper, starting a live wallpaper, closing a window, changing a
 setting, opening the folder chooser and the shell commands marked
 `…-after-click` or `ask` only work while
@@ -714,6 +760,84 @@ own outcome, so a newer one the shell refuses leaves it. At most 32
 requests wait across plugins.
 A plugin may declare at most 16 settings permissions.
 
+### What the person hands you
+
+Your plugin has no files, screen or camera of its own. It asks, the person
+picks with something Mandara draws, and you get exactly what they picked:
+
+- **A file** (`files.pick`). `open` shows the desktop's own file dialog,
+  titled with your plugin's name. `types` narrows it: MIME types (`image/*`,
+  `text/plain`) and endings (`.csv`), up to 16. You get each file's name,
+  size and a `file` handle to `read` in parts of up to 64 KiB, never its
+  path. A PNG, JPEG or WebP also comes as a `picture` handle. `save` writes
+  your text, bytes (as base64) or a picture where the person says; the
+  dialog asks before it replaces a file.
+- **A part of the screen** (`screen.capture`). `region` freezes the screen
+  and the person drags over what you may see; letting go of the button
+  answers you at once. Enter gives you the whole screen, Esc nothing. Only
+  the selected part leaves the frozen picture.
+- **The copied picture** (`clipboard.image`).
+- **The camera** (`camera.use`): see below.
+
+Your panel makes way by itself and comes back afterwards, so don't close it:
+for a capture your panel, your floating panel and an open sidebar leave the
+screen first. What stays there otherwise, such as your bar item, a desktop
+widget or a pinned sidebar, can be in the picture. Only one thing is picked at a time.
+
+With `codes: true` the answer also has the QR codes in the picture, as
+`codes: [{format, text}]`, read on a worker, light on dark too. So a scanner is
+one request:
+
+```rust
+// A click on "Scan from screen".
+("scan", Value::Activate) => broker::submit(&broker::Request {
+    capability: "screen.capture".into(),
+    operation: "region".into(),
+    payload: r#"{"codes":true}"#.into(),
+}),
+```
+
+A `picture` is an image handle like any other: put it in an `image` node.
+What the person handed you, and what you made, you may also look into with
+`pictures`: `codes` finds the codes in it, `pixels` gives you its pixels (at
+most `max` along a side, 512 unless you say, and 2 MiB in all), and `make`
+turns pixels of yours into a picture (`gray`, one byte each, or `rgba`, four;
+`scale` draws each as a square that large, up to 2048 px a side). Covers,
+wallpapers and pictures from the web can be shown, never looked into.
+
+These pictures live in the session's memory, in files only the person can
+read, and never in the picture cache on disk. You may hold 16 of them and
+48 MiB; past that the oldest goes, and all go when your plugin unloads or the
+permission is withdrawn. At most 32 pieces of picture work wait across
+plugins, one at a time.
+
+[`plugins/examples/code-scanner`](plugins/examples/code-scanner) does all of
+this: it reads codes from the screen, a file, the camera and the clipboard,
+and makes, copies and saves them.
+
+### The camera
+
+The camera is on only while the person can see what it sees. Ask `start` from
+a click, and once it answers show the live picture: an `image` node with
+`image` 0 and the text `camera:`, at least 96 × 72 px, in your panel or your
+sidebar card, with at least that much of it in sight. Mandara draws it, mirrored like a mirror (`mirror: false` turns
+that off; your pictures never are). When it isn't on screen for 3 seconds,
+because the panel closed, something covers it or it was scrolled away, or as soon as the screen is
+locked or the permission withdrawn, the camera stops.
+
+You don't get a stream, and nothing at all before the live picture was drawn
+once. `scan` waits until a QR code is in front of the camera
+and answers with it; ask again for the next. `picture` takes one picture at
+the camera's own size. When the camera stops, for any reason, whatever still
+waits is answered with an error, so keep a `scan` open to know.
+
+- One plugin uses the camera at a time; another one's `start` fails.
+- `start` fails with a reason you can show: `no camera is connected`, `another
+  app is using the camera`.
+- The privacy indicator shows the camera like any other app's use of it.
+- Cameras that only work through libcamera (some laptops' MIPI sensors) aren't
+  found.
+
 ### Controlling the shell
 
 Anything the shell can do with a command, your plugin can do too, one area of
@@ -821,7 +945,8 @@ follow the shell, a button that asks first, and a view for the time before
 anything is granted.
 
 **Limits.** At most 8 requests wait or run per plugin and 8 subscriptions
-stay open; a request payload is at most 16384 bytes (16 KiB) of JSON and a
+stay open; a request payload is at most 16384 bytes (16 KiB) of JSON, 1 MiB for
+`files.pick` `save` and `pictures` `make`, and a
 reply at most 4 MiB (an answer from another plugin's `serves` at most
 256 KiB); 32 replies, and at most 8 MiB of them, wait for you (past 32
 the oldest goes; past 8 MiB the oldest large replies are answered with
@@ -835,6 +960,9 @@ an error, never cut short.
 | `fetch` text response | 1 MiB, and at most 4 MiB once escaped as JSON text (a body full of control characters is refused with that reason: use `fetch-binary`) |
 | `fetch-binary` response | 2 MiB (about 2.7 MiB as base64) |
 | `fetch-image` picture | 4 MiB encoded, 4096 px per side, decoded at the drawn size |
+| `files.pick` `read` | 64 KiB at a time; up to 32 files from one dialog |
+| A picture the person hands over | 34 million pixels, 12,000 px per side |
+| Private pictures | 16 and 48 MiB per plugin, the oldest first |
 | Picture disk cache | 64 MiB and 256 files, least recently fetched first |
 | Request body | 16 KiB |
 | Network requests | 2 running, 32 waiting across plugins |
@@ -895,6 +1023,15 @@ an error, never cut short.
   seen, by the video wallpaper rules, and it ends when any wallpaper is
   applied, either grant is revoked, the plugin is switched off, removed or
   rebuilt, the display goes away or the shell quits.
+- What the person hands over (`files.pick`, `screen.capture`, `clipboard.image`,
+  `camera.use`) each needs its own grant and a user gesture, and each shows the
+  person what is happening in something the shell or the desktop draws: a dialog
+  or a frozen screen that names the plugin, the camera's live picture. The plugin
+  gets that file, that part of the screen, that picture, and never a path, a
+  device or a stream. Nothing is captured while the screen is locked. The pictures are
+  files of mode 0600 in the session's runtime folder, deleted with their last
+  handle. Only pictures handed over or made by the plugin can be read as
+  pixels or codes.
 - Payloads never become command lines: window and workspace ids are
   validated, and controls run Mandara's own documented commands.
 - Plugin-to-plugin calls need both sides: the caller's grant and the
@@ -926,7 +1063,7 @@ an error, never cut short.
   or arguments. The same pause, stop and crash-cleanup rules apply from either
   interface.
 - Combined grants add up. A plugin that may read something (your media,
-  clipboard or windows) and connect to the internet could send what it
+  clipboard, windows, chosen files, screen or camera) and connect to the internet could send what it
   reads there; Studio warns when a plugin has both.
 - Spoofing: plugin panels end with a quiet line naming the plugin, Studio
   tabs and pages say "Added by …", launcher results name their plugin, and
@@ -944,7 +1081,8 @@ views, `caption`-sized muted text for context, tabular figures for numbers,
 and real artwork (images or canvas marks) rather than emoji used as art.
 Check light and dark themes and right-to-left languages before publishing.
 The moon-phase example shows each of these; `quick-controls` shows a bar item
-that works on every edge and controls the shell.
+that works on every edge and controls the shell, and `code-scanner` works with
+files, the screen, the camera and longer text.
 
 ## Walkthrough: the moon-phase example
 

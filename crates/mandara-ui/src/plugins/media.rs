@@ -490,8 +490,7 @@ fn decode_art(path: &Path, cover_px: u32, blur: bool) -> ArtImages {
         },
     };
     let cover = (cover_px > 0).then(|| {
-        decoded
-            .resize_to_fill(cover_px, cover_px, FilterType::Triangle)
+        mandara_services::fit::fill(&decoded, cover_px, cover_px, FilterType::Triangle)
             .into_rgba8()
     });
     let small = blur.then(|| decoded.thumbnail(BACKDROP_PX, BACKDROP_PX).into_rgba8());

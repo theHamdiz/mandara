@@ -6,6 +6,43 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Plugins can now ask you for a file, a part of the screen, your camera or what
+you copied, and get only what you pick. Typing works in floating panels.
+
+### New
+
+- **Plugins can use what you hand them.** With your permission, a plugin may ask
+  for a file, a part of the screen or the picture you copied. You choose in
+  Mandara's own picker or your desktop's file dialog, and the plugin gets that
+  and nothing else: no folder, no path, nothing you left out. It can save a file
+  for you too, where you say.
+- **Plugins can use the camera while you watch.** You start it with a click. It
+  runs only while the plugin shows you what the camera sees, and stops when you
+  close the panel, cover it or lock the screen.
+- **Plugins can read QR codes** on any of these, and show and copy pictures they
+  make themselves.
+- **Better text boxes for plugins.** They can have several lines, a limit with a
+  counter, and an error under them that says what is wrong.
+- **An example to start from.** `code-scanner` reads QR codes from the screen, a
+  file, the camera or the clipboard, and makes new ones. PLUGINS.md explains
+  every part.
+
+### Improved
+
+- **Tall plugin panels scroll.** What didn't fit was drawn over the plugin's
+  name at the bottom.
+- **Icons on a plugin's accent buttons are easy to see.** They take the color of
+  the button's text.
+
+### Fixed
+
+- **You can type in a floating panel.** Clicking a text box there, in Notes for
+  one, never gave it the keyboard.
+- **A plugin allowed to read the clipboard always can.** It found nothing while
+  another window had the keyboard.
+- **A very long or very wide picture no longer takes lots of memory** when it is
+  shown as a small cover, in the clipboard history, the news or a plugin.
+
 ## 0.88.1 — 2027-01-01
 
 On niri, a press on the bar lands where you aimed, and floating windows can be

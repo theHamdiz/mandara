@@ -47,5 +47,8 @@ Mandara is a platform as much as a shell:
   needs a click or a yes. [Controlling the shell](../PLUGINS.md#controlling-the-shell)
   has the rules, and
   [`quick-controls`](https://github.com/theHamdiz/mandara/tree/main/plugins/examples/quick-controls)
-  is an example to copy. Plugins reach users through the marketplace the day
+  is an example to copy. A plugin can also ask for a file, a part of the
+  screen, the camera or a copied picture: you hand it over each time, and
+  [`code-scanner`](https://github.com/theHamdiz/mandara/tree/main/plugins/examples/code-scanner)
+  shows how. Plugins reach users through the marketplace the day
   you tag a release.

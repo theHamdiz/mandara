@@ -632,6 +632,7 @@ jobs:
             .
             plugins/examples/moon-phase
             plugins/examples/quick-controls
+            plugins/examples/code-scanner
       - run: cargo xtask plugins --out dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

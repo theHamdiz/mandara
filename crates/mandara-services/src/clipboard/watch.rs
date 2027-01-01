@@ -179,7 +179,7 @@ fn read_limit_for_mime(mime: &str, policy: &ClipboardPolicy) -> usize {
 
 /// A clipboard owner may never close its pipe. Bound both time and memory;
 /// one byte beyond the limit lets the existing capture policy reject it.
-fn read(source: impl Read + AsFd, timeout: Duration, limit: usize) -> Option<Vec<u8>> {
+pub(super) fn read(source: impl Read + AsFd, timeout: Duration, limit: usize) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     drain(source, timeout, limit, |chunk| {
         bytes.extend_from_slice(chunk);

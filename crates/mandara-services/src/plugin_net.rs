@@ -296,6 +296,12 @@ pub fn encode_bytes(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
+/// The bytes a plugin sent as base64.
+pub fn decode_bytes(text: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.decode(text.trim()).map_err(|e| format!("that isn't base64: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

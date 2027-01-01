@@ -20,6 +20,11 @@
 //!   HTTPS host, the same queue and rules) and `plugins.call:<id>` (run on
 //!   the next tick, so two plugins can never call into each other
 //!   re-entrantly).
+//! * `files.pick`, `screen.capture`, `clipboard.image` and `pictures`: what
+//!   the person hands a plugin themself ([`hand_over`]), its panel making way
+//!   while they pick ([`aside`]).
+//! * `camera.use`: a camera, while the plugin shows what it sees
+//!   ([`camera`]).
 //! * `settings:<pointer>`: the appearance settings granted, read now and
 //!   changed in one config update a tick ([`settings`]).
 //! * `shell.read:<area>` and `shell.control:<area>`: the shell's own
@@ -51,8 +56,12 @@ use super::{after_call, discovered, instance, loaded, views_of};
 use crate::hub::{Domains, hub};
 
 pub(crate) mod live;
+mod aside;
 mod budget;
+mod camera;
+pub(crate) use camera::picture as camera_picture;
 mod files;
+mod hand_over;
 mod queue;
 pub mod relay;
 pub mod settings;
@@ -298,12 +307,14 @@ fn run(plugin: &str, r: &Request, cx: &mut App) -> Option<Result<Value, String>>
     // Studio runs plugin tabs without the shell's services.
     let shell_only = matches!(
         r.capability,
-        Capability::MediaRead | Capability::MediaControl | Capability::Notify | Capability::Events | Capability::WindowsRead | Capability::WindowsControl | Capability::WorkspacesRead | Capability::WorkspacesControl | Capability::SystemRead | Capability::Osd | Capability::WallpaperLive | Capability::ShellRead(_) | Capability::ShellControl(_)
+        Capability::MediaRead | Capability::MediaControl | Capability::Notify | Capability::Events | Capability::WindowsRead | Capability::WindowsControl | Capability::WorkspacesRead | Capability::WorkspacesControl | Capability::SystemRead | Capability::Osd | Capability::WallpaperLive | Capability::ScreenCapture | Capability::Camera | Capability::ShellRead(_) | Capability::ShellControl(_)
     );
     if shell_only && crate::hub::try_hub(cx).is_none() {
         return Some(Err("this works in the shell, not in Studio".into()));
     }
     Some(match (&r.capability, op) {
+        (Capability::FilesPick | Capability::ScreenCapture | Capability::ClipboardImage | Capability::ClipboardRead | Capability::Pictures, _) | (Capability::ClipboardWrite, "picture") => return hand_over::run(plugin, r, cx),
+        (Capability::Camera, _) => return camera::run(plugin, r, cx),
         (Capability::MediaRead, "status") => Ok(media_snapshot(plugin, cx)),
         (Capability::MediaRead, "subscribe") => {
             subscribe_media(plugin, r.id, cx);
@@ -404,7 +415,6 @@ fn run(plugin: &str, r: &Request, cx: &mut App) -> Option<Result<Value, String>>
         },
         (Capability::SystemRead, "resources") => return shell_command(plugin, r.id, &["system", "resources"], cx),
         (Capability::SystemRead, "power") => return shell_command(plugin, r.id, &["power", "status"], cx),
-        (Capability::ClipboardRead, "text") => Ok(json!({ "text": cx.read_from_clipboard().and_then(|c| c.text()).map(|t| clip(&t, MAX_CLIPBOARD_TEXT)) })),
         (Capability::ClipboardWrite, "text") => {
             let text = text(&r.payload, "text");
             if text.len() > MAX_CLIPBOARD_TEXT {
@@ -1006,6 +1016,8 @@ pub(super) fn stop(plugin: &str, ids: &[u64], cx: &mut App) {
         return;
     }
     files::stop(plugin, Some(ids));
+    hand_over::stop(plugin, Some(ids));
+    camera::stop(plugin, Some(ids), cx);
     relay::stop(plugin, Some(ids));
     settings::stop(plugin, Some(ids));
     shell::stop(plugin, Some(ids), cx);
@@ -1032,9 +1044,16 @@ pub(super) fn stop(plugin: &str, ids: &[u64], cx: &mut App) {
     release_watch_if_idle(cx);
 }
 
+/// Whether plugin `id` waits for the person to pick something outside it.
+pub(super) fn waits(id: &str) -> bool {
+    aside::waits(id)
+}
+
 /// Plugin `plugin` unloaded: its subscriptions and queued network requests go.
 pub(super) fn forget(plugin: &str, cx: &mut App) {
     files::stop(plugin, None);
+    hand_over::stop(plugin, None);
+    camera::stop(plugin, None, cx);
     relay::stop(plugin, None);
     settings::stop(plugin, None);
     shell::stop(plugin, None, cx);
@@ -1083,6 +1102,22 @@ mod tests {
             let payload = json!({ "title": "Backup", "level": 40 }).as_object().cloned().unwrap();
             let request = Request { id: 1, capability: Capability::Osd, operation: "show".into(), payload };
             assert_eq!(run("someone", &request, cx), Some(Ok(json!({ "shown": false }))));
+        }]);
+    }
+
+    /// What the person hands over is routed by a list of its own: an
+    /// operation the guide names is never unknown. (Nothing is read here:
+    /// no such plugin waits.)
+    #[test]
+    fn every_operation_on_copied_things_is_known() {
+        crate::test_app::run(&[|cx| {
+            for capability in [Capability::ClipboardRead, Capability::ClipboardImage, Capability::Pictures] {
+                assert!(!capability.operations().is_empty());
+                for operation in capability.operations() {
+                    let request = Request { id: 1, capability: capability.clone(), operation: (*operation).into(), payload: serde_json::Map::new() };
+                    assert_ne!(run("someone", &request, cx), Some(Err("unknown operation".into())), "{capability:?} {operation}");
+                }
+            }
         }]);
     }
 

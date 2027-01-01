@@ -274,7 +274,13 @@ fn scan(flash: Flash, cx: &mut App) {
     crate::state::shell(cx).update(cx, |s, cx| s.set_panel(None, cx));
     cx.spawn(async move |cx| {
         cx.background_executor().timer(PANEL_CLEAR_DELAY).await;
-        cx.update(|cx| super::screen_pick::pick_region(cx, move |image, cx| add_from_image(image, flash, cx)));
+        let hint = t("Drag around the QR code · Enter scans the whole screen · Esc cancels");
+        cx.update(|cx| {
+            super::screen_pick::pick_region(hint, cx, move |image, cx| match image {
+                Some(image) => add_from_image(image, flash, cx),
+                None => crate::state::shell(cx).update(cx, |s, cx| s.set_panel(Some(ID.into()), cx)),
+            })
+        });
     })
     .detach();
 }
