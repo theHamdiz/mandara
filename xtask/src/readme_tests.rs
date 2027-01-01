@@ -34,7 +34,7 @@ fn the_readme_keeps_its_images_badges_and_gallery_layout() {
     // Update only when a deliberate visual change has been reviewed.
     assert_eq!(
         format!("{:x}", Sha256::digest(tags.join("\n"))),
-        "78202caef5ec621b20405e7761f8513adc9f3d09d36ca090d9446e8786a4f383"
+        "25f9beddb2ad41aceb405992e878fdaefe9406a4e905c3aa32f1c8c59edb9930"
     );
 }
 

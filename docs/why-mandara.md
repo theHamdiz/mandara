@@ -1,5 +1,10 @@
 # Why Mandara
 
+Mandara is built to be the last shell you'll ever need: you can change any part
+of it, it is tuned down to the frame, it follows you across compositors, it
+leaves your own config alone, agents can run it, and every release is tested
+and signed.
+
 Mandara is a status bar, dynamic island, dock, launcher, sidebar,
 notification center, wallpaper engine, lock screen, login manager,
 screenshot and recording studio, and settings studio for **MangoWM, Niri,
