@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    RenderImage, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, Task, Toggled, UniformListScrollHandle, Window, div, img,
+    RenderImage, ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, Task, UniformListScrollHandle, Window, div, img,
     prelude::FluentBuilder as _, px, relative, uniform_list,
 };
 use mandara_config::components::ComponentPreset;
@@ -1163,7 +1163,7 @@ impl StudioView {
         ];
         let chips = parts.map(|(id, name, on, open, turn)| {
             let name = tr(name);
-            let el = chip(id, name.clone(), on, p).role(gpui::Role::Switch).aria_label(SharedString::from(name)).aria_toggled(if on { Toggled::True } else { Toggled::False });
+            let el = keyboard::switch_role(chip(id, name.clone(), on, p), name, on);
             if open {
                 key_target(el, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| turn(this, !on, cx)))
             } else {
