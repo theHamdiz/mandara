@@ -6,8 +6,7 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The launcher answers you, learns how you search, and runs several actions behind
-one keyword.
+The launcher learns how you search and runs several actions behind one keyword.
 
 ### New
 
@@ -23,13 +22,6 @@ one keyword.
 - **A launcher that learns your words.** What you choose for `fi` comes first the
   next time. Initials work (`vsc`), a slip of the finger still finds the app, and
   so does a name typed with the Arabic layout on.
-- **Answers above the results.** Type `10 km to mi`, `72 f`, `#3a86ff`, `0xff` or
-  a sum, and the launcher shows the answer on a large card, with other ways to
-  write it under it. Enter copies it; a click on another value copies that one.
-  It works in every launcher look and design language, and in Arabic too.
-- **`fetch` in the launcher.** `fetch`, `fastfetch` or `neofetch` shows your
-  system with its logo, packages, processor, graphics, memory and disk, and stays
-  as long as you need it. Enter copies it as text.
 - **Prefixes as chips.** The empty search field shows what a search can start
   with (`=` for sums, `@` for windows, `:` for emoji and the others) as small
   chips you can click. Type one and it becomes a chip in the field, and so does
@@ -49,6 +41,21 @@ one keyword.
   name beside it, or sticks out of the card in right-to-left languages.
 - **Latin words in a right-to-left launcher** are typed next to the search icon,
   like Arabic ones, instead of at the far side of the field.
+
+## 0.91.0 — 2027-01-02
+
+The launcher answers you: sums, units, colors and your system, each on a card of
+its own.
+
+### New
+
+- **Answers above the results.** Type `10 km to mi`, `72 f`, `#3a86ff`, `0xff` or
+  a sum, and the launcher shows the answer on a large card, with other ways to
+  write it under it. Enter copies it; a click on another value copies that one.
+  It works in every launcher look and design language, and in Arabic too.
+- **`fetch` in the launcher.** `fetch`, `fastfetch` or `neofetch` shows your
+  system with its logo, packages, processor, graphics, memory and disk, and stays
+  as long as you need it. Enter copies it as text.
 
 ## 0.90.1 — 2027-01-02
 
