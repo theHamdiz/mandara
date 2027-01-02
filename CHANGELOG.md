@@ -7,8 +7,6 @@ About → What's new shows it too.
 ## Unreleased
 
 Change your Look, and the desktop rearranges itself: every item flies to its new place.
-The launcher learns how you search and runs several actions behind one keyword.
-The look maker speaks every design language and leaves alone what you want to keep.
 
 ### New
 
@@ -16,8 +14,16 @@ The look maker speaks every design language and leaves alone what you want to ke
   another layout: the bar's items fly to their new places, rows fold into
   columns, clocks turn into each other on the way, widgets glide, and what goes
   sinks out of sight. Every way is worked out from where things are on your
-  screen, in your own motion preset. Change your mind halfway and it all turns
-  round from where it is. See [Changing the arrangement](docs/motion.md#changing-the-arrangement).
+  screen, in your own motion preset. Change your mind halfway and it all
+  goes on from where it is. See [Changing the arrangement](docs/motion.md#changing-the-arrangement).
+
+## 0.92.0 — 2027-01-02
+
+The launcher learns how you search and runs several actions behind one keyword.
+The look maker speaks every design language and leaves alone what you want to keep.
+
+### New
+
 - **Made looks in every design language.** Ask the look maker for Mandara, liquid
   glass or Material 3, or let it surprise you. Each of its 25 art styles now has
   three ways to look: clear, frosted, prism, milk or lens glass with light clocks,

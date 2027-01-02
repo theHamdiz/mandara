@@ -1,6 +1,6 @@
 pkgbase = mandara-shell
 	pkgdesc = GPU-accelerated, design-first desktop shell for sixteen Wayland compositors, written in Rust
-	pkgver = 0.90.1
+	pkgver = 0.91.0
 	pkgrel = 1
 	url = https://github.com/theHamdiz/mandara
 	arch = x86_64
@@ -39,7 +39,7 @@ pkgbase = mandara-shell
 	conflicts = mandara-shell-git
 	options = !lto
 	backup = etc/pam.d/mandara-lock
-	source = mandara-shell-0.90.1.tar.gz::https://github.com/theHamdiz/mandara/archive/refs/tags/v0.90.1.tar.gz
-	sha256sums = 2484f3f0e06e5845610b66368603044a81d5b3d0b70a472e45bb9e1cac186d8c
+	source = mandara-shell-0.91.0.tar.gz::https://github.com/theHamdiz/mandara/archive/refs/tags/v0.91.0.tar.gz
+	sha256sums = 2eaa30b300aa2d535317a322c3f0fbebf0b2627c1f9378064dcbab79177fdb09
 
 pkgname = mandara-shell
