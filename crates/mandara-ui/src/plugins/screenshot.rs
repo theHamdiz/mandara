@@ -55,7 +55,7 @@ const MAX_DELAY_S: u64 = 60;
 /// a capture no longer shows it.
 const PANEL_GONE: std::time::Duration = std::time::Duration::from_millis(120);
 fn panel_w_px() -> f32 {
-    crate::m3::or(400.0, 504.0)
+    crate::m3::or(400.0, 464.0)
 }
 /// The screenshot part of the panel: padding, the title line and three rows
 /// of tiles with their gaps (the recording section adds its own height).
@@ -284,6 +284,7 @@ pub fn register(r: &mut PluginRegistry) {
         let p = panel_cx.clone();
         let size_cell = Rc::new(Cell::new(size(px(panel_w_px()), px(panel_base_h_px()))));
         let cell = size_cell.clone();
+        let displays = crate::hstrip::HStrip::new();
         let panel = domain_view_observing(
             Domains::NONE,
             None,
@@ -333,7 +334,7 @@ pub fn register(r: &mut PluginRegistry) {
                     ) }))
                     .child(reveal(&p, 1, modes))
                     .child(reveal(&p, 2, opts));
-                let (blocks, h) = record::section(&p, 3, palette, cx);
+                let (blocks, h) = record::section(&p, 3, &displays, palette, cx);
                 height += h;
                 col = col.children(blocks);
                 if let Some((recent, h)) = record::recent(&p, 6, palette, cx) {

@@ -24,6 +24,7 @@ use super::super::taskbar::previews::{
     GAP_PX, PAD_PX, PreviewCard, PreviewIds, preview_card, preview_card_h, window_caption,
 };
 use super::sheet::{self, Sheet};
+use crate::glass::ReadOn as _;
 use crate::hstrip::HStrip;
 use crate::windows::Windows;
 
@@ -554,11 +555,12 @@ impl Render for PreviewPopover {
                     schedule_close(cx);
                 }
             });
+        // (The popover's surface covers the whole display.)
+        let behind = crate::glass::behind_bar(&self.target.monitor, (0.0, 0.0), &palette, scale, cx);
         let panel = crate::components::materials::dress(
             panel,
             &material,
-            // (The popover's surface covers the whole display.)
-            crate::glass::behind_bar(&self.target.monitor, (0.0, 0.0), &palette, scale, cx),
+            behind.clone(),
             ph,
             radius,
             &palette,
@@ -578,7 +580,7 @@ impl Render for PreviewPopover {
                 }
             })
             .child(panel)
-            .into_any_element()
+            .read_on(behind.as_ref())
     }
 }
 

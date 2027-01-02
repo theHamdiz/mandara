@@ -109,27 +109,57 @@ pub struct BarForm {
     item_capsules: bool,
     item_shape: BarItemShape,
     capsule_fill: BarCapsuleFill,
+    /// On the form a bar keeps: whether it has followed Material to its
+    /// slimmer sizes, which it does once ([`Self::tighten`]).
+    slim: bool,
 }
 
 impl Default for BarForm {
-    /// As bars ship.
+    /// As bars ship. (A form kept before there were slimmer sizes says
+    /// nothing about them.)
     fn default() -> Self {
-        Self::of(&BarConfig::default())
+        Self { slim: false, ..Self::of(&BarConfig::default()) }
     }
 }
 
 impl BarForm {
-    /// Material's: a taller bar of connected button groups.
+    /// Material's: a bar of connected button groups.
     const MATERIAL: Self = Self {
-        height: 44.0,
-        chip_spacing: 4.0,
-        text_scale: 1.1,
-        icon_scale: 1.15,
-        item_inset: 4.0,
+        height: 36.0,
+        chip_spacing: 3.0,
+        text_scale: 1.0,
+        icon_scale: 1.05,
+        item_inset: 3.0,
         item_capsules: true,
         item_shape: BarItemShape::Connected,
         capsule_fill: BarCapsuleFill::Container,
+        slim: true,
     };
+
+    /// Material's as it was until 0.89, with more room than a pointer needs.
+    const ROOMY: Self = Self { height: 44.0, chip_spacing: 4.0, text_scale: 1.1, icon_scale: 1.15, item_inset: 4.0, ..Self::MATERIAL };
+
+    /// A bar that followed Material to its roomier form follows it to this
+    /// one, once: a size set later is yours, whatever it is. What you set
+    /// yourself before is in the kept form as well, and stays. Returns whether
+    /// it was still to do.
+    pub(crate) fn tighten(bar: &mut BarConfig) -> bool {
+        let Some(own) = bar.own_form.as_mut().filter(|own| !own.slim) else { return false };
+        own.slim = true;
+        let own = *own;
+        let follow = |value: &mut f32, own: f32, was: f32, now: f32| {
+            if *value == was && own != was {
+                *value = now;
+            }
+        };
+        let (was, now) = (Self::ROOMY, Self::MATERIAL);
+        follow(&mut bar.height, own.height, was.height, now.height);
+        follow(&mut bar.chip_spacing, own.chip_spacing, was.chip_spacing, now.chip_spacing);
+        follow(&mut bar.text_scale, own.text_scale, was.text_scale, now.text_scale);
+        follow(&mut bar.icon_scale, own.icon_scale, was.icon_scale, now.icon_scale);
+        follow(&mut bar.item_inset, own.item_inset, was.item_inset, now.item_inset);
+        true
+    }
 
     fn of(bar: &BarConfig) -> Self {
         Self {
@@ -141,6 +171,7 @@ impl BarForm {
             item_capsules: bar.item_capsules,
             item_shape: bar.item_shape,
             capsule_fill: bar.capsule_fill,
+            slim: true,
         }
     }
 
@@ -374,10 +405,10 @@ mod tests {
         cfg.bar_mut().text_scale = 1.3;
         let before = cfg.clone();
         switch(&mut cfg, DesignLanguage::Material);
-        assert_eq!((cfg.bar().height, cfg.bar().item_shape, cfg.bar().item_capsules), (44.0, BarItemShape::Connected, true));
+        assert_eq!((cfg.bar().height, cfg.bar().item_shape, cfg.bar().item_capsules), (BarForm::MATERIAL.height, BarItemShape::Connected, true));
         assert_eq!(cfg.bar().text_scale, 1.3, "what was picked stays");
         switch(&mut cfg, DesignLanguage::Material);
-        assert_eq!(cfg.bar().height, 44.0, "nothing changed, nothing to follow");
+        assert_eq!(cfg.bar().height, BarForm::MATERIAL.height, "nothing changed, nothing to follow");
         switch(&mut cfg, DesignLanguage::default());
         assert_eq!(cfg, before);
     }
@@ -386,7 +417,7 @@ mod tests {
     fn a_bar_like_material_s_stays_yours() {
         let mut cfg = ShellConfig::default();
         let bar = cfg.bar_mut();
-        (bar.height, bar.item_capsules, bar.item_shape, bar.text_scale) = (44.0, true, BarItemShape::Connected, 1.1);
+        (bar.height, bar.item_capsules, bar.item_shape, bar.text_scale) = (BarForm::MATERIAL.height, true, BarItemShape::Connected, 1.1);
         let before = cfg.clone();
         switch(&mut cfg, DesignLanguage::Material);
         // Read back from the file in between, as after a restart.
@@ -408,7 +439,7 @@ mod tests {
         let was = cfg.clone();
         cfg.bars.bars.insert("second".into(), BarConfig::default());
         cfg.language_changed(&was);
-        assert_eq!(cfg.bars.bars["second"].height, 44.0);
+        assert_eq!(cfg.bars.bars["second"].height, BarForm::MATERIAL.height);
         let was = cfg.clone();
         crate::bar_styles::BarStyle::Segmented.apply(&mut cfg);
         cfg.language_changed(&was);
@@ -461,8 +492,32 @@ mod tests {
             edit(&mut styled, &crate::bar_styles::clear);
             assert_eq!(BarForm::of(styled.bar()), BarForm::MATERIAL, "{style:?} gone, the bar follows again");
             switch(&mut styled, DesignLanguage::default());
-            assert_eq!(BarForm::of(styled.bar()), BarForm::default(), "{style:?}");
+            assert_eq!(BarForm::of(styled.bar()), BarForm::of(&BarConfig::default()), "{style:?}");
         }
+    }
+
+    /// A bar written out in the roomier Material of before follows Material to
+    /// today's; what was set by hand stays, also where it is the old value.
+    #[test]
+    fn a_bar_in_the_roomier_material_tightens_once() {
+        let mut cfg = ShellConfig::default();
+        cfg.bar_mut().text_scale = BarForm::ROOMY.text_scale;
+        switch(&mut cfg, DesignLanguage::Material);
+        let own = cfg.bar().own_form;
+        cfg.bar_mut().own_form.as_mut().unwrap().slim = false;
+        BarForm::ROOMY.write(cfg.bar_mut());
+        cfg.bar_mut().item_inset = 7.0;
+        assert!(cfg.migrate_legacy());
+        assert_eq!(BarForm::of(cfg.bar()), BarForm { text_scale: BarForm::ROOMY.text_scale, item_inset: 7.0, ..BarForm::MATERIAL });
+        assert_eq!(cfg.bar().own_form, own, "the way back is as it was");
+        cfg.bar_mut().height = BarForm::ROOMY.height;
+        assert!(!cfg.migrate_legacy(), "only once");
+        assert_eq!(cfg.bar().height, BarForm::ROOMY.height, "set again, it is yours");
+        let kept: BarForm = toml::from_str("height = 40.0").unwrap();
+        assert!(!kept.slim, "a form kept by an older Mandara");
+        let mut plain = ShellConfig::default();
+        BarForm::ROOMY.write(plain.bar_mut());
+        assert!(!plain.migrate_legacy(), "a bar that never followed is yours");
     }
 
     /// A Look sets the main bar; the others keep following the language.
@@ -498,7 +553,7 @@ mod tests {
         file["style"]["language"] = toml_edit::value("material");
         std::fs::write(&path, file.to_string()).unwrap();
         store.reload_from_disk().unwrap();
-        assert_eq!((store.get().bar().height, store.get().bar().text_scale), (44.0, 1.3));
+        assert_eq!((store.get().bar().height, store.get().bar().text_scale), (BarForm::MATERIAL.height, 1.3));
         // And back, with the bar edited in the same go.
         store.flush().unwrap();
         let text = std::fs::read_to_string(&path).unwrap();

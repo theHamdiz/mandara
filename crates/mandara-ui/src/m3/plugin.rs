@@ -30,8 +30,8 @@ mod tests {
 
     #[test]
     fn sizes_land_on_the_scales() {
-        assert_eq!(type_of(13.0, false), BODY_SMALL);
-        assert_eq!(type_of(18.0, true), TITLE_MEDIUM);
+        assert_eq!(type_of(12.0, false), BODY_SMALL);
+        assert_eq!(type_of(16.0, true), TITLE_MEDIUM);
         assert_eq!(type_of(400.0, false), DISPLAY_LARGE);
         assert_eq!(type_of(10.0, true), LABEL_SMALL);
         assert_eq!(corner_of(1.0), CORNER_XS);

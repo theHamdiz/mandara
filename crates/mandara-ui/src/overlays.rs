@@ -25,6 +25,7 @@ mod launcher_looks;
 mod launcher_material;
 mod pin_drag;
 
+use crate::glass::ReadOn as _;
 use crate::bidi::Bidi as _;
 use crate::launcher_icons::IconLedger;
 use launcher_data::{AppCatalog, Catalog, CatalogRequest, Wallpapers};
@@ -66,11 +67,11 @@ const REFOCUS_SETTLE: std::time::Duration = std::time::Duration::from_millis(50)
 const CARET_BLINK: std::time::Duration = std::time::Duration::from_millis(530);
 
 fn row_h() -> f32 {
-    crate::m3::or(52.0, 64.0)
+    crate::m3::or(52.0, 56.0)
 }
 /// Row height in the compact list.
 fn row_h_compact() -> f32 {
-    crate::m3::or(38.0, 50.0)
+    crate::m3::or(38.0, 42.0)
 }
 /// Emoji glyph size in result rows.
 fn emoji_lead_px() -> f32 {
@@ -83,10 +84,10 @@ const DIM_MAX: f32 = 0.7;
 /// Leading tile of a result row (normal / compact), its corner radius and
 /// glyph sizes as fractions of the tile.
 fn row_lead_px() -> f32 {
-    crate::m3::or(34.0, 40.0)
+    crate::m3::or(34.0, 36.0)
 }
 fn row_lead_compact_px() -> f32 {
-    crate::m3::or(26.0, 32.0)
+    crate::m3::or(26.0, 28.0)
 }
 const LEAD_RADIUS_FRAC: f32 = 0.3;
 const LEAD_ICON_FRAC: f32 = 0.53;
@@ -96,7 +97,7 @@ const LEAVE_SLACK_PX: f32 = 24.0;
 /// Results kept per query (the visible window scrolls through them).
 const MAX_RESULTS: usize = 48;
 fn search_h() -> f32 {
-    crate::m3::or(52.0, 56.0)
+    52.0
 }
 fn pad() -> f32 {
     crate::m3::or(14.0, 16.0)
@@ -4680,7 +4681,7 @@ impl LauncherView {
                 div()
                     .pad_start(px(CARET_W_PX))
                     .truncate()
-                    .text_color(palette.on_surface_variant.with_alpha(0.7).hsla())
+                    .text_color(crate::glass::hint(palette, 0.7).hsla())
                     .child(result_line(placeholder.to_string())),
             )
         } else if self.select_all {
@@ -5369,7 +5370,7 @@ impl Render for LauncherView {
                     .w(px(hl_thin))
                     .h(px(hl_h))
                     .rounded(px(crate::style::radius(16.0)))
-                    .bg(palette.on_surface.with_alpha(0.08).hsla())
+                    .bg(if crate::glass::lies_on_glass(&palette) { crate::components::glass::mark_fill(&palette) } else { palette.on_surface.with_alpha(0.08).hsla() })
                     .when(material || self.results.is_empty(), |el| el.opacity(0.0)),
             )
             .when(self.results.is_empty(), |el| {
@@ -5408,8 +5409,10 @@ impl Render for LauncherView {
             search
                 .rounded(px(crate::style::radius(search_h() / 2.0)))
                 .bg(palette.surface_container_high.hsla())
-                .border_2()
-                .border_color(palette.primary.with_alpha(0.55).hsla())
+                .map(|el| match crate::glass::lies_on_glass(&palette) {
+                    true => el.border_1().border_color(palette.primary.with_alpha(0.4).hsla()),
+                    false => el.border_2().border_color(palette.primary.with_alpha(0.55).hsla()),
+                })
         } else {
             crate::components::inputs::dress(search.relative(), input, true, false, &palette)
         };
@@ -5649,7 +5652,7 @@ impl Render for LauncherView {
                     .child(body),
             )
             .children(self.app_menu_element(&palette, window, cx))
-            .into_any_element()
+            .read_on(behind.as_ref())
     }
 }
 

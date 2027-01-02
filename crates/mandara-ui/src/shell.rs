@@ -390,7 +390,7 @@ const CONTENT_FADE_FROM: f32 = 0.25;
 const CONTENT_FADE_TO: f32 = 0.7;
 /// Sidebar tab strip metrics, in px.
 fn sidebar_tab_h_px() -> f32 {
-    crate::m3::or(30.0, 40.0)
+    crate::m3::or(30.0, 36.0)
 }
 fn sidebar_tab_strip_pad_px() -> f32 {
     crate::m3::or(3.0, 0.0)
@@ -399,7 +399,7 @@ fn sidebar_pad_px() -> f32 {
     crate::m3::or(14.0, 16.0)
 }
 fn sidebar_icon_button_px() -> f32 {
-    crate::m3::or(30.0, 40.0)
+    crate::m3::or(30.0, 36.0)
 }
 const PIN_TINT_ALPHA: f32 = 0.14;
 /// Fraction of the free height left clear above/below the sidebar trigger.

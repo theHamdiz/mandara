@@ -15,17 +15,18 @@ use mandara_core::{SurfaceRole, ToGpui};
 use mandara_i18n::t;
 use mandara_theme::MandaraPalette;
 
+use crate::glass::ReadOn as _;
 use crate::glass::Bodied as _;
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 
 /// Card width, logical px.
 fn menu_w() -> f32 {
-    crate::m3::or(220.0, 260.0)
+    crate::m3::or(220.0, 240.0)
 }
 /// One row height.
 fn row_h() -> f32 {
-    crate::m3::or(36.0, 44.0)
+    crate::m3::or(36.0, 38.0)
 }
 fn card_radius() -> f32 {
     crate::m3::or(crate::kit::tokens::LG, crate::m3::CORNER_L_PLUS)
@@ -433,6 +434,7 @@ impl Render for BarMenu {
                     .top(px(y))
                     .occlude(),
             )
+            .read_on(behind.as_ref())
     }
 }
 

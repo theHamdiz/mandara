@@ -27,6 +27,7 @@ use mandara_core::{SpringConfig, ToGpui};
 use mandara_i18n::{t, tf};
 use mandara_services::toplevels::ToplevelCommand;
 
+use crate::glass::ReadOn as _;
 use crate::glass::Bodied as _;
 use super::model::{Item, Kind};
 use super::sheet::{self, Sheet};
@@ -37,10 +38,10 @@ use crate::plugins::panel_fx::{elevation, readable, rim};
 use crate::state::{config, update_config};
 
 fn menu_w() -> f32 {
-    crate::m3::or(300.0, 320.0)
+    crate::m3::or(300.0, 304.0)
 }
 fn menu_row_h() -> f32 {
-    crate::m3::or(32.0, 44.0)
+    crate::m3::or(32.0, 38.0)
 }
 /// A locked action has room for its explanation below the label.
 fn unavailable_row_h() -> f32 {
@@ -50,13 +51,13 @@ fn menu_pad() -> f32 {
     crate::m3::or(7.0, 8.0)
 }
 fn menu_header_h() -> f32 {
-    crate::m3::or(40.0, 56.0)
+    crate::m3::or(40.0, 46.0)
 }
 fn menu_separator_h() -> f32 {
-    crate::m3::or(9.0, 17.0)
+    crate::m3::or(9.0, 13.0)
 }
 fn menu_radius() -> f32 {
-    crate::m3::or(16.0, 20.0)
+    crate::m3::or(16.0, 18.0)
 }
 const MENU_GAP: f32 = 10.0;
 fn row_pad() -> f32 {
@@ -69,10 +70,10 @@ fn row_gap() -> f32 {
     crate::m3::or(10.0, 12.0)
 }
 fn glyph_px() -> f32 {
-    crate::m3::or(15.0, 20.0)
+    crate::m3::or(15.0, 18.0)
 }
 fn header_icon_px() -> f32 {
-    crate::m3::or(26.0, 32.0)
+    crate::m3::or(26.0, 28.0)
 }
 fn header_pad() -> f32 {
     crate::m3::or(6.0, 12.0)
@@ -185,7 +186,7 @@ pub fn rows(item: &Item, options: bool, facts: &Facts) -> Vec<Row> {
             return out;
         }
         Kind::Minimized(id) => {
-            out.push(row(t("Restore"), "maximize", MenuAction::Restore(id)));
+            out.push(row(t("Restore"), "window-restore", MenuAction::Restore(id)));
             out.push(row(t("Close"), "close", MenuAction::Quit).danger());
             return out;
         }
@@ -666,6 +667,7 @@ impl Render for DockMenu {
                     })
                     .child(div().id("dock-menu-rows").flex_1().min_h(px(0.0)).overflow_y_scroll().child(list)),
             )
+            .read_on(behind.as_ref())
     }
 }
 

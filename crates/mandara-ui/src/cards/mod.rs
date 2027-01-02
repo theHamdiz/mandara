@@ -39,6 +39,7 @@ use mandara_config::desktop_widgets::{DesktopWidget, Placement};
 use mandara_core::SurfaceRole;
 use mandara_services::PlaybackStatus;
 
+use crate::glass::ReadOn as _;
 use crate::bar::layout::Metrics;
 use crate::state::config;
 
@@ -353,8 +354,9 @@ impl Root {
         Self { view, place, fades: None }
     }
 
-    /// The card's pane, if it stands on one and panels are glass.
-    fn pane(&self, window: &mut gpui::Window, cx: &mut App) -> Option<gpui::Div> {
+    /// The card's pane and what it is made of, if it stands on one and
+    /// panels are glass.
+    fn pane(&self, window: &mut gpui::Window, cx: &mut App) -> Option<(gpui::Div, crate::glass::Behind)> {
         use gpui::{ParentElement as _, Styled as _};
         if !crate::style::glass_panels() || is_strip(&self.place.card) {
             return None;
@@ -373,7 +375,8 @@ impl Root {
         let behind = crate::glass::behind(&self.place.output, (x as f32, y as f32), &palette, window, cx)?;
         let shown = self.fades.as_ref().map_or(faded, |card| card.read(cx).shown());
         let (w, h) = (w as f32 - 2.0 * SHADOW_PAD_PX, h as f32 - 2.0 * SHADOW_PAD_PX);
-        Some(gpui::div().absolute().left(px(SHADOW_PAD_PX)).top(px(SHADOW_PAD_PX)).w(px(w)).h(px(h)).opacity(shown).child(behind.pane(px(crate::style::card_radius() * scale))))
+        let pane = gpui::div().absolute().left(px(SHADOW_PAD_PX)).top(px(SHADOW_PAD_PX)).w(px(w)).h(px(h)).opacity(shown).child(behind.pane(px(crate::style::card_radius() * scale)));
+        Some((pane, behind))
     }
 }
 
@@ -384,7 +387,8 @@ impl gpui::Render for Root {
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         use gpui::{ParentElement as _, Styled as _};
-        gpui::div().relative().size_full().children(self.pane(window, cx)).child(self.view.clone())
+        let (pane, behind) = self.pane(window, cx).unzip();
+        gpui::div().relative().size_full().children(pane).child(self.view.clone()).read_on(behind.as_ref())
     }
 }
 

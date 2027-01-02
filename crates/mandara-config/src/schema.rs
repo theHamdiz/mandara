@@ -583,8 +583,9 @@ impl ShellConfig {
     /// `[bar]` table and `[displays.surfaces.bar]` into the primary bar,
     /// per-bar `bar.monitors` into `bar.displays`, and the dock's listed
     /// displays (and its "first display" once a main display is set) into
-    /// `[displays.surfaces]`. A setting already chosen keeps it. Returns
-    /// whether anything moved.
+    /// `[displays.surfaces]`, and bars in Material's older, roomier form into
+    /// today's. A setting already chosen keeps it. Returns whether anything
+    /// moved.
     pub fn migrate_legacy(&mut self) -> bool {
         use crate::outputs::{ScreenChoice, ScreenSet};
         use crate::workflow::DockDisplays;
@@ -626,6 +627,9 @@ impl ShellConfig {
         }
         if self.bars.sanitize() {
             moved = true;
+        }
+        for bar in self.bars.bars.values_mut() {
+            moved |= crate::language::BarForm::tighten(bar);
         }
         if self.displays.surfaces.dock == ScreenSet::default() {
             let dock = &mut self.dock;

@@ -69,7 +69,7 @@ const SECTION_GAP: f32 = 6.0;
 const PRESET_H: f32 = 30.0;
 const MASTER_H: f32 = 40.0;
 fn layer_h() -> f32 {
-    crate::m3::or(64.0, 84.0)
+    crate::m3::or(64.0, 74.0)
 }
 const LAYER_GAP: f32 = 8.0;
 const TIMER_H: f32 = 34.0;

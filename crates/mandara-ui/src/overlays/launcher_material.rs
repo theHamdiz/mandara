@@ -18,10 +18,10 @@ use crate::m3::{self, Tone};
 /// What plain text finds, as the empty field says it.
 pub(super) const PLACEHOLDER: &str = tk("Apps, settings, commands");
 /// The search bar's glyph and padding.
-pub(super) const SEARCH_ICON_PX: f32 = 24.0;
+pub(super) const SEARCH_ICON_PX: f32 = 22.0;
 const CHIP_GAP: f32 = 8.0;
 const CHIP_PAD: f32 = 12.0;
-const CHIP_ICON_PX: f32 = 18.0;
+const CHIP_ICON_PX: f32 = 16.0;
 /// What asks the AI Shell Agent.
 const AGENT_PREFIX: &str = "!";
 const _: () = assert!(AGENT_PREFIX.as_bytes()[0] as char == mandara_services::command_agent::PREFIX);

@@ -221,16 +221,16 @@ pub const DISPLAY_MEDIUM: Type = role(45.0, 52.0, FontWeight::NORMAL);
 pub const DISPLAY_SMALL: Type = role(36.0, 44.0, FontWeight::NORMAL);
 /// Headlines and titles are the emphasized styles: the surfaces they head
 /// are small, so one weight up is what sets them apart.
-pub const HEADLINE_LARGE: Type = role(32.0, 40.0, FontWeight::MEDIUM);
-pub const HEADLINE_MEDIUM: Type = role(28.0, 36.0, FontWeight::MEDIUM);
-pub const HEADLINE_SMALL: Type = role(24.0, 32.0, FontWeight::MEDIUM);
-pub const TITLE_LARGE: Type = role(22.0, 28.0, FontWeight::MEDIUM);
-pub const TITLE_MEDIUM: Type = role(16.0, 24.0, FontWeight::MEDIUM);
-pub const TITLE_SMALL: Type = role(14.0, 20.0, FontWeight::MEDIUM);
-pub const BODY_LARGE: Type = role(16.0, 24.0, FontWeight::NORMAL);
-pub const BODY_MEDIUM: Type = role(14.0, 20.0, FontWeight::NORMAL);
+pub const HEADLINE_LARGE: Type = role(30.0, 38.0, FontWeight::MEDIUM);
+pub const HEADLINE_MEDIUM: Type = role(26.0, 32.0, FontWeight::MEDIUM);
+pub const HEADLINE_SMALL: Type = role(22.0, 28.0, FontWeight::MEDIUM);
+pub const TITLE_LARGE: Type = role(20.0, 26.0, FontWeight::MEDIUM);
+pub const TITLE_MEDIUM: Type = role(15.0, 22.0, FontWeight::MEDIUM);
+pub const TITLE_SMALL: Type = role(13.0, 18.0, FontWeight::MEDIUM);
+pub const BODY_LARGE: Type = role(15.0, 22.0, FontWeight::NORMAL);
+pub const BODY_MEDIUM: Type = role(13.0, 18.0, FontWeight::NORMAL);
 pub const BODY_SMALL: Type = role(12.0, 16.0, FontWeight::NORMAL);
-pub const LABEL_LARGE: Type = role(14.0, 20.0, FontWeight::MEDIUM);
+pub const LABEL_LARGE: Type = role(13.0, 18.0, FontWeight::MEDIUM);
 pub const LABEL_MEDIUM: Type = role(12.0, 16.0, FontWeight::MEDIUM);
 pub const LABEL_SMALL: Type = role(11.0, 16.0, FontWeight::MEDIUM);
 
@@ -387,6 +387,6 @@ mod tests {
     #[test]
     fn lines_are_taller_than_their_letters() {
         let steps = [DISPLAY_LARGE, DISPLAY_MEDIUM, DISPLAY_SMALL, HEADLINE_LARGE, HEADLINE_MEDIUM, HEADLINE_SMALL, TITLE_LARGE, TITLE_MEDIUM, TITLE_SMALL, BODY_LARGE, BODY_MEDIUM, BODY_SMALL, LABEL_LARGE, LABEL_MEDIUM, LABEL_SMALL];
-        assert!(steps.iter().all(|t| t.line > t.px && t.line % 4.0 == 0.0), "on the 4 dp grid");
+        assert!(steps.iter().all(|t| t.line > t.px && t.line % 2.0 == 0.0), "on the 2 px grid");
     }
 }

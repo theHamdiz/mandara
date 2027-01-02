@@ -79,6 +79,7 @@ use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginInstance, PluginManif
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
+use crate::glass::ReadOn as _;
 use crate::apps::App as DesktopApp;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
@@ -2288,7 +2289,7 @@ impl Render for DockView {
                 gpui::Corners::all(px(glass_r)),
             );
         let background = div().id("dock-glass").absolute().left(px(bg.0)).top(px(bg.1)).w(px(bg.2)).h(px(bg.3));
-        let background = crate::components::materials::dress(background, &material, behind, glass_h, glass_r, &palette, scale, Some(window.window_handle()), cx);
+        let background = crate::components::materials::dress(background, &material, behind.clone(), glass_h, glass_r, &palette, scale, Some(window.window_handle()), cx);
         let background = if self.install_hover {
             let mut shadow = crate::components::materials::shadows(&material, glass_h, &palette);
             shadow.push(glow(accent.with_alpha(INSTALL_GLOW.0), INSTALL_GLOW.1, 0.0, 0.0));
@@ -2380,6 +2381,7 @@ impl Render for DockView {
                 el.children(crate::plugins::stash::shake_hook(&self.monitor, origin))
             })
             .child(self.blur.commit())
+            .read_on(behind.as_ref())
     }
 }
 

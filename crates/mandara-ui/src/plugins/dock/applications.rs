@@ -38,6 +38,7 @@ use mandara_core::{SpringConfig, ToGpui};
 use mandara_i18n::{t, tf, tn};
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::glass::ReadOn as _;
 use crate::glass::Bodied as _;
 use super::model::{Item, Kind};
 use super::sheet::{self, MenuRow, Sheet};
@@ -737,7 +738,7 @@ impl Render for AppsGrid {
             let on: sheet::MenuHandler<Self> = Rc::new(|this, row, _, cx| this.run_menu(row, cx));
             root = root.child(sheet::item_menu(self.menu_rows(i, cx), at, screen, &palette, behind.as_ref(), fill, on, cx));
         }
-        root
+        root.read_on(behind.as_ref())
     }
 }
 

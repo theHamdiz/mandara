@@ -7,9 +7,9 @@ use super::*;
 use crate::components::shapes::Shape;
 use crate::m3::{self, Button, ButtonKind, Item, Tone};
 
-const BADGE_PX: f32 = 56.0;
-const ITEM_BADGE_PX: f32 = 40.0;
-const ROW_GAP: f32 = 16.0;
+const BADGE_PX: f32 = 48.0;
+const ITEM_BADGE_PX: f32 = 36.0;
+const ROW_GAP: f32 = 12.0;
 const RING_PX: f32 = 20.0;
 const RING_STROKE_PX: f32 = 3.0;
 

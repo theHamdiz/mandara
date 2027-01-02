@@ -782,7 +782,7 @@ impl Pill<'_> {
         } else if self.occupied {
             (palette.on_surface, true)
         } else {
-            (palette.on_surface_variant.with_alpha(EMPTY_ALPHA), false)
+            (crate::glass::hint(palette, EMPTY_ALPHA), false)
         }
     }
 
@@ -1315,17 +1315,23 @@ fn shaped_strip(
     } else {
         SHAPED_GAP_PX
     };
+    // Material's capsule is the container: only the place shown, or one that
+    // calls, has a pill of its own in it.
+    let quiet = crate::m3::on() && b.look.item == BarItemShape::Connected && !square;
     let children = list.iter().enumerate().map(|(i, p)| {
         let at = if !b.look.vertical && crate::bidi::rtl() { count - 1 - i } else { i };
-        let placed = b.place(p.width(), at, count);
+        let mut placed = b.place(p.width(), at, count);
+        if quiet {
+            placed.tile = crate::bar::items::Tile::Rounded(gpui::Corners::all(px(b.thick / 2.0)));
+        }
         let (fill, fg) = if p.active {
             (palette.primary, palette.on_primary)
         } else if p.urgent {
             (palette.urgent_coral, palette.on_primary)
         } else if p.occupied {
-            (busy, palette.on_surface)
+            (if quiet { busy.with_alpha(0.0) } else { busy }, palette.on_surface)
         } else {
-            (empty, palette.on_surface_variant)
+            (if quiet { empty.with_alpha(0.0) } else { empty }, palette.on_surface_variant)
         };
         let button = div()
             .id(("tag", i))

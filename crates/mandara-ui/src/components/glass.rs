@@ -60,8 +60,18 @@ pub fn mark_id(id: &'static str) -> ElementId {
     (id, MARK).into()
 }
 
-/// The accent of a mark at rest.
+/// A mark that lies on glass is a veil of light with a little of the accent
+/// in it: (dark, light) alpha and share of accent. (The accent alone dulls light glass to gray.)
+const VEIL_ALPHA: (f32, f32) = (0.16, 0.46);
+const VEIL_ACCENT: (f32, f32) = (0.3, 0.06);
+
+/// The colour of a mark at rest.
 pub fn mark_fill(palette: &MandaraPalette) -> Hsla {
+    if crate::glass::lies_on_glass(palette) {
+        let pick = |(dark, light): (f32, f32)| if palette.is_dark { dark } else { light };
+        let light = if palette.is_dark { palette.on_surface } else { Color::hex("#ffffff") };
+        return light.mix(palette.primary, pick(VEIL_ACCENT)).with_alpha(pick(VEIL_ALPHA)).hsla();
+    }
     palette.primary.with_alpha(if palette.is_dark { MARK_ALPHA.0 } else { MARK_ALPHA.1 }).hsla()
 }
 

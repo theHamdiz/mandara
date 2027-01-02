@@ -125,7 +125,7 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "headphones" => r#"<path d="M3.5 18v-6a8.5 8.5 0 0 1 17 0v6"/><path d="M20.5 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3.5 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2h-3z"/>"#.into(),
         "check" => r#"<path d="M5 12.5l4.5 4.5L19 7.5"/>"#.into(),
         "plus" => r#"<path d="M12 5v14M5 12h14"/>"#.into(),
-        "minus" => r#"<path d="M5 12h14"/>"#.into(),
+        "minus" | "window-min" => r#"<path d="M5 12h14"/>"#.into(),
         "keyboard" => r#"<rect x="2.5" y="6" width="19" height="12" rx="3"/><path d="M6.5 10h1M10.5 10h1M14.5 10h1M18 10h-.5M7.5 14h9"/>"#.into(),
         "arrow" => r#"<path d="M5 19L19 5M10 5h9v9"/>"#.into(),
         "highlighter" => r#"<path d="M9.5 14.5l-4-4 8.2-6.7a1.8 1.8 0 0 1 2.4.1l3 3a1.8 1.8 0 0 1 .1 2.4z"/><path d="M5.5 10.5l-.7 3.7 1 1 3.7-.7"/><path d="M4 20h16"/>"#.into(),
@@ -137,7 +137,8 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "pointer-hidden" => r#"<path d="M4 8V6a2 2 0 0 1 2-2h2M4 16v2a2 2 0 0 0 2 2h2"/><path d="M10 10l10 4-4.4 1.4-1.6 4.4z"/><path d="M20.5 3.5l-17 17"/>"#.into(),
         // Two arrows away from each other: a larger view of the same thing.
         "expand" => r#"<path d="M14 5h5v5"/><path d="M19 5l-6 6"/><path d="M10 19H5v-5"/><path d="M5 19l6-6"/>"#.into(),
-        "maximize" => r#"<rect x="5" y="5" width="14" height="14" rx="3"/>"#.into(),
+        "maximize" | "window-max" => r#"<rect x="5" y="5" width="14" height="14" rx="3"/>"#.into(),
+        "window-restore" => r#"<rect x="5" y="9" width="10" height="10" rx="2.5"/><path d="M9 5h7a3 3 0 0 1 3 3v7"/>"#.into(),
         // A master–stack tiling layout (Studio → Compositor).
         "tiles" => r#"<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M11 4.5v15M11 12h9.5"/>"#.into(),
         "stash" => r#"<path d="M3.5 13.5l1.6 5a2 2 0 0 0 1.9 1.5h10a2 2 0 0 0 1.9-1.5l1.6-5"/><path d="M3.5 13.5h17"/><rect x="7" y="7.5" width="5" height="6" rx="1.2"/><path d="M15.5 3.5v6.5M13 7.5l2.5 2.5 2.5-2.5"/>"#.into(),
@@ -183,7 +184,7 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "timer" => r#"<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2M9.5 2.5h5"/>"#.into(),
         "pin" => r#"<path d="M9 3.5h6l-1 6 3.5 3.5H6.5L10 9.5z"/><path d="M12 13v7.5"/>"#.into(),
         "pin-off" => r#"<path d="M9 3.5h6l-1 6 3.5 3.5H6.5L10 9.5z" stroke-opacity="0.4"/><path d="M12 13v7.5" stroke-opacity="0.4"/><path d="M3 3l18 18"/>"#.into(),
-        "close" => r#"<path d="M6 6l12 12M18 6L6 18"/>"#.into(),
+        "close" | "window-close" => r#"<path d="M6 6l12 12M18 6L6 18"/>"#.into(),
         "user" => r#"<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>"#.into(),
         "user-plus" => r#"<circle cx="10" cy="8" r="4"/><path d="M3 20.5a7 7 0 0 1 14 0"/><path d="M19 7.5v6M16 10.5h6"/>"#.into(),
         "key" => r#"<circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8L20 3M16.5 6.5l2.5 2.5M14 9l2 2"/>"#.into(),
@@ -344,6 +345,7 @@ pub const ICON_NAMES: &[&str] = &[
     "sudoku", "game-2048", "jigsaw", "number-slide", "minesweeper", "flag", "mine", "redo", "eraser", "lightbulb",
     "clock-digital", "vinyl", "hourglass",
     "stash", "list", "layers",
+    "window-min", "window-max", "window-restore", "window-close",
 ];
 
 /// An icon element tinted with `color`.

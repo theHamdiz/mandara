@@ -7,6 +7,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use mandara_config::studio::{FrameDesign, StudioFrame};
+use mandara_compositor::OwnWindow;
 use mandara_core::ToGpui as _;
 use mandara_i18n::{t, tk};
 use mandara_theme::{Color, MandaraPalette};
@@ -37,10 +38,27 @@ impl Control {
     fn apply(self, window: &mut Window) {
         match self {
             Self::Close => window.remove_window(),
+            Self::Minimize if asked(OwnWindow::Minimize) => {}
+            Self::Maximize if asked(OwnWindow::ToggleMaximized) => {}
             Self::Minimize => window.minimize_window(),
             Self::Maximize => window.zoom_window(),
         }
     }
+}
+
+/// Has `what` done to Studio's window where that takes the compositor's IPC.
+fn asked(what: OwnWindow) -> bool {
+    what.request(mandara_core::STUDIO_APP_ID)
+}
+
+/// What the compositor does to this window when it is asked, in the way it
+/// takes to ask it.
+pub(in crate::app) fn capabilities(window: &Window) -> WindowControls {
+    let mut all = window.window_controls();
+    let over_ipc = OwnWindow::over_ipc();
+    all.minimize |= over_ipc;
+    all.maximize |= over_ipc;
+    all
 }
 
 /// The controls left to right on screen. Close always sits at the
@@ -85,6 +103,7 @@ pub(in crate::app) fn titlebar(
     p: &MandaraPalette,
     font: SharedString,
     capabilities: WindowControls,
+    maximized: bool,
 ) -> AnyElement {
     let f = frame.cloned().unwrap_or_default();
     let independent = frame.is_some();
@@ -148,7 +167,7 @@ pub(in crate::app) fn titlebar(
                     )
                     .into_any_element()
             } else {
-                icon(glyph, ICON_14_PX, p.on_surface_variant).into_any_element()
+                icon(glyph, mandara_ui::m3::or(ICON_14_PX, ICON_16_PX), p.on_surface_variant).into_any_element()
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(enabled, |el| {
@@ -157,7 +176,7 @@ pub(in crate::app) fn titlebar(
     };
     let close = button(
         "win-close",
-        "close",
+        "window-close",
         tk("Close"),
         p.urgent_coral,
         true,
@@ -165,7 +184,7 @@ pub(in crate::app) fn titlebar(
     );
     let min = button(
         "win-min",
-        "minus",
+        "window-min",
         tk("Minimize"),
         p.warning_amber,
         false,
@@ -173,8 +192,8 @@ pub(in crate::app) fn titlebar(
     );
     let max = button(
         "win-max",
-        "maximize",
-        tk("Maximize"),
+        if maximized { "window-restore" } else { "window-max" },
+        if maximized { tk("Restore") } else { tk("Maximize") },
         p.success_emerald,
         false,
         Control::Maximize,
@@ -213,10 +232,10 @@ pub(in crate::app) fn titlebar(
         .row()
         .items_center()
         .gap(px(SPACE_12_PX))
-        .on_mouse_down(MouseButton::Left, |e, window, _| {
+        .on_mouse_down(MouseButton::Left, move |e, window, _| {
             if e.click_count >= 2 {
-                if window.window_controls().maximize {
-                    window.zoom_window();
+                if Control::Maximize.supported(capabilities) {
+                    Control::Maximize.apply(window);
                 }
             } else {
                 crate::app::begin_move(window);

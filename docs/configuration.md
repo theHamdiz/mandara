@@ -1811,7 +1811,8 @@ With `language = "material"`, Mandara follows the Material 3 guidelines:
   chose.
 
 Panels take the sizes this design asks for, so some are wider or taller than in
-the other two. Bars keep the preset, the items and the place you gave them.
+the other two. Bars keep the preset, the items and the place you gave them. One
+whose sizes you never changed becomes 36 px high, with its buttons connected.
 
 ### Liquid glass
 

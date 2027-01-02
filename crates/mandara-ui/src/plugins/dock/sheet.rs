@@ -40,7 +40,7 @@ const GLASS_MIN_ALPHA: f32 = 0.86;
 /// Item menu geometry.
 pub const MENU_W: f32 = 236.0;
 fn menu_row_h() -> f32 {
-    crate::m3::or(30.0, 44.0)
+    crate::m3::or(30.0, 38.0)
 }
 fn menu_pad() -> f32 {
     crate::m3::or(6.0, 8.0)
@@ -49,7 +49,7 @@ fn menu_sep_h() -> f32 {
     crate::m3::or(7.0, 9.0)
 }
 fn menu_radius() -> f32 {
-    crate::m3::or(12.0, 20.0)
+    crate::m3::or(12.0, 18.0)
 }
 fn menu_row_radius() -> f32 {
     crate::m3::or(8.0, 12.0)
@@ -62,7 +62,7 @@ fn menu_gap() -> f32 {
     crate::m3::or(9.0, 12.0)
 }
 fn menu_glyph() -> f32 {
-    crate::m3::or(14.0, 20.0)
+    crate::m3::or(14.0, 18.0)
 }
 pub const MENU_EDGE: f32 = 8.0;
 const DIVIDER_ALPHA: f32 = 0.08;
