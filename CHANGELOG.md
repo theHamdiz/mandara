@@ -17,6 +17,11 @@ Change your Look, and the desktop rearranges itself: every item flies to its new
   screen, in your own motion preset. Change your mind halfway and it all
   goes on from where it is. See [Changing the arrangement](docs/motion.md#changing-the-arrangement).
 
+### Fixed
+
+- **Fonts left to do are counted right.** Close Studio just as a font is done, and
+  the message no longer counts that font too.
+
 ## 0.92.0 — 2027-01-02
 
 The launcher learns how you search and runs several actions behind one keyword.

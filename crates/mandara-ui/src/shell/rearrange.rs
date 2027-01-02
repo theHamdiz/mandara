@@ -658,6 +658,16 @@ impl ShellView {
         })
     }
 
+    /// Where an item is that still has its place in a zone, but no room there
+    /// any more: it goes like one that was taken away.
+    pub(super) fn squeezed_out(&self, host: &Entity<ChipHost>) -> Option<Spot> {
+        let f = self.flight.as_ref()?;
+        let o = f.ghosts.iter().position(|ghost| ghost.host.as_ref() == Some(host))?;
+        let (leg, _) = f.plan.as_ref()?.leg_from(o)?;
+        if leg.fate != Fate::Leaves { return None }
+        self.old_spot(f, o).filter(|spot| spot.content > HIDDEN_EPSILON)
+    }
+
     /// The bars' shapes and the items' plates on their way, as one piece of
     /// the bars' material. `glass`: the sheet they are part of, if they are
     /// glass.

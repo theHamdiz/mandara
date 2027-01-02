@@ -4907,7 +4907,8 @@ impl Render for ShellView {
                 // Padded along the bar, or centred in a squared-up item.
                 let capsule = zm.capsule_min > 0.0 && slot.capsule;
                 let lead = zm.content_inset_for(natural.min(limit), capsule);
-                let (x, y, w, h) = match rest[i].filter(|_| spots[i].is_some()) {
+                let out = rest[i].is_none().then(|| self.squeezed_out(&host)).flatten();
+                let (x, y, w, h) = match rest[i].filter(|_| spots[i].is_some()).or(out.map(|spot| spot.rect)) {
                     // A side bar's chip: content centred across, padded along.
                     Some(r) if zone_vertical => (
                         f32::from(r.origin.x)
@@ -4942,7 +4943,7 @@ impl Render for ShellView {
                     ),
                 };
                 let mut content = Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) };
-                let (mut shown, mut clip) = (1.0, None);
+                let (mut shown, mut clip) = (out.map_or(1.0, |spot| spot.content), None);
                 if let (Some(rest), Some(spot)) = (&rest[i], &spots[i]) {
                     if spot.rect != *rest {
                         content = rearrange::along_with(content, rest, &spot.rect);
