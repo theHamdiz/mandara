@@ -21,6 +21,7 @@ pub mod blob;
 mod color;
 pub mod kind;
 mod lang;
+pub mod paste;
 mod serve;
 mod watch;
 

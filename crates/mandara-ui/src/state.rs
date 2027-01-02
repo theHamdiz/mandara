@@ -280,6 +280,33 @@ impl ShellState {
         self.sidebar_open || self.sidebar_hover
     }
 
+    /// Where the open panel is, and the sidebar with whether only the pointer
+    /// holds it open: for what puts them back there.
+    pub(crate) fn places(&self) -> (Option<String>, Option<String>, bool) {
+        (self.panel_output.clone(), self.sidebar_output.clone(), !self.sidebar_open)
+    }
+
+    /// The display to put something back on, unless its bar is gone.
+    fn same_place(&self, output: Option<&str>) -> Option<String> {
+        output.filter(|o| self.bars.iter().any(|b| b.eq_ignore_ascii_case(o))).map(str::to_string)
+    }
+
+    /// The panel just opened belongs on `output`, where it was before.
+    pub(crate) fn panel_back_on(&mut self, output: Option<&str>, cx: &mut Context<Self>) {
+        if let Some(output) = self.same_place(output) {
+            self.panel_output = Some(output);
+            cx.notify();
+        }
+    }
+
+    /// Shows the sidebar on `output` again, held open by the pointer only if
+    /// it was (`hover`).
+    pub(crate) fn sidebar_back_on(&mut self, output: Option<&str>, hover: bool, cx: &mut Context<Self>) {
+        self.sidebar_output = self.same_place(output).or_else(|| self.opening_output(cx));
+        (self.sidebar_open, self.sidebar_hover) = (!hover, hover);
+        cx.notify();
+    }
+
     pub fn set_sidebar(&mut self, open: bool, cx: &mut Context<Self>) {
         if open && !self.sidebar_visible() {
             self.sidebar_output = self.opening_output(cx);

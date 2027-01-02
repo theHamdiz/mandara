@@ -18,6 +18,8 @@
 
 // AI agents: follow the rules for plugin code in docs/performance.md.
 
+mod field;
+mod private;
 mod pointer;
 
 use std::cell::Cell;
@@ -30,7 +32,7 @@ use gpui::{
     StyledImage as _, prelude::FluentBuilder as _, px, relative, uniform_list,
 };
 use mandara_core::ToGpui;
-use mandara_plugins::wasm::{Align, EventValue, KeyPress, Kind, Mark, Node, PluginEvent, RenderContext, Shape, Style, SurfaceKind, Tone, View};
+use mandara_plugins::wasm::{Align, EventValue, ImageEntry, KeyPress, Kind, Mark, Node, PluginEvent, RenderContext, Shape, Style, SurfaceKind, Tone, View};
 use mandara_theme::{Color, MandaraPalette};
 
 use crate::bidi::Bidi as _;
@@ -108,6 +110,8 @@ const LIST_ROW_H_PX: f32 = 36.0;
 const LIST_MIN_ROW_PX: f32 = 16.0;
 /// Placeholder rows a list draws while the plugin hasn't sent them yet.
 const PLACEHOLDER_ALPHA: f32 = 0.06;
+/// A camera that is off shows its icon this large in its picture's place.
+const OFF_ICON: f32 = 0.28;
 /// A canvas's narrowest width and default height, and an image's default size.
 const CANVAS_MIN_W_PX: f32 = 48.0;
 const CANVAS_H_PX: f32 = 120.0;
@@ -130,15 +134,17 @@ const MAX_GRID_COLUMNS: u32 = 12;
 /// queued), then re-renders.
 pub type Sink = Rc<dyn Fn(PluginEvent, &mut Window, &mut App)>;
 
-/// Resolves an image handle to a file to draw (`None`: not this plugin's,
-/// or no longer allowed). Every picture is decoded at the size it is
-/// drawn, by the shared bounded thumbnail worker.
-pub type Images = Rc<dyn Fn(u64, &App) -> Option<PathBuf>>;
+/// Resolves an image handle to what it stands for (`None`: not this
+/// plugin's, or no longer allowed). Every picture is decoded at the size it
+/// is drawn: by the shared bounded thumbnail worker, or, when nothing of it
+/// may stay on disk, by [`private`].
+pub type Images = Rc<dyn Fn(u64, &App) -> Option<ImageEntry>>;
 
-/// What an icon's or image's text starts with when it names an app's icon or
-/// a window's live picture.
+/// What an icon's or image's text starts with when it names an app's icon, a
+/// window's live picture or what the camera sees.
 const APP_ICON: &str = "app:";
 const WINDOW_PICTURE: &str = "window:";
+const CAMERA_PICTURE: &str = "camera:";
 
 /// What the renderer needs from its host.
 #[derive(Clone)]
@@ -155,6 +161,8 @@ pub struct Frame {
     pub passive: Sink,
     /// It may show live pictures of windows (`windows.preview`).
     pub previews: bool,
+    /// It may show what its camera sees here (`camera.use`).
+    pub camera: bool,
     /// The colour emoji family, for text that is only emoji.
     pub emoji: Option<SharedString>,
 }
@@ -220,7 +228,10 @@ fn request_focus(view: &View, frame: &Frame, window: &mut Window, cx: &mut App) 
         let field = field_state(target, frame, window, cx);
         field.update(cx, |f, cx| f.focus(window, cx));
     } else {
-        focus_handle(target, frame, window, cx).focus(window, cx);
+        let focus = focus_handle(target, frame, window, cx);
+        focus.focus(window, cx);
+        // The plugin wants its keys: in a floating panel too.
+        crate::floating::note_takes_keys(&focus);
     }
 }
 
@@ -392,6 +403,11 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
             let el = crate::components::buttons::designed(styled(div().id(id.clone()), &n.style).h(px(height)).px(px(pad)), id, height, icon_only, crate::components::buttons::Ink { bg, hover, outline: None }, Some(p), move |el| {
                 el.rounded_full().when_some(bg, |el, bg| el.bg(bg.hsla())).when(active, |el| el.hover(move |s| s.bg(hover.hsla())))
             });
+            // What is in it wears its ink: an icon on a filled button is as
+            // readable as the label beside it.
+            let inked = (fg != p.on_surface && !n.children.is_empty()).then(|| MandaraPalette { on_surface: fg, ..p.clone() });
+            let inside = inked.as_ref().unwrap_or(p);
+            let parts: Vec<AnyElement> = n.children.iter().map(|c| node(view, *c, depth + 1, inside, frame, drawn, window, cx)).collect();
             let el = el.row()
                 .flex_none()
                 .items_center()
@@ -400,7 +416,7 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
                 .text_color(fg.hsla())
                 .text_size(px(text_px(n, text::body_s())))
                 .font_weight(FontWeight::MEDIUM)
-                .children(children(window, cx))
+                .children(parts)
                 .when(!n.text.is_empty(), |el| el.child(n.text.clone()));
             clickable(el, n, p, frame, window, cx)
         }
@@ -456,35 +472,7 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
             .into_any_element(),
         Kind::Spacer => div().flex_1().into_any_element(),
         Kind::Divider => styled(div().id(id), &n.style).h(px(DIVIDER_PX)).w_full().flex_none().bg(p.on_surface.with_alpha(DIVIDER_ALPHA).hsla()).into_any_element(),
-        // A disabled field is drawn, not editable: no caret, typing or paste.
-        Kind::Input if n.disabled => styled(div().id(id), &n.style)
-            .when(n.style.width <= 0.0, |el| el.w_full())
-            .opacity(DISABLED_ALPHA)
-            .px(px(tokens::MD))
-            .py(px(tokens::SM))
-            .rounded(px(tokens::SM))
-            .bg(p.on_surface.with_alpha(PLACEHOLDER_ALPHA).hsla())
-            .text_size(px(text::body()))
-            .text_color(if n.text.is_empty() { p.on_surface_variant.hsla() } else { p.on_surface.hsla() })
-            .child(if n.text.is_empty() { n.hint.clone() } else { n.text.clone() })
-            .into_any_element(),
-        Kind::Input => {
-            let field = field_state(n, frame, window, cx);
-            field.update(cx, |f, _| f.set_placeholder(&n.hint));
-            let (sink, frame2, template) = (frame.sink.clone(), frame.clone(), n.clone());
-            let submit = field.clone();
-            styled(div().id(id), &n.style)
-                .when(n.style.width <= 0.0, |el| el.w_full())
-                // Enter submits; the field itself already sent `text`.
-                .capture_key_down(move |e: &KeyDownEvent, window, cx| {
-                    if e.keystroke.key == "enter" {
-                        let value = submit.read(cx).value.clone();
-                        sink(frame2.event(&template, EventValue::Submit(value)), window, cx);
-                    }
-                })
-                .child(field)
-                .into_any_element()
-        }
+        Kind::Input => field::draw(n, id, p, frame, window, cx),
         Kind::Toggle => {
             let on = n.value >= 0.5;
             let el = styled(div().id(id), &n.style).row()
@@ -556,6 +544,10 @@ fn control(el: gpui::Stateful<gpui::Div>, n: &Node, click: EventValue, p: &Manda
         return el.when(n.disabled, |el| el.opacity(DISABLED_ALPHA)).into_any_element();
     }
     let focus = (!n.id.is_empty()).then(|| focus_handle(n, frame, window, cx));
+    // A drawing that takes clicks is a board: it gets keys as well.
+    if let Some(focus) = focus.as_ref().filter(|f| n.kind == Kind::Canvas && f.is_focused(window)) {
+        crate::floating::note_takes_keys(focus);
+    }
     let (sink, f, template, value) = (frame.sink.clone(), frame.clone(), n.clone(), click.clone());
     let (ksink, kf, ktemplate) = (frame.sink.clone(), frame.clone(), n.clone());
     el.cursor_pointer()
@@ -712,6 +704,21 @@ fn image(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mu
     let w = if n.style.width > 0.0 { clamp(n.style.width, MAX_DIM_PX) } else { IMAGE_PX };
     let h = if n.style.height > 0.0 { clamp(n.style.height, MAX_DIM_PX) } else { w };
     let radius = clamp(n.style.radius, MAX_SPACE_PX);
+    let whole = n.options.iter().any(|o| o.value == "fit" && o.label == "contain");
+    let fit = if whole { gpui::ObjectFit::Contain } else { gpui::ObjectFit::Cover };
+    let soft = p.on_surface.with_alpha(PLACEHOLDER_ALPHA).hsla();
+    if n.image == 0 && n.text == CAMERA_PICTURE {
+        // What the plugin's own camera sees, drawn by the host. On only while
+        // it can be seen here.
+        let key = ElementId::NamedChild(std::sync::Arc::new(id.clone()), frame.key.to_string().into());
+        let (live, watch) = if frame.camera { super::external::camera_picture(key, &frame.plugin, window, cx) } else { (None, div().into_any_element()) };
+        let shell = styled(div().id(id), &n.style).w(px(w)).h(px(h)).flex_none().flex().items_center().justify_center().rounded(px(radius)).overflow_hidden().bg(soft).relative();
+        let shell = match live {
+            Some(image) => shell.child(gpui::img(gpui::ImageSource::Render(image)).size_full().rounded(px(radius)).object_fit(fit)),
+            None => shell.child(icon("camera", w.min(h) * OFF_ICON, p.on_surface_variant)),
+        };
+        return clickable(shell.child(watch), n, p, frame, window, cx);
+    }
     if let Some(of) = n.text.strip_prefix(WINDOW_PICTURE).filter(|_| n.image == 0) {
         // A live picture of a window, drawn by the host: the plugin only
         // names it. Without the grant, or once it closed, a soft placeholder.
@@ -723,13 +730,25 @@ fn image(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mu
             probe = Some(watch);
             seen.then(|| crate::window_pictures::picture(key, window_id, w, window, cx)).flatten()
         });
-        let shell = styled(div().id(id), &n.style).w(px(w)).h(px(h)).flex_none().flex().rounded(px(radius)).overflow_hidden().bg(p.on_surface.with_alpha(PLACEHOLDER_ALPHA).hsla());
+        let shell = styled(div().id(id), &n.style).w(px(w)).h(px(h)).flex_none().flex().rounded(px(radius)).overflow_hidden().bg(soft);
         // (A flex child keeps both sizes; a block one follows its own shape.)
         let shell = shell.children(shot.map(|image| gpui::img(gpui::ImageSource::Render(image)).size_full().rounded(px(radius)).object_fit(gpui::ObjectFit::Contain))).relative().children(probe);
         return clickable(shell, n, p, frame, window, cx);
     }
     let source = (n.image != 0).then(|| (frame.images)(n.image, cx)).flatten();
-    let drawn = source.and_then(|path| {
+    if let Some(entry) = source.as_ref().filter(|e| whole || !e.origin.is_cached()) {
+        let key = ElementId::NamedChild(std::sync::Arc::new(id.clone()), frame.key.to_string().into());
+        let (seen, watch) = crate::window_pictures::in_view(key.clone(), window, cx);
+        let picture = seen.then(|| private::picture(key, entry.clone(), (w, h), whole, window, cx)).flatten();
+        let shell = styled(div().id(id), &n.style).w(px(w)).h(px(h)).flex_none().flex().rounded(px(radius)).overflow_hidden().relative();
+        let shell = match picture {
+            Some(image) => shell.child(gpui::img(gpui::ImageSource::Render(image)).size_full().rounded(px(radius)).object_fit(fit)),
+            None => shell.bg(soft),
+        };
+        return clickable(shell.child(watch), n, p, frame, window, cx);
+    }
+    let drawn = source.and_then(|entry| {
+        let path = entry.path;
         // Decoded once at the physical size it is drawn at, by the shared
         // bounded thumbnail worker (cached on disk, never full size here).
         let scale = window.scale_factor();
@@ -750,7 +769,7 @@ fn image(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mu
     // (pictures with transparency keep their own shape).
     let shell = match drawn {
         Some(path) => shell.child(gpui::img(path).size_full().rounded(px(radius)).object_fit(gpui::ObjectFit::Cover)),
-        None => shell.bg(p.on_surface.with_alpha(PLACEHOLDER_ALPHA).hsla()),
+        None => shell.bg(soft),
     };
     clickable(shell, n, p, frame, window, cx)
 }
@@ -990,7 +1009,7 @@ mod tests {
             let nodes = vec![node("card", Kind::Card, "card", &[], vec![1, 2]), node("button", Kind::Button, "button", &[], Vec::new()), node("app", Kind::Icon, "", &[("panel", "click")], Vec::new())];
             let sink: Sink = Rc::new(|event, _, _| HEARD.with_borrow_mut(|h| h.push(event.action)));
             let context = RenderContext { surface: mandara_plugins::wasm::SurfaceKind::Bar, outlet: String::new(), instance: String::new(), width: 0.0, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() };
-            let frame = Frame { key: "test".into(), context, passive: sink.clone(), sink, images: Rc::new(|_, _| None), plugin: "test".into(), previews: false, emoji: None };
+            let frame = Frame { key: "test".into(), context, passive: sink.clone(), sink, images: Rc::new(|_, _| None), plugin: "test".into(), previews: false, camera: false, emoji: None };
             let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
             render(View { nodes, root: 0, focus: String::new() }, &palette, &frame, window, cx)
         }
@@ -1048,7 +1067,7 @@ mod tests {
             ];
             let sink: Sink = Rc::new(|_, _, _| {});
             let context = RenderContext { surface: mandara_plugins::wasm::SurfaceKind::Panel, outlet: String::new(), instance: String::new(), width: 0.0, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() };
-            let frame = Frame { key: "test".into(), context, passive: sink.clone(), sink, images: Rc::new(|_, _| None), plugin: "test".into(), previews: false, emoji: None };
+            let frame = Frame { key: "test".into(), context, passive: sink.clone(), sink, images: Rc::new(|_, _| None), plugin: "test".into(), previews: false, camera: false, emoji: None };
             let (list, area) = (nodes[3].clone(), frame.element_id(&nodes[6], 6));
             let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
             let drawn = render(View { nodes, root: 0, focus: String::new() }, &palette, &frame, window, cx);

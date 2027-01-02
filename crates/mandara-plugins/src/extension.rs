@@ -28,6 +28,7 @@ pub const API_LEVEL: u32 = 1;
 pub const FEATURES: &[&str] = &[
     "ui.layout", "ui.input", "ui.toggle", "ui.slider", "ui.choice", "ui.grid", "ui.scroll", "ui.list", "ui.image", "ui.canvas", "ui.keys", "launcher", "studio-tabs", "broker", "plugin-calls", "files.read", "net.binary", "net.images", "launcher.async", "studio.live-wallpaper", "settings", "studio-pages", "net.public-images", "net.large-bodies",
     "ui.pointer", "ui.item-panel", "ui.app-icon", "ui.window-preview", "ui.bar", "shell.control",
+    "ui.text-area", "ui.validation", "ui.image-fit", "files.pick", "screen.capture", "camera", "clipboard.image", "pictures",
 ];
 
 /// Features a plugin asks for that this host lacks.
@@ -49,6 +50,9 @@ pub const MAX_CHOICE_OPTIONS: usize = 32;
 pub const MAX_LIST_ROWS: u32 = 100_000;
 /// Largest request payload (JSON) a plugin may submit.
 pub const MAX_PAYLOAD_BYTES: usize = 16 * 1024;
+/// Largest payload of the requests that carry a file or a picture of the
+/// plugin's own ([`Capability::max_payload`]): 768 KiB as base64.
+pub const MAX_BULK_PAYLOAD_BYTES: usize = 1024 * 1024 + 1024;
 /// Largest reply payload delivered to a plugin (a larger one is an error,
 /// never cut). Room for the biggest download as JSON: 2 MiB of bytes as
 /// base64 (about 2.7 MiB), or 1 MiB of text with ordinary escapes (a text
@@ -73,6 +77,10 @@ pub const MAX_INBOX: usize = 32;
 /// Image handles one plugin instance may hold; the oldest is released
 /// when a new one is issued past it.
 pub const MAX_IMAGE_HANDLES: usize = 256;
+/// Pictures made for one plugin (a part of the screen, a camera's, its own)
+/// that are kept at once, and their bytes: past either the oldest goes.
+pub const MAX_PRIVATE_PICTURES: usize = 16;
+pub const MAX_PRIVATE_PICTURE_BYTES: u64 = 48 * 1024 * 1024;
 /// Most results one launcher query returns.
 pub const MAX_HITS: usize = 24;
 /// Most launcher providers, Studio tabs and served operations one plugin
@@ -114,6 +122,16 @@ pub enum Capability {
     Folders,
     /// `files.read`: read regular files in a separately granted `files.folders` scope.
     FilesRead,
+    /// `files.pick`: ask the person for a file, or where to save one, with
+    /// the desktop's own file dialog. It reads only what they chose there,
+    /// through handles.
+    FilesPick,
+    /// `screen.capture`: a picture of the part of the screen the person
+    /// drags over, each time after a click or key press in the plugin.
+    ScreenCapture,
+    /// `camera.use`: pictures and codes from a camera, only while the host
+    /// draws what it sees in the plugin's view.
+    Camera,
     /// `wallpaper.live`: play a project from a granted folder as a live
     /// wallpaper, with a renderer the host knows and starts itself.
     WallpaperLive,
@@ -140,6 +158,9 @@ pub enum Capability {
     ClipboardRead,
     /// `clipboard.write`: copy text.
     ClipboardWrite,
+    /// `clipboard.image`: the latest copied picture, only right after a click
+    /// or key press in the plugin.
+    ClipboardImage,
     /// `open.web`: open an https:// page in the browser, only right after a
     /// click or key press in the plugin.
     OpenWeb,
@@ -153,6 +174,9 @@ pub enum Capability {
     /// `timers`: wake up later or every so often (no grant needed; the
     /// plugin's own time).
     Timers,
+    /// `pictures`: read the codes in, the pixels of and make pictures (no
+    /// grant needed: only ones the person handed over, or its own).
+    Pictures,
     /// `launcher.global`: see every launcher search (plain searches, not
     /// only ones typed after its prefix) and add results to them.
     LauncherGlobal,
@@ -189,6 +213,9 @@ impl Capability {
             "wallpaper.set" => Self::WallpaperSet,
             "files.folders" => Self::Folders,
             "files.read" => Self::FilesRead,
+            "files.pick" => Self::FilesPick,
+            "screen.capture" => Self::ScreenCapture,
+            "camera.use" => Self::Camera,
             "wallpaper.live" => Self::WallpaperLive,
             "notifications.send" => Self::Notify,
             "windows.read" => Self::WindowsRead,
@@ -199,11 +226,13 @@ impl Capability {
             "system.read" => Self::SystemRead,
             "clipboard.read" => Self::ClipboardRead,
             "clipboard.write" => Self::ClipboardWrite,
+            "clipboard.image" => Self::ClipboardImage,
             "open.web" => Self::OpenWeb,
             "osd.show" => Self::Osd,
             "theme.control" => Self::ThemeControl,
             "events" => Self::Events,
             "timers" => Self::Timers,
+            "pictures" => Self::Pictures,
             "launcher.global" => Self::LauncherGlobal,
             "net.images" => Self::NetImages,
             _ => {
@@ -231,7 +260,7 @@ impl Capability {
     /// Whether the person must grant it in Studio. `commands` keeps its
     /// v0.1 meaning: declared means allowed.
     pub fn needs_grant(&self) -> bool {
-        !matches!(self, Self::Commands | Self::Timers)
+        !matches!(self, Self::Commands | Self::Timers | Self::Pictures)
     }
 
     /// Operations that only go ahead right after a click, key press, typed
@@ -239,7 +268,15 @@ impl Capability {
     /// a plugin can't do them on its own in the background. The shell's
     /// commands decide it one by one ([`crate::shell_control::check`]).
     pub fn needs_activation(&self, operation: &str) -> bool {
-        matches!((self, operation), (Self::ClipboardRead, "text") | (Self::OpenWeb, "open") | (Self::WallpaperSet, "apply") | (Self::WallpaperLive, "render") | (Self::WindowsControl, "close") | (Self::Folders, "choose") | (Self::Settings(_), "set"))
+        matches!((self, operation), (Self::ClipboardRead, "text") | (Self::OpenWeb, "open") | (Self::WallpaperSet, "apply") | (Self::WallpaperLive, "render") | (Self::WindowsControl, "close") | (Self::Folders, "choose") | (Self::Settings(_), "set") | (Self::FilesPick, "open" | "save") | (Self::ScreenCapture, "region") | (Self::Camera, "start") | (Self::ClipboardImage, "picture"))
+    }
+
+    /// Most bytes a request with this capability and operation may carry.
+    pub fn max_payload(&self, operation: &str) -> usize {
+        match (self, operation) {
+            (Self::FilesPick, "save") | (Self::Pictures, "make") => MAX_BULK_PAYLOAD_BYTES,
+            _ => MAX_PAYLOAD_BYTES,
+        }
     }
 
     /// The operations a request with this capability may name.
@@ -252,6 +289,9 @@ impl Capability {
             Self::WallpaperSet => &["apply"],
             Self::Folders => &["folders", "list", "projects", "choose"],
             Self::FilesRead => &["entries", "read"],
+            Self::FilesPick => &["open", "read", "save"],
+            Self::ScreenCapture => &["region"],
+            Self::Camera => &["cameras", "start", "stop", "status", "picture", "scan"],
             Self::WallpaperLive => &["status", "render", "stop"],
             Self::Notify => &["send"],
             Self::WindowsRead => &["list", "active"],
@@ -262,12 +302,14 @@ impl Capability {
             Self::WorkspacesControl => &["view"],
             Self::SystemRead => &["resources", "power"],
             Self::ClipboardRead => &["text"],
-            Self::ClipboardWrite => &["text"],
+            Self::ClipboardWrite => &["text", "picture"],
+            Self::ClipboardImage => &["picture"],
             Self::OpenWeb => &["open"],
             Self::Osd => &["show"],
             Self::ThemeControl => &["mode"],
             Self::Events => &["subscribe"],
             Self::Timers => &["after", "every"],
+            Self::Pictures => &["codes", "pixels", "make"],
             // Not a broker service: it lets global [[launcher]] providers see
             // plain searches.
             Self::LauncherGlobal => &[],
@@ -290,6 +332,9 @@ impl Capability {
             Self::WallpaperSet => tk("Change the wallpaper"),
             Self::Folders => tk("See the pictures and projects in folders you choose for it"),
             Self::FilesRead => tk("Read files inside folders you choose for it"),
+            Self::FilesPick => tk("Ask you for a file or where to save one (it sees only what you choose)"),
+            Self::ScreenCapture => tk("Get a picture of the part of the screen you select, when you use it"),
+            Self::Camera => tk("Use your camera, when you use it and only while it shows what the camera sees"),
             Self::WallpaperLive => tk("Play live wallpapers from folders you choose for it, with a renderer installed on your computer"),
             Self::Notify => tk("Send notifications"),
             Self::WindowsRead => tk("See your open windows"),
@@ -299,12 +344,14 @@ impl Capability {
             Self::WorkspacesControl => tk("Switch workspaces"),
             Self::SystemRead => tk("See processor, memory and battery use"),
             Self::ClipboardRead => tk("Read the text you copied, when you use it"),
-            Self::ClipboardWrite => tk("Copy text"),
+            Self::ClipboardWrite => tk("Copy text and pictures"),
+            Self::ClipboardImage => tk("See the picture you copied, when you use it"),
             Self::OpenWeb => tk("Open web pages in your browser, when you use it"),
             Self::Osd => tk("Show on-screen displays"),
             Self::ThemeControl => tk("Switch between light and dark"),
             Self::Events => tk("Hear about desktop changes"),
             Self::Timers => tk("Wake up on a timer"),
+            Self::Pictures => tk("Read codes and colors in pictures you give it"),
             Self::LauncherGlobal => tk("See everything you search for in the launcher"),
             Self::Net(_) => tk("Connect to {host}"),
             Self::NetImages => tk("Load pictures from any public website (those sites see which pictures it asks for)"),
@@ -332,18 +379,21 @@ impl Capability {
             Self::Commands => "terminal",
             Self::MediaRead | Self::MediaControl => "music",
             Self::WallpaperRead | Self::WallpaperSet => "image",
-            Self::Folders | Self::FilesRead => "folder",
+            Self::Folders | Self::FilesRead | Self::FilesPick => "folder",
+            Self::ScreenCapture => "crop",
+            Self::Camera => "camera",
             Self::WallpaperLive => "play",
             Self::Notify => "bell",
             Self::WindowsRead | Self::WindowsControl | Self::WindowsPreview => "window",
             Self::WorkspacesRead | Self::WorkspacesControl => "grid",
             Self::SystemRead => "cpu",
-            Self::ClipboardRead | Self::ClipboardWrite => "clipboard",
+            Self::ClipboardRead | Self::ClipboardWrite | Self::ClipboardImage => "clipboard",
             Self::OpenWeb => "external",
             Self::Osd => "info",
             Self::ThemeControl => "sun",
             Self::Events => "zap",
             Self::Timers => "timer",
+            Self::Pictures => "image",
             Self::LauncherGlobal => "search",
             Self::Net(_) => "globe",
             Self::NetImages => "image",
@@ -369,6 +419,9 @@ impl fmt::Display for Capability {
             Self::WallpaperSet => f.write_str("wallpaper.set"),
             Self::Folders => f.write_str("files.folders"),
             Self::FilesRead => f.write_str("files.read"),
+            Self::FilesPick => f.write_str("files.pick"),
+            Self::ScreenCapture => f.write_str("screen.capture"),
+            Self::Camera => f.write_str("camera.use"),
             Self::WallpaperLive => f.write_str("wallpaper.live"),
             Self::Notify => f.write_str("notifications.send"),
             Self::WindowsRead => f.write_str("windows.read"),
@@ -379,11 +432,13 @@ impl fmt::Display for Capability {
             Self::SystemRead => f.write_str("system.read"),
             Self::ClipboardRead => f.write_str("clipboard.read"),
             Self::ClipboardWrite => f.write_str("clipboard.write"),
+            Self::ClipboardImage => f.write_str("clipboard.image"),
             Self::OpenWeb => f.write_str("open.web"),
             Self::Osd => f.write_str("osd.show"),
             Self::ThemeControl => f.write_str("theme.control"),
             Self::Events => f.write_str("events"),
             Self::Timers => f.write_str("timers"),
+            Self::Pictures => f.write_str("pictures"),
             Self::LauncherGlobal => f.write_str("launcher.global"),
             Self::Net(host) => write!(f, "net:{host}"),
             Self::NetImages => f.write_str("net.images"),
@@ -887,7 +942,7 @@ mod tests {
 
     #[test]
     fn capabilities_round_trip_and_reject_wide_authority() {
-        for s in ["commands", "media.read", "media.control", "wallpaper.read", "wallpaper.set", "files.folders", "wallpaper.live", "notifications.send", "windows.read", "windows.control", "windows.preview", "workspaces.read", "workspaces.control", "system.read", "clipboard.read", "clipboard.write", "open.web", "osd.show", "theme.control", "events", "timers", "launcher.global", "net:api.example.com", "plugins.call:moon-phase", "net.images", "settings:/style", "settings:/bar/height"] {
+        for s in ["commands", "media.read", "media.control", "wallpaper.read", "wallpaper.set", "files.folders", "wallpaper.live", "notifications.send", "windows.read", "windows.control", "windows.preview", "workspaces.read", "workspaces.control", "system.read", "clipboard.read", "clipboard.write", "clipboard.image", "files.pick", "screen.capture", "camera.use", "pictures", "open.web", "osd.show", "theme.control", "events", "timers", "launcher.global", "net:api.example.com", "plugins.call:moon-phase", "net.images", "settings:/style", "settings:/bar/height"] {
             assert_eq!(Capability::parse(s).unwrap().to_string(), s);
         }
         for bad in ["net:*", "net:*.example.com", "net:https://example.com", "net:example.com:443", "net:example.com/path", "net:localhost", "net:192.168.1.1", "net:printer.local", "net:example", "plugins.call:Bad Id", "files", "media", "", "settings:", "settings:/", "settings:/plugins", "settings:/hooks", "settings:/compositor/keybinds", "settings:/wallpaper/directory", "settings:/apps/terminal", "settings:/launcher/commands", "net.images:x", "net:*.images"] {

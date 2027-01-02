@@ -968,5 +968,13 @@
     "motif": "keys",
     "angle": -5,
     "panel": null
+  },
+  {
+    "id": "code-scanner",
+    "name": "Code scanner",
+    "palette": "twilight",
+    "motif": "capture",
+    "angle": 5,
+    "panel": null
   }
 ]

@@ -633,7 +633,7 @@ fn decode_thumb(path: PathBuf, w: u32, h: u32) -> Option<Arc<RenderImage>> {
     limits.max_alloc = Some(DECODE_MAX_ALLOC);
     reader.limits(limits);
     let picture = reader.decode().ok()?;
-    let rgba = picture.resize_to_fill(w, h, image::imageops::FilterType::Triangle).into_rgba8();
+    let rgba = mandara_services::fit::fill(&picture, w, h, image::imageops::FilterType::Triangle).into_rgba8();
     drop(picture);
     Some(rendered.finish(rgba))
 }

@@ -92,8 +92,9 @@ interface ui {
         spacer,
         /// A thin rule between groups.
         divider,
-        /// A one-line text field: `text` is its value, `hint` its
-        /// placeholder; sends `text` while typing and `submit` on Enter.
+        /// A text field: `text` is its value, `hint` its placeholder;
+        /// sends `text` while typing and `submit` on Enter. One line,
+        /// unless its `options` say otherwise.
         input,
         /// A switch: on when `value` >= 0.5; sends `checked`.
         toggle,
@@ -107,7 +108,9 @@ interface ui {
         /// parent unless `style.width` is set.
         choice,
         /// An image from a host-issued handle (`image`), drawn at
-        /// `style.width` x `style.height`; `hint` is its description.
+        /// `style.width` x `style.height`; `hint` is its description. It
+        /// fills that, or is shown whole with the option `fit` =
+        /// `contain` (feature `ui.image-fit`).
         image,
         /// Simple vector marks (`marks`) in a `style.width` x
         /// `style.height` box: shapes, bars and lines for charts.
@@ -198,7 +201,8 @@ interface ui {
         id: string,
         kind: kind,
         /// Its text; an icon's name or `app:<app id>`; on an image with no
-        /// handle, `window:<window id>` (needs `windows.preview`).
+        /// handle, `window:<window id>` (needs `windows.preview`) or
+        /// `camera:` (what `camera.use` sees, in a panel or the sidebar).
         text: string,
         /// Placeholder, tooltip or image description.
         hint: string,
@@ -217,6 +221,9 @@ interface ui {
         /// `secondary`, `middle` or `scroll` with the action to send, or
         /// `panel` with the gesture that opens your panel there (features
         /// `ui.pointer`, `ui.item-panel` and, for `scroll`, `ui.bar`).
+        /// An input's (features `ui.text-area` and `ui.validation`):
+        /// `lines`, `max-lines`, `enter` = `submit`, `limit`,
+        /// `max-length`, `counter`, `error` and `helper`.
         options: list<option-item>,
         /// An image handle from the broker (0 = none).
         image: u64,
@@ -295,7 +302,8 @@ interface broker {
     /// "wallpaper.set", "net:api.example.com", "net.images",
     /// "settings:/style", "shell.control:audio", …): the plugin must declare it in plugin.toml
     /// and the person must have granted it. `payload` is a JSON object of
-    /// at most 16 KiB; a reply is at most 4 MiB.
+    /// at most 16 KiB (1 MiB where it carries a file or picture of yours:
+    /// `files.pick` `save`, `pictures` `make`); a reply is at most 4 MiB.
     record request { capability: string, operation: string, payload: string }
 
     /// Queues a request and returns its id at once; never waits. The
@@ -303,7 +311,8 @@ interface broker {
     /// capability isn't declared, granted or known, the payload is too
     /// large, too many requests are already waiting, or the operation needs
     /// a user gesture (reading the clipboard, opening a page, setting a
-    /// wallpaper, closing a window, changing a setting, the shell commands
+    /// wallpaper, closing a window, changing a setting, a file dialog, the
+    /// screen, the camera, the copied picture, the shell commands
     /// that ask for one) and the plugin isn't handling a click, key press,
     /// typed text, launcher choice or command right now.
     submit: func(request: request) -> result<u64, string>;

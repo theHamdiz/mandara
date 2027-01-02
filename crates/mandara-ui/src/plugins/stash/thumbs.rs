@@ -252,7 +252,7 @@ pub(crate) fn decode_in(path: &Path, key: Key, thumb_dir: Option<&Path>) -> Opti
     }
     let picture = decode_bounded(path)?;
     let rgba = if key.cover {
-        picture.resize_to_fill(key.w.max(1), key.h.max(1), image::imageops::FilterType::Triangle).into_rgba8()
+        mandara_services::fit::fill(&picture, key.w.max(1), key.h.max(1), image::imageops::FilterType::Triangle).into_rgba8()
     } else {
         picture.resize(key.w.max(1), key.h.max(1), image::imageops::FilterType::Triangle).into_rgba8()
     };

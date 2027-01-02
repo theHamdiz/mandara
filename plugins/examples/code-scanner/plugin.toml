@@ -1,0 +1,25 @@
+id = "code-scanner"
+name = "Code scanner"
+description = "Reads QR codes from your screen, a picture or the camera, and makes them from text"
+author = "Mandara examples"
+version = "0.1.0"
+zone = "right"
+entry = "plugin.wasm"
+# What the person hands it, one permission each. None of them lets it look
+# around by itself: each opens something the person answers, or shows what
+# the camera sees. (`pictures` needs no permission of theirs.)
+permissions = ["screen.capture", "files.pick", "camera.use", "clipboard.image", "clipboard.write", "open.web", "pictures"]
+repository = "https://github.com/theHamdiz/mandara"
+support = "https://github.com/theHamdiz/mandara/issues"
+
+[i18n.ar]
+name = "قارئ الرموز"
+description = "يقرأ رموز QR من شاشتك أو من صورة أو من الكاميرا، ويصنعها من النص"
+
+[i18n.es]
+name = "Lector de códigos"
+description = "Lee códigos QR de la pantalla, de una imagen o de la cámara, y los crea a partir de texto"
+
+[panel]
+width = 360
+height = 480

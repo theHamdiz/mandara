@@ -33,6 +33,7 @@ use mandara_plugins::extension::Access;
 use mandara_plugins::wasm::{Activation, EventValue, PluginEvent, RenderContext, SurfaceKind};
 
 mod brokers;
+pub(crate) use brokers::camera_picture;
 mod reload;
 pub(crate) mod launcher_updates;
 pub use reload::Reload as ReloadState;
@@ -403,7 +404,7 @@ pub(crate) fn images_for(id: Rc<str>) -> plugin_view::Images {
         let plugin = loaded(&id)?;
         let guard = plugin.borrow();
         // A project handle names a folder, not a picture.
-        guard.as_ref()?.image(handle).filter(|e| e.origin.is_picture()).map(|e| e.path.clone())
+        guard.as_ref()?.image(handle).filter(|e| e.origin.is_picture()).cloned()
     })
 }
 
@@ -485,7 +486,7 @@ fn shown_outside_sidebar(id: &str, cx: &App) -> bool {
 /// The sidebar closed: a plugin only its card showed is unloaded (its
 /// WebAssembly memory goes back), and loads again when the card next shows.
 fn release_card(id: &str, cx: &mut App) {
-    if shown_outside_sidebar(id, cx) || !LOADED.with(|l| l.borrow().contains_key(id)) {
+    if brokers::waits(id) || shown_outside_sidebar(id, cx) || !LOADED.with(|l| l.borrow().contains_key(id)) {
         return;
     }
     // A click handler may still hold the instance for a moment; the last
@@ -678,8 +679,11 @@ fn refresh_on(surface: SurfaceKind, every: Duration) -> Duration {
 /// The frame an extension view of `d` draws in.
 fn frame_for(d: &Discovered, context: RenderContext, key: SharedString, cx: &App) -> Frame {
     let id: Rc<str> = Rc::from(d.id.as_str());
-    let previews = loaded(&d.id).is_some_and(|p| p.borrow().as_ref().is_some_and(|p| p.access().allows(&mandara_plugins::extension::Capability::WindowsPreview)));
-    Frame { key, context, sink: sink_for(id.clone()), passive: sink(id.clone(), Activation::Automatic), previews, plugin: id.clone(), images: images_for(id), emoji: cx.try_global::<crate::fonts::Fonts>().and_then(|f| f.emoji.clone()) }
+    let allows = |capability| loaded(&d.id).is_some_and(|p| p.borrow().as_ref().is_some_and(|p| p.access().allows(&capability)));
+    let previews = allows(mandara_plugins::extension::Capability::WindowsPreview);
+    // Where the person looks when they start it, and closes it again.
+    let camera = matches!(context.surface, SurfaceKind::Panel | SurfaceKind::Sidebar) && allows(mandara_plugins::extension::Capability::Camera);
+    Frame { key, context, sink: sink_for(id.clone()), passive: sink(id.clone(), Activation::Automatic), previews, camera, plugin: id.clone(), images: images_for(id), emoji: cx.try_global::<crate::fonts::Fonts>().and_then(|f| f.emoji.clone()) }
 }
 
 /// Plugin `d`'s view for `context`, drawn; `None` when it has none there.
@@ -748,7 +752,9 @@ impl PanelRoom {
             if self.size.get() != self.declared {
                 self.size.set(self.declared);
             }
-            return div().flex_1().min_h(px(0.0)).child(el).into_any_element();
+            // What doesn't fit (a field that grew, a long error) scrolls
+            // rather than running over the line under it.
+            return div().id("plugin-panel").flex_1().min_h(px(0.0)).overflow_y_scroll().track_scroll(&self.scroll).child(el).into_any_element();
         }
         let (size, declared) = (self.size.clone(), self.declared);
         let measure = gpui::canvas(
@@ -1279,8 +1285,9 @@ fn query_provider(p: &PluginProvider, query: &str, limit: usize, cx: &App) -> Ve
     hits.into_iter()
         .map(|h| {
             let lead = match (h.image != 0).then(|| images(h.image, cx)).flatten() {
-                Some(path) => Lead::Picture(path),
-                None => Lead::Icon(crate::icons::ICON_NAMES.iter().find(|x| **x == h.icon).copied().unwrap_or(p.icon)),
+                // (The launcher's pictures come from the cache on disk.)
+                Some(entry) if entry.origin.is_cached() => Lead::Picture(entry.path),
+                _ => Lead::Icon(crate::icons::ICON_NAMES.iter().find(|x| **x == h.icon).copied().unwrap_or(p.icon)),
             };
             Hit {
                 provider: "plugin",
@@ -1366,6 +1373,7 @@ fn first_report(dir: &std::path::Path) -> bool {
 /// Registers every discovered plugin. Development plugins start enabled;
 /// installed and system ones are opt-in (Studio → Plugins).
 pub fn register(r: &mut PluginRegistry) {
+    mandara_services::plugin_pictures::sweep();
     for (d, print) in scan() {
         if displaced(r, &d) {
             continue;

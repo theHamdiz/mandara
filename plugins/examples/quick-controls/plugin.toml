@@ -2,7 +2,7 @@ id = "quick-controls"
 name = "Quick controls"
 description = "Volume on any bar, with night light, do not disturb and restart in its panel"
 author = "Mandara examples"
-version = "0.2.0"
+version = "0.2.1"
 zone = "right"
 entry = "plugin.wasm"
 # One permission for each part of the shell it controls. The person grants

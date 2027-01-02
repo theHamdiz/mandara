@@ -90,6 +90,21 @@ pub fn look(design: InputDesign, focused: bool, palette: &MandaraPalette) -> Loo
     }
 }
 
+/// The colour of a refused field's edge, label and message.
+pub fn invalid_ink(palette: &MandaraPalette) -> Color {
+    crate::plugins::panel_fx::readable(palette.urgent_coral, palette)
+}
+
+/// [`look`] of a field whose text was refused: its edge in the error colour,
+/// as thick as the focus would draw it, at rest too.
+pub fn invalid_look(design: InputDesign, focused: bool, palette: &MandaraPalette) -> Look {
+    let t = match design {
+        InputDesign::Pill | InputDesign::Inset => if focused { RING_PX } else { EDGE_PX.0 },
+        _ => if focused { EDGE_PX.1 } else { EDGE_PX.0 },
+    };
+    Look { edge: Some((invalid_ink(palette), t)), ..look(design, focused, palette) }
+}
+
 /// The inset well's inner shade along its top edge (and its focus ring
 /// outside it, `edge`), as SDF shadows that follow its corners.
 pub fn inset_shadows(edge: Option<(Color, f32)>, palette: &MandaraPalette) -> Vec<BoxShadow> {
@@ -109,7 +124,16 @@ pub fn dress<E: Styled + ParentElement + FluentBuilder>(el: E, design: InputDesi
 /// once it is focused or holds text): it sits in a gap cut into the top
 /// edge, so it reads on any background.
 pub fn dress_labelled<E: Styled + ParentElement + FluentBuilder>(el: E, design: InputDesign, focused: bool, multiline: bool, label: Option<SharedString>, palette: &MandaraPalette) -> E {
-    let l = look(design, focused, palette);
+    let ink = if focused { palette.primary } else { palette.on_surface_variant };
+    dress_as(el, design, look(design, focused, palette), multiline, label.map(|l| (l, ink)), palette)
+}
+
+/// [`dress_labelled`] for a field whose text was refused.
+pub fn dress_invalid<E: Styled + ParentElement + FluentBuilder>(el: E, design: InputDesign, focused: bool, multiline: bool, label: Option<SharedString>, palette: &MandaraPalette) -> E {
+    dress_as(el, design, invalid_look(design, focused, palette), multiline, label.map(|l| (l, invalid_ink(palette))), palette)
+}
+
+fn dress_as<E: Styled + ParentElement + FluentBuilder>(el: E, design: InputDesign, l: Look, multiline: bool, label: Option<(SharedString, Color)>, palette: &MandaraPalette) -> E {
     let r = crate::style::radius(FIELD_RADIUS_PX);
     let el = el.when_some(l.fill, |el, c| el.bg(c.hsla()));
     match design {
@@ -123,7 +147,7 @@ pub fn dress_labelled<E: Styled + ParentElement + FluentBuilder>(el: E, design: 
             // Where the label sits along the top edge, found as it lays out
             // (prepaint runs before any paint), so the edge leaves it a gap.
             let notch: Rc<Cell<Option<(Pixels, Pixels)>>> = Rc::new(Cell::new(None));
-            let label = label.map(|text| floating_label(text, focused, notch.clone(), palette));
+            let label = label.map(|(text, ink)| floating_label(text, ink, notch.clone()));
             el.rounded(px(r)).children(label).child(notched_ring(ink, t, r, notch))
         }
         InputDesign::Pill => {
@@ -192,7 +216,7 @@ pub fn embed(field: &gpui::Entity<crate::text_field::TextField>, cx: &mut gpui::
 /// The outlined design's floating label: `text` straddling the top edge,
 /// recording its span in `notch` for [`notched_ring`] (no patch behind it:
 /// the edge itself stops short of the label).
-fn floating_label(text: SharedString, focused: bool, notch: Rc<Cell<Option<(Pixels, Pixels)>>>, palette: &MandaraPalette) -> impl IntoElement {
+fn floating_label(text: SharedString, ink: Color, notch: Rc<Cell<Option<(Pixels, Pixels)>>>) -> impl IntoElement {
     let half = LABEL_PX * LABEL_LEADING / 2.0;
     div()
         .absolute()
@@ -202,7 +226,7 @@ fn floating_label(text: SharedString, focused: bool, notch: Rc<Cell<Option<(Pixe
         .text_size(px(LABEL_PX))
         .line_height(px(2.0 * half))
         .whitespace_nowrap()
-        .text_color(if focused { palette.primary.hsla() } else { palette.on_surface_variant.hsla() })
+        .text_color(ink.hsla())
         .child(text)
         .child(canvas(move |bounds, _, _| notch.set(Some((bounds.left(), bounds.right()))), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
 }
@@ -296,6 +320,21 @@ mod tests {
         // The resting edge stands off the field's container.
         let filled = look(InputDesign::Filled, false, &p);
         assert_ne!(filled.fill, Some(filled.edge.unwrap().0));
+    }
+
+    /// A refused field stands out in every design, focused or not, and
+    /// keeps its own container.
+    #[test]
+    fn a_refused_field_has_an_edge_in_every_design() {
+        for dark in [false, true] {
+            let p = mandara_theme::engine::default_palette(dark);
+            for design in [InputDesign::Classic, InputDesign::Filled, InputDesign::Outlined, InputDesign::Pill, InputDesign::Underline, InputDesign::Inset] {
+                let (rest, focus) = (invalid_look(design, false, &p), invalid_look(design, true, &p));
+                assert_eq!(rest.edge.unwrap().0, invalid_ink(&p), "{design:?}");
+                assert!(rest.edge.unwrap().1 < focus.edge.unwrap().1, "{design:?}");
+                assert_eq!(rest.fill, look(design, false, &p).fill, "{design:?}");
+            }
+        }
     }
 
     /// The edge is painted through three rectangles that leave exactly the

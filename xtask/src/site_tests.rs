@@ -106,6 +106,7 @@ fn language_models_get_every_guide_at_an_address_that_exists() {
     let mut code = vec!["crates/mandara-plugins/wit/plugin.wit".to_string(), format!("{example}/plugin.toml"), format!("{example}/Cargo.toml")];
     let files = std::fs::read_dir(crate::root().join(example).join("src")).unwrap();
     code.extend(files.map(|f| format!("{example}/src/{}", f.unwrap().file_name().to_string_lossy())));
+    code.extend(["plugin.toml", "Cargo.toml", "src/lib.rs"].map(|file| format!("plugins/examples/code-scanner/{file}")));
     for source in code {
         assert!(full.contains(&format!("{{% include_relative {source} %}}")), "llms-full.txt: {source}");
         let text = read(&source);

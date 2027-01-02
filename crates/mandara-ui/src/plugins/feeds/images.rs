@@ -209,7 +209,7 @@ fn load(url: &str, w: u32, h: u32, fit: Fit) -> Option<Arc<RenderImage>> {
     let picture = decode(&bytes)?;
     drop(bytes);
     let rgba = match fit {
-        Fit::Fill => picture.resize_to_fill(w, h, image::imageops::FilterType::Triangle).into_rgba8(),
+        Fit::Fill => mandara_services::fit::fill(&picture, w, h, image::imageops::FilterType::Triangle).into_rgba8(),
         Fit::Contain if picture.width() > w || picture.height() > h => picture.resize(w, h, image::imageops::FilterType::Triangle).into_rgba8(),
         Fit::Contain => picture.into_rgba8(),
     };
