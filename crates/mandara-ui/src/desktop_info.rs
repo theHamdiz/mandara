@@ -26,6 +26,9 @@ struct Machine {
 struct MachineCache {
     machine: Option<Machine>,
     loading: bool,
+    /// Who waits for the facts being read. One reading serves them all: a
+    /// disk that hangs holds up one worker, however often it is asked.
+    waiting: Vec<async_channel::Sender<Facts>>,
 }
 impl Global for MachineCache {}
 
@@ -233,6 +236,20 @@ pub struct Facts {
 
 /// The facts as they are now, gathered off the UI thread.
 pub fn facts(cx: &mut App) -> gpui::Task<Facts> {
+    let (send, receive) = async_channel::bounded(1);
+    let waiting = &mut cx.default_global::<MachineCache>().waiting;
+    let reading = !waiting.is_empty();
+    // (The first stays: it stands for the reading.)
+    let mut first = true;
+    waiting.retain(|w| std::mem::take(&mut first) || !w.is_closed());
+    waiting.push(send);
+    if !reading {
+        read_facts(cx);
+    }
+    cx.background_executor().spawn(async move { receive.recv().await.unwrap_or_default() })
+}
+
+fn read_facts(cx: &mut App) {
     let known = cx.try_global::<MachineCache>().and_then(|c| c.machine.clone());
     let desktop = crate::hub::try_hub(cx).and_then(|h| h.read(cx).compositor.as_ref().map(|c| format!("{:?}", c.kind()))).unwrap_or_default();
     let (screen, screen_full) = cx.try_global::<crate::overlays::Outputs>().map(|o| screens(&o.0)).unwrap_or_default();
@@ -269,16 +286,16 @@ pub fn facts(cx: &mut App) -> gpui::Task<Facts> {
     cx.spawn(async move |cx| {
         let (machine, facts) = found.await;
         cx.update(|cx| {
-            if !cx.has_global::<MachineCache>() {
-                cx.set_global(MachineCache::default());
-            }
-            let cache = cx.global_mut::<MachineCache>();
+            let cache = cx.default_global::<MachineCache>();
             if cache.machine.is_none() {
                 cache.machine = Some(machine);
             }
+            for waiting in cache.waiting.drain(..) {
+                let _ = waiting.try_send(facts.clone());
+            }
         });
-        facts
     })
+    .detach();
 }
 
 const DEMO_PACKAGES: (&str, usize) = ("pacman", 1184);

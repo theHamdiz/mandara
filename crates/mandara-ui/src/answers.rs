@@ -488,7 +488,7 @@ fn converted(value: f64, a: &'static Unit, b: &'static Unit) -> Option<Answer> {
         .iter()
         .filter(|u| u.of == a.of && u.symbol != a.symbol && u.symbol != b.symbol)
         .map(|u| (convert(value, a, u), u))
-        .filter(|(v, _)| a.of == Of::Temperature || (0.01..100_000.0).contains(&v.abs()))
+        .filter(|(v, _)| v.is_finite() && (a.of == Of::Temperature || (0.01..100_000.0).contains(&v.abs())))
         .collect();
     near.sort_by(|(x, _), (y, _)| fit(*x).total_cmp(&fit(*y)));
     near.truncate(ALSO_MAX);
@@ -553,6 +553,7 @@ mod tests {
         assert_eq!(value("8 mb to kb").as_deref(), Some("8000 KB"));
         assert_eq!(value("1 cal to J").as_deref(), Some("4.184 J"));
         assert_eq!(value("1e308 km to nm"), None, "more than can be written");
+        assert!(answer("1e308 C to K", false).unwrap().also.iter().all(|a| !a.contains("inf")));
         let also = answer("10 km to mi", false).unwrap().also;
         assert!(also.len() == ALSO_MAX && !also.iter().any(|a| a.ends_with("km") || a.ends_with("\u{a0}mi")), "{also:?}");
     }

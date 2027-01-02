@@ -7,8 +7,7 @@ About → What's new shows it too.
 ## Unreleased
 
 The launcher answers you, learns how you search, and runs several actions behind
-one keyword. Buttons that appear under the pointer are made of glass too, in
-every panel and in Studio.
+one keyword.
 
 ### New
 
@@ -31,6 +30,11 @@ every panel and in Studio.
 - **`fetch` in the launcher.** `fetch`, `fastfetch` or `neofetch` shows your
   system with its logo, packages, processor, graphics, memory and disk, and stays
   as long as you need it. Enter copies it as text.
+
+## 0.90.1 — 2027-01-02
+
+Buttons that appear under the pointer are made of glass too, in every panel and
+in Studio.
 
 ### Fixed
 

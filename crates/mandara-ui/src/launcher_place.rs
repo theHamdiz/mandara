@@ -527,6 +527,8 @@ pub struct BeaconPlacement {
     /// The results card at its tallest: under the bar, as wide as the bar
     /// and its mode buttons together.
     pub card: Rect,
+    /// The free height from the card's top down to the dock or the lowest bar.
+    pub room: f32,
 }
 
 /// Solves the Beacon placement: the bar (and `modes` round buttons at its
@@ -611,12 +613,13 @@ pub fn beacon_with(
         (x0, x0 + bar_w + BEACON_GAP, BEACON_BAR_H + BEACON_GAP)
     };
     let card_y = y + BEACON_BAR_H + BEACON_GAP;
-    let card_h = max_card_h.min((sh - bottom_free - card_y).max(0.0));
+    let free = (sh - bottom_free - card_y).max(0.0);
     BeaconPlacement {
         bar: Rect::new(bar_x, y, bar_w, BEACON_BAR_H),
         first_mode: Rect::new(first_x, y, BEACON_BAR_H, BEACON_BAR_H),
         mode_step: step,
-        card: Rect::new(x0, card_y, total, card_h),
+        card: Rect::new(x0, card_y, total, max_card_h.min(free)),
+        room: free,
     }
 }
 
@@ -931,6 +934,7 @@ mod tests {
         assert!(near(p.first_mode.x, p.bar.right() + BEACON_GAP) && p.mode_step > 0.0);
         assert!(near(p.first_mode.x + 3.0 * p.mode_step + BEACON_BAR_H, p.bar.x + total), "the buttons end where the card does");
         assert!(near(p.card.x, p.bar.x) && near(p.card.w, total) && near(p.card.y, p.bar.bottom() + BEACON_GAP) && near(p.card.h, 640.0));
+        assert!(near(p.card.y + p.room, SCREEN.1 - SCREEN_MARGIN), "the room ends at the margin");
         // Right to left: buttons first (on the left), the bar after them.
         let r = beacon_with(&m, true, None, SCREEN, 680.0, 0.24, 640.0, 4, true, (0.0, 0.0), (0.0, 0.0));
         assert!(near(r.bar.right(), p.card.x + total) && near(r.first_mode.right() + BEACON_GAP, r.bar.x) && r.mode_step < 0.0);

@@ -933,8 +933,7 @@ impl LauncherView {
         let chips = grid && look.grid_categories && !self.categories.is_empty();
         let lead = super::launcher_answer::lead_h(&self.results).filter(|_| !grid);
         // An answer shows whole even when the card is set lower than that.
-        let below = (sh - place.card.y - crate::kit::tokens::LG).max(0.0);
-        let room = (place.card.h.max(lead.map_or(0.0, |h| h + card_pad() * 2.0 + hints_h).min(below)) - card_pad() * 2.0 - hints_h).max(row_h);
+        let room = (place.card.h.max(lead.map_or(0.0, |h| h + card_pad() * 2.0 + hints_h).min(place.room)) - card_pad() * 2.0 - hints_h).max(row_h);
         let inner_w = place.card.w - card_pad() * 2.0;
         let g = grid_geom(inner_w, look.grid_icon(), look.grid_columns);
         self.grid_cols = g.cols;
