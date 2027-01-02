@@ -102,7 +102,7 @@
     angles. A value on its own (`10 km`) turns into what it is usually
     compared with.
   - **Colors:** `#3a86ff`, `rgb(…)`, `hsl(…)`, `oklch(…)` and the others, each
-    written in every other notation beside a swatch.
+    written as hex, `rgb`, `hsl` and `oklch` beside a swatch.
   - **Numbers:** `0xff`, `0b1010`, `255 in hex`.
   - **Your system:** `fetch`, `fastfetch` or `neofetch` shows this computer
     (system, kernel, uptime, packages, shell, compositor, display, processor,

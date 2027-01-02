@@ -2114,9 +2114,12 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
         let fuzzy = rank(fuzzy(all.map(Candidate::Item), rest), rest)
             .into_iter()
             .filter(|i| !names.contains(&item_names(i).0));
-        lines.into_iter().chain(fuzzy).collect()
+        let system = crate::answers::wants_system(q).then(|| Item::System(ctx.system.clone()));
+        system.into_iter().chain(lines).chain(fuzzy).collect()
     } else if let Some(rest) = q.strip_prefix('/') {
-        slash_results(rest, index)
+        let found = slash_results(rest, index);
+        // (A command of the person's own goes first.)
+        if found.is_empty() && crate::answers::wants_system(q) { vec![Item::System(ctx.system.clone())] } else { found }
     } else if q.is_empty() {
         let (order, _, _) =
             launcher_ext::browse_order(apps, &ctx.pinned, &ctx.usage, ctx.recent_count);
@@ -2525,7 +2528,11 @@ fn with_results(
             let found = cx.background_executor().spawn(within(found, deadline));
             (words.to_string(), search, found)
         });
-    let system = crate::answers::wants_system(&query).then(|| crate::desktop_info::facts(cx));
+    let system = crate::answers::wants_system(&query).then(|| {
+        let facts = crate::desktop_info::facts(cx);
+        let deadline = cx.background_executor().timer(LAUNCHER_DATA_TIMEOUT);
+        cx.background_executor().spawn(within(facts, deadline))
+    });
     let mut requests = [
         usage,
         apps.as_ref().map(|request| request.ready()),
@@ -2578,11 +2585,18 @@ fn with_results(
             {
                 ctx.more_files = Some(launcher_ext::MoreFiles::new(words, found, Vec::new()));
             }
-            if let Some(system) = system {
-                ctx.system = Some(Arc::new(system.await));
-            }
+            let in_time = match system {
+                Some(system) => {
+                    ctx.system = system.await.map(Arc::new);
+                    ctx.system.is_some()
+                }
+                None => true,
+            };
             let output = cx.update(|cx| {
                 let cancelled = || t("Cancelled").to_string();
+                if !in_time {
+                    return Err(timed_out());
+                }
                 if let Some(request) = apps {
                     ctx.set_catalog(request.value().ok_or_else(cancelled)?, app_actions);
                 }

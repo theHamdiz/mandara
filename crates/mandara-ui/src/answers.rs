@@ -220,10 +220,11 @@ fn color(q: &str) -> Option<Answer> {
     let hex = if a == u8::MAX { format!("#{r:02x}{g:02x}{b:02x}") } else { format!("#{r:02x}{g:02x}{b:02x}{a:02x}") };
     let (h, s, l) = hsl(r, g, b);
     let mut out = Answer::new(Kind::Color, q, hex);
+    let alpha = if a == u8::MAX { String::new() } else { format!(" / {}", trimmed(format!("{:.3}", f32::from(a) / 255.0))) };
     out.also = vec![
-        format!("rgb({r} {g} {b})"),
-        format!("hsl({h:.0} {s:.0}% {l:.0}%)"),
-        format!("oklch({:.3} {:.3} {:.1})", color.lightness(), color.chroma(), if color.is_achromatic() { 0.0 } else { color.hue() }),
+        format!("rgb({r} {g} {b}{alpha})"),
+        format!("hsl({h:.0} {s:.0}% {l:.0}%{alpha})"),
+        format!("oklch({:.3} {:.3} {:.1}{alpha})", color.lightness(), color.chroma(), if color.is_achromatic() { 0.0 } else { color.hue() }),
     ];
     // Asked in hex, the answer is the next best known way to write it.
     if matches!(parsed.notation, "hex" | "hyprland") {
@@ -332,6 +333,7 @@ static UNITS: &[Unit] = &[
     unit(Of::Data, 1e6, "MB", &["megabyte", "megabytes"], "MiB"),
     unit(Of::Data, 1e9, "GB", &["gigabyte", "gigabytes"], "GiB"),
     unit(Of::Data, 1e12, "TB", &["terabyte", "terabytes"], "TiB"),
+    unit(Of::Data, 125.0, "Kbit", &["kilobit", "kilobits"], "KB"),
     unit(Of::Data, 125_000.0, "Mbit", &["megabit", "megabits"], "MB"),
     unit(Of::Data, 125_000_000.0, "Gbit", &["gigabit", "gigabits"], "GB"),
     unit(Of::Data, KIB, "KiB", &["kibibyte", "kibibytes"], "KB"),
@@ -347,7 +349,8 @@ static UNITS: &[Unit] = &[
     unit(Of::Time, 31_556_952.0, "yr", &["year", "years", "سنة"], ""),
     unit(Of::Energy, 1.0, "J", &["joule", "joules"], ""),
     unit(Of::Energy, 1000.0, "kJ", &["kilojoule", "kilojoules"], "kcal"),
-    unit(Of::Energy, 4184.0, "kcal", &["calorie", "calories", "kilocalorie", "kilocalories", "cal"], "kJ"),
+    unit(Of::Energy, 4.184, "cal", &["calorie", "calories"], "J"),
+    unit(Of::Energy, 4184.0, "kcal", &["kilocalorie", "kilocalories"], "kJ"),
     unit(Of::Energy, 3600.0, "Wh", &["watt hour", "watt hours"], ""),
     unit(Of::Energy, 3_600_000.0, "kWh", &["kilowatt hour", "kilowatt hours"], "kJ"),
     unit(Of::Power, 1.0, "W", &["watt", "watts"], ""),
@@ -382,12 +385,12 @@ fn units(q: &str) -> Option<Answer> {
     if let Some(found) = split(q).find_map(|(from, to)| {
         let (value, a) = measure(from)?;
         let b = find(to)?;
-        (a.of == b.of).then(|| converted(value, a, b))
+        if a.of == b.of { converted(value, a, b) } else { None }
     }) {
         return Some(found);
     }
     let (value, a) = measure(q).filter(|_| q.chars().next().is_some_and(|c| c.is_ascii_digit() || "-.(".contains(c)))?;
-    Some(converted(value, a, find(a.pair)?))
+    converted(value, a, find(a.pair)?)
 }
 
 /// `10 km`, `(2+3) kg`, `km` (one of it).
@@ -409,12 +412,20 @@ fn decimal(value: &str) -> String {
 }
 
 /// The unit called `name`: by its symbol as it is written (`MB` is not `Mb`),
-/// then by any name in any case.
+/// then by any name in any case. A small `b` after a capital is a bit.
 fn find(name: &str) -> Option<&'static Unit> {
     let name = name.trim();
     if name.is_empty() {
         return None;
     }
+    let name = match name {
+        "b" => "bit",
+        "Kb" => "Kbit",
+        "Mb" => "Mbit",
+        "Gb" => "Gbit",
+        "Tb" => return None,
+        other => other,
+    };
     let low = name.to_lowercase();
     let low = low.strip_prefix('°').filter(|rest| !rest.is_empty()).unwrap_or(&low);
     UNITS
@@ -434,8 +445,9 @@ fn written(value: f64, u: &Unit) -> String {
     format!("{}{}{}", measured(value), if tight { "" } else { "\u{a0}" }, u.symbol)
 }
 
-fn converted(value: f64, a: &'static Unit, b: &'static Unit) -> Answer {
-    let mut out = Answer::new(Kind::Units, written(value, a), written(convert(value, a, b), b));
+fn converted(value: f64, a: &'static Unit, b: &'static Unit) -> Option<Answer> {
+    let result = Some(convert(value, a, b)).filter(|v| v.is_finite())?;
+    let mut out = Answer::new(Kind::Units, written(value, a), written(result, b));
     // The same in units that suit its size.
     let mut near: Vec<(f64, &Unit)> = UNITS
         .iter()
@@ -446,7 +458,7 @@ fn converted(value: f64, a: &'static Unit, b: &'static Unit) -> Answer {
     near.sort_by(|(x, _), (y, _)| fit(*x).total_cmp(&fit(*y)));
     near.truncate(ALSO_MAX);
     out.also = near.into_iter().map(|(v, u)| written(v, u)).collect();
-    out
+    Some(out)
 }
 
 /// How far `v` is from a size that is easy to read (about ten).
@@ -502,6 +514,10 @@ mod tests {
         assert_eq!(value("١٠ كم إلى ميل").as_deref(), Some("6.21371 mi"));
         assert_eq!(value("mile to km").as_deref(), Some("1.60934 km"));
         assert_eq!(value("10 km to kg"), None, "not the same kind");
+        assert_eq!(value("8 Mb to MB").as_deref(), Some("1 MB"));
+        assert_eq!(value("8 mb to kb").as_deref(), Some("8000 KB"));
+        assert_eq!(value("1 cal to J").as_deref(), Some("4.184 J"));
+        assert_eq!(value("1e308 km to nm"), None, "more than can be written");
         let also = answer("10 km to mi", false).unwrap().also;
         assert!(also.len() == ALSO_MAX && !also.iter().any(|a| a.ends_with("km") || a.ends_with("\u{a0}mi")), "{also:?}");
     }
@@ -532,6 +548,9 @@ mod tests {
         assert_eq!(a.also[..2], ["#3a86ff".to_string(), "hsl(217 100% 61%)".to_string()]);
         assert!(a.also[2].starts_with("oklch(0.6") && a.swatch.is_some());
         assert_eq!(value("rgb(58, 134, 255)").as_deref(), Some("#3a86ff"));
+        let clear = answer("#ff000080", false).unwrap();
+        assert_eq!(clear.value, "rgb(255 0 0 / 0.502)");
+        assert!(clear.also[1..].iter().all(|a| a.ends_with(" / 0.502)")), "{:?}", clear.also);
     }
 
     #[test]
