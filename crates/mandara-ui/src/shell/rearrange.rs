@@ -649,11 +649,11 @@ impl ShellView {
             let kept = self.shapes.borrow();
             for leg in &plan.legs {
                 let plate = leg.plate();
-                let (Some(rider), true) = (leg.riders.first(), plate.alpha > HIDDEN_EPSILON) else { continue };
+                let alpha = plate.alpha * if leg.fate == Fate::Moves { 1.0 } else { leg.presence() };
+                let (Some(rider), true) = (leg.riders.first(), alpha > HIDDEN_EPSILON) else { continue };
                 let from = coat(&f.shapes, &f.old, rider.old);
                 let to = coat(&now, &f.new, rider.new).or_else(|| coat(&kept, &f.new, rider.new));
                 let (Some(from), Some(to)) = (from.or(to), to.or(from)) else { continue };
-                let alpha = plate.alpha * if leg.fate == Fate::Moves { 1.0 } else { leg.presence() };
                 let drawn = Drawn { bar: 0, outline: Outline::Rounded(plate.rect, plate.radius), coat: from.mix(&to, leg.progress()), alpha };
                 els.extend(self.shape(&drawn, palette, glass, scale));
             }
@@ -672,7 +672,7 @@ impl ShellView {
         };
         let depth = |rim: bool| -> Vec<gpui::BoxShadow> {
             let mut depth = if coat.shadow > 0.0 {
-                crate::plugins::panel_fx::elevation_scaled(palette, drawn.alpha, coat.shadow)
+                crate::plugins::panel_fx::elevation_scaled(palette, drawn.alpha, coat.shadow * drawn.alpha)
             } else {
                 Vec::new()
             };

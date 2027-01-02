@@ -44,6 +44,14 @@ impl Kind {
             _ => Kind::Wave,
         }
     }
+
+    fn card(self) -> &'static str {
+        match self {
+            Kind::Framed => FRAMED_BARS,
+            Kind::Mirrored => MIRRORED_BARS,
+            Kind::Wave => mandara_config::desktop_cards::WAVE,
+        }
+    }
 }
 
 /// Smoothing toward louder / quieter levels, per frame at 60 Hz (scaled
@@ -375,7 +383,7 @@ impl Render for VisualizerView {
         }
         let palette = crate::glass::surface_palette(window, cx);
         let cfg = crate::state::config(cx).read(cx).snapshot();
-        let widget = cfg.desktop.widgets.get(&self.widget).cloned();
+        let widget = super::placed(&cfg, &self.widget, self.kind.card(), cx).cloned();
         let card = widget.as_ref().and_then(dc::as_card).cloned().unwrap_or_default();
         let now = Instant::now();
         let playing = !self.held && MediaPresence::of(cx).audio_playing();

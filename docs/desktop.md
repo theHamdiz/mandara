@@ -89,6 +89,9 @@ How Mandara looks and feels, and how much of it you can shape.
   edge frame, turns the hairline's accent line down its edge, merges into
   the notch, and continues the strip of a bar on a side edge. Beside floating styles it
   floats too.
+- **It rearranges itself:** with another Look, edge or layout, the bar's items
+  fly to their new places and the desktop's widgets glide to theirs.
+  [Details](motion.md#changing-the-arrangement)
 - **Panels you can shape:** drop-down panels get width, maximum height,
   padding, gap to the bar, anchoring, opacity, shadow, an open animation
   (morph, fade and slide, or none) and their own spring; the sidebar and

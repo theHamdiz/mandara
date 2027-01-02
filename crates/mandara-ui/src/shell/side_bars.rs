@@ -1021,6 +1021,7 @@ impl ShellView {
             None
         };
         let primary_peek = self.autohide.peek_until();
+        let in_flight = self.flight.is_some();
         for (index, (extra, m)) in self.extras.iter_mut().zip(metrics).enumerate() {
             let e = edge(extra.bar.position);
             let rows_before = extra.metrics.zone_rows;
@@ -1034,7 +1035,7 @@ impl ShellView {
                 extra.autohide.set_peek_until(until);
             }
             extra.autohide
-                .update_extra(cfg, &extra.bar, keep_open == Some(index));
+                .update_extra(cfg, &extra.bar, keep_open == Some(index) || in_flight);
             extra.offset = used[e];
             if crate::bar::autohide::reserves(&extra.bar) {
                 used[e] += depth(&m, &extra.bar);

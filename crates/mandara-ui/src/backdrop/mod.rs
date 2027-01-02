@@ -847,6 +847,15 @@ fn dock_insets(cfg: &mandara_config::ShellConfig, outputs: &[String]) -> Vec<(St
     outputs.iter().enumerate().filter(|(i, name)| cfg.dock_on_output(name, *i)).map(|(_, name)| (name.clone(), insets)).collect()
 }
 
+/// Widgets hold their last frame while a tiled or fullscreen window covers
+/// the desktop (that is what keeps the GPU idle while nothing shows), unless
+/// the user asked for them to keep animating behind windows.
+fn note_visibility(ws: &mut widgets::WidgetScene, cfg: &mandara_config::ShellConfig, outputs: &[String], cx: &App) {
+    let screens_off = crate::powerctl::idle::manager(cx).is_some_and(|m| m.read(cx).screens_off());
+    let animate_covered = cfg.desktop.widgets.animate_while_covered;
+    ws.set_visibility(outputs, screens_off, crate::lock::is_locked(), |output| animate_covered || crate::wallpaper::desktop_visible(output, cx));
+}
+
 pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String], cx: &mut App) -> widgets::WidgetScene {
     use mandara_config::desktop_widgets::WidgetKind;
     // A widget whose plugin is switched off isn't drawn.
@@ -856,7 +865,11 @@ pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String]
     }
     if items.is_empty() {
         crate::desktop_media::retain_asked(cx);
-        return widgets::WidgetScene::default();
+        let mut ws = widgets::WidgetScene::default();
+        if cfg.wallpaper.desktop_clock {
+            note_visibility(&mut ws, cfg, outputs, cx);
+        }
+        return ws;
     }
     let mut ws = widgets::WidgetScene { items, units: cfg.units(), wind_unit: cfg.weather.wind_unit, h24: cfg.general.clock_24h, rtl: cfg.general.locale.is_rtl(), week_start: crate::plugins::clock::week_start_days(cx), ..widgets::WidgetScene::default() };
     if ws.items.iter().any(widgets::fits_display) && crate::desktop_plugins::enabled(crate::plugins::dock::ID, cfg, cx) {
@@ -886,12 +899,7 @@ pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String]
         ws.world_cities = crate::plugins::world_clock::city_entries(cfg);
     }
     ws.data = widget_data(&ws.items, cfg, outputs, cx);
-    let screens_off = crate::powerctl::idle::manager(cx).is_some_and(|m| m.read(cx).screens_off());
-    // Widgets hold their last frame while a tiled or fullscreen window covers
-    // the desktop (that is what keeps the GPU idle while nothing shows), unless
-    // the user asked for them to keep animating behind windows.
-    let animate_covered = cfg.desktop.widgets.animate_while_covered;
-    ws.set_visibility(outputs, screens_off, crate::lock::is_locked(), |output| animate_covered || crate::wallpaper::desktop_visible(output, cx));
+    note_visibility(&mut ws, cfg, outputs, cx);
     if ws.any_visualizer() || ws.items.iter().any(|w| matches!(w.kind, WidgetKind::Pet(_))) {
         ws.music = crate::wallpaper::music_playing(cx);
         ws.audio = crate::wallpaper::audio_playing(cx);
@@ -2292,7 +2300,8 @@ impl Renderer {
             if out.ring < RING_REST && target == 0.0 {
                 out.ring = 0.0;
             }
-            let (Some(geo), Some(accent)) = (out.painted.geo.clone(), out.painted.accent) else {
+            // (It waits for a clock that is on its way.)
+            let (Some(geo), Some(accent), false) = (out.painted.geo.clone(), out.painted.accent, out.widgets.clock_glides()) else {
                 host.hide(id, RING);
                 continue;
             };
@@ -2942,16 +2951,22 @@ fn decor(host: &mut Host, out: &mut Out, scene: &Scene, text: &mut TextPainter, 
         hide_decor(host, out);
         return Ok(());
     };
+    let names: Vec<String> = out.aliases.clone();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let frame = out.slots[live].as_ref().filter(|_| clock_shows_here(scene, &names)).map(|slot| ClockFrame::new(scene, &out.aliases, geom, &slot.tone, text));
+    out.widgets.keep_still(out.trans.is_some() || out.cover.is_some());
+    let visible = names.iter().any(|name| scene.widgets.visible.iter().any(|v| v == name));
+    let o = output_cx(out, scene, geom, &names, None, None);
+    if out.widgets.clock_goes(host, &o, frame.as_ref().map(|f| f.shown(cfg, viewport)), visible && !scene.editing) {
+        (out.painted.halo, out.painted.digits, out.painted.pill) = (None, None, None);
+    }
     // (The last widget fades out before all is put away.)
     if !(cfg.desktop_clock || has_widgets || out.widgets.any()) {
         hide_decor(host, out);
         return Ok(());
     }
-    let names: Vec<String> = out.aliases.clone();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let slot_ready = out.slots[live].is_some();
-    let legacy = if clock_shows_here(scene, &names) && slot_ready {
-        depth_clock(host, out, scene, text, viewport, geom)?
+    let legacy = if let Some(frame) = frame {
+        depth_clock(host, out, scene, text, viewport, geom, frame)?
     } else {
         if out.painted.geo.is_some() || out.painted.digits.is_some() || out.painted.halo.is_some() || out.painted.pill.is_some() {
             for p in [RING, HALO, DIGITS, PILL] {
@@ -2977,7 +2992,6 @@ fn decor(host: &mut Host, out: &mut Out, scene: &Scene, text: &mut TextPainter, 
         let subject = slot.and_then(|s| s.cut.as_deref()).map(|c| &c.map);
         let wallpaper_key = key(slot.map(|s| &s.want.path));
         let o = output_cx(out, scene, geom, &names, tone, subject);
-        out.widgets.keep_still(out.trans.is_some() || out.cover.is_some());
         widgets::step_static(host, &mut out.widgets, &o, &scene.widgets, wshared, text, chrono::Local::now(), wallpaper_key)?
     };
 
@@ -3165,6 +3179,20 @@ impl ClockFrame {
         Self { geo, ink, lines, safe, fonts, glass }
     }
 
+    /// What its ways go by: its look and where its planes are.
+    fn shown(&self, cfg: &WallpaperConfig, viewport: bool) -> widgets::ClockShown {
+        let geo = &self.geo;
+        let pill = geo.pill.unwrap_or_default();
+        let ((x0, y0, x1, y1), s) = (desktop::clock_box(&geo.layout, cfg), geo.scale);
+        let whole = |plane, rect: Rect| widgets::Piece { plane, rect, buffer: (rect.w, rect.h) };
+        let halo = widgets::Piece { buffer: if viewport { geo.halo_buffer } else { (geo.halo.w, geo.halo.h) }, ..whole(HALO, geo.halo) };
+        widgets::ClockShown {
+            look: key((cfg.clock_style, &self.fonts.display, geo.pill.is_some())),
+            outer: (x0 * s, y0 * s, (x1 - x0) * s, (y1 - y0) * s),
+            pieces: [halo, whole(DIGITS, geo.digits), whole(PILL, pill)],
+        }
+    }
+
     fn pill<'a>(&'a self, scene: &Scene) -> paint::Pill<'a> {
         match (&self.glass, scene.widgets.grounds.as_deref()) {
             (Some(glass), _) => paint::Pill::Glass(glass, scene.widgets.on_surface),
@@ -3240,11 +3268,9 @@ pub fn depth_preview(cfg: &mandara_config::ShellConfig, on: &DepthPreview<'_>, f
 
 /// The depth clock's planes (glow, digits, date pill); returns its
 /// geometry and ink for the subject and the audio ring.
-fn depth_clock(host: &mut Host, out: &mut Out, scene: &Scene, text: &mut TextPainter, viewport: bool, geom: Geom) -> anyhow::Result<Option<(DecorGeometry, desktop::Ink)>> {
+fn depth_clock(host: &mut Host, out: &mut Out, scene: &Scene, text: &mut TextPainter, viewport: bool, geom: Geom, frame: ClockFrame) -> anyhow::Result<Option<(DecorGeometry, desktop::Ink)>> {
     let id = out.id;
     let cfg = &scene.wallpaper;
-    let Some(slot) = out.slots[out.live_slot()].as_ref() else { return Ok(None) };
-    let frame = ClockFrame::new(scene, &out.aliases, geom, &slot.tone, text);
     let input = frame.input(scene, geom);
     let (geo, ink, l) = (&frame.geo, frame.ink, &frame.geo.layout);
 
@@ -3271,7 +3297,7 @@ fn depth_clock(host: &mut Host, out: &mut Out, scene: &Scene, text: &mut TextPai
             out.painted.pill = None;
         }
     }
-    Ok(Some((frame.geo.clone(), ink)))
+    Ok(Some((frame.geo, ink)))
 }
 
 /// Paints, over `slot`'s wallpaper already in `pm`, everything the live

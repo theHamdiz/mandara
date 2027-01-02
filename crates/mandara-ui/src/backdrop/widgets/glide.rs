@@ -46,8 +46,44 @@ fn ghost_planes(i: usize) -> (usize, usize) {
     planes(ranges::MAX_WIDGETS + i)
 }
 
+/// Those of the wallpaper's own clock.
+fn clock_ghost_planes() -> [usize; 3] {
+    let ((a, b), (c, _)) = (ghost_planes(ranges::MAX_WIDGETS), ghost_planes(ranges::MAX_WIDGETS + 1));
+    [a, b, c]
+}
+
+/// A plane as it was painted: where, and how large its picture is (a soft
+/// one is small, and shown larger).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub plane: usize,
+    pub rect: Rect,
+    pub buffer: (u32, u32),
+}
+
+impl Piece {
+    fn whole(plane: usize, rect: Rect) -> Self {
+        Self { plane, rect, buffer: (rect.w, rect.h) }
+    }
+}
+
+fn pieces(planes: (usize, usize), rects: (Rect, Rect)) -> [Piece; 2] {
+    [Piece::whole(planes.0, rects.0), Piece::whole(planes.1, rects.1)]
+}
+
+/// The clock among the wallpaper's own layers: a widget in all but name, and
+/// it goes its ways like one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClockShown {
+    /// What it looks like, wherever it is and however large.
+    pub look: u64,
+    /// Its box, physical px.
+    pub outer: Box4,
+    pub pieces: [Piece; 3],
+}
+
 /// A widget's box: physical `x, y, w, h`.
-type Box4 = (f32, f32, f32, f32);
+pub type Box4 = (f32, f32, f32, f32);
 
 fn middle(b: Box4) -> (f32, f32) {
     (b.0 + b.2 / 2.0, b.1 + b.3 / 2.0)
@@ -75,19 +111,19 @@ impl Pose {
         (cx + self.by.0 - w / 2.0, cy + self.by.1 - h / 2.0, w, h)
     }
 
-    /// Shows `rects` (the planes of a widget in the box `outer`) so.
-    fn show(self, host: &mut impl Planes, id: u32, planes: (usize, usize), rects: (Rect, Rect), outer: Box4, scale120: u32) {
+    /// Shows `pieces` (the planes of a widget in the box `outer`) so.
+    fn show(self, host: &mut impl Planes, id: u32, pieces: &[Piece], outer: Box4, scale120: u32) {
         let (cx, cy) = middle(outer);
         let k = scale120 as f32 / SCALE_DENOMINATOR as f32;
-        for (plane, r) in [(planes.0, rects.0), (planes.1, rects.1)] {
+        for &Piece { plane, rect: r, buffer } in pieces {
             if r.is_empty() || !host.is_mapped(id, plane) {
                 continue;
             }
-            let view = (self.by != (0.0, 0.0) || self.scale != 1.0).then(|| {
+            let view = (self.by != (0.0, 0.0) || self.scale != 1.0 || buffer != (r.w, r.h)).then(|| {
                 let x = cx + self.by.0 + (r.x as f32 - cx) * self.scale;
                 let y = cy + self.by.1 + (r.y as f32 - cy) * self.scale;
                 let side = |v: u32| ((v as f32 * self.scale / k).round() as i32).max(1);
-                View { source: (0.0, 0.0, f64::from(r.w), f64::from(r.h)), dest: ((x / k).round() as i32, (y / k).round() as i32, side(r.w), side(r.h)) }
+                View { source: (0.0, 0.0, f64::from(buffer.0), f64::from(buffer.1)), dest: ((x / k).round() as i32, (y / k).round() as i32, side(r.w), side(r.h)) }
             });
             host.set_view(id, plane, view);
             host.set_alpha(id, plane, self.alpha);
@@ -116,12 +152,34 @@ pub(super) struct Glide {
 impl Glide {
     /// From `by` beside its place and `scale` times its size.
     fn from(by: (f32, f32), scale: f32, wait: f32) -> Self {
+        let way = WAY.for_a_way_of(by.0.hypot(by.1));
         let spring = |v: f32, rest: f32| {
-            let mut s = SpringValue::new(v, WAY).with_rest_epsilon(rest);
+            let mut s = SpringValue::new(v, way).with_rest_epsilon(rest);
             s.set_target(0.0);
             s
         };
         Self { x: spring(by.0, WAY_REST_PX), y: spring(by.1, WAY_REST_PX), size: spring(scale - 1.0, SIZE_REST), fade: None, wait }
+    }
+
+    /// From the box `shown` to the box `now`. `hands_over`: what was there
+    /// looked otherwise, and fades out on the way.
+    fn between(shown: Box4, now: Box4, hands_over: bool, wait: f32) -> Self {
+        let ((ax, ay), (bx, by)) = (middle(shown), middle(now));
+        let mut it = Self::from((ax - bx, ay - by), (extent(shown) / extent(now)).clamp(SIZES.0, SIZES.1), wait);
+        it.fade = hands_over.then_some(Fade { age: -HAND_OVER_S, lasts: FADE_IN_S, out: false });
+        it
+    }
+
+    /// Up and into sight.
+    fn rises(k: f32, wait: f32) -> Self {
+        let mut it = Self::from((0.0, RISE_PX * k), 1.0 - SHRINK, wait);
+        it.fade = Some(Fade { age: 0.0, lasts: FADE_IN_S, out: false });
+        it
+    }
+
+    /// Where it is, out of sight: what it becomes takes it along.
+    fn hands_over(wait: f32) -> Self {
+        Self { fade: Some(Fade { age: 0.0, lasts: FADE_IN_S, out: true }), ..Self::from((0.0, 0.0), 1.0, wait) }
     }
 
     /// Down and out of sight.
@@ -155,7 +213,7 @@ impl Glide {
             self.wait -= dt * speed;
             return true;
         }
-        let mut moving = [&mut self.x, &mut self.y, &mut self.size].into_iter().fold(false, |m, s| s.step(dt) | m);
+        let mut moving = [&mut self.x, &mut self.y, &mut self.size].into_iter().fold(false, |m, s| s.step_tuned(dt) | m);
         if let Some(f) = self.fade.as_mut() {
             f.age += dt * speed;
             if f.age < f.lasts {
@@ -181,23 +239,52 @@ pub(super) enum Arrival {
     From { shown: Box4, hands_over: bool, wait: f32 },
 }
 
+/// What a [`Ghost`] turns into.
+#[derive(Clone, Debug, PartialEq)]
+enum Becomes {
+    /// The widget of this name.
+    Widget(String),
+    /// The wallpaper's own clock.
+    Clock,
+}
+
 /// The planes of a widget that is gone, or has another look now.
 pub(super) struct Ghost {
-    /// See [`ghost_planes`].
-    slot: usize,
-    rects: (Rect, Rect),
+    pieces: SmallVec<[Piece; 3]>,
     outer: Box4,
     behind: bool,
     envelope: Rect,
     glide: Glide,
-    /// The widget it becomes: it goes with it.
-    becomes: Option<String>,
+    /// It goes with this one.
+    becomes: Option<Becomes>,
+}
+
+/// The wallpaper's own clock, where it is and where it was before.
+#[derive(Default)]
+struct ClockWay {
+    shown: Option<ClockShown>,
+    /// When it last changed.
+    changed: Option<Instant>,
+    glide: Option<Glide>,
+    /// What it was, or the clock that is gone.
+    ghost: Option<Ghost>,
+    /// It came or went just now: a clock among the widgets may be the same.
+    fresh: bool,
+}
+
+impl ClockWay {
+    /// The box it is seen in now.
+    fn seen(&self) -> Option<Box4> {
+        let shown = self.shown.as_ref()?;
+        Some(self.glide.as_ref().map_or(Pose::REST, |g| g.pose()).of(shown.outer))
+    }
 }
 
 /// What [`OutWidgets`] keeps of its widgets' ways.
 #[derive(Default)]
 pub(super) struct Ways {
     ghosts: Vec<Ghost>,
+    clock: ClockWay,
     /// Nothing glides now: the whole desktop changes (a wallpaper's
     /// transition takes a picture of it).
     pub still: bool,
@@ -225,6 +312,10 @@ fn look_key(w: &DesktopWidget) -> u64 {
     key((cache_key::debug(&w.kind), place.opacity.to_bits(), place.rotation.to_bits(), place.flip_x, place.flip_y))
 }
 
+fn is_clock(kind: Discriminant<WidgetKind>) -> bool {
+    kind == std::mem::discriminant(&WidgetKind::Clock(Default::default()))
+}
+
 impl Way {
     pub fn of(w: &DesktopWidget) -> Self {
         Self { kind: Some(std::mem::discriminant(&w.kind)), look: look_key(w), ..Self::default() }
@@ -235,6 +326,7 @@ impl Ways {
     /// Everything was taken off the desktop.
     pub fn forget(&mut self) {
         self.ghosts.clear();
+        self.clock = ClockWay::default();
     }
 }
 
@@ -251,15 +343,10 @@ impl State {
         match self.way.arrival.take() {
             Some(Arrival::Rises { wait }) => {
                 let k = scale120 as f32 / SCALE_DENOMINATOR as f32;
-                let mut glide = Glide::from((0.0, RISE_PX * k), 1.0 - SHRINK, wait);
-                glide.fade = Some(Fade { age: 0.0, lasts: FADE_IN_S, out: false });
-                self.way.glide = Some(Box::new(glide));
+                self.way.glide = Some(Box::new(Glide::rises(k, wait)));
             }
             Some(Arrival::From { shown, hands_over, wait }) => {
-                let ((ax, ay), (bx, by)) = (middle(shown), middle(now));
-                let mut glide = Glide::from((ax - bx, ay - by), (extent(shown) / extent(now)).clamp(SIZES.0, SIZES.1), wait);
-                glide.fade = hands_over.then_some(Fade { age: -HAND_OVER_S, lasts: FADE_IN_S, out: false });
-                self.way.glide = Some(Box::new(glide));
+                self.way.glide = Some(Box::new(Glide::between(shown, now, hands_over, wait)));
             }
             None => {
                 let Some(before) = before else { return };
@@ -276,12 +363,106 @@ impl State {
 impl OutWidgets {
     /// Something is on its way.
     pub fn gliding(&self) -> bool {
-        !self.ways.ghosts.is_empty() || self.states.iter().any(|st| st.way.glide.is_some())
+        self.clock_glides() || !self.ways.ghosts.is_empty() || self.states.iter().any(|st| st.way.glide.is_some())
     }
 
     /// A widget is shown, or fades out.
     pub fn any(&self) -> bool {
-        !self.ways.ghosts.is_empty() || self.states.iter().any(|st| !st.id.is_empty())
+        self.ways.clock.ghost.is_some() || !self.ways.ghosts.is_empty() || self.states.iter().any(|st| !st.id.is_empty())
+    }
+
+    /// The wallpaper's own clock is on its way, or something that was it.
+    pub fn clock_glides(&self) -> bool {
+        self.ways.clock.glide.is_some() || self.ways.clock.ghost.is_some()
+    }
+
+    /// Before the wallpaper's own clock is painted as `next`: sends it on its
+    /// way there from where it is. `true` when its planes are given away to
+    /// what it was: all of `next` is to be painted. Before the widgets are
+    /// arranged, of which one may become it, or it one.
+    pub fn clock_goes(&mut self, host: &mut impl Planes, o: &OutputCx<'_>, next: Option<ClockShown>, visible: bool) -> bool {
+        let clock = &mut self.ways.clock;
+        clock.fresh = false;
+        if clock.shown.is_none() && next.is_none() {
+            return false;
+        }
+        let may = visible && !self.ways.still && self.ways.on == Some((o.physical, o.scale120)) && !mandara_core::spring::motion_profile().reduce;
+        let drop = |ghost: Option<Ghost>, host: &mut _| {
+            for piece in ghost.into_iter().flat_map(|g| g.pieces) {
+                Planes::remove_plane(host, o.id, piece.plane);
+            }
+        };
+        if !may {
+            drop(clock.ghost.take(), host);
+            if clock.glide.take().is_some() && let Some(shown) = &clock.shown {
+                Pose::REST.show(host, o.id, &shown.pieces, shown.outer, o.scale120);
+            }
+            clock.shown = next;
+            return false;
+        }
+        if clock.shown == next {
+            return false;
+        }
+        let seen = clock.seen();
+        let was = std::mem::replace(&mut clock.shown, next);
+        if clock.glide.is_none() && clock.ghost.is_none() {
+            self.ways.stepped = None;
+        }
+        let k = o.scale120 as f32 / SCALE_DENOMINATOR as f32;
+        let fades = host.supports_alpha();
+        let ghost = |host: &mut _, was: ClockShown, glide: Glide, becomes: Option<Becomes>| {
+            let mut pieces: SmallVec<[Piece; 3]> = SmallVec::from_slice(&was.pieces);
+            for (piece, aside) in pieces.iter_mut().zip(clock_ghost_planes()) {
+                Planes::swap_planes(host, o.id, piece.plane, aside);
+                piece.plane = aside;
+            }
+            let envelope = pieces.iter().fold(Rect::default(), |r, p| r.union(&p.rect));
+            Some(Ghost { pieces, outer: was.outer, behind: true, envelope, glide, becomes })
+        };
+        match (was, seen, &clock.shown) {
+            (Some(was), Some(seen), Some(now)) => {
+                // (A minute went by, or its ink changed: it is where it was.)
+                if (was.look, was.outer) == (now.look, now.outer) {
+                    return false;
+                }
+                let edited = clock.changed.replace(Instant::now()).is_some_and(|at| at.elapsed() < EDITED_AGAIN);
+                let same = was.look == now.look || edited || !fades;
+                let mut glide = Glide::between(seen, now.outer, !same, 0.0);
+                if same && let Some(before) = &clock.glide {
+                    (glide.fade, glide.wait) = (before.fade, before.wait);
+                }
+                clock.glide = Some(glide);
+                if !same {
+                    drop(clock.ghost.take(), host);
+                    clock.ghost = ghost(host, was, Glide::hands_over(0.0), Some(Becomes::Clock));
+                }
+                !same
+            }
+            (Some(was), Some(seen), None) if fades => {
+                drop(clock.ghost.take(), host);
+                let (from, to) = (middle(seen), middle(was.outer));
+                let mut glide = Glide::away(k);
+                glide.shift((from.0 - to.0, from.1 - to.1));
+                clock.glide = None;
+                clock.ghost = ghost(host, was, glide, None);
+                clock.fresh = true;
+                true
+            }
+            (None, _, Some(_)) if fades => {
+                clock.glide = Some(Glide::rises(k, ARRIVE_S));
+                clock.fresh = true;
+                false
+            }
+            _ => {
+                clock.glide = None;
+                false
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn forget_clock_edits(&mut self) {
+        self.ways.clock.changed = None;
     }
 
     /// Whether the widgets may move to their places from now on.
@@ -295,16 +476,14 @@ impl OutWidgets {
         for (i, st) in self.states.iter_mut().enumerate() {
             st.way.arrival = None;
             if st.way.glide.take().is_some() {
-                Pose::REST.show(host, id, planes(i), (st.rect, st.live_rect), st.outer, scale120);
+                Pose::REST.show(host, id, &pieces(planes(i), (st.rect, st.live_rect)), st.outer, scale120);
             }
         }
     }
 
     fn drop_ghosts(&mut self, host: &mut impl Planes, id: u32) {
-        for ghost in self.ways.ghosts.drain(..) {
-            let (a, b) = ghost_planes(ghost.slot);
-            host.remove_plane(id, a);
-            host.remove_plane(id, b);
+        for piece in self.ways.ghosts.drain(..).flat_map(|ghost| ghost.pieces) {
+            host.remove_plane(id, piece.plane);
         }
     }
 
@@ -362,6 +541,19 @@ impl OutWidgets {
             let Some(cfg) = cfgs[i] else { continue };
             let fresh = |arrival: Option<Arrival>, changed: Option<Instant>| State { id: w.id.clone(), cfg, way: Way { arrival, changed, ..Way::of(w) }, ..State::default() };
             let Some((j, st)) = was[i].and_then(|j| Some((j, old[j].take()?))) else {
+                // The clock that was among the wallpaper's layers is this one.
+                let clock = &mut self.ways.clock;
+                if matches!(w.kind, WidgetKind::Clock(_))
+                    && clock.fresh
+                    && let Some(ghost) = clock.ghost.as_mut().filter(|g| g.becomes.is_none())
+                {
+                    clock.fresh = false;
+                    let shown = ghost.glide.pose().of(ghost.outer);
+                    ghost.glide = Glide::hands_over(0.0);
+                    ghost.becomes = Some(Becomes::Widget(w.id.clone()));
+                    self.states[i] = fresh(Some(Arrival::From { shown, hands_over: true, wait: 0.0 }), Some(now));
+                    continue;
+                }
                 let arrival = fades.then_some(Arrival::Rises { wait: ARRIVE_S + new as f32 * NEXT_ARRIVAL_S });
                 new += 1;
                 self.states[i] = fresh(arrival, None);
@@ -389,13 +581,12 @@ impl OutWidgets {
             } else {
                 moved += 1;
                 self.ways.ghosts.push(Ghost {
-                    slot: j,
-                    rects: (st.rect, st.live_rect),
+                    pieces: SmallVec::from_slice(&pieces(ghost_planes(j), (st.rect, st.live_rect))),
                     outer: st.outer,
                     behind: st.behind,
                     envelope: st.envelope,
-                    glide: Glide { fade: Some(Fade { age: 0.0, lasts: FADE_IN_S, out: true }), ..Glide::from((0.0, 0.0), 1.0, moved as f32 * NEXT_S) },
-                    becomes: Some(w.id.clone()),
+                    glide: Glide::hands_over(moved as f32 * NEXT_S),
+                    becomes: Some(Becomes::Widget(w.id.clone())),
                 });
             }
             self.states[i] = fresh(arrival, Some(now));
@@ -413,7 +604,19 @@ impl OutWidgets {
             let (from, to) = (middle(seen), middle(st.outer));
             let mut glide = Glide::away(k);
             glide.shift((from.0 - to.0, from.1 - to.1));
-            self.ways.ghosts.push(Ghost { slot: j, rects: (st.rect, st.live_rect), outer: st.outer, behind: st.behind, envelope: st.envelope, glide, becomes: None });
+            let mut becomes = None;
+            // A clock here goes on as the one among the wallpaper's layers.
+            let clock = &mut self.ways.clock;
+            if clock.fresh
+                && st.way.kind.is_some_and(is_clock)
+                && let Some(shown) = &clock.shown
+            {
+                clock.fresh = false;
+                clock.glide = Some(Glide::between(seen, shown.outer, true, 0.0));
+                (glide, becomes) = (Glide::hands_over(0.0), Some(Becomes::Clock));
+            }
+            let pieces = SmallVec::from_slice(&pieces(ghost_planes(j), (st.rect, st.live_rect)));
+            self.ways.ghosts.push(Ghost { pieces, outer: st.outer, behind: st.behind, envelope: st.envelope, glide, becomes });
         }
         self.ways.stepped = None;
         true
@@ -421,10 +624,9 @@ impl OutWidgets {
 
     /// The planes of what fades out, under the others.
     pub(super) fn stack_ghosts(&self, layers: &mut Layers) {
-        for ghost in &self.ways.ghosts {
-            let (a, b) = ghost_planes(ghost.slot);
+        for ghost in self.ways.clock.ghost.iter().chain(&self.ways.ghosts) {
             let list = if ghost.behind { &mut layers.behind } else { &mut layers.front };
-            list.extend([a, b]);
+            list.extend(ghost.pieces.iter().map(|piece| piece.plane));
             if ghost.behind {
                 layers.reach = layers.reach.union(&ghost.envelope);
             }
@@ -435,19 +637,26 @@ impl OutWidgets {
     pub(super) fn show_ways(&self, host: &mut impl Planes, id: u32, scale120: u32) {
         for (i, st) in self.states.iter().enumerate() {
             if let Some(glide) = &st.way.glide {
-                glide.pose().show(host, id, planes(i), (st.rect, st.live_rect), st.outer, scale120);
+                glide.pose().show(host, id, &pieces(planes(i), (st.rect, st.live_rect)), st.outer, scale120);
             }
         }
-        for ghost in &self.ways.ghosts {
+        let clock = &self.ways.clock;
+        if let (Some(glide), Some(shown)) = (&clock.glide, &clock.shown) {
+            glide.pose().show(host, id, &shown.pieces, shown.outer, scale120);
+        }
+        for ghost in clock.ghost.iter().chain(&self.ways.ghosts) {
             let mut pose = ghost.glide.pose();
-            if let Some(st) = ghost.becomes.as_ref().and_then(|name| self.states.iter().find(|st| st.id == *name)) {
+            let seen = ghost.becomes.as_ref().and_then(|it| match it {
+                Becomes::Widget(name) => self.states.iter().find(|st| st.id == *name).map(State::seen),
+                Becomes::Clock => clock.seen(),
+            });
+            if let Some(seen) = seen {
                 // In the middle of the one it becomes, and as large.
-                let seen = st.seen();
                 let ((ax, ay), (bx, by)) = (middle(seen), middle(ghost.outer));
                 pose.by = (ax - bx, ay - by);
                 pose.scale = (extent(seen) / extent(ghost.outer)).clamp(SIZES.0, SIZES.1);
             }
-            pose.show(host, id, ghost_planes(ghost.slot), ghost.rects, ghost.outer, scale120);
+            pose.show(host, id, &ghost.pieces, ghost.outer, scale120);
         }
     }
 
@@ -457,19 +666,30 @@ impl OutWidgets {
             return false;
         }
         let dt = self.ways.stepped.replace(now).map_or(0.0, |t| now.saturating_duration_since(t).as_secs_f32());
-        self.ways.ghosts.retain_mut(|ghost| {
+        let mut stays = |ghost: &mut Ghost| {
             let on = ghost.glide.step(dt);
             if !on {
-                let (a, b) = ghost_planes(ghost.slot);
-                host.remove_plane(id, a);
-                host.remove_plane(id, b);
+                for piece in &ghost.pieces {
+                    host.remove_plane(id, piece.plane);
+                }
             }
             on
-        });
+        };
+        self.ways.ghosts.retain_mut(&mut stays);
+        let clock = &mut self.ways.clock;
+        if clock.ghost.as_mut().is_some_and(|ghost| !stays(ghost)) {
+            clock.ghost = None;
+        }
+        if clock.glide.as_mut().is_some_and(|glide| !glide.step(dt)) {
+            clock.glide = None;
+            if let Some(shown) = &clock.shown {
+                Pose::REST.show(host, id, &shown.pieces, shown.outer, scale120);
+            }
+        }
         for (i, st) in self.states.iter_mut().enumerate() {
             if st.way.glide.as_mut().is_some_and(|glide| !glide.step(dt)) {
                 st.way.glide = None;
-                Pose::REST.show(host, id, planes(i), (st.rect, st.live_rect), st.outer, scale120);
+                Pose::REST.show(host, id, &pieces(planes(i), (st.rect, st.live_rect)), st.outer, scale120);
             }
         }
         self.show_ways(host, id, scale120);

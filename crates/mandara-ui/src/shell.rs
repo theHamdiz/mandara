@@ -3095,8 +3095,9 @@ impl Render for ShellView {
                 shell_state.panel_pinned,
             )
         };
+        // (Nor does it hide while its items are still on their way to it.)
         self.autohide
-            .update(&cfg, &self.monitor, panel_open || sidebar_up);
+            .update(&cfg, &self.monitor, panel_open || sidebar_up || self.flight.is_some());
         crate::bar::autohide::note_slid_away(
             window.window_handle().window_id(),
             self.autohide.is_hidden(),

@@ -83,7 +83,7 @@ impl CalendarView {
 
     fn options(&self, cx: &App) -> (CalendarOptions, f32) {
         let cfg = crate::state::config(cx).read(cx).get();
-        cfg.desktop.widgets.get(&self.widget).map(|w| (dc::as_card(w).map(dc::options).unwrap_or_default(), w.place.scale())).unwrap_or((CalendarOptions::default(), 1.0))
+        super::placed(cfg, &self.widget, dc::CALENDAR, cx).map(|w| (dc::as_card(w).map(dc::options).unwrap_or_default(), w.place.scale())).unwrap_or((CalendarOptions::default(), 1.0))
     }
 }
 

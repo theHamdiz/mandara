@@ -38,6 +38,7 @@ pub mod lingo;
 pub mod media_view;
 pub mod monitor_more;
 mod glide;
+pub use glide::{ClockShown, Piece};
 mod ornaments;
 pub mod passive;
 pub mod productive;
@@ -4388,6 +4389,64 @@ pub(super) mod tests {
         assert!(ws.any());
         land(&mut host, &mut ws);
         assert!(!ws.any() && host.exists.is_empty(), "{:?}", host.exists);
+
+        // The wallpaper's own clock goes the same ways: in from nothing, to
+        // another place, into a clock among the widgets and back.
+        let own = |look: u64, x: i32| {
+            let rect = Rect::new(x, 300, 400, 100);
+            let piece = |plane| Piece { plane, rect, buffer: (rect.w, rect.h) };
+            ClockShown { look, outer: (x as f32, 300.0, 400.0, 100.0), pieces: [piece(3), piece(4), Piece { rect: Rect::default(), ..piece(5) }] }
+        };
+        let draw = |host: &mut Recorder, shown: &ClockShown| {
+            for piece in shown.pieces.iter().filter(|p| !p.rect.is_empty()) {
+                host.paint(1, piece.plane, Place::Rect(piece.rect), None, false, true, |_| {}).unwrap();
+            }
+        };
+        let first = own(1, 100);
+        assert!(!ws.clock_goes(&mut host, &o, Some(first.clone()), true));
+        draw(&mut host, &first);
+        arrange(&mut host, &mut ws, Vec::new());
+        assert!(ws.clock_glides() && host.alphas[&4] == 0.0);
+        // (Moved as it comes in: it still comes in.)
+        let nearer = own(1, 140);
+        assert!(!ws.clock_goes(&mut host, &o, Some(nearer.clone()), true));
+        draw(&mut host, &nearer);
+        arrange(&mut host, &mut ws, Vec::new());
+        assert!(host.alphas[&4] == 0.0);
+        assert!(!ws.clock_goes(&mut host, &o, Some(first.clone()), true));
+        draw(&mut host, &first);
+        land(&mut host, &mut ws);
+        assert!(host.views.is_empty() && host.alphas[&4] == 1.0);
+        // (A minute later it is the same one.)
+        let mut minute = first.clone();
+        minute.pieces[1].rect.w += 8;
+        minute.pieces[1].buffer.0 += 8;
+        assert!(!ws.clock_goes(&mut host, &o, Some(minute), true) && !ws.clock_glides());
+        ws.forget_clock_edits();
+        let there = own(1, 900);
+        assert!(!ws.clock_goes(&mut host, &o, Some(there.clone()), true), "the same clock keeps its planes");
+        draw(&mut host, &there);
+        arrange(&mut host, &mut ws, Vec::new());
+        assert!((host.views[&4].dest.0 - 100).abs() <= 1, "{:?}", host.views[&4].dest);
+        land(&mut host, &mut ws);
+        let clock = DesktopWidget { id: "time".into(), kind: WidgetKind::Clock(Default::default()), ..star.clone() };
+        assert!(ws.clock_goes(&mut host, &o, None, true), "its planes go on as what it was");
+        arrange(&mut host, &mut ws, vec![clock]);
+        let shown = host.views[&planes(0).0].dest;
+        assert!(host.alphas[&planes(0).0] == 0.0 && (middle(shown).0 - 1100).abs() <= 2, "from where that one was: {shown:?}");
+        land(&mut host, &mut ws);
+        assert!(!ws.clock_glides() && host.exists.iter().all(|plane| [planes(0).0, planes(0).1].contains(plane)), "{:?}", host.exists);
+        assert!(!ws.clock_goes(&mut host, &o, Some(first.clone()), true));
+        draw(&mut host, &first);
+        arrange(&mut host, &mut ws, Vec::new());
+        assert!(host.alphas[&4] == 0.0 && host.views.contains_key(&4));
+        land(&mut host, &mut ws);
+        assert_eq!(host.mapped(), [3, 4]);
+        // Nothing glides on a desktop nobody sees.
+        assert!(!ws.clock_goes(&mut host, &o, Some(own(2, 500)), false) && !ws.clock_glides());
+        assert!(!ws.clock_goes(&mut host, &o, None, false) && !ws.any());
+        host.exists.clear();
+        host.views.clear();
 
         // A wallpaper's transition takes the desktop as it will be.
         ws.keep_still(true);

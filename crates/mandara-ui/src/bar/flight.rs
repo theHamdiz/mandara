@@ -236,7 +236,7 @@ impl Leg {
         // The further, the longer: as the square root, so that a long way is
         // flown faster than a short one.
         let time = mix(1.0, LONGEST_STRETCH, (far / w.hypot(h).max(1.0)).sqrt().min(1.0));
-        let spring = SpringConfig::new(spring.stiffness / (time * time), spring.damping / time, spring.mass);
+        let spring = SpringConfig::new(spring.stiffness / (time * time), spring.damping / time, spring.mass).for_a_way_of(far);
         let (nx, ny) = if far > 0.0 { (-dy / far, dx / far) } else { (0.0, 0.0) };
         // How far to its side the middle of the screen is.
         let aside = (w / 2.0 - (a.0 + b.0) / 2.0) * nx + (h / 2.0 - (a.1 + b.1) / 2.0) * ny;
@@ -315,7 +315,7 @@ impl Leg {
             self.wait -= dt * mandara_core::spring::time_scale();
             return true;
         }
-        self.way.step(dt)
+        self.way.step_tuned(dt)
     }
 }
 
@@ -584,7 +584,9 @@ mod tests {
     fn a_longer_way_takes_longer_but_not_in_proportion() {
         let one = |to: f32| {
             let mut p = plan(&across(&["a"], 4.0, 0), &across(&["a"], to, 0));
-            play(&mut p, |_| {})
+            let mut frames = 0;
+            play(&mut p, |p| frames += u32::from(p.landed() < 0.95));
+            frames as f32
         };
         let (near, far) = (one(104.0), one(904.0));
         assert!(far > near && far < near * 2.5, "{near} {far}");
