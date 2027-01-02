@@ -293,8 +293,6 @@ pub struct Frame<T: 'static> {
     pub focus: FocusHandle,
     surface: Surface,
     opened: Opening,
-    /// The input region last set on the desktop.
-    input: Option<(f32, f32)>,
     /// Ends play on the desktop widget once the keyboard stays away.
     settle: Option<Task<()>>,
     /// The sidebar card's laid-out width.
@@ -341,7 +339,7 @@ impl<T: Played + Game> Frame<T> {
                 }));
             }));
         }
-        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), input: None, settle: None, measured: Rc::new(Cell::new(SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
+        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), settle: None, measured: Rc::new(Cell::new(SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
     }
 
     pub fn is_panel(&self) -> bool {
@@ -356,7 +354,7 @@ impl<T: Played + Game> Frame<T> {
             Surface::Sidebar => (self.measured.get().max(1.0), sidebar_card::style(crate::state::config(cx).read(cx).get(), T::ID)),
             Surface::Desktop { widget } => {
                 let cfg = crate::state::config(cx).read(cx).get();
-                cfg.desktop.widgets.get(widget).map_or((reference, GameStyle::default()), |w| {
+                widget.placed(cfg, T::ID, cx).map_or((reference, GameStyle::default()), |w| {
                     let o: dc::GameCardOptions = dc::as_card(w).map(dc::options).unwrap_or_default();
                     (o.width(T::ID) * w.place.scale(), o.style)
                 })
@@ -369,10 +367,9 @@ impl<T: Played + Game> Frame<T> {
         sidebar_card::palette(&self.surface, style, window, cx)
     }
 
-    /// Per-frame upkeep before the view draws at `card` size: focus as the
-    /// panel opens, the desktop's input region, loading the save and the
-    /// clock's next tick. `false`: the panel is closed, draw nothing.
-    pub fn begin<V: GameView<Model = T>>(&mut self, card: (f32, f32), window: &mut Window, cx: &mut Context<V>) -> bool {
+    /// Per-frame upkeep before the view draws: focus as the panel opens,
+    /// loading the save and the clock's next tick. `false`: the panel is closed, draw nothing.
+    pub fn begin<V: GameView<Model = T>>(&mut self, window: &mut Window, cx: &mut Context<V>) -> bool {
         match &self.surface {
             Surface::Panel(p) => {
                 if p.progress() <= 0.0 {
@@ -383,8 +380,7 @@ impl<T: Played + Game> Frame<T> {
                     self.focus.focus(window, cx);
                 }
             }
-            Surface::Desktop { .. } => crate::cards::now_playing::card_input(&mut self.input, card.0, card.1, window),
-            Surface::Sidebar => {}
+            Surface::Desktop { .. } | Surface::Sidebar => {}
         }
         if self.focus.is_focused(window) {
             crate::floating::note_takes_keys(&self.focus);

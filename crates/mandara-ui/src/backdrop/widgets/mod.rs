@@ -37,6 +37,8 @@ pub mod layout;
 pub mod lingo;
 pub mod media_view;
 pub mod monitor_more;
+mod glide;
+pub use glide::{ClockShown, Piece};
 mod ornaments;
 pub mod passive;
 pub mod productive;
@@ -862,6 +864,8 @@ struct State {
     outer: (f32, f32, f32, f32),
     /// [`Laid::crowded`], as last painted.
     crowded: bool,
+    /// What the bars and the dock kept clear of it then.
+    clear: Option<Insets>,
     vis: Option<(visualizer::Geometry, visualizer::Painter, f32)>,
     frame_at: Option<Instant>,
     inks: Option<Inks>,
@@ -869,9 +873,16 @@ struct State {
     hits: Option<HitMap>,
     /// A text longer than the widget, where it was scrolled to.
     reading: Option<Reading>,
+    /// How it gets to its place.
+    way: glide::Way,
 }
 
 impl State {
+    /// The bytes its visualizer's painter keeps between frames.
+    fn scratch(&self) -> usize {
+        self.vis.as_ref().map_or(0, |(_, painter, _)| painter.cached_bytes())
+    }
+
     /// Puts another row of the widget's long text on top: `to` picks it from
     /// the text and the row there now. `true` when it moved.
     fn move_text(&mut self, to: impl FnOnce(&flow::Flow, usize) -> usize) -> bool {
@@ -952,11 +963,13 @@ pub struct OutWidgets {
     states: Vec<State>,
     /// The widget a finger drags, and the first row it had in sight then.
     grab: Option<(String, usize)>,
+    ways: glide::Ways,
 }
 
 impl OutWidgets {
     pub fn clear(&mut self) {
         self.states = Vec::new();
+        self.ways = Default::default();
     }
 
     /// The first row in sight of `w`'s long text here (its top for a text that
@@ -1010,12 +1023,12 @@ impl OutWidgets {
             .iter()
             .rev()
             .filter(|st| !st.id.is_empty())
-            .find_map(|st| st.hits.as_ref()?.hit(p).map(|a| (st.id.clone(), a.clone())))
+            .find_map(|st| st.hits.as_ref()?.hit(st.picture_at(p)?).map(|a| (st.id.clone(), a.clone())))
     }
 
     /// The widget under `p` (physical px), the topmost first.
     fn under(&mut self, p: (f32, f32)) -> Option<&mut State> {
-        self.states.iter_mut().rev().find(|st| !st.id.is_empty() && st.hits.as_ref().is_some_and(|h| h.hit(p).is_some()))
+        self.states.iter_mut().rev().find(|st| !st.id.is_empty() && st.picture_at(p).zip(st.hits.as_ref()).is_some_and(|(p, h)| h.hit(p).is_some()))
     }
 
     /// A wheel step over `p` (physical px): moves the text of the widget
@@ -1045,6 +1058,7 @@ impl OutWidgets {
     pub fn remove_all(&mut self, host: &mut impl Planes, id: u32) {
         remove_unused(host, id, &Layers::default());
         self.states = Vec::new();
+        self.ways.forget();
     }
 }
 
@@ -1054,7 +1068,8 @@ impl OutWidgets {
 /// turned into a kind that uses fewer planes), and removed planes keep no
 /// buffer or surface.
 fn remove_unused(host: &mut impl Planes, id: u32, layers: &Layers) {
-    for i in 0..ranges::MAX_WIDGETS {
+    // (Those that fade out have as many again.)
+    for i in 0..2 * ranges::MAX_WIDGETS {
         let (a, b) = planes(i);
         for p in [a, b] {
             if !layers.behind.contains(&p) && !layers.front.contains(&p) && host.has_plane(id, p) {
@@ -2465,14 +2480,14 @@ pub fn step_static(
         .iter()
         .any(|name| scene.visible.iter().any(|visible| visible == name));
     let mut released_scratch = false;
+    let cfgs: smallvec::SmallVec<[Option<u64>; ranges::MAX_WIDGETS]> = scene.items.iter().take(ranges::MAX_WIDGETS).map(|w| shows(w, o).then(|| content_key(w))).collect();
+    let glides = ws.arrange(host, o, scene, &cfgs, visible);
+    released_scratch |= ws.took_scratch();
     // Forget widgets that went away or moved index (their planes are
     // removed at the end, with every other plane no shown widget stacks).
     for (i, st) in ws.states.iter_mut().enumerate() {
         if scene.items.get(i).is_none_or(|widget| !shows(widget, o)) {
-            released_scratch |= st
-                .vis
-                .as_ref()
-                .is_some_and(|(_, painter, _)| painter.cached_bytes() > 0);
+            released_scratch |= st.scratch() > 0;
             *st = State::default();
         }
     }
@@ -2494,25 +2509,23 @@ pub fn step_static(
     {
         let (p_static, p_live) = planes(i);
         let st = &mut ws.states[i];
-        let cfg = content_key(w);
+        let Some(cfg) = cfgs[i] else { continue };
         if st.id != w.id || st.cfg != cfg {
-            released_scratch |= st
-                .vis
-                .as_ref()
-                .is_some_and(|(_, painter, _)| painter.cached_bytes() > 0);
+            released_scratch |= st.scratch() > 0;
             *st = State {
                 id: w.id.clone(),
                 cfg,
+                way: glide::Way::of(w),
                 ..State::default()
             };
         }
         let moving = scene.moving.as_deref() == Some(w.id.as_str());
+        if moving {
+            st.held(host, o.id, i, o.scale120);
+        }
         let opacity = w.place.opacity();
         if matches!(w.kind, WidgetKind::Visualizer(_)) && !visible {
-            released_scratch |= st
-                .vis
-                .as_ref()
-                .is_some_and(|(_, painter, _)| painter.cached_bytes() > 0);
+            released_scratch |= st.scratch() > 0;
             st.vis = None;
             st.static_key = None;
             push_layers(
@@ -2605,7 +2618,17 @@ pub fn step_static(
             laid.comp.show(first);
             let rect = laid.rect(false, o.scale120, output);
             let live_rect = laid.rect(true, o.scale120, output);
-            st.outer = laid.outer;
+            let clear = o.keep_clear(scene, laid.crowded);
+            let other_room = st.clear.replace(clear).is_some_and(|before| before != clear);
+            if glides && !moving {
+                // (A widget that only got wider, a clock at ten, didn't move.)
+                let (before, now) = (st.outer, laid.outer);
+                let same_size = (before.2, before.3) == (now.2, now.3);
+                let moved = (before.0 - now.0).abs().max((before.1 - now.1).abs()) > MOVE_EPSILON_PX;
+                st.lands(now, moved && (same_size || other_room), o.scale120);
+            } else {
+                st.outer = laid.outer;
+            }
             st.crowded = laid.crowded;
             st.hits = HitMap::of(&laid);
             st.painted_at = (laid.outer.0, laid.outer.1);
@@ -2670,6 +2693,8 @@ pub fn step_static(
             live,
         );
     }
+    ws.stack_ghosts(&mut layers);
+    ws.show_ways(host, o.id, o.scale120);
     remove_unused(host, o.id, &layers);
     if released_scratch {
         mandara_services::memory::request_trim();
@@ -2700,7 +2725,7 @@ fn behind_subject(w: &DesktopWidget, o: &OutputCx<'_>, area: &Rect) -> bool {
     crate::depth::coverage(map, fraction) < HIDDEN_BEHIND_COVERAGE
 }
 
-fn push_layers(layers: &mut Layers, st: &State, a: Option<usize>, b: Option<usize>) {
+fn push_layers(layers: &mut Layers, st: &mut State, a: Option<usize>, b: Option<usize>) {
     let list = if st.behind {
         &mut layers.behind
     } else {
@@ -2709,7 +2734,7 @@ fn push_layers(layers: &mut Layers, st: &State, a: Option<usize>, b: Option<usiz
     list.extend(a);
     list.extend(b);
     if st.behind {
-        layers.reach = layers.reach.union(&st.envelope);
+        layers.reach = layers.reach.union(&st.envelope).union(&st.way_reach());
     }
 }
 
@@ -4172,6 +4197,14 @@ pub(super) mod tests {
         moves: usize,
         /// Every buffer is still with the compositor.
         busy: bool,
+        /// Where planes are shown instead, and how visible they are.
+        views: std::collections::BTreeMap<usize, mandara_core::shm_canvas::View>,
+        alphas: std::collections::BTreeMap<usize, f32>,
+    }
+
+    fn swap_keys<T>(map: &mut std::collections::BTreeMap<usize, T>, a: usize, b: usize) {
+        let (at_a, at_b) = (map.remove(&a), map.remove(&b));
+        map.extend(at_a.map(|v| (b, v)).into_iter().chain(at_b.map(|v| (a, v))));
     }
 
     impl Planes for Recorder {
@@ -4185,8 +4218,8 @@ pub(super) mod tests {
             _clear: bool,
             paint: impl FnOnce(&mut tiny_skia::PixmapMut<'_>),
         ) -> anyhow::Result<bool> {
-            let Place::Rect(r) = place else {
-                panic!("widgets paint plain rects")
+            let (Place::Rect(r) | Place::Scaled { rect: r, .. }) = place else {
+                panic!("widgets paint plain rects, the clock's glow a scaled one")
             };
             if self.busy {
                 return Ok(false);
@@ -4205,6 +4238,7 @@ pub(super) mod tests {
         fn hide(&mut self, _id: u32, index: usize) {
             self.bytes.remove(&index);
             self.rects.remove(&index);
+            self.views.remove(&index);
         }
 
         fn remove_plane(&mut self, id: u32, index: usize) {
@@ -4221,6 +4255,31 @@ pub(super) mod tests {
         }
 
         fn frame_ready(&self, _id: u32) -> bool {
+            true
+        }
+
+        fn swap_planes(&mut self, _id: u32, a: usize, b: usize) {
+            let (at_a, at_b) = (self.exists.remove(&a), self.exists.remove(&b));
+            self.exists.extend(at_a.then_some(b).into_iter().chain(at_b.then_some(a)));
+            swap_keys(&mut self.bytes, a, b);
+            swap_keys(&mut self.rects, a, b);
+            swap_keys(&mut self.keeps, a, b);
+            swap_keys(&mut self.views, a, b);
+            swap_keys(&mut self.alphas, a, b);
+        }
+
+        fn set_view(&mut self, _id: u32, index: usize, view: Option<mandara_core::shm_canvas::View>) {
+            match view {
+                Some(view) => self.views.insert(index, view),
+                None => self.views.remove(&index),
+            };
+        }
+
+        fn set_alpha(&mut self, _id: u32, index: usize, alpha: f32) {
+            self.alphas.insert(index, alpha);
+        }
+
+        fn supports_alpha(&self) -> bool {
             true
         }
 
@@ -4260,6 +4319,199 @@ pub(super) mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    /// Another bar takes some of its room: a widget fitted into what is left
+    /// goes there from where it was. One in the hand doesn't wait for that.
+    #[test]
+    fn a_widget_glides_into_the_room_a_bar_leaves_it() {
+        use mandara_config::desktop_widgets::{Anchor, DecorShape};
+        let (fonts, names, shared) = (FontNames::default(), ["DP-1"], Shared::default());
+        let o = display((1000, 600), 1.0, &names, &fonts);
+        let (mut host, mut ws, mut text) = (Recorder::default(), OutWidgets::default(), TextPainter::new());
+        let mut disc = shape("disc", DecorShape::Disc, Anchor::Center);
+        disc.place.scale = 3.0;
+        let mut step = |host: &mut Recorder, ws: &mut OutWidgets, safe: Insets, moving: bool| {
+            let mut scene = scene(vec![disc.clone()]);
+            scene.moving = moving.then(|| "disc".into());
+            step_static(host, ws, &OutputCx { safe, ..o }, &scene, &shared, &mut text, Local::now(), 0).unwrap();
+        };
+        step(&mut host, &mut ws, Insets::default(), false);
+        let (was, plane) = (host.rects[&planes(0).0], planes(0).0);
+        step(&mut host, &mut ws, Insets { left: 560.0, ..Insets::default() }, false);
+        assert!(ws.gliding() && host.rects[&plane].w < was.w, "{:?} {was:?}", host.rects[&plane]);
+        let seen = host.views[&plane].dest;
+        assert!((seen.0 - was.x).abs() <= 3 && (seen.2 - was.w as i32).abs() <= 6, "{seen:?} for {was:?}");
+        step(&mut host, &mut ws, Insets { left: 560.0, ..Insets::default() }, true);
+        assert!(!ws.gliding() && host.views.is_empty());
+    }
+
+    /// A desktop rearranged: what stays glides with its pixels, what is gone
+    /// fades out on planes of its own and leaves nothing behind.
+    #[test]
+    fn a_new_arrangement_takes_every_widget_from_where_it_is() {
+        use mandara_config::desktop_widgets::{Anchor, DecorShape};
+        let fonts = FontNames::default();
+        let names = ["DP-1"];
+        let o = OutputCx {
+            id: 1,
+            names: &names,
+            logical: (1920.0, 1080.0),
+            physical: (1920, 1080),
+            scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
+            tone: None,
+            primary: Color::oklch(0.6, 0.15, 200.0),
+            fonts: &fonts,
+            depth: false,
+            subject: None,
+            safe: Insets::default(),
+        };
+        let mut text = TextPainter::new();
+        let (mut host, mut ws, shared) = (Recorder::default(), OutWidgets::default(), Shared::default());
+        let now = Local::now();
+        let mut arrange = |host: &mut Recorder, ws: &mut OutWidgets, items: Vec<DesktopWidget>| {
+            step_static(host, ws, &o, &scene(items), &shared, &mut text, now, 0).unwrap()
+        };
+        let land = |host: &mut Recorder, ws: &mut OutWidgets| {
+            let mut at = Instant::now();
+            for _ in 0..600 {
+                at += Duration::from_millis(16);
+                if !ws.step_glides(host, 1, o.scale120, at) {
+                    return;
+                }
+            }
+            panic!("still on its way");
+        };
+        let star = shape("star", DecorShape::Disc, Anchor::TopLeft);
+        let ring = shape("ring", DecorShape::Circle, Anchor::Center);
+        arrange(&mut host, &mut ws, vec![star.clone(), ring.clone()]);
+        assert!(!ws.gliding(), "the first ones are just there");
+        let (painted, was) = (host.paints, host.rects[&planes(1).0]);
+
+        // The first is gone: the second keeps its pixels in its seat, and is
+        // seen where it was until it goes to its new corner.
+        let corner = shape("ring", DecorShape::Circle, Anchor::BottomRight);
+        let layers = arrange(&mut host, &mut ws, vec![corner.clone()]);
+        assert!(ws.gliding());
+        assert_eq!(host.paints, painted + 1, "painted once, where it will be");
+        let plane = planes(0).0;
+        assert_ne!(host.rects[&plane], was);
+        let seen = host.views[&plane].dest;
+        assert!((seen.0 - was.x).abs() <= 1 && (seen.1 - was.y).abs() <= 1, "{seen:?} for {was:?}");
+        assert_eq!(layers.front.len(), 3, "the one that is gone still has its two planes");
+        land(&mut host, &mut ws);
+        assert_eq!(host.mapped(), [plane]);
+        assert!(host.views.is_empty() && host.exists.len() == 1, "{:?}", host.exists);
+        assert_eq!(host.paints, painted + 1, "nothing was painted on the way");
+
+        // Another look of it, elsewhere: both are seen, in the same place.
+        let other = shape("another", DecorShape::Disc, Anchor::TopLeft);
+        let was = host.rects[&plane];
+        // (Long after it was last changed: until then it just follows.)
+        ws.states[0].way.changed = None;
+        arrange(&mut host, &mut ws, vec![other]);
+        let middle = |r: (i32, i32, i32, i32)| (r.0 + r.2 / 2, r.1 + r.3 / 2);
+        let (new, before) = (middle(host.views[&plane].dest), (was.x + was.w as i32 / 2, was.y + was.h as i32 / 2));
+        assert!((new.0 - before.0).abs() <= 2 && (new.1 - before.1).abs() <= 2, "{new:?} from {before:?}");
+        assert_eq!(host.alphas[&plane], 0.0, "it shows as the old one goes");
+        assert_eq!(host.mapped().len(), 2);
+        // The last one goes while they are on their way: nothing is left.
+        arrange(&mut host, &mut ws, Vec::new());
+        assert!(ws.any());
+        land(&mut host, &mut ws);
+        assert!(!ws.any() && host.exists.is_empty(), "{:?}", host.exists);
+
+        // The glow is painted far smaller than it is shown. It is scaled up by
+        // its place, so nothing of its way is left once it is there.
+        let glowing = |x: i32, buffer: (u32, u32)| {
+            let rect = Rect::new(x, 300, buffer.0 * 8, buffer.1 * 8);
+            let none = |plane| Piece { plane, rect: Rect::default(), buffer: (0, 0) };
+            ClockShown { look: 7, outer: (x as f32, 300.0, 400.0, 100.0), pieces: [Piece { plane: 3, rect, buffer }, none(4), none(5)] }
+        };
+        let glow = |host: &mut Recorder, shown: &ClockShown| {
+            let Piece { plane, rect, buffer } = shown.pieces[0];
+            host.paint(1, plane, Place::Scaled { rect, buffer }, None, false, true, |_| {}).unwrap();
+        };
+        let lit = glowing(100, (50, 12));
+        ws.clock_goes(&mut host, &o, Some(lit.clone()), true);
+        glow(&mut host, &lit);
+        arrange(&mut host, &mut ws, Vec::new());
+        assert!(host.views.contains_key(&3));
+        land(&mut host, &mut ws);
+        assert!(host.views.is_empty(), "{:?}", host.views);
+        let small = glowing(500, (20, 6));
+        ws.clock_goes(&mut host, &o, Some(small.clone()), true);
+        glow(&mut host, &small);
+        arrange(&mut host, &mut ws, Vec::new());
+        assert!(host.views.contains_key(&3));
+        // (Taken hold of on the way: it is where it is dragged at once.)
+        assert!(!ws.clock_goes(&mut host, &o, Some(lit.clone()), false));
+        assert!(host.views.is_empty(), "{:?}", host.views);
+        ws.clock_goes(&mut host, &o, None, false);
+        host.exists.clear();
+
+        // The wallpaper's own clock goes the same ways: in from nothing, to
+        // another place, into a clock among the widgets and back.
+        let own = |look: u64, x: i32| {
+            let rect = Rect::new(x, 300, 400, 100);
+            let piece = |plane| Piece { plane, rect, buffer: (rect.w, rect.h) };
+            ClockShown { look, outer: (x as f32, 300.0, 400.0, 100.0), pieces: [piece(3), piece(4), Piece { rect: Rect::default(), ..piece(5) }] }
+        };
+        let draw = |host: &mut Recorder, shown: &ClockShown| {
+            for piece in shown.pieces.iter().filter(|p| !p.rect.is_empty()) {
+                host.paint(1, piece.plane, Place::Rect(piece.rect), None, false, true, |_| {}).unwrap();
+            }
+        };
+        let first = own(1, 100);
+        assert!(!ws.clock_goes(&mut host, &o, Some(first.clone()), true));
+        draw(&mut host, &first);
+        arrange(&mut host, &mut ws, Vec::new());
+        assert!(ws.clock_glides() && host.alphas[&4] == 0.0);
+        // (Moved as it comes in: it still comes in.)
+        let nearer = own(1, 140);
+        assert!(!ws.clock_goes(&mut host, &o, Some(nearer.clone()), true));
+        draw(&mut host, &nearer);
+        arrange(&mut host, &mut ws, Vec::new());
+        assert!(host.alphas[&4] == 0.0);
+        assert!(!ws.clock_goes(&mut host, &o, Some(first.clone()), true));
+        draw(&mut host, &first);
+        land(&mut host, &mut ws);
+        assert!(host.views.is_empty() && host.alphas[&4] == 1.0);
+        // (A minute later it is the same one.)
+        let mut minute = first.clone();
+        minute.pieces[1].rect.w += 8;
+        minute.pieces[1].buffer.0 += 8;
+        assert!(!ws.clock_goes(&mut host, &o, Some(minute), true) && !ws.clock_glides());
+        ws.forget_clock_edits();
+        let there = own(1, 900);
+        assert!(!ws.clock_goes(&mut host, &o, Some(there.clone()), true), "the same clock keeps its planes");
+        draw(&mut host, &there);
+        arrange(&mut host, &mut ws, Vec::new());
+        assert!((host.views[&4].dest.0 - 100).abs() <= 1, "{:?}", host.views[&4].dest);
+        land(&mut host, &mut ws);
+        let clock = DesktopWidget { id: "time".into(), kind: WidgetKind::Clock(Default::default()), ..star.clone() };
+        assert!(ws.clock_goes(&mut host, &o, None, true), "its planes go on as what it was");
+        arrange(&mut host, &mut ws, vec![clock]);
+        let shown = host.views[&planes(0).0].dest;
+        assert!(host.alphas[&planes(0).0] == 0.0 && (middle(shown).0 - 1100).abs() <= 2, "from where that one was: {shown:?}");
+        land(&mut host, &mut ws);
+        assert!(!ws.clock_glides() && host.exists.iter().all(|plane| [planes(0).0, planes(0).1].contains(plane)), "{:?}", host.exists);
+        assert!(!ws.clock_goes(&mut host, &o, Some(first.clone()), true));
+        draw(&mut host, &first);
+        arrange(&mut host, &mut ws, Vec::new());
+        assert!(host.alphas[&4] == 0.0 && host.views.contains_key(&4));
+        land(&mut host, &mut ws);
+        assert_eq!(host.mapped(), [3, 4]);
+        // Nothing glides on a desktop nobody sees.
+        assert!(!ws.clock_goes(&mut host, &o, Some(own(2, 500)), false) && !ws.clock_glides());
+        assert!(!ws.clock_goes(&mut host, &o, None, false) && !ws.any());
+        host.exists.clear();
+        host.views.clear();
+
+        // A wallpaper's transition takes the desktop as it will be.
+        ws.keep_still(true);
+        arrange(&mut host, &mut ws, vec![star]);
+        assert!(!ws.gliding() && host.views.is_empty());
     }
 
     /// Dragging a widget in edit mode slides its planes (no repaint per
@@ -4900,6 +5152,11 @@ pub(super) mod tests {
         let mut step = |cfg: &DesktopWidgetsConfig, host: &mut Recorder, ws: &mut OutWidgets| {
             let items: Vec<DesktopWidget> = cfg.painted().cloned().collect();
             step_static(host, ws, &o, &scene(items), &shared, &mut text, now, 0).expect("step");
+            // (What is gone fades out first.)
+            let mut at = Instant::now();
+            while ws.step_glides(host, 1, o.scale120, at) {
+                at += Duration::from_millis(16);
+            }
         };
         let disc = shape("decoration-1", DecorShape::Disc, Anchor::TopLeft);
         let stripes = shape("decoration-2", DecorShape::Stripes, Anchor::BottomRight);

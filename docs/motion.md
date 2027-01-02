@@ -94,6 +94,36 @@ All three amounts run from `0` (off, the default) to `1`. Motion intensity
 scales them too, and with reduced motion they are off entirely: transitions
 are instant.
 
+## Changing the arrangement
+
+Pick another Look, move a bar to another edge, change its layout or reorder
+its items, and the desktop rearranges itself in front of you. Nothing about
+it is a fixed animation: each way is worked out from where everything is on
+your screen at that moment.
+
+- **Bar items fly to their new places.** Those that stay side by side travel
+  on one plate; those that part go on their own. The nearest sets out first. A
+  long way takes longer than a short one and bows gently through the middle of
+  the screen. What turns from a row into a column folds up on the way and
+  unfolds again. Items that leave go off over their edge, and new ones come in
+  once the others are mostly there.
+- **The old bar gives way to the new one**: pills turn into the plates that
+  carry their items, and a strip or a frame slides off its edge.
+- **Desktop widgets glide** to where they are going and grow or shrink on the
+  way. A clock that becomes another clock fades into it as it travels, the
+  wallpaper's own clock too. Widgets and cards that go sink out of sight, and
+  new ones rise in. (The wave, the mirrored bars and the now-playing card only
+  fade. A compositor without `wp_alpha_modifier_v1` shows widgets at once
+  instead of fading them.)
+
+Change your mind halfway and everything goes on from where it is, as fast as
+it was going. Your
+spring sets the feel; on a long way a bouncy one is damped so that nothing
+flies past its place by more than a few pixels. The bar's speed under
+**Surface transitions** applies to its items, and with reduced motion the new
+arrangement is simply there. While you drag a slider or edit the desktop,
+widgets follow at once.
+
 ## Accessibility and surfaces
 
 **Reduce motion** applies transitions instantly. **Follow system preference**

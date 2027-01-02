@@ -2,6 +2,7 @@
 
 pub mod autohide;
 pub mod badge;
+pub mod flight;
 pub mod gaps;
 pub mod items;
 pub mod layout;

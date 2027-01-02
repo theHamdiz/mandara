@@ -435,7 +435,7 @@ impl Render for MinesView {
             self.layout = Layout::card(shape, (INNER_W - 2.0 * FIELD_PAD) * u, u);
             (card_size(shape, width), u)
         };
-        if !self.frame.begin(card, window, cx) {
+        if !self.frame.begin(window, cx) {
             return div().into_any_element();
         }
         self.catch_up(cx);

@@ -210,6 +210,13 @@ impl Place {
     }
 }
 
+/// The part of `source` (`x, y, w, h`) that lies in a buffer of `size`, at
+/// least a pixel.
+fn within_buffer((x, y, w, h): (f64, f64, f64, f64), size: (f64, f64)) -> (f64, f64, f64, f64) {
+    let (x, y) = (x.min(size.0 - 1.0).max(0.0), y.min(size.1 - 1.0).max(0.0));
+    (x, y, w.min(size.0 - x).max(1.0), h.min(size.1 - y).max(1.0))
+}
+
 /// A viewport override for reveal animations: show the buffer region
 /// `source` (buffer pixels) at logical rectangle `dest` (`x, y, w, h`).
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -1407,7 +1414,12 @@ impl Host {
         match &p.viewport {
             Some(vp) => {
                 match p.view {
-                    Some(v) => vp.set_source(v.source.0, v.source.1, v.source.2.max(1.0), v.source.3.max(1.0)),
+                    // (Never past the pixels there are: that ends the connection.)
+                    Some(v) => {
+                        let (bw, bh) = p.buffers.iter().find(|b| b.front).map_or((f64::MAX, f64::MAX), |b| (f64::from(b.frame.width), f64::from(b.frame.height)));
+                        let (x, y, w, h) = within_buffer(v.source, (bw, bh));
+                        vp.set_source(x, y, w, h);
+                    }
                     None => vp.set_source(-1.0, -1.0, -1.0, -1.0),
                 }
                 vp.set_destination(w, h);
@@ -1434,6 +1446,17 @@ impl Host {
             }
             _ => false,
         }
+    }
+
+    /// Planes `a` and `b` change places with everything they show: what was
+    /// painted as one goes on as the other, with no repaint.
+    pub fn swap_planes(&mut self, id: u32, a: usize, b: usize) {
+        let Some(c) = self.state.canvas_mut(id) else { return };
+        if c.planes.len() <= a.max(b) {
+            c.planes.resize_with(a.max(b) + 1, Plane::default);
+        }
+        c.planes.swap(a, b);
+        c.order_dirty = true;
     }
 
     /// Alpha multiplier of a plane (no-op without `wp_alpha_modifier_v1`).
@@ -1772,11 +1795,35 @@ pub trait Planes {
     fn frame_ready(&self, id: u32) -> bool;
     /// See [`Host::move_plane`].
     fn move_plane(&mut self, id: u32, index: usize, to: Rect) -> bool;
+    /// See [`Host::swap_planes`].
+    fn swap_planes(&mut self, id: u32, a: usize, b: usize);
+    /// See [`Host::set_view`].
+    fn set_view(&mut self, id: u32, index: usize, view: Option<View>);
+    /// See [`Host::set_alpha`].
+    fn set_alpha(&mut self, id: u32, index: usize, alpha: f32);
+    /// See [`Host::supports_alpha`].
+    fn supports_alpha(&self) -> bool;
 }
 
 impl Planes for Host {
     fn move_plane(&mut self, id: u32, index: usize, to: Rect) -> bool {
         Host::move_plane(self, id, index, to)
+    }
+
+    fn swap_planes(&mut self, id: u32, a: usize, b: usize) {
+        Host::swap_planes(self, id, a, b);
+    }
+
+    fn set_view(&mut self, id: u32, index: usize, view: Option<View>) {
+        Host::set_view(self, id, index, view);
+    }
+
+    fn set_alpha(&mut self, id: u32, index: usize, alpha: f32) {
+        Host::set_alpha(self, id, index, alpha);
+    }
+
+    fn supports_alpha(&self) -> bool {
+        Host::supports_alpha(self)
     }
 
     fn paint(&mut self, id: u32, index: usize, place: Place, damage: Option<Rect>, keep: bool, clear: bool, paint: impl FnOnce(&mut tiny_skia::PixmapMut<'_>)) -> Result<bool> {
@@ -2246,6 +2293,13 @@ mod tests {
     /// proxies), so the wait both `frame_ready` and `frame_wait` read is
     /// checked here: the rest of the timeout while a callback is pending,
     /// zero when none is or once it timed out.
+    #[test]
+    fn a_view_shows_no_pixels_a_buffer_has_not() {
+        assert_eq!(within_buffer((0.0, 0.0, 50.0, 12.0), (50.0, 12.0)), (0.0, 0.0, 50.0, 12.0));
+        assert_eq!(within_buffer((0.0, 0.0, 50.0, 12.0), (20.0, 6.0)), (0.0, 0.0, 20.0, 6.0));
+        assert_eq!(within_buffer((30.0, 2.0, 50.0, 0.0), (20.0, 6.0)), (19.0, 2.0, 1.0, 1.0));
+    }
+
     #[test]
     fn frame_wait_is_the_rest_of_the_callback_timeout() {
         let ms = Duration::from_millis;

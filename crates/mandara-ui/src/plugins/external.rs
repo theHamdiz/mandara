@@ -929,13 +929,14 @@ const DESKTOP_CARD_PAD_PX: f32 = tokens::LG;
 /// widget `instance`: the plugin's `desktop-widget` view in a glass card of
 /// `size` (logical px), re-asked after clicks, setting changes and every
 /// `refresh-ms`.
-pub fn desktop_card_view(card: &str, placed: String, size: (f32, f32), window: &mut gpui::Window, cx: &mut App) -> Option<gpui::AnyView> {
+pub(crate) fn desktop_card_view(card: &str, placed: crate::cards::CardOf, size: (f32, f32), window: &mut gpui::Window, cx: &mut App) -> Option<gpui::AnyView> {
     let (plugin_id, widget) = dc::parse_plugin_card(card)?;
     let d = DISCOVERED.with(|m| m.borrow().get(plugin_id).cloned())?;
     let widget = widget.to_string();
     let views = ViewSet::default();
     let plugin_views = views_of(&d.id);
-    let key: SharedString = format!("plg-{}-desk-{placed}", d.id).into();
+    let key: SharedString = format!("plg-{}-desk-{}", d.id, placed.id()).into();
+    let card = card.to_string();
     let chosen: RefCell<Option<CardText>> = RefCell::new(None);
     Some(model_view(
         None,
@@ -948,8 +949,8 @@ pub fn desktop_card_view(card: &str, placed: String, size: (f32, f32), window: &
             // The person's choices for the widget's digits, dates and language.
             let cfg = config(cx).read(cx).snapshot();
             let mut chosen = chosen.borrow_mut();
-            let text = CardText::current(&mut chosen, &cfg, mandara_i18n::language(), &placed);
-            let context = RenderContext { surface: SurfaceKind::Desktop, outlet: widget.clone(), instance: placed.clone(), width: size.0, height: size.1, numerals: text.numerals.clone(), calendar: text.calendar.clone(), language: text.language.clone() };
+            let text = CardText::current(&mut chosen, &cfg, mandara_i18n::language(), || placed.placed(&cfg, &card, cx));
+            let context = RenderContext { surface: SurfaceKind::Desktop, outlet: widget.clone(), instance: placed.id().to_string(), width: size.0, height: size.1, numerals: text.numerals.clone(), calendar: text.calendar.clone(), language: text.language.clone() };
             let body = draw_extension(&d, &plugin, context, key.clone(), palette, window, cx).unwrap_or_else(|| stopped(&plugin, palette));
             div()
                 .size_full()
@@ -977,13 +978,14 @@ struct CardText {
 }
 
 impl CardText {
-    /// The choices for the widget `placed`, from `kept` when they still hold.
-    fn current<'a>(kept: &'a mut Option<Self>, cfg: &std::sync::Arc<mandara_config::ShellConfig>, interface: mandara_i18n::Lang, placed: &str) -> &'a Self {
+    /// The choices for the widget `placed` finds, from `kept` when they still
+    /// hold.
+    fn current<'a, 'w>(kept: &'a mut Option<Self>, cfg: &std::sync::Arc<mandara_config::ShellConfig>, interface: mandara_i18n::Lang, placed: impl FnOnce() -> Option<&'w mandara_config::desktop_widgets::DesktopWidget>) -> &'a Self {
         if !kept.as_ref().is_some_and(|k| k.interface == interface && std::ptr::eq(k.config.as_ptr(), std::sync::Arc::as_ptr(cfg))) {
             *kept = None;
         }
         kept.get_or_insert_with(|| {
-            let opts: dc::PluginCardOptions = cfg.desktop.widgets.get(placed).and_then(dc::as_card).map(dc::options).unwrap_or_default();
+            let opts: dc::PluginCardOptions = placed().and_then(dc::as_card).map(dc::options).unwrap_or_default();
             let text = opts.text().following(&cfg.datetime);
             let calendar = text.calendar.or_of(text.lang(interface), false);
             Self { config: std::sync::Arc::downgrade(cfg), interface, numerals: serde_plain(&text.numerals), calendar: serde_plain(&calendar), language: text.language }
@@ -1577,14 +1579,14 @@ mod tests {
         cfg.desktop.widgets.items.push(widget);
         let first = Arc::new(cfg);
         let mut kept = None;
-        assert_eq!(CardText::current(&mut kept, &first, Lang::En, "moon-1").language, "ar");
+        assert_eq!(CardText::current(&mut kept, &first, Lang::En, || first.desktop.widgets.get("moon-1")).language, "ar");
         // A mark that a second read would lose.
         kept.as_mut().unwrap().numerals = "kept".into();
-        assert_eq!(CardText::current(&mut kept, &first, Lang::En, "moon-1").numerals, "kept");
-        assert_ne!(CardText::current(&mut kept, &first, Lang::Es, "moon-1").numerals, "kept", "another interface language");
+        assert_eq!(CardText::current(&mut kept, &first, Lang::En, || first.desktop.widgets.get("moon-1")).numerals, "kept");
+        assert_ne!(CardText::current(&mut kept, &first, Lang::Es, || first.desktop.widgets.get("moon-1")).numerals, "kept", "another interface language");
         let mut next = (*first).clone();
         set(next.desktop.widgets.get_mut("moon-1").unwrap(), "es");
-        assert_eq!(CardText::current(&mut kept, &Arc::new(next), Lang::Es, "moon-1").language, "es", "another config");
+        assert_eq!(CardText::current(&mut kept, &Arc::new(next.clone()), Lang::Es, || next.desktop.widgets.get("moon-1")).language, "es", "another config");
     }
 
     /// A plugin page never shows under a name of Studio's, in English or

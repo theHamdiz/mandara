@@ -6,6 +6,22 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Change your Look, and the desktop rearranges itself: every item flies to its new place.
+
+### New
+
+- **A desktop that rearranges itself.** Another Look, another edge for the bar,
+  another layout: the bar's items fly to their new places, rows fold into
+  columns, clocks turn into each other on the way, widgets glide, and what goes
+  sinks out of sight. Every way is worked out from where things are on your
+  screen, in your own motion preset. Change your mind halfway and it all
+  goes on from where it is. See [Changing the arrangement](docs/motion.md#changing-the-arrangement).
+
+### Fixed
+
+- **Fonts left to do are counted right.** Close Studio just as a font is done, and
+  the message no longer counts that font too.
+
 ## 0.92.0 — 2027-01-02
 
 The launcher learns how you search and runs several actions behind one keyword.

@@ -347,7 +347,7 @@ impl Render for SlideView {
         let (width, style) = self.frame.width(REF_W, cx);
         let u = width / REF_W;
         let card = size(u);
-        if !self.frame.begin(card, window, cx) {
+        if !self.frame.begin(window, cx) {
             return div().into_any_element();
         }
         self.catch_up(cx);

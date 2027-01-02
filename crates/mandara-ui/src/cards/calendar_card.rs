@@ -14,7 +14,7 @@ use mandara_config::desktop_cards::{self as dc, CalendarOptions};
 use mandara_core::ToGpui;
 use mandara_theme::MandaraPalette;
 
-use super::now_playing::{card_input, glass};
+use super::now_playing::glass;
 use super::SHADOW_PAD_PX;
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -65,25 +65,24 @@ pub fn shift_month(year: i32, month: u32, delta: i32) -> (i32, u32) {
 }
 
 pub struct CalendarView {
-    widget: String,
+    widget: super::CardOf,
     /// Months away from the current one.
     offset: i32,
-    input: Option<(f32, f32)>,
 }
 
 impl CalendarView {
-    pub fn new(widget: String, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(widget: super::CardOf, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&crate::state::config(cx), |_, _, cx| cx.notify()).detach();
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()).detach();
         if let Some(store) = crate::calendar::store(cx) {
             cx.observe(&store, |_, _, cx| cx.notify()).detach();
         }
-        Self { widget, offset: 0, input: None }
+        Self { widget, offset: 0 }
     }
 
     fn options(&self, cx: &App) -> (CalendarOptions, f32) {
         let cfg = crate::state::config(cx).read(cx).get();
-        cfg.desktop.widgets.get(&self.widget).map(|w| (dc::as_card(w).map(dc::options).unwrap_or_default(), w.place.scale())).unwrap_or((CalendarOptions::default(), 1.0))
+        self.widget.placed(cfg, dc::CALENDAR, cx).map(|w| (dc::as_card(w).map(dc::options).unwrap_or_default(), w.place.scale())).unwrap_or((CalendarOptions::default(), 1.0))
     }
 }
 
@@ -125,7 +124,6 @@ impl Render for CalendarView {
         let palette = crate::glass::surface_palette(window, cx);
         let (opts, k) = self.options(cx);
         let (w, h) = card_size(&opts, k);
-        card_input(&mut self.input, w, h, window);
         let s = |v: f32| v * k;
         let now = Local::now();
         let today = now.date_naive();

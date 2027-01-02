@@ -137,6 +137,16 @@ fn unchanged_widget_traversal_allocates_only_its_returned_layer_order() {
     use mandara_ui::backdrop::{paint::FontNames,widgets::{self,WidgetScene,OutWidgets,OutputCx,Shared}};
     struct CachedPlanes { paints:usize }
     impl Planes for CachedPlanes {
+        fn swap_planes(&mut self, _: u32, _: usize, _: usize) {}
+
+        fn set_view(&mut self, _: u32, _: usize, _: Option<mandara_core::shm_canvas::View>) {}
+
+        fn set_alpha(&mut self, _: u32, _: usize, _: f32) {}
+
+        fn supports_alpha(&self) -> bool {
+            true
+        }
+
         fn paint(&mut self,_:u32,_:usize,_:Place,_:Option<Rect>,_:bool,_:bool,_:impl FnOnce(&mut tiny_skia::PixmapMut<'_>))->anyhow::Result<bool> { self.paints += 1;Ok(true) }
         fn hide(&mut self,_:u32,_:usize) {}
         fn remove_plane(&mut self,_:u32,_:usize) {}

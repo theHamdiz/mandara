@@ -99,7 +99,7 @@ pub use mandara_config::desktop_cards::GameStyle;
 /// Where the view lives.
 pub enum Surface {
     Panel(PanelCx),
-    Desktop { widget: String },
+    Desktop { widget: crate::cards::CardOf },
     /// A card in the sidebar, as wide as the sidebar lets it be.
     Sidebar,
 }
@@ -149,8 +149,6 @@ pub struct SudokuView {
     focus: FocusHandle,
     surface: Surface,
     opened: Opening,
-    /// The card's input region was set for this size.
-    input: Option<(f32, f32)>,
     /// The new-game chooser is open.
     choosing: bool,
     picker: Picker<Choice>,
@@ -240,10 +238,10 @@ impl SudokuView {
             });
             subscriptions.push(activation);
         }
-        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), input: None, choosing: false, picker: Picker::default(), settle: None, measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
+        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), choosing: false, picker: Picker::default(), settle: None, measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
     }
 
-    fn desktop(&self) -> Option<&str> {
+    fn desktop(&self) -> Option<&crate::cards::CardOf> {
         match &self.surface {
             Surface::Desktop { widget } => Some(widget),
             Surface::Panel(_) | Surface::Sidebar => None,
@@ -272,7 +270,7 @@ impl SudokuView {
         }
         let Some(widget) = self.desktop() else { return (1.0, GameStyle::Solid) };
         let cfg = crate::state::config(cx).read(cx).get();
-        cfg.desktop.widgets.get(widget).map_or((1.0, GameStyle::default()), |w| {
+        widget.placed(cfg, mandara_config::desktop_cards::SUDOKU, cx).map_or((1.0, GameStyle::default()), |w| {
             let o: mandara_config::desktop_cards::GameCardOptions = mandara_config::desktop_cards::as_card(w).map(mandara_config::desktop_cards::options).unwrap_or_default();
             (o.width(mandara_config::desktop_cards::SUDOKU) / REF_W * w.place.scale(), o.style)
         })
@@ -431,8 +429,6 @@ impl Render for SudokuView {
             if p.progress() > 0.0 && self.opened.drawn(attention::panel_open(crate::plugins::sudoku::ID, cx)) {
                 self.focus.focus(window, cx);
             }
-        } else if self.desktop().is_some() {
-            crate::cards::now_playing::card_input(&mut self.input, w, h, window);
         }
         let s = |v: f32| v * u;
         let now = Instant::now();

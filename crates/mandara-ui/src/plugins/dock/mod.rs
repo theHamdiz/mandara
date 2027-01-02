@@ -121,6 +121,8 @@ const MAX_LEAVING: usize = 8;
 const LEAVE_MAX: Duration = Duration::from_millis(900);
 /// Longest wait for the next attention burst (a guard on the clock).
 const ATTENTION_WAKE_MAX_S: f32 = 10.0;
+/// The dock has moved over once it is this close, px.
+const STEP_REST_PX: f32 = 0.5;
 const HIDE_STIFFNESS: f32 = 380.0;
 const HIDE_DAMPING: f32 = 28.0;
 /// Pointer travel (logical px) before a press on an icon drags it.
@@ -702,6 +704,15 @@ pub struct DockView {
     /// are drawn during the rest).
     attention_wake: Option<gpui::Task<()>>,
     hide: SpringValue<f32>,
+    /// How far off the edge its seat is, and what is left of the way there
+    /// after a bar took its place or gave it back (px, toward the screen).
+    stands: f32,
+    seat: Seat,
+    /// It was switched off, or goes to another edge: its surface closes as
+    /// soon as it is out of sight.
+    bows_out: bool,
+    step_over: SpringValue<f32>,
+    margin: i32,
     clock: FrameClock,
     /// The glass, for the compositor to blur behind (`dock.blur`).
     blur: BlurRegistry,
@@ -741,6 +752,8 @@ pub struct DockView {
     surface: (f32, f32),
     /// The media chip's album art, decoded at the dock's icon size.
     media_cover: Rc<std::cell::RefCell<crate::plugins::media::CoverSlot>>,
+    /// Its room between the bar's pills, as last drawn.
+    inline_span: Option<crate::bar::gaps::InlineSpan>,
     /// Whether this dock fell back above the bar because the inline gap was too narrow.
     inline_fallback: bool,
     /// Last natural width published to `bar::gaps::DockNaturalWidths` (avoids
@@ -843,6 +856,13 @@ impl DockView {
             centres: Vec::with_capacity(MAX_DOCK_ITEMS),
             attention_wake: None,
             hide: SpringValue::new(1.0, SpringConfig::new(HIDE_STIFFNESS, HIDE_DAMPING, 1.0)),
+            stands: 0.0,
+            seat: Seat::default(),
+            bows_out: false,
+            // (In step with the bar that comes or goes, which takes this long;
+            // the dock's own springs are quicker.)
+            step_over: SpringValue::new(0.0, SpringConfig::default()).with_rest_epsilon(STEP_REST_PX),
+            margin: 0,
             clock: FrameClock::new(),
             blur: BlurRegistry::new(),
             pointer: None,
@@ -866,6 +886,7 @@ impl DockView {
             glass: (0.0, 0.0, 0.0, 0.0),
             surface: (0.0, 0.0),
             media_cover: Rc::default(),
+            inline_span: None,
             inline_fallback: initial_fallback,
             last_natural_width: None,
             preview_dismissed: None,
@@ -1066,7 +1087,7 @@ impl DockView {
         let (ow, oh) = output_size(&self.monitor, cx);
         let thick = surface_thickness(&self.cfg);
         match self.cfg.position {
-            DockPosition::Bottom => (r.0, oh - thick - self.off_edge(cx) + r.1, r.2, r.3),
+            DockPosition::Bottom => (r.0, oh - thick - self.off_edge(cx) - self.step_over.value() + r.1, r.2, r.3),
             DockPosition::Left => r,
             DockPosition::Right => (ow - thick + r.0, r.1, r.2, r.3),
         }
@@ -1078,8 +1099,74 @@ impl DockView {
         if inline_active_for(cfg, &self.monitor, cx) {
             return 0.0;
         }
+        // (A strip that waits for a new height to settle still has the old.)
+        if let Some(reserved) = cx.try_global::<Strips>().and_then(|strips| strips.0.get(&self.monitor)) {
+            return *reserved;
+        }
         let live = crate::bar::gaps::Live::on(cfg, &self.monitor, cx);
         crate::shell::ExclusionView::zone_for(BarPosition::Bottom, cfg, &self.monitor, &live) - crate::shell::ExclusionView::dock_zone(BarPosition::Bottom, cfg, &live)
+    }
+
+    /// [`Self::off_edge`], for a dock at that edge.
+    fn stands_off(&self, cx: &App) -> f32 {
+        if self.cfg.position == DockPosition::Bottom { self.off_edge(cx) } else { 0.0 }
+    }
+
+    /// Slides out the way it hides, gives its room back, and closes.
+    fn bow_out(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.bows_out = true;
+        // Where it stands, whatever comes to its edge meanwhile.
+        let seat = match self.cfg.position {
+            DockPosition::Bottom => Seat::left_at(self.stands),
+            // (Without a room of its own it would move behind theirs.)
+            DockPosition::Left | DockPosition::Right if self.shares_side(cx) => self.seat,
+            DockPosition::Left | DockPosition::Right => Seat::default(),
+        };
+        self.sit(seat, window);
+        cx.notify();
+    }
+
+    /// Whether anything else reserves room on the side it is on.
+    fn shares_side(&self, cx: &App) -> bool {
+        let cfg = config(cx).read(cx).get();
+        let right = self.cfg.position == DockPosition::Right;
+        let live = crate::bar::gaps::Live::on(cfg, &self.monitor, cx);
+        let edge = if right { BarPosition::Right } else { BarPosition::Left };
+        crate::shell::ExclusionView::zone_for(edge, cfg, &self.monitor, &live) > 0.0 || crate::shell::sidebar_may_reserve(cfg) && cfg.sidebar_on_right() == right
+    }
+
+    /// Moves the surface to `seat`, its margin and zone together.
+    fn sit(&mut self, seat: Seat, window: &Window) {
+        let zone = (seat.zone != self.seat.zone).then_some(seat.zone);
+        self.seat = seat;
+        let margin = self.margin_now();
+        give_margin(&mut self.margin, margin, window);
+        if let Some(zone) = zone {
+            window.set_exclusive_zone(px(zone as f32));
+        }
+    }
+
+    /// The surface's margin, with what is left of its way to its seat.
+    fn margin_now(&self) -> i32 {
+        self.seat.margin + self.step_over.value().round() as i32
+    }
+
+    /// Takes its seat on the surface it has: when a bar came to its edge, or
+    /// left it, the dock moves over from where it stood.
+    fn take_seat(&mut self, seat: Seat, window: &Window, cx: &mut Context<Self>) {
+        let stands = self.stands_off(cx);
+        if seat == self.seat && stands == self.stands {
+            return;
+        }
+        let moved = std::mem::replace(&mut self.stands, stands) - stands;
+        if self.hide.value() >= 1.0 {
+            self.step_over.snap_to(0.0);
+        } else {
+            self.step_over.shift(moved);
+            self.step_over.set_target(0.0);
+        }
+        self.sit(seat, window);
+        cx.notify();
     }
 
     fn rect(&self, key: &str) -> Option<(f32, f32, f32, f32)> {
@@ -1362,7 +1449,10 @@ impl DockView {
 impl Render for DockView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _frame = crate::plugins::diagnostics::frame(cx.entity_id().as_u64());
-        self.refresh(cx);
+        // (One that bows out stays what it was.)
+        if !self.bows_out {
+            self.refresh(cx);
+        }
         self.prune_leaving(Instant::now());
         self.sync_smart_watch(cx);
         self.sync_reveal(window, cx);
@@ -1378,7 +1468,7 @@ impl Render for DockView {
         // Everything drawn lands on the device pixel grid.
         let scale = window.scale_factor();
         let list = self.list.clone();
-        let inline_span = (horizontal && cfg.share_bar_edge)
+        let inline_span = (horizontal && cfg.share_bar_edge && !self.bows_out)
             .then(|| {
                 let shell_cfg = config(cx).read(cx).get();
                 shell_cfg
@@ -1387,7 +1477,10 @@ impl Render for DockView {
                     .flatten()
                     .filter(|s| s.center_empty)
             })
-            .flatten();
+            .flatten()
+            // (One that bows out keeps the room it had.)
+            .or(self.inline_span.filter(|_| self.bows_out));
+        self.inline_span = inline_span;
         let inline_budget = inline_span.map(|s| s.budget(mandara_config::dock::defaults::DOCK_INLINE_GAP_PX));
         let (base, effective_magnify, inline_active, inline_center) = if let Some(span) = inline_span {
             let mut icon_units = 0.0f32;
@@ -1709,8 +1802,17 @@ impl Render for DockView {
             self.hide.set_config(hide_spring);
         }
         self.hide.set_instant(reduce || feel.instant());
-        self.hide.set_target(if visible { 0.0 } else { 1.0 });
+        self.hide.set_target(if visible && !self.bows_out { 0.0 } else { 1.0 });
         moving |= self.hide.step(dt);
+        if self.bows_out && self.hide.value() >= 1.0 {
+            window.remove_window();
+            cx.defer(release_stacks);
+        }
+        // To its new place from where it stood.
+        self.step_over.set_instant(reduce || feel.instant());
+        moving |= self.step_over.step(dt);
+        let margin = self.margin_now();
+        give_margin(&mut self.margin, margin, window);
         if let Some(until) = self.shown_until.filter(|_| held_out) {
             // Drawn again when that time is over, not on every frame until then.
             redraw_in(until.saturating_duration_since(now) + EXPIRY_MARGIN, window, cx);
@@ -2108,7 +2210,7 @@ impl Render for DockView {
             };
             let rest_band = cfg.margin + cfg.padding * 2.0 + cfg.icon_size + max_grow;
             match cfg.position {
-                DockPosition::Bottom => (r.0, oh - self.off_edge(cx) - rest_band, r.2, rest_band),
+                DockPosition::Bottom => (r.0, oh - self.off_edge(cx) - self.step_over.value() - rest_band, r.2, rest_band),
                 DockPosition::Left => (0.0, r.1, rest_band, r.3),
                 DockPosition::Right => (ow - rest_band, r.1, rest_band, r.3),
             }
@@ -2635,6 +2737,13 @@ pub(crate) fn display_for(monitor: &str, cx: &App) -> Option<gpui::DisplayId> {
     crate::outputs::display_for(monitor, cx)
 }
 
+/// Gives a dock's surface the bottom margin `to`, if it `has` another.
+fn give_margin(has: &mut i32, to: i32, window: &Window) {
+    if std::mem::replace(has, to) != to {
+        window.set_layer_margin((px(0.0), px(0.0), px(to as f32), px(0.0)));
+    }
+}
+
 /// How a dock surface stands at its edge: its exclusive zone, and its margin
 /// to the bottom edge, the only one it can have in common with a bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -2659,9 +2768,15 @@ impl Seat {
         }
     }
 
+    /// The seat of a dock that no longer takes part, `stands` above the
+    /// screen's edge: where it is, whatever the others reserve.
+    fn left_at(stands: f32) -> Self {
+        Self { zone: crate::desktop_menu::IGNORE_ZONES as i32, margin: stands.round() as i32 }
+    }
 }
 
-/// What a dock surface was opened with (a change reopens it).
+/// What a dock surface was opened with (a change reopens it, all but one of
+/// its seat).
 #[derive(Clone, Debug, PartialEq)]
 struct SurfaceKey {
     position: DockPosition,
@@ -2703,6 +2818,7 @@ fn surface_key(
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ExistingSurfaceAction {
+    /// (On another seat, perhaps.)
     Keep { origin: (f32, f32) },
     Close,
 }
@@ -2722,7 +2838,7 @@ fn classify_existing_surface(
         return Some(ExistingSurfaceAction::Close);
     };
     let (_, _, want_key) = surface_key(d, seat, thickness, output, display);
-    if want_key == *current_key {
+    if want_key == (SurfaceKey { seat, ..current_key.clone() }) {
         Some(ExistingSurfaceAction::Keep { origin: (output.x as f32, output.y as f32) })
     } else {
         Some(ExistingSurfaceAction::Close)
@@ -2851,6 +2967,40 @@ pub fn stays_out_for_launcher(cfg: &DockConfig, launcher_open: bool) -> bool {
     launcher_open && cfg.position == DockPosition::Bottom
 }
 
+/// Lets go of the stacks' folders once the last dock is gone, one sliding out
+/// included: it draws them until then.
+fn release_stacks(cx: &mut App) {
+    if !cx.windows().iter().any(|w| w.downcast::<DockView>().is_some()) {
+        stacks::release(cx);
+    }
+}
+
+/// How far the strip of the bars at each output's bottom edge keeps a dock
+/// off it, as it told the compositor.
+#[derive(Default)]
+struct Strips(HashMap<String, f32>);
+impl Global for Strips {}
+
+/// The strip at the bottom of `monitor` now reserves `room` besides the
+/// dock's own: the dock there stands that far off the edge from now on.
+pub(crate) fn stand_off(monitor: &str, room: f32, cx: &mut App) {
+    cx.default_global::<Strips>().0.insert(monitor.to_owned(), room);
+    let dock = cx.try_global::<Docks>().and_then(|docks| docks.0.iter().find(|(name, ..)| name == monitor).map(|(_, _, h)| *h));
+    if let Some(dock) = dock {
+        cx.defer(move |cx| {
+            let _ = dock.update(cx, |v, window, cx| v.take_seat(v.seat, window, cx));
+        });
+    }
+}
+
+/// The strips of `monitor` are gone: what comes to its bottom edge next says
+/// anew how far it keeps a dock off it.
+pub(crate) fn strips_gone(monitor: &str, cx: &mut App) {
+    if cx.has_global::<Strips>() {
+        cx.global_mut::<Strips>().0.remove(monitor);
+    }
+}
+
 /// Opens / closes / reopens dock surfaces to match the config and active
 /// outputs. A dock that opens is shown for a moment whatever its hiding
 /// mode, so switching it on (Studio, Plugins, `mandara msg dock on`) always
@@ -2869,22 +3019,26 @@ fn reconcile(cx: &mut App) {
     let all: Vec<_> = outputs(cx).into_iter().filter(|o| o.has_size()).collect();
     let names: Vec<String> = all.iter().map(|o| o.name.clone()).collect();
     let mut docks = std::mem::take(&mut cx.default_global::<Docks>().0);
-    docks.retain(|(name, k, h)| {
+    docks.retain_mut(|(name, k, h)| {
         let target = all.iter().find(|o| o.name == *name).map(|o| (o, crate::outputs::display_for(&o.name, cx)));
         let seat = Seat::of(&d, room_on(&cfg, name, cx), inline_active_for(&cfg, name, cx));
         match classify_existing_surface(alive(h, cx), k, target, &d, seat, thickness) {
             Some(ExistingSurfaceAction::Keep { origin }) => {
-                let _ = h.update(cx, |v, _, cx| {
+                k.seat = seat;
+                let _ = h.update(cx, |v, window, cx| {
                     if v.origin != origin {
                         v.origin = origin;
                         cx.notify();
                     }
+                    v.take_seat(seat, window, cx);
                 });
                 true
             }
             Some(ExistingSurfaceAction::Close) => {
                 previews::close_on(name, cx);
-                let _ = h.update(cx, |_, window, _| window.remove_window());
+                // (To another edge: out here while it comes in there.)
+                let moves = k.position != d.position && names.contains(name);
+                let _ = h.update(cx, |v, window, cx| if moves { v.bow_out(window, cx) } else { window.remove_window() });
                 false
             }
             None => false,
@@ -2896,7 +3050,8 @@ fn reconcile(cx: &mut App) {
         let close = to_close.contains(name);
         if close {
             previews::close_on(name, cx);
-            let _ = h.update(cx, |_, window, _| window.remove_window());
+            let there = names.contains(name);
+            let _ = h.update(cx, |v, window, cx| if there { v.bow_out(window, cx) } else { window.remove_window() });
         }
         !close
     });
@@ -2914,7 +3069,13 @@ fn reconcile(cx: &mut App) {
         }
         let n = o.name.clone();
         let origin = (o.x as f32, o.y as f32);
-        match cx.open_window(options, move |_, cx| cx.new(|cx| DockView::new(n, origin, true, cx))) {
+        let seated = move |n, cx: &mut Context<DockView>| {
+            let mut view = DockView::new(n, origin, true, cx);
+            view.stands = view.stands_off(cx);
+            (view.seat, view.margin) = (seat, seat.margin);
+            view
+        };
+        match cx.open_window(options, move |_, cx| cx.new(|cx| seated(n, cx))) {
             Ok(h) => {
                 tracing::info!("dock: shown on {}", o.name);
                 docks.push((o.name.clone(), key, h));
@@ -2923,7 +3084,7 @@ fn reconcile(cx: &mut App) {
         }
     }
     if docks.is_empty() {
-        stacks::release(cx);
+        cx.defer(release_stacks);
     }
     // The bars make no more room for a dock that is gone.
     let gone = crate::bar::gaps::drop_dock_widths(|monitor| docks.iter().any(|(name, ..)| name == monitor), cx);
@@ -3486,6 +3647,9 @@ mod tests {
         assert_eq!(seat(DockRoom::Own, false), Seat { zone: band as i32, margin: 0 });
         let after = seat(DockRoom::AfterBar, false);
         assert_eq!(after, Seat { zone: 0, margin: -(band as i32) });
+        // Switched off, it slides out from where it stood: a surface no strip
+        // holds off the edge needs the whole distance as its margin.
+        assert_eq!(Seat::left_at(40.4), Seat { zone: crate::desktop_menu::IGNORE_ZONES as i32, margin: 40 });
 
         let zone = |cfg: &ShellConfig, dock| {
             let mut live = crate::bar::gaps::Live::default();
@@ -3538,10 +3702,10 @@ mod tests {
             Some(ExistingSurfaceAction::Keep { origin: (0.0, 0.0) }),
         );
 
-        // Toggling inline mode reopens the surface with the new exclusive zone.
+        // Between the pills or above them, it is the same surface.
         assert_eq!(
             classify_existing_surface(true, &key_hdmi1, Some((&hdmi1, Some(gpui::DisplayId::new(1)))), &d, Seat::of(&d, DockRoom::BetweenPills, true), thickness),
-            Some(ExistingSurfaceAction::Close),
+            Some(ExistingSurfaceAction::Keep { origin: (0.0, 0.0) }),
         );
 
         // Recreated wl_output (new DisplayId) with identical geometry forces a reopen even before Closed lands.
