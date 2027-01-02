@@ -312,7 +312,9 @@ impl Leg {
     /// Moves it on by `dt` seconds. `true` until it has landed.
     fn step(&mut self, dt: f32) -> bool {
         if self.wait > 0.0 {
-            self.wait -= dt * mandara_core::spring::time_scale();
+            // (A bar that doesn't animate doesn't wait either.)
+            let speed = mandara_core::spring::surface_speed();
+            self.wait = if speed > 0.0 { self.wait - dt * mandara_core::spring::time_scale() * speed } else { 0.0 };
             return true;
         }
         self.way.step_tuned(dt)

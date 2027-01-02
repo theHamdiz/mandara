@@ -3112,7 +3112,9 @@ impl Render for ShellView {
             && (self.panel_hovered || self.tab_hovered || panel_pinned);
         self.tab.set_target(if tab_wanted { 1.0 } else { 0.0 });
         let dt = self.clock.tick_vsync(now, window.refresh_interval(cx));
-        let flies = self.advance_flight(&cfg, dt);
+        // (One more frame once it landed: what waited for it goes on then.)
+        let flew = self.flight.is_some();
+        let flies = self.advance_flight(&cfg, dt) || flew;
         if self.step(dt, panel_open, &cfg.motion.surfaces) | flies {
             window.request_animation_frame();
         } else {

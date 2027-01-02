@@ -876,6 +876,11 @@ struct State {
 }
 
 impl State {
+    /// The bytes its visualizer's painter keeps between frames.
+    fn scratch(&self) -> usize {
+        self.vis.as_ref().map_or(0, |(_, painter, _)| painter.cached_bytes())
+    }
+
     /// Puts another row of the widget's long text on top: `to` picks it from
     /// the text and the row there now. `true` when it moved.
     fn move_text(&mut self, to: impl FnOnce(&flow::Flow, usize) -> usize) -> bool {
@@ -2473,16 +2478,14 @@ pub fn step_static(
         .iter()
         .any(|name| scene.visible.iter().any(|visible| visible == name));
     let mut released_scratch = false;
-    let cfgs: smallvec::SmallVec<[Option<u64>; 8]> = scene.items.iter().take(ranges::MAX_WIDGETS).map(|w| shows(w, o).then(|| content_key(w))).collect();
+    let cfgs: smallvec::SmallVec<[Option<u64>; ranges::MAX_WIDGETS]> = scene.items.iter().take(ranges::MAX_WIDGETS).map(|w| shows(w, o).then(|| content_key(w))).collect();
     let glides = ws.arrange(host, o, scene, &cfgs, visible);
+    released_scratch |= ws.took_scratch();
     // Forget widgets that went away or moved index (their planes are
     // removed at the end, with every other plane no shown widget stacks).
     for (i, st) in ws.states.iter_mut().enumerate() {
         if scene.items.get(i).is_none_or(|widget| !shows(widget, o)) {
-            released_scratch |= st
-                .vis
-                .as_ref()
-                .is_some_and(|(_, painter, _)| painter.cached_bytes() > 0);
+            released_scratch |= st.scratch() > 0;
             *st = State::default();
         }
     }
@@ -2506,10 +2509,7 @@ pub fn step_static(
         let st = &mut ws.states[i];
         let Some(cfg) = cfgs[i] else { continue };
         if st.id != w.id || st.cfg != cfg {
-            released_scratch |= st
-                .vis
-                .as_ref()
-                .is_some_and(|(_, painter, _)| painter.cached_bytes() > 0);
+            released_scratch |= st.scratch() > 0;
             *st = State {
                 id: w.id.clone(),
                 cfg,
@@ -2520,10 +2520,7 @@ pub fn step_static(
         let moving = scene.moving.as_deref() == Some(w.id.as_str());
         let opacity = w.place.opacity();
         if matches!(w.kind, WidgetKind::Visualizer(_)) && !visible {
-            released_scratch |= st
-                .vis
-                .as_ref()
-                .is_some_and(|(_, painter, _)| painter.cached_bytes() > 0);
+            released_scratch |= st.scratch() > 0;
             st.vis = None;
             st.static_key = None;
             push_layers(
@@ -4212,8 +4209,8 @@ pub(super) mod tests {
             _clear: bool,
             paint: impl FnOnce(&mut tiny_skia::PixmapMut<'_>),
         ) -> anyhow::Result<bool> {
-            let Place::Rect(r) = place else {
-                panic!("widgets paint plain rects")
+            let (Place::Rect(r) | Place::Scaled { rect: r, .. }) = place else {
+                panic!("widgets paint plain rects, the clock's glow a scaled one")
             };
             if self.busy {
                 return Ok(false);
@@ -4389,6 +4386,35 @@ pub(super) mod tests {
         assert!(ws.any());
         land(&mut host, &mut ws);
         assert!(!ws.any() && host.exists.is_empty(), "{:?}", host.exists);
+
+        // The glow is painted far smaller than it is shown. It is scaled up by
+        // its place, so nothing of its way is left once it is there.
+        let glowing = |x: i32, buffer: (u32, u32)| {
+            let rect = Rect::new(x, 300, buffer.0 * 8, buffer.1 * 8);
+            let none = |plane| Piece { plane, rect: Rect::default(), buffer: (0, 0) };
+            ClockShown { look: 7, outer: (x as f32, 300.0, 400.0, 100.0), pieces: [Piece { plane: 3, rect, buffer }, none(4), none(5)] }
+        };
+        let glow = |host: &mut Recorder, shown: &ClockShown| {
+            let Piece { plane, rect, buffer } = shown.pieces[0];
+            host.paint(1, plane, Place::Scaled { rect, buffer }, None, false, true, |_| {}).unwrap();
+        };
+        let lit = glowing(100, (50, 12));
+        ws.clock_goes(&mut host, &o, Some(lit.clone()), true);
+        glow(&mut host, &lit);
+        arrange(&mut host, &mut ws, Vec::new());
+        assert!(host.views.contains_key(&3));
+        land(&mut host, &mut ws);
+        assert!(host.views.is_empty(), "{:?}", host.views);
+        let small = glowing(500, (20, 6));
+        ws.clock_goes(&mut host, &o, Some(small.clone()), true);
+        glow(&mut host, &small);
+        arrange(&mut host, &mut ws, Vec::new());
+        assert!(host.views.contains_key(&3));
+        // (Taken hold of on the way: it is where it is dragged at once.)
+        assert!(!ws.clock_goes(&mut host, &o, Some(lit.clone()), false));
+        assert!(host.views.is_empty(), "{:?}", host.views);
+        ws.clock_goes(&mut host, &o, None, false);
+        host.exists.clear();
 
         // The wallpaper's own clock goes the same ways: in from nothing, to
         // another place, into a clock among the widgets and back.

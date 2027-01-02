@@ -752,6 +752,8 @@ pub struct DockView {
     surface: (f32, f32),
     /// The media chip's album art, decoded at the dock's icon size.
     media_cover: Rc<std::cell::RefCell<crate::plugins::media::CoverSlot>>,
+    /// Its room between the bar's pills, as last drawn.
+    inline_span: Option<crate::bar::gaps::InlineSpan>,
     /// Whether this dock fell back above the bar because the inline gap was too narrow.
     inline_fallback: bool,
     /// Last natural width published to `bar::gaps::DockNaturalWidths` (avoids
@@ -882,6 +884,7 @@ impl DockView {
             glass: (0.0, 0.0, 0.0, 0.0),
             surface: (0.0, 0.0),
             media_cover: Rc::default(),
+            inline_span: None,
             inline_fallback: initial_fallback,
             last_natural_width: None,
             preview_dismissed: None,
@@ -1107,12 +1110,28 @@ impl DockView {
     fn bow_out(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.bows_out = true;
         // Where it stands, whatever comes to its edge meanwhile.
-        self.seat = match self.cfg.position {
-            DockPosition::Bottom => Seat { zone: crate::desktop_menu::IGNORE_ZONES as i32, margin: self.seat.margin + self.stands.round() as i32 },
+        let seat = match self.cfg.position {
+            DockPosition::Bottom => Seat::left_at(self.stands),
             DockPosition::Left | DockPosition::Right => Seat::default(),
         };
-        window.set_exclusive_zone(px(self.seat.zone as f32));
+        self.sit(seat, window);
         cx.notify();
+    }
+
+    /// Moves the surface to `seat`, its margin and zone together.
+    fn sit(&mut self, seat: Seat, window: &Window) {
+        let zone = (seat.zone != self.seat.zone).then_some(seat.zone);
+        self.seat = seat;
+        let margin = self.margin_now();
+        give_margin(&mut self.margin, margin, window);
+        if let Some(zone) = zone {
+            window.set_exclusive_zone(px(zone as f32));
+        }
+    }
+
+    /// The surface's margin, with what is left of its way to its seat.
+    fn margin_now(&self) -> i32 {
+        self.seat.margin + self.step_over.value().round() as i32
     }
 
     /// Takes its seat on the surface it has: when a bar came to its edge, or
@@ -1122,14 +1141,12 @@ impl DockView {
         if seat == self.seat && stands == self.stands {
             return;
         }
-        if seat.zone != self.seat.zone {
-            window.set_exclusive_zone(px(seat.zone as f32));
-        }
         let left = self.step_over.value() + self.stands - stands;
-        (self.seat, self.stands) = (seat, stands);
+        self.stands = stands;
         let hidden = self.hide.value() >= 1.0;
         self.step_over.snap_to(if hidden { 0.0 } else { left });
         self.step_over.set_target(0.0);
+        self.sit(seat, window);
         cx.notify();
     }
 
@@ -1432,7 +1449,7 @@ impl Render for DockView {
         // Everything drawn lands on the device pixel grid.
         let scale = window.scale_factor();
         let list = self.list.clone();
-        let inline_span = (horizontal && cfg.share_bar_edge)
+        let inline_span = (horizontal && cfg.share_bar_edge && !self.bows_out)
             .then(|| {
                 let shell_cfg = config(cx).read(cx).get();
                 shell_cfg
@@ -1441,7 +1458,10 @@ impl Render for DockView {
                     .flatten()
                     .filter(|s| s.center_empty)
             })
-            .flatten();
+            .flatten()
+            // (One that bows out keeps the room it had.)
+            .or(self.inline_span.filter(|_| self.bows_out));
+        self.inline_span = inline_span;
         let inline_budget = inline_span.map(|s| s.budget(mandara_config::dock::defaults::DOCK_INLINE_GAP_PX));
         let (base, effective_magnify, inline_active, inline_center) = if let Some(span) = inline_span {
             let mut icon_units = 0.0f32;
@@ -1770,11 +1790,8 @@ impl Render for DockView {
         }
         // To its new place from where it stood.
         moving |= self.step_over.step(dt);
-        let margin = self.seat.margin + self.step_over.value().round() as i32;
-        if margin != self.margin {
-            self.margin = margin;
-            window.set_layer_margin((px(0.0), px(0.0), px(margin as f32), px(0.0)));
-        }
+        let margin = self.margin_now();
+        give_margin(&mut self.margin, margin, window);
         if let Some(until) = self.shown_until.filter(|_| held_out) {
             // Drawn again when that time is over, not on every frame until then.
             redraw_in(until.saturating_duration_since(now) + EXPIRY_MARGIN, window, cx);
@@ -2699,6 +2716,13 @@ pub(crate) fn display_for(monitor: &str, cx: &App) -> Option<gpui::DisplayId> {
     crate::outputs::display_for(monitor, cx)
 }
 
+/// Gives a dock's surface the bottom margin `to`, if it `has` another.
+fn give_margin(has: &mut i32, to: i32, window: &Window) {
+    if std::mem::replace(has, to) != to {
+        window.set_layer_margin((px(0.0), px(0.0), px(to as f32), px(0.0)));
+    }
+}
+
 /// How a dock surface stands at its edge: its exclusive zone, and its margin
 /// to the bottom edge, the only one it can have in common with a bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -2723,6 +2747,11 @@ impl Seat {
         }
     }
 
+    /// The seat of a dock that no longer takes part, `stands` above the
+    /// screen's edge: where it is, whatever the others reserve.
+    fn left_at(stands: f32) -> Self {
+        Self { zone: crate::desktop_menu::IGNORE_ZONES as i32, margin: stands.round() as i32 }
+    }
 }
 
 /// What a dock surface was opened with (a change reopens it, all but one of
@@ -3563,6 +3592,9 @@ mod tests {
         assert_eq!(seat(DockRoom::Own, false), Seat { zone: band as i32, margin: 0 });
         let after = seat(DockRoom::AfterBar, false);
         assert_eq!(after, Seat { zone: 0, margin: -(band as i32) });
+        // Switched off, it slides out from where it stood: a surface no strip
+        // holds off the edge needs the whole distance as its margin.
+        assert_eq!(Seat::left_at(40.4), Seat { zone: crate::desktop_menu::IGNORE_ZONES as i32, margin: 40 });
 
         let zone = |cfg: &ShellConfig, dock| {
             let mut live = crate::bar::gaps::Live::default();

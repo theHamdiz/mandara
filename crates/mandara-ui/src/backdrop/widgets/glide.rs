@@ -111,7 +111,8 @@ impl Pose {
         (cx + self.by.0 - w / 2.0, cy + self.by.1 - h / 2.0, w, h)
     }
 
-    /// Shows `pieces` (the planes of a widget in the box `outer`) so.
+    /// Shows `pieces` (the planes of a widget in the box `outer`) so; at
+    /// rest, where and as large as they were painted.
     fn show(self, host: &mut impl Planes, id: u32, pieces: &[Piece], outer: Box4, scale120: u32) {
         let (cx, cy) = middle(outer);
         let k = scale120 as f32 / SCALE_DENOMINATOR as f32;
@@ -119,7 +120,7 @@ impl Pose {
             if r.is_empty() || !host.is_mapped(id, plane) {
                 continue;
             }
-            let view = (self.by != (0.0, 0.0) || self.scale != 1.0 || buffer != (r.w, r.h)).then(|| {
+            let view = (self.by != (0.0, 0.0) || self.scale != 1.0).then(|| {
                 let x = cx + self.by.0 + (r.x as f32 - cx) * self.scale;
                 let y = cy + self.by.1 + (r.y as f32 - cy) * self.scale;
                 let side = |v: u32| ((v as f32 * self.scale / k).round() as i32).max(1);
@@ -292,6 +293,8 @@ pub(super) struct Ways {
     /// elsewhere, and a first arrangement comes from nowhere.
     on: Option<((u32, u32), u32)>,
     stepped: Option<Instant>,
+    /// A widget that held scratch memory was let go of.
+    freed: bool,
 }
 
 /// The state's part: see [`super::State`].
@@ -481,6 +484,11 @@ impl OutWidgets {
         }
     }
 
+    /// Whether [`Self::arrange`] let go of scratch memory, once.
+    pub(super) fn took_scratch(&mut self) -> bool {
+        std::mem::take(&mut self.ways.freed)
+    }
+
     fn drop_ghosts(&mut self, host: &mut impl Planes, id: u32) {
         for piece in self.ways.ghosts.drain(..).flat_map(|ghost| ghost.pieces) {
             host.remove_plane(id, piece.plane);
@@ -506,11 +514,12 @@ impl OutWidgets {
             return true;
         }
         self.drop_ghosts(host, o.id);
+        self.ways.freed = self.states.iter().enumerate().any(|(i, st)| !same(st, i) && st.scratch() > 0);
         let now = Instant::now();
         let k = o.scale120 as f32 / SCALE_DENOMINATOR as f32;
         let mut old: Vec<Option<State>> = std::mem::take(&mut self.states).into_iter().map(|st| (!st.id.is_empty()).then_some(st)).collect();
         // Who is who: the widget itself, else one of its kind.
-        let mut was: SmallVec<[Option<usize>; 8]> = SmallVec::from_elem(None, cfgs.len());
+        let mut was: SmallVec<[Option<usize>; super::ranges::MAX_WIDGETS]> = SmallVec::from_elem(None, cfgs.len());
         for by_id in [true, false] {
             for (i, w) in scene.items.iter().enumerate().take(cfgs.len()) {
                 if cfgs[i].is_none() || was[i].is_some() {

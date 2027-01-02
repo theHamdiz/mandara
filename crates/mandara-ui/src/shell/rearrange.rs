@@ -376,9 +376,18 @@ impl ShellView {
         let still = mandara_core::spring::motion_profile().reduce
             || cfg.motion.reduced(mandara_core::spring::system_reduced_motion())
             || mandara_config::motion::surface_speed(cfg.motion.surfaces.bar) == 0.0;
-        let away = self.autohide.is_hidden() || self.extras.iter().any(|e| e.on && e.autohide.is_hidden());
+        // (Without a main bar here there is none to be away.)
+        let away = (cfg.bar_on_output(&self.monitor) && self.autohide.is_hidden()) || self.extras.iter().any(|e| e.on && e.autohide.is_hidden());
         if still || away || self.chips.is_empty() {
             self.flight = None;
+            return;
+        }
+        // Changed again before anything set out: it all still stands where it
+        // did, and sets out for the newest arrangement.
+        if let Some(mut flight) = self.flight.take_if(|f| f.plan.is_none()) {
+            (flight.new, flight.waited) = (Scene::default(), 0);
+            self.flight = Some(flight);
+            self.applied = None;
             return;
         }
         let mut old = Scene { radius: self.metrics.radius, ..Scene::default() };
@@ -445,7 +454,9 @@ impl ShellView {
         if !self.metrics.attached() {
             let apart = self.pill_alpha.target() > 0.5;
             for (z, group) in self.groups.iter().enumerate() {
-                pill(z, if apart { group.value() } else { self.backdrop.value() }, f32::from(self.pill_radius.value()));
+                let rect = if apart { group.value() } else { self.backdrop.value() };
+                // (As it is drawn: an auto-hidden bar may be on its way out.)
+                pill(z, Bounds { origin: point(rect.origin.x, rect.origin.y + px(self.bar_shift)), ..rect }, f32::from(self.pill_radius.value()));
             }
         }
         if !self.sides_joined && self.side_shape != SideBarShape::Slab {
@@ -606,6 +617,10 @@ impl ShellView {
             }
         };
         let now: Vec<Drawn> = self.shapes.borrow_mut().extract_if(.., |d| f.flies(d.bar)).collect();
+        // The pills as they are in this frame: their springs went on since the
+        // items' plates were sent after them.
+        let mut here = Scene::default();
+        self.scene_pills(&mut here);
         for (shapes, scene, other, landing) in [(&f.shapes, &f.old, &f.new, false), (&now, &f.new, &f.old, true)] {
             for drawn in shapes {
                 let Some(b) = scene.bars.iter().position(|b| b.key == drawn.bar) else { continue };
@@ -613,15 +628,17 @@ impl ShellView {
                     continue;
                 }
                 let bar = &scene.bars[b];
+                let pills = if landing { &here.pills } else { &scene.pills };
                 let pill = match drawn.outline {
-                    Outline::Rounded(rect, _) if scene.pills.iter().any(|p| p.plate.rect == rect) => Some(rect),
+                    Outline::Rounded(rect, _) => pills.iter().find(|p| p.plate.rect == rect).map(|p| p.zone),
                     _ => None,
                 };
-                let alpha = match (pill, &f.plan) {
-                    (Some(pill), Some(plan)) if plan.carries(&pill, landing) => 0.0,
-                    (Some(_), _) if landing => ramp(PILL_ARRIVES.0, PILL_ARRIVES.1, landed),
-                    (Some(_), _) => 1.0 - ramp(PILL_LEAVES.0, PILL_LEAVES.1, landed),
-                    _ => 1.0,
+                let carried = |zone| f.plan.as_ref().is_some_and(|plan| scene.pills.iter().any(|p| p.zone == zone && plan.carries(&p.plate.rect, landing)));
+                let alpha = match pill {
+                    Some(zone) if carried(zone) => 0.0,
+                    Some(_) if landing => ramp(PILL_ARRIVES.0, PILL_ARRIVES.1, landed),
+                    Some(_) => 1.0 - ramp(PILL_LEAVES.0, PILL_LEAVES.1, landed),
+                    None => 1.0,
                 };
                 let off = match pill {
                     Some(_) => 0.0,

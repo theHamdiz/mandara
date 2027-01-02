@@ -488,8 +488,8 @@ struct OpenSurface {
 #[derive(Default)]
 struct Host {
     open: Vec<OpenSurface>,
-    /// The widgets of cards on their way out.
-    leaving: Vec<(Key, DesktopWidget)>,
+    /// The widgets of cards on their way out, and their surfaces.
+    leaving: Vec<(Key, DesktopWidget, AnyWindowHandle)>,
     clock: MediaClock,
     /// Re-check once the earliest grace period ends.
     timer: Option<(Instant, Task<()>)>,
@@ -502,14 +502,14 @@ impl Global for Host {}
 pub(crate) fn placed<'a>(cfg: &'a ShellConfig, id: &str, card: &str, cx: &'a App) -> Option<&'a DesktopWidget> {
     cfg.desktop.widgets.get(id).filter(|w| dc::as_card(w).is_some_and(|c| c.card == card)).or_else(|| {
         let leaving = &cx.try_global::<Host>()?.leaving;
-        leaving.iter().find(|(key, _)| key.widget == id && key.card == card).map(|(_, w)| w)
+        leaving.iter().find(|(key, ..)| key.widget == id && key.card == card).map(|(_, w, _)| w)
     })
 }
 
 /// The surface of the card at `place` closes.
 fn forget(place: &Key, cx: &mut App) {
     if let Some(host) = cx.try_global::<Host>()
-        && let Some(i) = host.leaving.iter().position(|(key, _)| key == place)
+        && let Some(i) = host.leaving.iter().position(|(key, ..)| key == place)
     {
         cx.global_mut::<Host>().leaving.swap_remove(i);
     }
@@ -658,6 +658,8 @@ fn reconcile(cx: &mut App) {
     let (want, next) = plan(&cfg, &outs, &host.clock, crate::bidi::rtl(), now, |output| {
         crate::bar::gaps::Live::on(&cfg, output, cx)
     });
+    // (Its display may have gone before it was out of sight.)
+    host.leaving.retain(|(_, _, surface)| alive(*surface, cx));
     // Close what is no longer wanted (or whose window / display went away).
     let still = crate::desktop_edit::active(cx) || mandara_core::spring::motion_profile().reduce;
     let mut keep = Vec::new();
@@ -683,8 +685,8 @@ fn reconcile(cx: &mut App) {
             let next = entry.key.elsewhere(want.iter().map(|(key, _)| key));
             let replaced = next.is_some_and(|key| From::surface(Some(entry.key.rect), key.rect, still) != From::Nowhere);
             let now = still || replaced || current_display != entry.display;
-            if !now {
-                host.leaving.push((entry.key.clone(), entry.widget));
+            if !now && let Handle::Other(surface) = &entry.handle {
+                host.leaving.push((entry.key.clone(), entry.widget, (*surface).into()));
             }
             entry.handle.close(now, cx);
             before.push(entry.key);
