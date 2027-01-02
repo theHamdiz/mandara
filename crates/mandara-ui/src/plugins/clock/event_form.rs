@@ -25,6 +25,7 @@ use mandara_services::calendar::own::{self, Change, Draft, MAX_TITLE_BYTES, Prob
 use mandara_theme::{Color, MandaraPalette};
 
 use super::panel::{card_pad_px, Opts};
+use crate::components::glass::Lit as _;
 use crate::components::notice::{Level, height as notice_height, notice};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -807,6 +808,7 @@ impl Form {
             .border_color(accent.with_alpha(0.0).hsla())
             .bg(fill.hsla())
             .hover(move |s| s.bg(hover.hsla()))
+            .lit_button(CHIP_H_PX)
             .row()
             .items_center()
             .cursor_pointer()
@@ -867,6 +869,7 @@ impl Form {
                 .rounded(px(crate::style::radius(PART_RADIUS_PX)))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover.hsla()))
+                .lit_button(CHIP_H_PX)
                 .child(icon(glyph, STEP_ICON_PX, palette.on_surface_variant))
                 .on_click(move |_, window, cx| {
                     let on = if handle.is_focused(window) { with(|f| f.part).unwrap_or_default() } else { Part::Hour };

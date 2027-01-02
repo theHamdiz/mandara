@@ -1,6 +1,7 @@
 //! How the font library looks: the toolbar, the list, the pane beside it
 //! and the bar under it.
 
+use mandara_ui::components::glass::Lit as _;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -483,6 +484,7 @@ fn icon_button(id: impl Into<gpui::ElementId>, glyph: &'static str, label: impl 
         .cursor_pointer()
         .when(on, |el| el.bg(p.primary.with_alpha(ALPHA_16).hsla()))
         .hover(move |s| s.bg(hover.hsla()))
+        .lit_button(CONTROL_PX)
         .role(Role::Button)
         .aria_label(label.clone())
         .tooltip(compositor_page::tip(label, p))
@@ -503,6 +505,7 @@ fn tool(id: impl Into<gpui::ElementId>, on: bool, p: &MandaraPalette) -> gpui::S
         .border_color(if on { p.primary.with_alpha(ALPHA_55) } else { p.on_surface.with_alpha(ALPHA_10) }.hsla())
         .when(on, |el| el.bg(p.primary.with_alpha(ALPHA_14).hsla()))
         .hover(move |s| s.bg(hover.hsla()))
+        .lit_button(CONTROL_PX)
         .row()
         .items_center()
         .gap(px(SPACE_6_PX))

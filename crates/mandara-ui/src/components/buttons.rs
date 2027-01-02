@@ -198,15 +198,20 @@ pub fn dress(el: Stateful<Div>, id: ElementId, h: f32, icon: bool, ink: Ink, des
         Some(c) => el.border_1().border_color(c.hsla()),
         None => el,
     };
+    // Its fill with a lit rim; without a fill, the rim comes with the hover.
+    let edged = |el: Stateful<Div>, corner: Pixels| match ink.bg {
+        Some(bg) => el.bg(bg.hsla()).lit(corner),
+        None => el.lit_on_hover(corner),
+    };
     match design {
         ButtonDesign::Classic => el,
         ButtonDesign::Square => {
             let hover = ink.hover;
-            outline(el.rounded(px(r(0.0))).when_some(ink.bg, |el, bg| el.bg(bg.hsla()).lit(px(r(0.0)))).hover(move |s| s.bg(hover.hsla())))
+            outline(edged(el.rounded(px(r(0.0))), px(r(0.0))).hover(move |s| s.bg(hover.hsla())))
         }
         ButtonDesign::Elevated => {
             let hover = ink.hover;
-            let el = outline(el.rounded(px(r(0.0))).when_some(ink.bg, |el, bg| el.bg(bg.hsla()).lit(px(r(0.0)))));
+            let el = outline(edged(el.rounded(px(r(0.0))), px(r(0.0))));
             if let Some(palette) = palette.filter(|_| crate::style::shadows() && ink.bg.is_some()) {
                 let elevation = |k: f32| crate::plugins::panel_fx::elevation_scaled(palette, 1.0, k);
                 let (rest, lifted, held) = (elevation(ELEVATION.0), elevation(ELEVATION.1), elevation(ELEVATION.2));
@@ -221,7 +226,7 @@ pub fn dress(el: Stateful<Div>, id: ElementId, h: f32, icon: bool, ink: Ink, des
             let filled = ink.bg.is_some();
             let layer = div().absolute().top_0().left_0().size_full().group_hover(SharedString::new_static(GROUP), move |s| s.bg(hover));
             let layer = motion::spring(layer, MORPH_KEY, if held { 1.0 } else { 0.0 }, Feel::FastSpatial, move |el, t| {
-                el.rounded(px(r(t))).bg(bg).when_some(edge, |el, c| el.border_1().border_color(c)).when(filled, |el| el.lit(px(r(t))))
+                el.rounded(px(r(t))).bg(bg).when_some(edge, |el, c| el.border_1().border_color(c)).map(|el| if filled { el.lit(px(r(t))) } else { el.lit_on_hover(px(r(t))) })
             });
             motion::track_press(el.relative().group(SharedString::new_static(GROUP)), id).child(layer)
         }
@@ -230,7 +235,7 @@ pub fn dress(el: Stateful<Div>, id: ElementId, h: f32, icon: bool, ink: Ink, des
             let el = outline(el.rounded(px(r(0.0))));
             match ink.bg {
                 // A text button has no container: only its hover shows.
-                None => el.hover(move |s| s.bg(hover.hsla())),
+                None => el.lit_on_hover(px(r(0.0))).hover(move |s| s.bg(hover.hsla())),
                 Some(bg) => {
                     let dark = palette.map_or(bg.lightness() < GLASS_DARK_BELOW, |p| p.is_dark);
                     let el = el.bg(glass_fill(bg, 0.0));
@@ -247,7 +252,7 @@ pub fn dress(el: Stateful<Div>, id: ElementId, h: f32, icon: bool, ink: Ink, des
             let layer = div().absolute().top_0().left_0().size_full().group_hover(SharedString::new_static(GROUP), move |s| s.bg(hover));
             let layer = motion::spring(layer, MORPH_KEY, if held { 1.0 } else { 0.0 }, Feel::FastSpatial, move |el, t| {
                 let corners = corners_at_scale(design, h, t, scale, icon, rtl);
-                el.with_corners(corners).bg(bg).when_some(edge, |el, c| el.border_1().border_color(c)).when(filled, |el| el.lit(corners))
+                el.with_corners(corners).bg(bg).when_some(edge, |el, c| el.border_1().border_color(c)).map(|el| if filled { el.lit(corners) } else { el.lit_on_hover(corners) })
             });
             // The button's own corners follow the resting leaf (its focus
             // and clip outline).

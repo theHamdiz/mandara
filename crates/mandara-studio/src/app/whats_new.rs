@@ -6,6 +6,7 @@
 //! The update card shows an available release's notes (from GitHub) with
 //! the same [`release_notes`].
 
+use mandara_ui::components::glass::Lit as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px};
 use mandara_core::ToGpui;
@@ -120,6 +121,7 @@ impl StudioView {
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.primary.hsla())
             .hover(|s| s.bg(p.primary.with_alpha(ALPHA_10).hsla()))
+            .lit_button(DIM_30_PX)
             .child(t("Full history"))
             .child(icon("external", ICON_13_PX, p.primary))
             .on_click(|_, _, _| super::open_link(super::RELEASES_URL));

@@ -6,6 +6,7 @@
 //! plugins greyed with "Turn on"). Every edit writes the config, so an open
 //! sidebar follows at once.
 
+use mandara_ui::components::glass::Lit as _;
 use std::rc::Rc;
 
 use gpui::{
@@ -184,6 +185,7 @@ impl StudioView {
                         .text_color(p.urgent_coral.hsla())
                         .when(confirming, |el| el.bg(p.urgent_coral.with_alpha(ALPHA_16).hsla()).child(t("Delete?")))
                         .when(!confirming, |el| el.hover(|s| s.bg(p.urgent_coral.with_alpha(ALPHA_16).hsla())).child(icon("trash", ICON_13_PX, p.on_surface_variant)))
+                        .lit_button(DIM_24_PX)
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
                             if this.sidebar_tabs.confirm_delete.as_deref() == Some(del_id.as_str()) {
@@ -320,6 +322,7 @@ impl StudioView {
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.primary.hsla())
             .hover(|s| s.bg(p.primary.with_alpha(ALPHA_8).hsla()))
+            .lit_button(DIM_36_PX)
             .child(icon("plus", ICON_14_PX, p.primary))
             .child(t("New tab"))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -365,6 +368,7 @@ impl StudioView {
             .cursor_pointer()
             .when(icons_open, |el| el.bg(p.primary.with_alpha(ALPHA_16).hsla()))
             .hover(|s| s.bg(p.primary.with_alpha(ALPHA_10).hsla()))
+            .lit_button(DIM_36_PX)
             .child(any_icon(&tab.icon, ICON_22_PX, p.primary))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.sidebar_tabs.icons_open = !this.sidebar_tabs.icons_open;

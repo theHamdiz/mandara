@@ -11,6 +11,7 @@
 //! `/integrations/*` registry entries stay the source of labels and help,
 //! and keep the switches searchable.
 
+use mandara_ui::components::glass::Lit as _;
 use std::cell::RefCell;
 use std::collections::HashSet;
 
@@ -179,6 +180,7 @@ impl StudioView {
             .justify_center()
             .cursor_pointer()
             .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+            .lit_button(DIM_24_PX)
             .focusable()
             .tab_index(0)
             .focus(move |style| style.border_2().border_color(focus))

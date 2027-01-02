@@ -33,6 +33,7 @@ use super::super::panel_fx::{
     alpha, glass_card, meter, partner, pill_button, readable, section, wash,
 };
 use super::{Shared, alive, notify_panels};
+use crate::components::glass::Lit as _;
 use crate::components::notice::{Level, Notice, height as notice_height, notice};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -1336,6 +1337,7 @@ pub(super) fn nix_view(
                     el.bg(tint.with_alpha(alpha(TINT_FILL, palette)).hsla())
                 })
                 .hover(move |s| s.bg(hover.hsla()))
+                .lit_button(MODES_H - 4.0)
                 .child(mode_label(md))
                 .on_click(move |_, _, cx| {
                     m.borrow_mut().nix.mode = Some(md);

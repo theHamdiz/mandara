@@ -1,6 +1,6 @@
 //! Glass the size of its parent.
 
-use gpui::{App, Bounds, Corners, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, Position, Style, Window, px, relative};
+use gpui::{App, Bounds, Corners, Element, ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, Pixels, Position, Style, Window, px, relative};
 
 use crate::material::{self, Optics};
 
@@ -9,7 +9,8 @@ use crate::material::{self, Optics};
 pub struct Sheet {
     corners: Option<Corners<Pixels>>,
     tint: Option<Hsla>,
-    bends: bool,
+    optics: Optics,
+    hovered: bool,
 }
 
 /// Lights the rim of something already painted at `bounds`, for controls that
@@ -21,7 +22,7 @@ pub fn light_at(window: &mut Window, bounds: Bounds<Pixels>, radius: Pixels) {
 /// Glass filling its parent, which is `relative` and adds it before its
 /// label. Rounded as a capsule; lights its rim over the parent's own colour.
 pub const fn sheet() -> Sheet {
-    Sheet { corners: None, tint: None, bends: false }
+    Sheet { corners: None, tint: None, optics: Optics::Light(1.0), hovered: false }
 }
 
 impl Sheet {
@@ -40,7 +41,20 @@ impl Sheet {
     /// Bending what is under it: for glass over pictures, text or edges. On
     /// a plain surface nothing would show of it.
     pub fn bends(mut self, bends: bool) -> Self {
-        self.bends = bends;
+        self.optics = if bends { Optics::Bends } else { Optics::Light(1.0) };
+        self
+    }
+
+    /// Lying over writing: it bends and frosts what is under it.
+    pub fn floats(mut self) -> Self {
+        self.optics = Optics::Floats;
+        self
+    }
+
+    /// Only there while the pointer is on it. Its parent has a hover style of
+    /// its own, which draws both again as the pointer comes and goes.
+    pub fn hovered(mut self) -> Self {
+        self.hovered = true;
         self
     }
 }
@@ -65,7 +79,7 @@ pub(crate) fn filling() -> Style {
 
 impl Element for Sheet {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    type PrepaintState = Option<Hitbox>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -79,11 +93,16 @@ impl Element for Sheet {
         (window.request_layout(filling(), [], cx), ())
     }
 
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut Window, _: &mut App) {}
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, _: &mut App) -> Option<Hitbox> {
+        self.hovered.then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal))
+    }
 
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, _: &mut App) {
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), hitbox: &mut Option<Hitbox>, window: &mut Window, _: &mut App) {
+        if hitbox.as_ref().is_some_and(|hitbox| !hitbox.is_hovered(window)) {
+            return;
+        }
         let corners = self.corners.unwrap_or_else(|| Corners::all(bounds.size.width.min(bounds.size.height) / 2.0));
         let tint = self.tint.unwrap_or_else(|| material::milk(1.0));
-        material::paint(window, bounds, corners, tint, if self.bends { Optics::Bends } else { Optics::Light(1.0) });
+        material::paint(window, bounds, corners, tint, self.optics);
     }
 }

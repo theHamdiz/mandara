@@ -53,6 +53,7 @@ use super::panel_fx::{
     ANGLE_RIGHT_DEG, EXPIRY_MARGIN, header_h, pill_h_px, PanelShape, section_h_px, SMALL_ICON_PX, ViewSet, alpha, dot_ring, empty_state, scroll_list,
     glass_card, glow, header, icon_chip, partner, percent_text, readable, redraw_in, section,
 };
+use crate::components::glass::Lit as _;
 use crate::components::notice::{Level, height, notice};
 use crate::bidi::{Bidi as _, ltr_isolate};
 use crate::fonts::tabular_nums;
@@ -620,6 +621,7 @@ fn action(
                 .shadow(vec![glow(tint.with_alpha(glow_alpha), glow_blur, 0.0, glow_dy)])
         })
         .when(!primary, |el| el.bg(soft.hsla()).text_color(tint.hsla()).hover(move |s| s.bg(hover.hsla())))
+        .lit_button(pill_h_px())
         .child(icon(icon_name, SMALL_ICON_PX, if primary { ink } else { tint }))
         .child(label)
         .on_click(move |_, window, cx| {
@@ -912,6 +914,7 @@ fn unlock_card(sheet: &UnlockSheet, field: &Entity<PassField>, m: &Shared, palet
         .cursor_pointer()
         .bg(palette.on_surface.with_alpha(BUTTON_FILL_ALPHA).hsla())
         .hover(|s| s.opacity(CANCEL_HOVER_OPACITY))
+        .lit_button(BUTTON_H)
         .text_size(px(text::body_s()))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(palette.on_surface_variant.hsla())
