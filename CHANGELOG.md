@@ -6,6 +6,42 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The launcher learns how you search and runs several actions behind one keyword.
+
+### New
+
+- **Launcher workflows.** Put several actions behind one keyword: open an app, go
+  to an address, read what a program prints, copy it, pause, show a notification
+  or run a Mandara command. Type the keyword and your words, and each step can
+  use them, the clipboard, or what the last command or program answered. Build them in
+  Studio → Launcher → Apps, where a few ready-made ones wait for you.
+  The skills you had are workflows now and work as before.
+- **Time, dates and money.** `time in tokyo`, `3pm london to cairo`, `days until
+  25 dec`, `in 3 weeks` and `25 usd to egp` are answered on the same card, in
+  Arabic too. Exchange rates are fetched only when you ask for them.
+- **A launcher that learns your words.** What you choose for `fi` comes first the
+  next time. Initials work (`vsc`), a slip of the finger still finds the app, and
+  so does a name typed with the Arabic layout on.
+- **Prefixes as chips.** The empty search field shows what a search can start
+  with (`=` for sums, `@` for windows, `:` for emoji and the others) as small
+  chips you can click. Type one and it becomes a chip in the field, and so does
+  a workflow's keyword. They glide in and out, and keep still with reduced motion.
+
+### Fixed
+
+- **Desktop widgets keep their size when you change the design language.** The
+  cards that Material 3 and Liquid glass put around a widget fit inside its place
+  on the desktop, so widgets no longer grow into each other, and they are exactly
+  as before when you go back.
+- **The three buttons under a panel match the panel.** Under the music panel they
+  take the cover's colors instead of a plain background.
+- **Readable bars in Liquid glass.** Looks whose bar items have a background of
+  their own no longer turn into white blocks in a dark theme.
+- **Slash commands in Studio fit their row.** The short word no longer covers the
+  name beside it, or sticks out of the card in right-to-left languages.
+- **Latin words in a right-to-left launcher** are typed next to the search icon,
+  like Arabic ones, instead of at the far side of the field.
+
 ## 0.91.0 — 2027-01-02
 
 The launcher answers you: sums, units, colors and your system, each on a card of

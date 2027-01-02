@@ -131,6 +131,15 @@ fn plate(h: f32, chosen: bool, ink: &Ink) -> Div {
         .border_color(if chosen && !m3::on() { ink.accent.with_alpha(RING_ALPHA).hsla() } else { gpui::transparent_black() })
 }
 
+/// A value as it is set in a right-to-left sentence: figures and codes run
+/// left to right, a day or a time the way its words do.
+fn said(kind: Kind, value: &str) -> String {
+    match kind {
+        Kind::Time | Kind::Date => value.to_string(),
+        _ => crate::bidi::ltr_isolate(value),
+    }
+}
+
 /// A value's text in the largest step that lets it stand on one line of
 /// `room` px (figures are about six tenths of their size wide); none when it
 /// needs two.
@@ -172,6 +181,9 @@ impl LauncherView {
         let (shape, name) = match a.kind {
             Kind::Math | Kind::Number => (Shape::Cookie, "calculator"),
             Kind::Units => (Shape::Clover, "ruler"),
+            Kind::Currency => (Shape::Clover, "coins"),
+            Kind::Time => (Shape::Cookie, "clock"),
+            Kind::Date => (Shape::Clover, "calendar"),
             Kind::Color => (Shape::Cookie, "palette"),
         };
         let shape = if m3::on() { shape } else { Shape::Squircle };
@@ -180,6 +192,10 @@ impl LauncherView {
             None => badges::plate(shape, BADGE, ink.badge.bg, icon(name, glyph, ink.badge.fg)),
         };
         let shown = answers::grouped(&a.value);
+        let asked = match &a.note {
+            Some(note) => format!("{} · {note}", crate::bidi::ltr_isolate(&a.asked)),
+            None => crate::bidi::ltr_isolate(&a.asked),
+        };
         let room = (width - PAD * 2.0 - BADGE - tokens::MD - COPY_ROOM).max(VALUE_PX);
         // A long one takes two lines, and the room of the hint beside it.
         let one_line = value_px(&shown, room);
@@ -194,7 +210,7 @@ impl LauncherView {
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .child(div().h(px(ASKED_H)).truncate().text_size(px(text::body_s())).text_color(ink.soft.hsla()).child(super::result_line(crate::bidi::ltr_isolate(&a.asked))))
+                    .child(div().h(px(ASKED_H)).truncate().text_size(px(text::body_s())).text_color(ink.soft.hsla()).child(super::result_line(asked)))
                     .child(
                         div()
                             .h(px(VALUE_H))
@@ -206,10 +222,10 @@ impl LauncherView {
                             .line_height(px(if one_line.is_some() { VALUE_H } else { VALUE_H / 2.0 }))
                             .when(one_line.is_some(), |el| el.whitespace_nowrap())
                             .text_color(ink.text.hsla())
-                            .child(div().min_w(px(0.0)).flex_1().child(crate::bidi::ltr_isolate(&shown))),
+                            .child(div().min_w(px(0.0)).flex_1().child(said(a.kind, &shown))),
                     ),
             )
-            .when(one_line.is_some(), |el| el.child(copies(ink, p)));
+            .when(a.ready && one_line.is_some(), |el| el.child(copies(ink, p)));
         let chips = a.also.iter().enumerate().map(|(i, other)| {
             let copied = other.clone();
             let chip = div().id(("launcher-answer-also", i)).h(px(CHIP_H)).px(px(tokens::MD)).row().items_center().min_w(px(0.0)).cursor_pointer().text_size(px(text::body_s())).text_color(ink.text.hsla());
@@ -218,7 +234,7 @@ impl LauncherView {
                 false => chip.rounded_full().bg(wash(panel_fx::WASH_SOFT, p).hsla()).hover(|s| s.bg(wash(panel_fx::WASH_STRONG, p).hsla())),
             };
             glass::lit_as_styled(chip, CHIP_H)
-                .child(div().truncate().child(crate::bidi::ltr_isolate(&answers::grouped(other))))
+                .child(div().truncate().child(said(a.kind, &answers::grouped(other))))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.launch("", Effect::Copy(copied.clone()), false, cx);

@@ -256,7 +256,7 @@ fn group_of(item: &Item) -> &'static str {
         },
         Item::Entry(e) => match e.run {
             Run::Slash { .. } => tk("Web & shortcuts"),
-            Run::Skill(_) => tk("Skills"),
+            Run::Skill { .. } => tk("Workflows"),
             Run::Command { .. } => tk("Actions & settings"),
         },
     }
@@ -363,6 +363,15 @@ pub(super) fn list_layout(n: usize, sections: &[(usize, &'static str)], row_h: f
 }
 
 impl ListLayout {
+    /// How far the list scrolls to the end of a first card that is taller
+    /// than `view_h`.
+    pub(super) fn lead_end(&self, view_h: f32) -> f32 {
+        match (self.lead, self.item_y.first()) {
+            (Some(h), Some(y)) if h > view_h => y + h - view_h,
+            _ => 0.0,
+        }
+    }
+
     /// How tall item `i` is.
     pub(super) fn item_h(&self, i: usize, row_h: f32) -> f32 {
         self.lead.filter(|_| i == 0).unwrap_or(row_h)
@@ -388,11 +397,11 @@ impl ListLayout {
 
 /// The scroll offset keeping the row at `[top, top + row_h)` in a view of
 /// `view_h` (with its heading, `above` px, when scrolling up to it). A row
-/// taller than the view shows from its top.
+/// taller than the view stays where it was scrolled to.
 pub(super) fn follow(scroll: f32, top: f32, row_h: f32, above: f32, view_h: f32, total: f32) -> f32 {
     let max = (total - view_h).max(0.0);
     let s = if row_h > view_h {
-        top
+        scroll.clamp(top - above, top + row_h - view_h)
     } else if top - above < scroll {
         top - above
     } else if top + row_h > scroll + view_h {
@@ -933,8 +942,7 @@ impl LauncherView {
         let chips = grid && look.grid_categories && !self.categories.is_empty();
         let lead = super::launcher_answer::lead_h(&self.results).filter(|_| !grid);
         // An answer shows whole even when the card is set lower than that.
-        let below = (sh - place.card.y - crate::kit::tokens::LG).max(0.0);
-        let room = (place.card.h.max(lead.map_or(0.0, |h| h + card_pad() * 2.0 + hints_h).min(below)) - card_pad() * 2.0 - hints_h).max(row_h);
+        let room = (place.card.h.max(lead.map_or(0.0, |h| h + card_pad() * 2.0 + hints_h).min(place.room)) - card_pad() * 2.0 - hints_h).max(row_h);
         let inner_w = place.card.w - card_pad() * 2.0;
         let g = grid_geom(inner_w, look.grid_icon(), look.grid_columns);
         self.grid_cols = g.cols;
@@ -971,16 +979,18 @@ impl LauncherView {
             self.list_scroll.set_target(target);
             self.highlight.set_target(top);
         }
+        self.lead_end = if grid { 0.0 } else { lay.lead_end(list_h) };
         let dt = self.clock.tick(std::time::Instant::now());
         let opening = crate::shell::step_spring(&mut self.open, custom, dt);
         let a = self.card_h.step(dt);
         let b = self.highlight.step(dt);
         let c = self.list_scroll.step(dt);
         let d = self.reflow.step(dt);
+        let e = self.step_field(instant, dt);
         if self.closing && !opening {
             self.release(window, cx);
             window.remove_window();
-        } else if opening || a || b || c || d {
+        } else if opening || a || b || c || d || e {
             window.request_animation_frame();
         } else {
             self.clock.idle();
@@ -1000,8 +1010,8 @@ impl LauncherView {
         // A mode names what it searches; otherwise the prefix help every
         // look shares.
         let placeholder = match self.mode {
-            Some(mode) => SharedString::new_static(t(mode.placeholder())),
-            None => self.prefix_help(BAR_TEXT),
+            Some(mode) => super::launcher_hint::Placeholder::Text(mode.placeholder()),
+            None => super::launcher_hint::Placeholder::Starts(self.hint.starts(&self.ctx.providers, self.agent_enabled)),
         };
         let token = self.mode.map(|m| {
             div()
@@ -1184,6 +1194,14 @@ impl LauncherView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_taller_than_the_list_is_read_to_its_end() {
+        let lay = list_layout(3, &[(0, "Answer")], 40.0, 20.0, Some(300.0));
+        assert_eq!((lay.lead_end(200.0), lay.lead_end(400.0)), (120.0, 0.0));
+        let at = |scroll| follow(scroll, 20.0, 300.0, 20.0, 200.0, lay.total);
+        assert_eq!((at(0.0), at(70.0), at(900.0)), (0.0, 70.0, 120.0));
+    }
     use crate::launcher_ext::{Hit, HitAction, Lead};
 
     /// The displayed Tab hint follows the active launcher's focus behavior.
@@ -1334,8 +1352,8 @@ mod tests {
         assert!((back - (lay.item_y[1] - header_h())).abs() < 0.01);
         assert_eq!(follow(s, lay.item_y[3], 48.0, header_h(), view, lay.total), s, "already in view: no scroll");
         assert_eq!(follow(40.0, lay.item_y[0], 48.0, header_h(), view, lay.total), 0.0);
-        assert_eq!(follow(0.0, 0.0, 300.0, 0.0, 180.0, 400.0), 0.0, "taller than the view: its top stays");
-        assert_eq!(follow(120.0, 0.0, 300.0, 0.0, 180.0, 400.0), 0.0);
+        assert_eq!(follow(0.0, 0.0, 300.0, 0.0, 180.0, 400.0), 0.0, "taller than the view: its top first");
+        assert_eq!(follow(150.0, 0.0, 300.0, 0.0, 180.0, 400.0), 120.0, "and no further than its end");
     }
 
     #[test]

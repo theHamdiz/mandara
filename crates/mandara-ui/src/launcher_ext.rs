@@ -38,6 +38,8 @@ const FORGET_BELOW: f64 = 0.02;
 const MAX_USAGE_ENTRIES: usize = 1024;
 /// A ranking identity is a compact label; oversized identities are not recorded.
 const MAX_USAGE_KEY_BYTES: usize = 512;
+/// Marks what was chosen for what was typed, among the usage scores.
+pub(crate) const LEARNED_PREFIX: &str = "typed:";
 /// Frecency is compared as an integer of this resolution.
 const FRECENCY_SCALE: f64 = 1000.0;
 /// File index: folders walked, depth, size cap and refresh period.
@@ -913,7 +915,7 @@ pub fn usage_list(cfg: &ShellConfig, limit: usize) -> Vec<(String, f64)> {
 
 fn usage_list_with_half(h: f32, limit: usize) -> Vec<(String, f64)> {
     let t = now();
-    let mut rows: Vec<(String, f64)> = usage_store::read(|u| u.entries.keys().map(|k| (k.clone(), u.score(k, t, h))).collect());
+    let mut rows: Vec<(String, f64)> = usage_store::read(|u| u.entries.keys().filter(|k| !k.starts_with(LEARNED_PREFIX)).map(|k| (k.clone(), u.score(k, t, h))).collect());
     rows.sort_by(|a, b| b.1.total_cmp(&a.1));
     rows.truncate(limit);
     rows
@@ -923,7 +925,7 @@ fn usage_list_with_half(h: f32, limit: usize) -> Vec<(String, f64)> {
 pub fn usage_list_from_disk(cfg: &ShellConfig, limit: usize) -> Vec<(String, f64)> {
     let (t, h) = (now(), cfg.launcher.usage.half_life_days);
     let usage: Usage = usage_store::read_file(&usage_path());
-    let mut rows: Vec<(String, f64)> = usage.entries.keys().map(|k| (k.clone(), usage.score(k, t, h))).collect();
+    let mut rows: Vec<(String, f64)> = usage.entries.keys().filter(|k| !k.starts_with(LEARNED_PREFIX)).map(|k| (k.clone(), usage.score(k, t, h))).collect();
     rows.sort_by(|a, b| b.1.total_cmp(&a.1));
     rows.truncate(limit);
     rows

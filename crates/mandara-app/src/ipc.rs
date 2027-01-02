@@ -95,12 +95,34 @@ fn reply_timeout(args: &[String]) -> Duration {
         (Some("agent"), Some("preview")) => {
             mandara_services::command_agent::IDLE_TIMEOUT + CLIENT_READ_TIMEOUT
         }
+        // A workflow is answered for once its last step is done.
+        (Some("launcher"), Some("workflow")) if runs_a_workflow(args) => mandara_config::routine::WORKFLOW_MAX + CLIENT_READ_TIMEOUT,
         (Some("universe"), _) => {
             mandara_services::studio_feed::REQUEST_TIMEOUT + CLIENT_READ_TIMEOUT
         }
         _ => REPLY_TIMEOUT,
     }
 }
+
+const WORKFLOW_RUN: [&str; 3] = ["launcher", "workflow", "run"];
+
+fn runs_a_workflow(args: &[String]) -> bool {
+    args.iter().take(WORKFLOW_RUN.len()).eq(WORKFLOW_RUN)
+}
+
+/// `args` with what a hook was told of its event (`MANDARA_…`), which the
+/// steps of a workflow read like any command of a hook. The running shell
+/// has none of it in its own environment.
+fn with_the_event(args: &[String], vars: impl Iterator<Item = (String, String)>) -> std::borrow::Cow<'_, [String]> {
+    if !runs_a_workflow(args) {
+        return args.into();
+    }
+    let told = vars.filter(|(name, _)| name.starts_with(mandara_services::hooks::ENV_PREFIX)).map(|(name, value)| format!("{}{name}={value}", mandara_ui::overlays::launcher_flow::VAR));
+    let mut all = args.to_vec();
+    all.splice(WORKFLOW_RUN.len()..WORKFLOW_RUN.len(), told);
+    all.into()
+}
+
 /// Stack of a per-connection server thread: it only parses one line and
 /// waits for the reply, so the default 2 MiB stack is waste.
 const CLIENT_THREAD_STACK: usize = 128 * 1024;
@@ -380,7 +402,9 @@ pub fn send(path: &Path, args: &[String]) -> Result<WireResponse> {
         format!("is Mandara running? could not connect to {}", path.display())
     })?;
     stream.set_read_timeout(Some(reply_timeout(args)))?;
-    let mut request = serde_json::to_vec(&WireRequestRef { args })?;
+    let in_a_hook = std::env::var_os(mandara_services::hooks::EVENT_VAR).is_some();
+    let vars = in_a_hook.then(std::env::vars_os).into_iter().flatten().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)));
+    let mut request = serde_json::to_vec(&WireRequestRef { args: &with_the_event(args, vars) })?;
     request.push(b'\n');
     stream.write_all(&request)?;
     let mut buf = Vec::new();
@@ -392,6 +416,15 @@ pub fn send(path: &Path, args: &[String]) -> Result<WireResponse> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_workflow_hears_of_the_event_it_runs_for() {
+        let args = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        let vars = || [("MANDARA_EVENT", "locked"), ("HOME", "/home/me")].map(|(k, v)| (k.to_string(), v.to_string())).into_iter();
+        assert_eq!(*with_the_event(&args("launcher workflow run --within=2s focus"), vars()), args("launcher workflow run --with=MANDARA_EVENT=locked --within=2s focus"));
+        assert_eq!(*with_the_event(&args("launcher workflow list"), vars()), args("launcher workflow list"));
+        assert!(reply_timeout(&args("launcher workflow run focus")) > mandara_config::routine::WORKFLOW_MAX);
+    }
 
     /// A worker may drop what it was asked for once nobody listens any more
     /// (a picture for the clipboard), so the shell listens to the end.

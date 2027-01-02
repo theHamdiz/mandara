@@ -225,7 +225,7 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new_output("launcher search", mandara_i18n::tk("What the launcher shows for a query (apps, settings, commands, slash commands, skills)"), |a, cx| {
+        CommandSpec::new_output("launcher search", mandara_i18n::tk("What the launcher shows for a query (apps, settings, commands, slash commands, workflows)"), |a, cx| {
             crate::overlays::search_json(a.rest(0), cx)
         })
         .arg(ArgSpec::required("query", ArgKind::String, mandara_i18n::tk("search text, e.g. wallpaper or /g rust")))
@@ -239,6 +239,19 @@ pub fn register(r: &mut PluginRegistry) {
         .arg(ArgSpec::required("query", ArgKind::String, mandara_i18n::tk("search text, optionally with --index N and --dry-run")))
         .example("launcher run theme mode dark --dry-run")
         .example("launcher run =2^10"),
+    );
+    r.command(
+        LAUNCHER_ID,
+        CommandSpec::new("launcher workflow list", mandara_i18n::tk("Your workflows: name, keyword and steps"), |_, cx| Ok(crate::overlays::launcher_flow::listed(cx))).example("launcher workflow list"),
+    );
+    r.command(
+        LAUNCHER_ID,
+        CommandSpec::new_output("launcher workflow run", mandara_i18n::tk("Start a workflow by its name or keyword, with any words it needs"), |a, cx| {
+            crate::overlays::launcher_flow::run_named(&a.0, cx)
+        })
+        .arg(ArgSpec::required("name", ArgKind::String, mandara_i18n::tk("the workflow's name or keyword")))
+        .arg(ArgSpec::optional("words", ArgKind::String, mandara_i18n::tk("words for {query}")))
+        .example("launcher workflow run focus"),
     );
     r.command(
         LAUNCHER_ID,

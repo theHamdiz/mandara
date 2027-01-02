@@ -306,7 +306,7 @@ pub const TABLE: &[(Area, Level, &[&str])] = &[
     // `dispatch` can run any program; the others write compositor files.
     (A::Windows, Ask, &["compositor dispatch", "compositor fix", "compositor install-include", "compositor sync"]),
     (A::Windows, Never, &["switcher bind"]),
-    (A::Apps, Read, &["apps autostart list", "apps defaults", "apps installed", "apps jobs", "apps owner", "apps preferred", "launcher emoji", "tray status"]),
+    (A::Apps, Read, &["apps autostart list", "apps defaults", "apps installed", "apps jobs", "apps owner", "apps preferred", "launcher emoji", "launcher workflow list", "tray status"]),
     // Everything the launcher finds, and which apps are used when.
     (A::Apps, Peek, &["launcher search", "launcher usage list"]),
     (A::Apps, Change, &["launcher pin", "launcher unhide", "launcher unpin", "tray open"]),
@@ -314,7 +314,7 @@ pub const TABLE: &[(Area, Level, &[&str])] = &[
         "apps autostart disable", "apps autostart remove", "apps con", "apps jobs cancel", "apps playhead", "apps skwir", "launcher hide", "launcher icon", "launcher rename", "launcher synonyms", "launcher usage reset",
         "tray activate", "tray click", "tray menu", "tray scroll", "tray secondary",
     ]),
-    (A::Apps, Ask, &["apps autostart add", "apps autostart enable", "apps default set", "apps install", "apps jobs trash-file", "apps uninstall", "launcher run"]),
+    (A::Apps, Ask, &["apps autostart add", "apps autostart enable", "apps default set", "apps install", "apps jobs trash-file", "apps uninstall", "launcher run", "launcher workflow run"]),
     (A::Notifications, Read, &["notifications rules list", "notifications status", "progress list"]),
     (A::Notifications, Change, &[
         "notifications clear", "notifications dismiss", "notifications dnd", "notifications send", "progress clear", "progress done", "progress fail", "progress remove", "progress set", "progress start", "progress touch", "progress wait",

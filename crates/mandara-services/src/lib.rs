@@ -118,6 +118,7 @@ pub mod screencopy;
 pub mod screenshot;
 pub mod self_update;
 pub mod session;
+pub mod shell_line;
 pub mod share;
 pub mod shelf;
 pub mod shortcuts;

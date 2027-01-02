@@ -251,6 +251,7 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "palette" => r#"<path d="M12 21a9 9 0 1 1 9-9c0 2.5-2 3.5-4 3.5h-1.8a1.7 1.7 0 0 0-1.2 2.9 1.6 1.6 0 0 1-1.1 2.6z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="14.5" cy="7" r="1"/><circle cx="17" cy="11" r="1"/>"#.into(),
         // A die: something chosen at random.
         "smile" => r#"<circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.5c1.8 2.3 5.2 2.3 7 0"/><path d="M9 9.8v.1M15 9.8v.1" stroke-width="2.2"/>"#.into(),
+        "coins" => r#"<ellipse cx="9" cy="6.5" rx="6" ry="3"/><path d="M3 6.5v4.2c0 1.7 2.7 3 6 3M15 6.5v2.3M3 10.7v4.2c0 1.5 2 2.7 4.8 3"/><ellipse cx="15" cy="12.5" rx="6" ry="3"/><path d="M9 12.5v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"/>"#.into(),
         "ruler" => r#"<rect x="1.6" y="7.6" width="20.8" height="8.8" rx="2.2" transform="rotate(-45 12 12)"/><path d="M8.1 11.9l2 2M11 9l2.8 2.8M13.9 6.1l2 2"/>"#.into(),
         "calculator" => r#"<rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7.5h7"/><path d="M9 12v.1M12 12v.1M15 12v.1M9 16.5v.1M12 16.5v.1M15 16.5v.1" stroke-width="2"/>"#.into(),
         "dice" => r#"<rect x="4" y="4" width="16" height="16" rx="3.5"/><circle cx="8.8" cy="8.8" r="1.25" fill="black" stroke="none"/><circle cx="15.2" cy="8.8" r="1.25" fill="black" stroke="none"/><circle cx="12" cy="12" r="1.25" fill="black" stroke="none"/><circle cx="8.8" cy="15.2" r="1.25" fill="black" stroke="none"/><circle cx="15.2" cy="15.2" r="1.25" fill="black" stroke="none"/>"#.into(),
@@ -339,7 +340,7 @@ pub const ICON_NAMES: &[&str] = &[
     "eject", "usb", "box", "package", "gauge", "leaf", "download", "server", "terminal", "battery", "plug", "external", "github", "discord", "patreon", "rss", "folder",
     "stop", "heart", "pet-cat", "pet-dog", "pet-rabbit", "pet-fox", "alert", "zap",
     "eyedropper", "waves", "arrow-down", "arrow-up", "shield", "copy", "clock", "flame",
-    "user", "user-plus", "key", "tiles", "eye", "eye-off", "pencil", "sparkles", "brush", "dice", "smile", "calculator", "ruler", "release-notes", "home", "phone", "palette",
+    "user", "user-plus", "key", "tiles", "eye", "eye-off", "pencil", "sparkles", "brush", "dice", "smile", "calculator", "coins", "ruler", "release-notes", "home", "phone", "palette",
     "git-branch", "workflow", "bug",
     "arch", "book", "books", "gamepad", "ship", "info",
     "hadith", "bookmark", "message", "messages", "radio",

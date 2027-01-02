@@ -1690,6 +1690,18 @@ impl ShellView {
         }
     }
 
+    /// What the open panel shares with its plugin.
+    fn open_panel_cx(&self) -> Option<&PanelCx> {
+        let slot @ (z, i) = self.panel_slot?;
+        if slot == MENU_SLOT {
+            self.menu.as_ref().map(|(_, cx)| cx)
+        } else if slot == DETACHED_SLOT {
+            self.detached.as_ref().map(|(_, _, cx)| cx)
+        } else {
+            Some(&self.zone(z)?.get(i)?.panel_cx)
+        }
+    }
+
     /// Collapsed and expanded rects of a panel, in surface coordinates. The
     /// geometry is solved top-oriented and mirrored for a bottom bar, so the
     /// panel springs upward from it.
@@ -2766,9 +2778,11 @@ fn capsule_color(fill: mandara_config::surfaces::BarCapsuleFill, strength: f32, 
     use mandara_config::surfaces::BarCapsuleFill;
     match fill {
         BarCapsuleFill::Soft => palette.on_surface.with_alpha(CAPSULE_ALPHA * strength),
-        BarCapsuleFill::Container => palette
-            .surface_container_high
-            .with_alpha((CAPSULE_CONTAINER_ALPHA * strength).min(1.0)),
+        // (On glass the container is a veil: it stays as sheer as it is.)
+        BarCapsuleFill::Container => {
+            let container = palette.surface_container_high;
+            container.with_alpha((CAPSULE_CONTAINER_ALPHA * strength).min(1.0) * container.alpha())
+        }
         BarCapsuleFill::Accent => palette.primary.with_alpha(CAPSULE_ACCENT_ALPHA * strength),
     }
 }
@@ -5100,6 +5114,15 @@ impl Render for ShellView {
                 tab_fill.hsla()
             };
             let drawer = edge_drawer_ends(t.edge, dx, dy, dw, dh, end, end, tab_shown, scale);
+            // A panel that colours its whole surface colours its tab as well.
+            let ground = self.open_panel_cx().map(|shared| (shared.clone(), shared.ground()));
+            // (Inside an edge of the panel's own surface it is of that
+            // surface.)
+            let tint = ground.as_ref().and_then(|(_, ground)| *ground).filter(|_| pm.panel_pad <= 0.0).map(|[top, bottom]| {
+                let tint = if t.edge == Edge::Top { bottom } else { top };
+                edge_drawer_ends(t.edge, dx, dy, dw, dh, end, end, tint, scale)
+            });
+            let drawer = div().absolute().top_0().left_0().size_full().child(drawer).children(tint).into_any_element();
             let (pin_id, float_id, monitor) = (id.clone(), id.clone(), self.monitor.clone());
             let ink = palette.on_surface_variant;
             root = root
@@ -5188,6 +5211,20 @@ impl Render for ShellView {
                             window,
                             cx,
                         ))
+                        // The panel draws after this is built: a colour that
+                        // changed meanwhile is the next frame's.
+                        .children(ground.map(|(shared, shown)| {
+                            canvas(
+                                move |_, window, _| {
+                                    if shared.ground() != shown {
+                                        window.request_animation_frame();
+                                    }
+                                },
+                                |_, _, _, _| {},
+                            )
+                            .absolute()
+                            .size_0()
+                        }))
                         .child(self.mask.region())),
                 );
         }
@@ -5932,6 +5969,19 @@ mod tests {
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
         Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) }
+    }
+
+    /// Glass has veils where other surfaces have colours: an item's capsule
+    /// made of one never turns into a solid plate.
+    #[test]
+    fn a_container_capsule_stays_a_veil_on_glass() {
+        use mandara_config::surfaces::BarCapsuleFill::Container;
+        for dark in [true, false] {
+            let palette = mandara_theme::engine::default_palette(dark);
+            assert!(capsule_color(Container, 2.0, &palette).alpha() > 0.95);
+            let glass = crate::glass::on_glass(palette);
+            assert!(capsule_color(Container, 2.0, &glass).alpha() <= glass.surface_container_high.alpha());
+        }
     }
 
     #[test]
