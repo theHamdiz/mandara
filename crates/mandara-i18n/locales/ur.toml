@@ -6862,7 +6862,6 @@
 "{engine} · {running} running of {total}" = "{engine} · {total} میں سے {running} چل رہے ہیں"
 "{event} in {minutes} min" = "{minutes} منٹ میں {event}"
 "{event} now" = "{event} ابھی"
-"{expression} · Enter copies" = "{expression} · Enter کاپی کرتا ہے"
 "{failed} of {count} could not be ended: {error}" = "{count} میں سے {failed} ختم نہیں ہو سکے: {error}"
 "{failed} of {count} failed: {error}" = "{count} میں سے {failed} ناکام: {error}"
 "{file} already exists" = "{file} پہلے سے موجود ہے"
@@ -12970,3 +12969,5 @@
 "How far the colours part at the edge, like in a prism" = "منشور کی طرح کنارے پر رنگ کتنے الگ ہوتے ہیں"
 "Edge light" = "کنارے کی روشنی"
 "How bright the light on the edge is" = "کنارے پر روشنی کتنی تیز ہے"
+"Packages" = "پیکیجز"
+"Conversion" = "تبدیلی"

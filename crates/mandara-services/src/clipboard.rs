@@ -18,7 +18,7 @@
 //! survive clears like pinned ones.
 
 pub mod blob;
-mod color;
+pub mod color;
 pub mod kind;
 mod lang;
 pub mod paste;

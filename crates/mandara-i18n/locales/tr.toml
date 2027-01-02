@@ -1014,7 +1014,6 @@
 "{action} failed ({call}): {error}" = "{action} başarısız ({call}): {error}"
 "{count} themes · add your own in {folder}" = "{count} tema · kendi temalarınızı ekleyin: {folder}"
 "{days}d {hours}h" = "{days} g {hours} sa"
-"{expression} · Enter copies" = "{expression} · Enter kopyalar"
 "{file} doesn't include {drop_in}" = "{file} içinde {drop_in} yok"
 "{file} is missing" = "{file} eksik"
 "{file} sources Mandara's drop-in" = "{file}, Mandara drop-in dosyasını içeriyor"
@@ -13208,3 +13207,5 @@
 "How far the colours part at the edge, like in a prism" = "Renklerin kenarda prizmadaki gibi ne kadar ayrıldığı"
 "Edge light" = "Kenar ışığı"
 "How bright the light on the edge is" = "Kenardaki ışığın parlaklığı"
+"Packages" = "Paketler"
+"Conversion" = "Dönüştürme"

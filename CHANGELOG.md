@@ -6,6 +6,19 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The launcher answers you: sums, units, colors and your system, each on a card of
+its own.
+
+### New
+
+- **Answers above the results.** Type `10 km to mi`, `72 f`, `#3a86ff`, `0xff` or
+  a sum, and the launcher shows the answer on a large card, with other ways to
+  write it under it. Enter copies it; a click on another value copies that one.
+  It works in every launcher look and design language, and in Arabic too.
+- **`fetch` in the launcher.** `fetch`, `fastfetch` or `neofetch` shows your
+  system with its logo, packages, processor, graphics, memory and disk, and stays
+  as long as you need it. Enter copies it as text.
+
 ## 0.90.1 — 2027-01-02
 
 Buttons that appear under the pointer are made of glass too, in every panel and

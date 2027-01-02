@@ -6861,7 +6861,6 @@
 "{engine} · {running} running of {total}" = "{engine} · {running} berjalan dari {total}"
 "{event} in {minutes} min" = "{event} dalam {minutes} mnt"
 "{event} now" = "{event} sekarang"
-"{expression} · Enter copies" = "{expression} · Enter menyalin"
 "{failed} of {count} could not be ended: {error}" = "{failed} dari {count} tidak dapat diakhiri: {error}"
 "{failed} of {count} failed: {error}" = "{failed} dari {count} gagal: {error}"
 "{file} already exists" = "{file} sudah ada"
@@ -12970,3 +12969,5 @@
 "How far the colours part at the edge, like in a prism" = "Seberapa jauh warna terpisah di tepi, seperti pada prisma"
 "Edge light" = "Cahaya tepi"
 "How bright the light on the edge is" = "Seberapa terang cahaya di tepi"
+"Packages" = "Paket"
+"Conversion" = "Konversi"

@@ -6862,7 +6862,6 @@
 "{engine} · {running} running of {total}" = "{engine} · {total}개 중 {running}개 실행 중"
 "{event} in {minutes} min" = "{minutes}분 후 {event}"
 "{event} now" = "지금 {event}"
-"{expression} · Enter copies" = "{expression} · Enter 키로 복사"
 "{failed} of {count} could not be ended: {error}" = "{count}개 중 {failed}개를 종료할 수 없습니다: {error}"
 "{failed} of {count} failed: {error}" = "{count}개 중 {failed}개 실패: {error}"
 "{file} already exists" = "{file}이(가) 이미 있습니다"
@@ -12969,3 +12968,5 @@
 "How far the colours part at the edge, like in a prism" = "프리즘처럼 가장자리에서 색이 갈라지는 정도"
 "Edge light" = "가장자리 빛"
 "How bright the light on the edge is" = "가장자리 빛의 밝기"
+"Packages" = "패키지"
+"Conversion" = "변환"

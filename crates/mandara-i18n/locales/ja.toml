@@ -1007,7 +1007,6 @@
 "{action} failed ({call}): {error}" = "{action} が失敗しました（{call}）：{error}"
 "{count} themes · add your own in {folder}" = "{count} 個のテーマ · {folder} に独自のテーマを追加できます"
 "{days}d {hours}h" = "{days}日 {hours}時間"
-"{expression} · Enter copies" = "{expression} · Enter でコピー"
 "{file} doesn't include {drop_in}" = "{file} に {drop_in} がインクルードされていません"
 "{file} is missing" = "{file} がありません"
 "{file} sources Mandara's drop-in" = "{file} は Mandara のドロップインを読み込んでいます"
@@ -13210,3 +13209,5 @@
 "How far the colours part at the edge, like in a prism" = "プリズムのように縁で色がどれだけ分かれるか"
 "Edge light" = "縁の光"
 "How bright the light on the edge is" = "縁の光の明るさ"
+"Packages" = "パッケージ"
+"Conversion" = "変換"
