@@ -27,7 +27,7 @@ const POSITION_MS: i64 = 60_000;
 const SAMPLE_LEVEL: f32 = 0.65;
 
 /// Use labelled preview data without reading the user’s accounts or media history.
-fn sample_scene(widget: &DesktopWidget, palette: &MandaraPalette, cover_px: u32) -> WidgetScene {
+pub(super) fn sample_scene(widget: &DesktopWidget, palette: &MandaraPalette, cover_px: u32) -> WidgetScene {
     sample_scene_of(widget, palette, cover_px, None)
 }
 
@@ -37,6 +37,9 @@ fn sample_scene_of(widget: &DesktopWidget, palette: &MandaraPalette, cover_px: u
     let mut scene = WidgetScene::preview(vec![widget.clone()]);
     scene.on_surface = palette.on_surface;
     scene.surface = palette.surface_container;
+    // (A solid plate that came with the language: the desktop's own ones.)
+    let lent = widget.kind.look().is_some_and(|look| look.lent && look.plate == mandara_config::desktop_widgets::Plate::Solid);
+    scene.grounds = (lent || crate::m3::on()).then(|| crate::m3::desktop_grounds(palette));
     scene.data.palette = super::super::palette_colors(palette);
     // The scene's own pets are tiny ones.
     scene.data.pets = pet.map(|drawn| (widget.id.clone(), drawn)).into_iter().collect();

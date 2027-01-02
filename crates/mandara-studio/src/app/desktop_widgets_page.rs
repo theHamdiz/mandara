@@ -424,7 +424,9 @@ impl StudioView {
     /// Paints the pictures of the widgets that changed (and drops those of
     /// widgets that went away).
     fn refresh_layers(&mut self, painted: &[DesktopWidget], clock: Option<&DesktopWidget>, cfg: &ShellConfig, screen: &Screen, frame: (u32, u32), cx: &mut Context<Self>) {
-        let primary = mandara_core::theme_entity(cx).read(cx).target().primary;
+        let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+        let primary = palette.primary;
+        let colors = [primary, palette.surface_container, palette.on_surface].map(|c| c.to_rgba8());
         let fonts = fonts(cx);
         let minute = chrono::Local::now().timestamp().div_euclid(SECS_PER_MINUTE);
         let lang = mandara_i18n::language();
@@ -444,14 +446,14 @@ impl StudioView {
         let ground = |w: &DesktopWidget, geom: &PreviewLayer, tone: &Option<image::RgbImage>| tone.as_ref().map(|t| geom.ground(&w.place, frame_f, t).to_rgba8());
         for w in painted {
             let content = mandara_ui::backdrop::widgets::content_key(w);
-            let key_on = |under| key((content, primary.to_rgba8(), &fonts, lang, frame, safe, minute, under));
+            let key_on = |under| key((content, colors, &fonts, lang, frame, safe, minute, under));
             let k = key_on(s.layers.get(&w.id).and_then(|l| ground(w, &l.geom, &s.tone)));
             if s.layers.get(&w.id).is_some_and(|l| l.key == k) {
                 continue;
             }
             let text = s.painter.get_or_insert_with(TextPainter::new);
             text.set_fallbacks(&fonts.arabic, &fonts.fallbacks);
-            match mandara_ui::backdrop::widgets::preview_layer(w, frame, safe, &fonts, primary, s.tone.as_ref(), text) {
+            match mandara_ui::backdrop::widgets::preview_layer(w, frame, safe, &fonts, &palette, s.tone.as_ref(), text) {
                 Some((rgba, geom)) => {
                     let image = render_image(rgba);
                     let key = key_on(ground(w, &geom, &s.tone));
@@ -522,7 +524,7 @@ impl StudioView {
         let shown = |w: &&DesktopWidget| w.enabled && dp::shows(w, cfg, cx) && screen.shows(w);
         let painted: Vec<DesktopWidget> = cfg.desktop.widgets.items.iter().filter(|w| w.kind.on_wallpaper_plane() && !matches!(&w.kind, WidgetKind::Clock(c) if c.face.depth_style().is_some()))
             .filter(shown)
-            .map(|w| w.clone().following(&cfg.datetime)).collect();
+            .map(|w| w.clone().following(&cfg.datetime).in_language(cfg.style.language)).collect();
         let cards: Vec<(&DesktopWidget, Room, (f32, f32))> =
             dc::enabled_cards(&cfg.desktop.widgets).filter(|(w, _)| shown(w)).filter_map(|(w, card)| screen.card(w, card, mandara_ui::bidi::rtl(), k).map(|(room, size)| (w, room, size))).collect();
         // The desktop draws one depth clock, and with its own painter.

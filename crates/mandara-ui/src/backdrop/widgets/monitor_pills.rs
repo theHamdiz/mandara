@@ -26,6 +26,8 @@ const SECOND_ALPHA: f32 = 0.5;
 const LABEL_ALPHA: f32 = 0.72;
 /// A text is set smaller before it is cut, down to this.
 const SHRINK: f32 = 0.7;
+/// Widths of small sizes are rounded: what just fits has this much of it.
+const ROUNDING: f32 = 0.98;
 /// The headline: its numerals, and the name over them.
 const HEAD_VALUE: f32 = 92.0;
 const HEAD_LABEL: f32 = 16.0;
@@ -56,7 +58,7 @@ fn icon(row: Option<MonitorRow>) -> &'static str {
 /// `text` in `st`, set smaller and then cut to be no wider than `width`.
 fn fitted(text: &str, st: TextStyle, width: f32, m: &mut dyn Measure) -> (String, TextStyle, (f32, f32)) {
     let (w, _) = m.measure(text, &st);
-    let st = TextStyle { size: st.size * (width / w.max(1.0)).clamp(SHRINK, 1.0), ..st };
+    let st = TextStyle { size: st.size * (width * ROUNDING / w.max(1.0)).clamp(SHRINK, 1.0), ..st };
     let text = fit(text, &st, width, m);
     let size = m.measure(&text, &st);
     (text, st, size)
@@ -106,9 +108,12 @@ fn pill(l: &MonitorLine, history: Option<&MonitorLine>, (x, y, width, h): (f32, 
     let big = if history.is_some() { WIDE_VALUE } else { VALUE };
     // A long value leaves its unit to the line under it: the icon already
     // says which way a rate goes.
-    let long = m.measure(&l.value, &style(role, px(big) * SHRINK, face::BOLD)).0 > room;
-    let (number, unit) = l.value.split_once(char::is_whitespace).filter(|_| long).map_or((l.value.as_str(), None), |(number, unit)| (number, Some(unit)));
-    let (value, vs, (vw, vh)) = fitted(number, style(role, px(big), face::BOLD), room, m);
+    let whole = fitted(&l.value, style(role, px(big), face::BOLD), room, m);
+    let split = l.value.split_once(char::is_whitespace).filter(|_| whole.0 != l.value);
+    let (unit, (value, vs, (vw, vh))) = match split {
+        Some((number, unit)) => (Some(unit), fitted(number, style(role, px(big), face::BOLD), room, m)),
+        None => (None, whole),
+    };
     let name = unit.or_else(|| l.short.as_deref().filter(|_| m.measure(&l.label, &style(role, px(LABEL), face::SEMIBOLD)).0 > room)).unwrap_or(&l.label);
     let (label, ls, (lw, lh)) = fitted(name, style(role, px(LABEL), face::SEMIBOLD), room, m);
     let top = y + (h - vh - lh) / 2.0;

@@ -3273,7 +3273,7 @@ impl PreviewLayer {
 }
 
 /// `w` alone on a transparent `size` frame, cropped to what it draws (see
-/// [`PreviewLayer`]). Studio and gallery tiles use example scene data.
+/// [`PreviewLayer`]), with example readings, weather and music.
 /// `tone` is a small copy of the wallpaper it will lie on
 /// ([`crate::wallpaper::thumbnail_tone`]), so its automatic colours are the
 /// desktop's; `safe`, what it keeps clear of there (frame px).
@@ -3283,18 +3283,19 @@ pub fn preview_layer(
     size: (u32, u32),
     safe: Insets,
     fonts: &FontNames,
-    primary: Color,
+    palette: &mandara_theme::MandaraPalette,
     tone: Option<&image::RgbImage>,
     text: &mut TextPainter,
 ) -> Option<(image::RgbaImage, PreviewLayer)> {
-    let scene = WidgetScene::preview(vec![w.clone()]);
+    let scene = gallery::sample_scene(w, palette, size.0.max(size.1));
+    let sampler = matches!(w.kind, WidgetKind::Monitor(_)).then(sysmon::Sampler::pictured);
     layer_over(
         w,
         size,
         fonts,
-        primary,
+        palette.primary,
         &scene,
-        None,
+        sampler.as_ref(),
         tone,
         safe,
         text,
@@ -3590,7 +3591,7 @@ pub(super) mod tests {
         let fonts = FontNames::default();
         let mut brightness = |level: u8| {
             let tone = image::RgbImage::from_pixel(16, 9, image::Rgb([level; 3]));
-            let (picture, geom) = preview_layer(&w, (640, 360), Insets::default(), &fonts, Color::oklch(0.6, 0.12, 220.0), Some(&tone), &mut text).expect("a clock paints");
+            let (picture, geom) = preview_layer(&w, (640, 360), Insets::default(), &fonts, &mandara_theme::engine::default_palette(true), Some(&tone), &mut text).expect("a clock paints");
             assert_eq!(geom.ground(&w.place, (640.0, 360.0), &tone).to_rgba8()[0], level);
             let solid: Vec<u32> = picture.pixels().filter(|p| p.0[3] > 200).map(|p| u32::from(p.0[1])).collect();
             assert!(!solid.is_empty());

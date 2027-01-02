@@ -8,9 +8,16 @@ About → What's new shows it too.
 
 The launcher learns how you search and runs several actions behind one keyword.
 The look maker speaks every design language and leaves alone what you want to keep.
+Material 3 has bold headlines, and desktop widgets made of shapes and waves.
 
 ### New
 
+- **Expressive widgets on the desktop.** The system monitor as a stack of pills
+  that fill up, or as one huge reading. The weather on two overlapping shapes. A
+  track card with a wavy line and a shaped play button, a focus timer whose ring
+  is a wave, and clock digits in two tones. Material 3 dresses the widgets you
+  have this way by itself and keeps their place and size. In Mandara and Liquid
+  glass you can pick each of them under Studio → Desktop.
 - **Made looks in every design language.** Ask the look maker for Mandara, liquid
   glass or Material 3, or let it surprise you. Each of its 25 art styles now has
   three ways to look: clear, frosted, prism, milk or lens glass with light clocks,
@@ -35,6 +42,12 @@ The look maker speaks every design language and leaves alone what you want to ke
   with (`=` for sums, `@` for windows, `:` for emoji and the others) as small
   chips you can click. Type one and it becomes a chip in the field, and so does
   a workflow's keyword. They glide in and out, and keep still with reduced motion.
+
+### Improved
+
+- **Material 3 speaks up.** Headlines, large numerals and clocks are set in a heavy,
+  wide cut of Google Sans Flex, and each Studio page is headed by its icon on a
+  shape. Arabic stays in Alexandria, just as bold.
 
 ### Fixed
 

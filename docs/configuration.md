@@ -709,7 +709,8 @@ Kinds:
   analog dial takes `analog = { dial, dial_fill, marks (none / dots /
   ticks / numbers), hour_hand (classic / fill / hollow), hand_width,
   seconds_style (hand / dot), date_style (under / bubble / box),
-  dial_turn }`; the greeting clock takes your own `phrases` and a
+  dial_turn }`; with the hours over the minutes,
+  `face_options.two_tone` colours the digits by turns; the greeting clock takes your own `phrases` and a
   `subtitle`.
 - **`progress`** — `period` (`hour`, `day`, `week`, `month`, `year`),
   `style` (`ring`, `wavy-ring`, `bar`, `dots`), `label` (what's left),
@@ -721,7 +722,7 @@ Kinds:
   `text_size`; a click on a task ticks it. Note: `note` (a title, empty =
   the latest), `sheet` (`theme`, `pastel`, `paper`, `custom` with
   `sheet_color`), `ruling` (`plain`, `ruled`, `grid`, `dots`), `lines`,
-  `word_count`. Pomodoro: `style` (`ring`, `dots`), `controls`, `size`;
+  `word_count`. Pomodoro: `style` (`ring`, `wave`, `dots`), `controls`, `size`;
   a click starts or pauses it. Quote: `quotes` (`text — author`; empty =
   152 built-in sayings, each checked against its source and shown with its
   work when it fits), `every` (`day`, `hour`, `click`), `mark`. Notebook:
@@ -734,8 +735,10 @@ Kinds:
   Computed from the weather location and the clock; the globe shows the
   real day / night line (no map).
 - **`weather`** also takes `layout` = `sentence` (`sentences`: your own
-  lines per condition), `disc` (`disc` size, `dotted_ring`) and `hourly`
-  (`hours`, `fill`).
+  lines per condition), `disc` (`disc` size, `dotted_ring`), `hourly`
+  (`hours`, `fill`) and `shapes` (the temperature on a large shape, today's
+  low on a small one; `disc` is its size). `badge` puts the icon of the large
+  and the one-line layout on a shape.
 - **`profile`**, **`shortcuts`**, **`toggles`**, **`sliders`**,
   **`palette`** (`desktop-identity`) — profile: `avatar` (a shape),
   `login`, `uptime`, `show_status`. Shortcuts: `items` (app ids, folders
@@ -754,7 +757,8 @@ Kinds:
   `minutes`, `crop`, `width`, `height`; a click shows the next) and a
   sticker (`image`, `size`, `border`: a die-cut outline).
 - **`media`** — `layout` (`vinyl`, `device`, `shaped`, `side-pill`,
-  `halftone`, `lyrics`), `size`, `spin` and `grooves` (vinyl), `shapes`
+  `halftone`, `lyrics`, `card`: the cover beside the track), `wavy` (what has
+  played is a wave), `button` (the play button's shape), `size`, `spin` and `grooves` (vinyl), `shapes`
   (the shaped cover's shapes), `dot_pitch` and `dither` (halftone),
   `lines` (lyrics), `controls`. Only while a player is loaded; the record
   turns only while music plays and the desktop shows.
@@ -775,8 +779,9 @@ Kinds:
   games, a click starts one. Network answers are cached in
   `~/.cache/mandara/desktop-feeds/` (GitHub for six hours, rates for
   twelve) and nothing is fetched while the desktop is covered or locked.
-- **`monitor`** also takes `style` = `meters`, `bars` or `thermals`, with
-  `ring_width`, `wavy`, `dotted`, `start_angle` and `segments`; the
+- **`monitor`** also takes `style` = `pills` (a pill for each reading, filled
+  as far as it goes), `headline` (the first reading in huge numerals, the
+  others under it), `meters`, `bars` or `thermals`, with `ring_width`, `wavy`, `dotted`, `start_angle` and `segments`; the
   **`visualizer`** takes `shape` = `led` (segmented LED meter) and the
   **`decoration`** `shape` = `tape`.
 - **`monitor`** — `style` = `column` or `gauges` (ring gauges for the
@@ -1813,8 +1818,12 @@ With `language = "material"`, Mandara follows the Material 3 guidelines:
   bar for a handle, lists in segments, menus, dialogs and search bars.
 * **Shapes** are smooth: cookies, flowers and sunny shapes behind icons, and
   corners in Material's steps.
-* **Type** is Google Sans Flex for Latin text and Material Symbols for icons,
-  both built in. Arabic stays in Alexandria, and other scripts keep the font you
+* **Desktop widgets** you left as they came take Material's forms: the system
+  monitor as pills, a clock in two tones, waves for what has played or passed,
+  and icons on shapes. Each of these is a setting of its own too, in every
+  design language. They keep their place and their size.
+* **Type** is Google Sans Flex for Latin text, heavy and wide in headlines and
+  large numerals, and Material Symbols for icons, both built in. Arabic stays in Alexandria, and other scripts keep the font you
   chose.
 
 Panels take the sizes this design asks for, so some are wider or taller than in

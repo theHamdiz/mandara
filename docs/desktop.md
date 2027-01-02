@@ -286,6 +286,11 @@ existing widgets. Eligible kinds can also be added to
   change, nothing runs until you add one, and a removed widget's layer is
   freed at once. Moving one only moves its layer: it is painted again once,
   where you drop it.
+- **Expressive shapes:** the system monitor as a stack of filling pills or as
+  one huge reading, the weather on two overlapping shapes, a track card with a
+  wavy line and a shaped play button, a focus timer whose ring is a wave, and
+  clock digits in two tones. Material 3 brings them by itself; in the other
+  design languages they are a click away in each widget's settings.
 - **Many more widgets:** nine more clock faces (a stacked card, the time
   in a shape, dot-matrix and pixel digits, a digit in each box, a slanted
   HUD, hands over giant numerals, an orbit, and text lines you write from
