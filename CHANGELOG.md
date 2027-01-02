@@ -6,6 +6,21 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Buttons that appear under the pointer are made of glass too, in every panel and
+in Studio.
+
+### Fixed
+
+- **Buttons that show up on hover follow Liquid glass.** The actions on a
+  clipboard entry sit on a small piece of frosted glass that softens the text
+  behind it, and the icon buttons in lists, headers and cards light up as glass
+  under the pointer instead of turning into a flat gray disc: to-dos, notes,
+  ports, containers, processes, clocks, notifications, the shelf and the rest.
+- **The same in Studio**, for its remove, hide, reset, play and close buttons,
+  its chips and the button on each wallpaper.
+- **In Material 3**, the actions on a clipboard entry stand out from the row they
+  are on.
+
 ## 0.90.0 — 2027-01-02
 
 Material 3 is calmer and more compact, its main menu has a proper rail, and

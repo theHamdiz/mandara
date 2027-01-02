@@ -50,6 +50,7 @@ use super::panel_fx::{
     self, ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, EXPIRY_MARGIN, header_h, LINK_H_PX, LINK_HOVER_ALPHA, pill_h_px, PanelShape, empty_state, header, pill_button, readable,
     redraw_in,
 };
+use crate::components::glass::Lit as _;
 use crate::hub::Domains;
 use super::{domain_view, domain_view_observing, json};
 use crate::bidi::Bidi as _;
@@ -895,6 +896,7 @@ fn group_header(gi: usize, app: &str, list: &[&Notification], palette: &MandaraP
                 .cursor_pointer()
                 .text_color(accent.hsla())
                 .hover(move |s| s.bg(accent.with_alpha(LINK_HOVER_ALPHA).hsla()))
+                .lit_button(LINK_H_PX)
                 .child(t("Clear"))
                 .on_click(move |_, _, cx| send(cx, NotificationCommand::DismissApp(app_clear.clone()))),
         )
@@ -1043,6 +1045,7 @@ fn show_more(shown: Rc<Cell<usize>>, palette: &MandaraPalette, window: &Window) 
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(accent.hsla())
                 .hover(move |s| s.bg(accent.with_alpha(LINK_HOVER_ALPHA).hsla()))
+                .lit_button(LINK_H_PX)
                 .child(t("Show more"))
                 .on_click(move |_, _, cx| {
                     shown.set(shown.get() + PAGE_SIZE);

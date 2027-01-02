@@ -28,6 +28,7 @@ use mandara_services::radio::{Category, Player, Status, Station, directory};
 use mandara_services::spectrum::BANDS;
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::components::glass::Lit as _;
 use crate::components::notice::{Level, notice};
 use crate::plugins::extras::{control_h, Flash, Segment, caption, search_box, section_tabs, tabs_h, toast};
 use crate::plugins::panel_fx::{
@@ -509,6 +510,7 @@ impl View {
             .gap(px(tokens::XS))
             .when(sleeping.is_some(), |el| el.bg(accent.with_alpha(alpha(super::super::panel_fx::TINT_FILL, palette)).hsla()))
             .hover(|st| st.bg(wash(WASH_SOFT, palette).hsla()))
+            .lit_button(SIDE_BUTTON_PX)
             .child(icon("moon", SIDE_BUTTON_PX * 0.48, if sleeping.is_some() { accent } else { palette.on_surface_variant }))
             .when(sleeping.is_some(), |el| el.child(div().font_features(tabular_nums()).text_size(px(text::label())).text_color(accent.hsla()).child(sleep_label)))
             .on_click(move |_, _, cx| {
@@ -821,6 +823,7 @@ fn shelf_chip(id: (&'static str, usize), label: SharedString, icon_name: &'stati
         .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
         .when(active, |el| el.bg(accent.with_alpha(alpha(super::super::panel_fx::TINT_FILL, palette)).hsla()).text_color(accent.hsla()))
         .when(!active, |el| el.bg(palette.on_surface.with_alpha(0.05).hsla()).text_color(palette.on_surface_variant.hsla()).hover(move |s| s.bg(hover.hsla())))
+        .lit_button(SHELF_CHIP_H_PX)
         .child(icon(icon_name, text::label() + 1.0, if active { accent } else { palette.on_surface_variant }))
         .child(label)
         .on_click(move |_, window, cx| on_click(window, cx))

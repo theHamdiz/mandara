@@ -5,6 +5,7 @@
 //! Discovery and file work run off the UI thread; a reply belongs to the
 //! editor generation that asked for it.
 
+use mandara_ui::components::glass::Lit as _;
 use std::rc::Rc;
 
 use gpui::{AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
@@ -206,6 +207,7 @@ impl StudioView {
         let name = if sub.title.is_empty() { feeds::host(&sub.url).to_owned() } else { sub.title.clone() };
         let small = |id: String, glyph: &'static str, enabled: bool, p: &MandaraPalette| div().id(SharedString::from(id)).size(px(DIM_30_PX)).flex_none().rounded_full().row().items_center().justify_center()
             .when(enabled, |el| el.cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())))
+            .lit_button(DIM_30_PX)
             .child(icon(glyph, ICON_14_PX, if enabled { p.on_surface_variant } else { p.on_surface_variant.with_alpha(ALPHA_30) }));
         let (up, down, edit_url, remove) = (url.clone(), url.clone(), url.clone(), url.clone());
         let mut row = div().row().flex_col().gap(px(SPACE_10_PX)).p(px(SPACE_10_PX)).rounded(px(RADIUS_14_PX)).bg(p.surface_container_high.fade(ALPHA_50).hsla())

@@ -1,6 +1,7 @@
 //! The About header's project and community links. Their small spring
 //! gesture ends at rest, so keeping the page open costs no animation work.
 
+use mandara_ui::components::glass::Lit as _;
 use std::time::Instant;
 
 use gpui::{AnyElement, Context, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, div, px};
@@ -69,6 +70,7 @@ impl StudioView {
                     .bg(p.surface_container_high.fade(ALPHA_80).hsla()).text_color(p.on_surface.hsla())
                     .text_size(px(TEXT_12_5_PX))
                     .hover(|style| style.bg(p.primary.with_alpha(ALPHA_14).hsla()))
+                    .lit_button(DIM_44_PX)
                     .focus_visible(|style| style.bg(p.primary.with_alpha(ALPHA_20).hsla()).border_color(p.primary.hsla()))
                     .child(div().relative().top(px(-LIFT_PX * amount)).child(gpui::svg().path(mandara_ui::icons::path(glyph))
                         .size(px(ICON_22_PX)).text_color(p.primary.hsla())

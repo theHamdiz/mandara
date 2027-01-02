@@ -23,6 +23,7 @@
 //! closes and never competes with Studio's frames. Previews are dropped
 //! when you leave the page.
 
+use mandara_ui::components::glass::Lit as _;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -1537,6 +1538,7 @@ impl StudioView {
                                         .text_size(px(TEXT_11_5_PX))
                                         .text_color(p.on_surface_variant.hsla())
                                         .hover(|st| st.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+                                        .lit_button(DIM_24_PX)
                                         .active(|st| st.opacity(ALPHA_75))
                                         .child(icon("undo", ICON_12_PX, p.on_surface_variant))
                                         .child(t("Reset"))
@@ -1641,6 +1643,7 @@ impl StudioView {
                                     .text_color(p.on_primary.hsla())
                                     .text_size(px(TEXT_11_5_PX))
                                     .hover(|st| st.opacity(ALPHA_85))
+                                    .lit_button(DIM_32_PX)
                                     .active(|st| st.opacity(ALPHA_70))
                                     .tooltip(super::compositor_page::tip(if confirming { t("Click again to delete the file") } else { t("Delete") }, p))
                                     .child(icon("trash", ICON_14_PX, if confirming { p.on_primary } else { p.urgent_coral }))

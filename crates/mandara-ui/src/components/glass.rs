@@ -22,17 +22,32 @@ pub trait Lit: ParentElement + Sized {
     fn lit(self, corners: impl Into<Corners<Pixels>>) -> Self {
         if crate::style::glass_controls() { self.child(rim(corners)) } else { self }
     }
+
+    /// The same for a control whose fill only the pointer brings.
+    fn lit_on_hover(self, corners: impl Into<Corners<Pixels>>) -> Self {
+        if crate::style::glass_controls() { self.child(rim(corners).hovered()) } else { self }
+    }
+
+    /// [`lit_as_styled`] of a button `h` tall, between its looks and its
+    /// label.
+    fn lit_button(self, h: f32) -> Self
+    where
+        Self: gpui::Styled,
+    {
+        lit_as_styled(self, h)
+    }
 }
 
 impl<E: ParentElement> Lit for E {}
 
-/// Lights a button styled by its caller, in the corners it has: only one
-/// with a fill of its own. What shows a label alone has no edge to light. On
+/// Lights a button styled by its caller, in the corners it has. One that
+/// shows its label alone has no edge to light until the pointer is on it. On
 /// glass a solid fill lets some of it through.
 pub fn lit_as_styled<E: ParentElement + gpui::Styled>(mut el: E, h: f32) -> E {
-    if !crate::style::glass_controls() || el.style().background.is_none() {
+    if !crate::style::glass_controls() {
         return el;
     }
+    let filled = el.style().background.is_some();
     if (crate::style::glass_panels() || crate::style::glass_bars())
         && let Some(gpui::Fill::Color(fill)) = el.style().background
         && let Some(solid) = fill.as_solid()
@@ -47,8 +62,42 @@ pub fn lit_as_styled<E: ParentElement + gpui::Styled>(mut el: E, h: f32) -> E {
         None => px(0.0),
     };
     let corners = Corners { top_left: corner(corners.top_left), top_right: corner(corners.top_right), bottom_right: corner(corners.bottom_right), bottom_left: corner(corners.bottom_left) };
-    el.child(rim(corners))
+    el.child(if filled { rim(corners) } else { rim(corners).hovered() })
 }
+
+/// The milk of a plate's glass, on dark and light themes.
+const PLATE_MILK: (f32, f32) = (0.14, 0.74);
+/// How far a plate of Material 3 stands out from the card it is on.
+const PLATE_TONE: f32 = 0.16;
+
+/// The body of a small plate lying over other content (a row's buttons, an
+/// arrow at a list's end): frosted glass on a surface of glass, a brighter
+/// tone in Material 3, elsewhere `fill` and its `shadow`. Call it before its
+/// content is added.
+pub fn plate<E: ParentElement + gpui::Styled>(el: E, fill: Color, radius: f32, palette: &MandaraPalette, shadow: impl FnOnce() -> Vec<gpui::BoxShadow>) -> E {
+    if crate::style::glass_controls() && crate::glass::lies_on_glass(palette) {
+        let milk = if palette.is_dark { PLATE_MILK.0 } else { PLATE_MILK.1 };
+        return el.rounded(px(radius)).child(sheet().corners(px(radius)).tint(gpui::white().opacity(milk)).floats());
+    }
+    let solid = crate::glass::opaque(fill, palette);
+    if crate::m3::on() {
+        return el.rounded(px(radius)).bg(solid.mix(palette.on_surface, PLATE_TONE).hsla());
+    }
+    el.rounded(px(radius)).bg(solid.hsla()).shadow(shadow())
+}
+
+/// What the pointer brings on a button without a fill, in `ink`: on glass a
+/// veil of light.
+pub fn hover_veil(ink: Color, hover: Color) -> Color {
+    if !(crate::style::glass_controls() && crate::style::glass_panels()) {
+        return hover;
+    }
+    // (Light ink is a dark theme's.)
+    Color::hex("#ffffff").with_alpha(if ink.lightness() > INK_IS_LIGHT { VEIL_ALPHA.0 } else { VEIL_ALPHA.1 })
+}
+
+/// Ink lighter than this is for dark surfaces.
+const INK_IS_LIGHT: f32 = 0.6;
 
 /// The lit rim alone: no colour of its own.
 pub fn rim(corners: impl Into<Corners<Pixels>>) -> Sheet {

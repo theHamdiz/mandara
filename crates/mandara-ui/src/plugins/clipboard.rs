@@ -56,6 +56,7 @@ use gpui::{
 use mandara_config::workflow::ClipboardConfig;
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tk, tr};
+use crate::components::glass::Lit as _;
 use crate::bidi::Bidi as _;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_services::clipboard::{ClipCollection, ClipContent, ClipEntry, ClipboardCommand, Kind};
@@ -851,7 +852,7 @@ fn pager(ui: &Shared, pages: &[Range<usize>], page: usize, n: usize, palette: &M
             .rounded_full()
             .text_color(if enabled { palette.on_surface.hsla() } else { palette.on_surface_variant.with_alpha(PAGER_DISABLED_ALPHA).hsla() })
             .when(enabled, |el| {
-                el.cursor_pointer().hover(|s| s.bg(wash(WASH_SOFT, palette).hsla())).on_click(move |_, _, cx| {
+                el.cursor_pointer().hover(|s| s.bg(wash(WASH_SOFT, palette).hsla())).lit_button(CHIP_H_PX).on_click(move |_, _, cx| {
                     update(&ui, cx, |u| {
                         u.page = to;
                         u.picker = None;
@@ -906,6 +907,7 @@ fn chip(id: impl Into<gpui::ElementId>, marker: AnyElement, label: SharedString,
         .bg(if active { tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla() } else { palette.on_surface.with_alpha(CHIP_IDLE_ALPHA).hsla() })
         .text_color(if active { palette.on_surface.hsla() } else { palette.on_surface_variant.hsla() })
         .hover(move |s| s.bg(tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla()))
+        .lit_button(CHIP_H_PX)
         .child(marker)
         .child(label)
         .when(count > 0, |el| el.child(div().font_features(crate::fonts::tabular_nums()).text_color(palette.on_surface_variant.with_alpha(CHIP_COUNT_ALPHA).hsla()).child(count.to_string())))
@@ -1410,6 +1412,7 @@ impl View {
                     .text_size(px(text::label()))
                     .text_color(if armed { palette.urgent_coral.hsla() } else { palette.on_surface_variant.hsla() })
                     .hover(|s| s.bg(wash(WASH_SOFT, palette).hsla()))
+                    .lit_button(SECTION_BUTTON_PX)
                     .child(icon("trash", SECTION_ICON_PX, if armed { palette.urgent_coral } else { palette.on_surface_variant }))
                     .when(armed, |el| el.child(t("Delete collection")))
                     .on_click(move |_, _, cx| {

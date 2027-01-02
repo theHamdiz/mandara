@@ -7,6 +7,7 @@
 //!
 //! Studio → Privacy: the indicator switches plus the per-device ignore lists.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::bidi::Bidi as _;
 use std::rc::Rc;
 
@@ -226,6 +227,7 @@ impl StudioView {
             .justify_center()
             .cursor_pointer()
             .hover(|s| s.bg(p.urgent_coral.with_alpha(ALPHA_14).hsla()))
+            .lit_button(DIM_32_PX)
             .child(icon("trash", ICON_15_PX, p.on_surface_variant))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.list_fields.clear();

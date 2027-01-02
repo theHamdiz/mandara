@@ -9,6 +9,7 @@
 //! order, custom programs). Every change goes through the shared config,
 //! and the menu picks it up the next time it opens.
 
+use mandara_ui::components::glass::Lit as _;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -237,6 +238,7 @@ pub(super) fn icon_choices(
                 .bg(if on { p.primary.with_alpha(ALPHA_16) } else { p.on_surface.with_alpha(ALPHA_5) }.hsla())
                 .when(on, |el| el.border_1().border_color(p.primary.with_alpha(ALPHA_55).hsla()))
                 .hover(|s| s.bg(p.primary.with_alpha(ALPHA_12).hsla()))
+                .lit_button(DIM_32_PX)
                 .child(icon(g, ICON_15_PX, if on { p.primary } else { p.on_surface_variant }))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| pick(this, g, cx))),
         );
@@ -413,6 +415,7 @@ impl StudioView {
                     .items_center()
                     .justify_center()
                     .when(enabled, |el| el.cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())))
+                    .lit_button(DIM_28_PX)
                     .when(!enabled, |el| el.opacity(ALPHA_30))
                     .child(icon(g, ICON_14_PX, p.on_surface_variant))
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
@@ -466,6 +469,7 @@ impl StudioView {
                             .justify_center()
                             .cursor_pointer()
                             .hover(|s| s.bg(p.urgent_coral.with_alpha(ALPHA_14).hsla()))
+                            .lit_button(DIM_32_PX)
                             .tooltip(tip(t("Remove"), p))
                             .child(icon("trash", ICON_15_PX, p.on_surface_variant))
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {

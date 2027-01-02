@@ -4,6 +4,7 @@
 //! moment with "Show hidden", or folded away together. Without any of your
 //! own a gallery is one plain grid.
 
+use mandara_ui::components::glass::Lit as _;
 use gpui::{AnyElement, App, BorrowAppContext as _, ClickEvent, Context, FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement, SharedString, StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder as _, px};
 use mandara_config::ShellConfig;
 use mandara_config::looks::LooksState;
@@ -99,6 +100,7 @@ impl Gallery {
             .justify_center()
             .cursor_pointer()
             .hover(move |s| s.bg(hover.hsla()))
+            .lit_button(DIM_26_PX)
             .child(icon(if hidden { "eye" } else { "eye-off" }, ICON_12_PX, p.on_surface_variant))
             .tooltip(tip(label, p))
             .on_click(move |_: &ClickEvent, _, cx| {

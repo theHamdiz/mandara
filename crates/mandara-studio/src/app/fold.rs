@@ -7,6 +7,7 @@
 //! ([`crate::ui_state::UiState::sections`]); "Expand all / Collapse all"
 //! sits next to the title of pages with several folds.
 
+use mandara_ui::components::glass::Lit as _;
 use gpui::{AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
 use mandara_core::ToGpui;
 use mandara_i18n::t;
@@ -190,6 +191,7 @@ impl StudioView {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if enabled && mandara_ui::m3::on() { p.primary.hsla() } else if enabled { p.on_surface.hsla() } else { p.on_surface_variant.with_alpha(ALPHA_50).hsla() })
                 .when(enabled, |el| super::keyboard::key_target(el, p).cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())))
+                .lit_button(DIM_30_PX)
                 .child(label)
         };
         let set_all = |open: bool| {

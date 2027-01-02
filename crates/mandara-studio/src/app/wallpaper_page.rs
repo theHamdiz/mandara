@@ -23,6 +23,7 @@
 //! * **Generator** (with the wallpaper generator plugin on) and **Online**
 //!   (with the Wallhaven plugin on).
 
+use mandara_ui::components::glass::Lit as _;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -698,6 +699,7 @@ impl StudioView {
                     .cursor_pointer()
                     .bg(p.surface_container.hsla())
                     .hover(|s| s.bg(p.surface_container_high.hsla()))
+                    .lit_button(DIM_34_PX)
                     .tooltip(tip(t("Read the folder again"), p))
                     .child(icon("refresh", ICON_14_PX, p.on_surface_variant))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -814,7 +816,7 @@ impl StudioView {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .bg(if listed { p.primary.hsla() } else { p.surface_base.with_alpha(ALPHA_85).hsla() })
+                    .map(|el| if listed { el.bg(p.primary.hsla()) } else { mandara_ui::components::glass::plate(el, p.surface_base, TILE_BUTTON_PX / 2.0, p, Vec::new) })
                     .when(!listed, |el| el.opacity(0.0).group_hover(group.clone(), |s| s.opacity(1.0)))
                     .tooltip(tip(if listed { t("In the slideshow playlist: click to remove") } else { t("Add to the slideshow playlist") }, p))
                     .child(icon(if listed { "check" } else { "plus" }, ICON_12_PX, if listed { p.on_primary } else { p.primary }))

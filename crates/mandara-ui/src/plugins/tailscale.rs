@@ -48,6 +48,7 @@ use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, header_h, section_h_px, SMALL_ICON_PX, ViewSet, WASH_SOFT, alpha, duration_short, empty_state, glass_card, glow, header, icon_chip, partner,
     pill_button, readable, redraw_in, section, wash,
 };
+use crate::components::glass::Lit as _;
 use crate::components::notice::{Level, height, notice};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
@@ -411,6 +412,7 @@ fn exit_chip(id: usize, label: SharedString, online: bool, active: bool, target:
         .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
         .when(active, |el| el.bg(accent.with_alpha(alpha(ROW_FILL, palette)).hsla()).text_color(accent.hsla()))
         .when(!active, |el| el.bg(wash(super::panel_fx::WASH_FAINT, palette).hsla()).text_color(palette.on_surface_variant.hsla()).hover(move |s| s.bg(hover.hsla())))
+        .lit_button(EXIT_CHIP_H)
         .when(id > 0, |el| el.child(div().size(px(CHIP_DOT_PX)).flex_none().rounded_full().bg(if online { readable(palette.success_emerald, palette) } else { palette.on_surface_variant.with_alpha(CHIP_IDLE_ALPHA) }.hsla())))
         .child(div().min_w(px(0.0)).truncate().child(label))
         .when(!active, |el| el.on_click(move |_, _, cx| drop(act(Busy::ExitNode(target.clone()), cx))))
