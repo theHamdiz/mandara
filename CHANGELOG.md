@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.90.1 — 2027-01-02
+
 Buttons that appear under the pointer are made of glass too, in every panel and
 in Studio.
 
