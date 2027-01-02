@@ -7,8 +7,7 @@ About → What's new shows it too.
 ## Unreleased
 
 The launcher answers you: sums, units, colors and your system, each on a card of
-its own. Buttons that appear under the pointer are made of glass too, in every
-panel and in Studio.
+its own.
 
 ### New
 
@@ -19,6 +18,11 @@ panel and in Studio.
 - **`fetch` in the launcher.** `fetch`, `fastfetch` or `neofetch` shows your
   system with its logo, packages, processor, graphics, memory and disk, and stays
   as long as you need it. Enter copies it as text.
+
+## 0.90.1 — 2027-01-02
+
+Buttons that appear under the pointer are made of glass too, in every panel and
+in Studio.
 
 ### Fixed
 
