@@ -1746,14 +1746,23 @@ fn lay_out_fit(
         known,
     };
     let (mut comp, own_turn) = content(w, o, scene, sampler, now, (k, align, fit.less), (rtl, plugin), &mut m)?;
+    // In a form its design language gives it, or around a plate it lends it,
+    // the widget is drawn smaller: it takes the room it has in every other.
+    let mut scale = 1.0;
+    if let Some(plain) = &w.plain
+        && comp.size.0 > 0.0
+        && comp.size.1 > 0.0
+    {
+        let (own, _) = content(plain, o, scene, sampler, now, (k, align, fit.less), (rtl, plugin), &mut m)?;
+        scale = (own.size.0 / comp.size.0).min(own.size.1 / comp.size.1).min(1.0);
+    }
+    let worn = look.and_then(|look| look.worn((comp.size.0 / k, comp.size.1 / k)));
+    scale *= worn.as_ref().map_or(1.0, |(scale, _)| *scale);
+    if scale > 0.0 && scale < 1.0 {
+        k *= scale;
+        (comp, _) = content(w, o, scene, sampler, now, (k, align, fit.less), (rtl, plugin), &mut m)?;
+    }
     if let Some(look) = look {
-        // Around a plate its design language lends it, the widget is drawn
-        // smaller: it takes the room it has in every other.
-        let worn = look.worn((comp.size.0 / k, comp.size.1 / k));
-        if let Some((scale, _)) = worn {
-            k *= scale;
-            (comp, _) = content(w, o, scene, sampler, now, (k, align, fit.less), (rtl, plugin), &mut m)?;
-        }
         comp = layout::with_plate(comp, worn.as_ref().map_or(look, |(_, worn)| worn), k, align, &mut m);
     }
     // A long text starts at its top.
@@ -3287,7 +3296,7 @@ pub fn preview_layer(
     tone: Option<&image::RgbImage>,
     text: &mut TextPainter,
 ) -> Option<(image::RgbaImage, PreviewLayer)> {
-    let scene = gallery::sample_scene(w, palette, size.0.max(size.1));
+    let scene = gallery::small_scene(w, palette, size.0.max(size.1));
     let sampler = matches!(w.kind, WidgetKind::Monitor(_)).then(sysmon::Sampler::pictured);
     layer_over(
         w,

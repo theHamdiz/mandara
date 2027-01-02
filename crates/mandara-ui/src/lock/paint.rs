@@ -246,6 +246,10 @@ struct Shaped {
 /// family asked for).
 type ScriptRun = (std::ops::Range<usize>, Option<usize>);
 
+/// How large the other scripts are beside a typeface heavier than was asked
+/// for.
+const HEAVY_SIZE: f32 = 0.9;
+
 /// Shaped texts kept before the cache starts over.
 const MAX_SHAPED: usize = 96;
 /// Family weights remembered before that cache starts over (a few families
@@ -626,13 +630,18 @@ impl TextPainter {
                 if let Some((range, _)) = runs.iter().find(|(_, slot)| *slot == Some(i)) {
                     let family = self.fallbacks[i].clone();
                     let sample = text[range.clone()].chars().find(|ch| ch.is_alphabetic());
-                    self.family_weight(&family, font.weight, sample)
+                    // (A heavy typeface has heavy company: as bold as it is
+                    // drawn, not as bold as it was asked for.)
+                    self.family_weight(&family, font.weight.max(primary_weight), sample)
                 } else {
                     font.weight
                 }
             })
             .collect();
         let fonts = &mut self.fonts;
+        // (Bolder letters are wider: a little smaller, they take the room
+        // they had.)
+        let stand_in = (primary_weight > font.weight).then(|| Metrics::new(font.size * HEAVY_SIZE, line_height));
         let mut buffer = Buffer::new(fonts, Metrics::new(font.size, line_height));
         buffer.set_size(width, None);
         if width.is_some() { buffer.set_wrap(cosmic_text::Wrap::WordOrGlyph); }
@@ -648,7 +657,10 @@ impl TextPainter {
         let joined = joins(text);
         let spans = runs.into_iter().flat_map(|(range, slot)| around_isolates(text, range).map(move |piece| (piece, slot))).map(|(range, slot)| {
             let span = match slot {
-                Some(i) => attrs.clone().family(Family::Name(&self.fallbacks[i])).weight(Weight(weights[i])),
+                Some(i) => {
+                    let span = attrs.clone().family(Family::Name(&self.fallbacks[i])).weight(Weight(weights[i]));
+                    if let Some(metrics) = stand_in { span.metrics(metrics) } else { span }
+                }
                 None => attrs.clone(),
             };
             // Joined scripts are never letter-spaced: spacing pulls their

@@ -3182,6 +3182,11 @@ impl ClockFrame {
     }
 }
 
+/// [`depth_two_tone`] of the desktop's own depth clock.
+pub fn two_tone(cfg: &mandara_config::ShellConfig) -> bool {
+    cfg.desktop.widgets.depth_clock().is_some_and(|(_, clock)| depth_two_tone(clock, cfg))
+}
+
 /// Whether the depth clock's digits take turns in two colours: Material's do.
 fn depth_two_tone(clock: &mandara_config::desktop_widgets::ClockWidget, cfg: &mandara_config::ShellConfig) -> bool {
     clock.face_options.two_tone || cfg.style.language == mandara_config::desktop::DesignLanguage::Material
@@ -3457,7 +3462,7 @@ pub fn render_preview(input: &desktop::PreviewInput) -> Result<serde_json::Value
         let tone = desktop::region_tone(&tone, (l.center.0 / lw, l.center.1 / lh), (l.size * TONE_HALF_W_EM / lw, l.block_h * TONE_HALF_H_BLOCK / lh));
         let ink = desktop::ink_for(Some(tone), input.primary);
         let date = input.date.as_ref();
-        let dinput = DecorInput { logical: (lw, lh), scale120, cfg, lines: &input.lines, date, ink, fonts: &fonts, safe: Default::default(), pill: paint::Pill::Own, two_tone: false };
+        let dinput = DecorInput { logical: (lw, lh), scale120, cfg, lines: &input.lines, date, ink, fonts: &fonts, safe: Default::default(), pill: paint::Pill::Own, two_tone: input.two_tone };
         let geo = DecorGeometry::new(&dinput, &mut text);
         let plane = |w: u32, h: u32| tiny_skia::Pixmap::new(w.max(1), h.max(1)).ok_or_else(|| "bad plane size".to_string());
         let mut halo = plane(geo.halo_buffer.0, geo.halo_buffer.1)?;

@@ -403,7 +403,7 @@ fn paint_desktop(key: &PictureKey, palette: &MandaraPalette, text: &mut TextPain
     let widgets: Vec<_> = widgets.into_iter().filter(|w| w.enabled).map(|w| w.in_language(language)).collect();
     text.set_fallbacks(&key.fonts.arabic, &key.fonts.fallbacks);
     let safe = keeps(&key.made.def).scaled(key.size.1 as f32 / MOCK_H_PX);
-    let picture = mandara_ui::backdrop::widgets::gallery::desktop(&widgets, key.size, safe, &key.fonts, palette, text);
+    let picture = mandara_ui::backdrop::widgets::gallery::desktop(&widgets, language == DesignLanguage::Material, key.size, safe, &key.fonts, palette, text);
     text.release_glyphs();
     picture
 }

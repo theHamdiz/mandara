@@ -1819,9 +1819,10 @@ With `language = "material"`, Mandara follows the Material 3 guidelines:
 * **Shapes** are smooth: cookies, flowers and sunny shapes behind icons, and
   corners in Material's steps.
 * **Desktop widgets** you left as they came take Material's forms: the system
-  monitor as pills, a clock in two tones, waves for what has played or passed,
-  and icons on shapes. Each of these is a setting of its own too, in every
-  design language. They keep their place and their size.
+  monitor as pills where it has six readings or more, a clock in two tones,
+  waves for what has played or passed, and the weather's icon on a shape. Each
+  of these is a setting of its own too, in every design language. A widget keeps
+  its place, and these forms take no more room than it has without them.
 * **Type** is Google Sans Flex for Latin text, heavy and wide in headlines and
   large numerals, and Material Symbols for icons, both built in. Arabic stays in Alexandria, and other scripts keep the font you
   chose.

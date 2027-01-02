@@ -43,7 +43,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub use crate::widget_kinds::*;
-pub use crate::widget_language::Container;
+pub use crate::widget_language::{Container, PILLS_MIN_W};
 use crate::widget_style::ranges as style;
 pub use crate::widget_style::{Chrome, PlateShape, ShadowKind};
 use crate::{ClockStyle, ShellConfig};
@@ -218,6 +218,11 @@ pub struct DesktopWidget {
     pub place: Placement,
     #[serde(flatten)]
     pub kind: WidgetKind,
+    /// The widget as it is without what its design language made of it,
+    /// where that is another form: it takes no more room than this one.
+    /// Never saved.
+    #[serde(skip)]
+    pub plain: Option<Box<DesktopWidget>>,
 }
 
 impl Default for DesktopWidget {
@@ -227,6 +232,7 @@ impl Default for DesktopWidget {
             enabled: true,
             place: Placement::default(),
             kind: WidgetKind::Clock(ClockWidget::default()),
+            plain: None,
         }
     }
 }
@@ -2596,6 +2602,7 @@ pub fn migrate_depth_clock(cfg: &mut ShellConfig) -> bool {
             },
             ..ClockWidget::with_face(ClockFace::from_depth_style(wp.clock_style))
         }),
+        plain: None,
     };
     if !w.items.iter().any(|i| i.id == DEPTH_CLOCK_ID) {
         w.items.insert(0, clock);

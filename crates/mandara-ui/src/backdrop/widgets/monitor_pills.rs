@@ -1,7 +1,7 @@
 //! The system monitor as a pill for each reading, filled as far as it goes,
 //! and as one reading in huge numerals over the others.
 
-use mandara_config::desktop_widgets::{MonitorRow, MonitorWidget, Plate, ranges};
+use mandara_config::desktop_widgets::{PILLS_MIN_W, MonitorRow, MonitorWidget, Plate, ranges};
 
 use super::layout::{Composition, InkRole, Mark, MarkKind, Measure, MonitorLine, TextStyle, badge_shape, caps, face, fit, style, tracked};
 use super::monitor_more::{Status, status, status_ink};
@@ -92,9 +92,9 @@ fn pill(l: &MonitorLine, history: Option<&MonitorLine>, (x, y, width, h): (f32, 
         let fw = h + (width - h) * f;
         let at = if rtl { x + width - fw } else { x };
         marks.push(Mark::new(MarkKind::Rect { x: at, y, w: fw, h, radius, width: 0.0 }, badge_ink(l)).dim(FILL_ALPHA).live());
-        // The plane holds the whole pill, however far it goes.
-        marks.push(Mark::new(MarkKind::Rect { x, y, w: width, h, radius, width: 0.0 }, InkRole::Fg).dim(0.0).live());
     }
+    // The plane holds the whole pill, whatever it reads and however far it goes.
+    marks.push(Mark::new(MarkKind::Rect { x, y, w: width, h, radius, width: 0.0 }, InkRole::Fg).dim(0.0).live());
     let side = px(PILL_H - 2.0 * BADGE_INSET);
     let inset = (h - side) / 2.0;
     let bx = if rtl { x + width - inset - side } else { x + inset };
@@ -109,17 +109,23 @@ fn pill(l: &MonitorLine, history: Option<&MonitorLine>, (x, y, width, h): (f32, 
     // A long value leaves its unit to the line under it: the icon already
     // says which way a rate goes.
     let whole = fitted(&l.value, style(role, px(big), face::BOLD), room, m);
-    let split = l.value.split_once(char::is_whitespace).filter(|_| whole.0 != l.value);
+    let split = l.value.split_once(char::is_whitespace);
+    // (Where a value has a unit, the line under it may change with it.)
+    let moves = split.is_some();
+    let split = split.filter(|_| whole.0 != l.value);
+    let (_, full_h) = m.measure("0", &style(role, px(big), face::BOLD));
     let (unit, (value, vs, (vw, vh))) = match split {
         Some((number, unit)) => (Some(unit), fitted(number, style(role, px(big), face::BOLD), room, m)),
         None => (None, whole),
     };
     let name = unit.or_else(|| l.short.as_deref().filter(|_| m.measure(&l.label, &style(role, px(LABEL), face::SEMIBOLD)).0 > room)).unwrap_or(&l.label);
     let (label, ls, (lw, lh)) = fitted(name, style(role, px(LABEL), face::SEMIBOLD), room, m);
-    let top = y + (h - vh - lh) / 2.0;
+    // The lines stay where they are when a long value is set smaller.
+    let top = y + (h - full_h - lh) / 2.0;
     let at = |wide: f32| if rtl { x + width - start - wide } else { x + start };
-    marks.push(Mark::new(MarkKind::Text { text: value, style: vs, x: at(vw), y: top, w: vw, h: vh }, ink).live());
-    marks.push(Mark::new(MarkKind::Text { text: label, style: ls, x: at(lw), y: top + vh, w: lw, h: lh }, ink).dim(LABEL_ALPHA));
+    marks.push(Mark::new(MarkKind::Text { text: value, style: vs, x: at(vw), y: top + (full_h - vh) / 2.0, w: vw, h: vh }, ink).live());
+    let name = Mark::new(MarkKind::Text { text: label, style: ls, x: at(lw), y: top + full_h, w: lw, h: lh }, ink).dim(LABEL_ALPHA);
+    marks.push(if moves { name.live() } else { name });
     if let Some((first, second)) = history.and_then(|l| l.graph.as_ref()) {
         let gx = if rtl { x + px(PAD) * 1.6 } else { x + width - graph_w - px(PAD) * 1.6 };
         graph(first, second.as_deref(), (gx, y + h * 0.24, graph_w, h * 0.52), k, ink, marks);
@@ -140,12 +146,14 @@ fn width(w: &MonitorWidget) -> f32 {
 }
 
 /// A pill for each reading, two beside each other. One that is followed by
-/// its history has the whole width; a history of its own has a pill too.
+/// its history has the whole width, and so has each in a narrow column; a
+/// history of its own has a pill too.
 pub fn pills(w: &MonitorWidget, lines: &[MonitorLine], k: f32, rtl: bool, m: &mut dyn Measure) -> Composition {
     let px = |v: f32| v * k;
     let full = px(width(w));
     let (gap, h) = (px(GAP), px(PILL_H));
     let half = (full - gap) / 2.0;
+    let narrow = width(w) < PILLS_MIN_W;
     let mut marks = Vec::new();
     let mut y = 0.0;
     // Of the row at `y`, whether its first half is taken.
@@ -174,7 +182,7 @@ pub fn pills(w: &MonitorWidget, lines: &[MonitorLine], k: f32, rtl: bool, m: &mu
             continue;
         }
         let first = !open;
-        let last = first && lines.get(at).is_none_or(|next| next.graph.is_some());
+        let last = first && (narrow || lines.get(at).is_none_or(|next| next.graph.is_some()));
         // The one left over has the row to itself.
         let (x, pw) = if last { (0.0, full) } else { (if first == rtl { half + gap } else { 0.0 }, half) };
         pill(l, None, (x, y, pw, h), w, k, rtl, &mut marks, m);
@@ -207,14 +215,16 @@ pub fn headline(w: &MonitorWidget, lines: &[MonitorLine], k: f32, rtl: bool, m: 
     let (name, ns, (nw, nh)) = fitted(&caps(&first.label), tracked(style(role, px(HEAD_LABEL), face::BOLD), TRACKING), full - from, m);
     marks.push(Mark::new(MarkKind::Text { text: name, style: ns, x: place(from, nw), y: (side - nh) / 2.0, w: nw, h: nh }, InkRole::Fg));
     let (value, vs, (vw, vh)) = fitted(&first.value, style(role, px(HEAD_VALUE), face::BOLD), full, m);
-    marks.push(Mark::new(MarkKind::Text { text: value, style: vs, x: place(0.0, vw), y: side, w: vw, h: vh }, badge_ink(first)).live());
-    marks.push(Mark::new(MarkKind::Rect { x: 0.0, y: side, w: full, h: vh, radius: 0.0, width: 0.0 }, InkRole::Fg).dim(0.0).live());
-    let mut y = side + vh + px(HEAD_ROW_GAP);
+    // (The rows under it stay where they are when a long one is set smaller.)
+    let (_, full_h) = m.measure("0", &style(role, px(HEAD_VALUE), face::BOLD));
+    marks.push(Mark::new(MarkKind::Text { text: value, style: vs, x: place(0.0, vw), y: side + (full_h - vh) / 2.0, w: vw, h: vh }, badge_ink(first)).live());
+    marks.push(Mark::new(MarkKind::Rect { x: 0.0, y: side, w: full, h: full_h, radius: 0.0, width: 0.0 }, InkRole::Fg).dim(0.0).live());
+    let mut y = side + full_h + px(HEAD_ROW_GAP);
     let h = px(HEAD_ROW_H);
     for l in rest {
         marks.push(Mark::new(MarkKind::Rect { x: 0.0, y, w: full, h, radius: h * 0.3, width: 0.0 }, InkRole::Fg).dim(ROW_ALPHA));
-        let (value, vs, (vw, vh)) = fitted(&l.value, style(role, px(VALUE), face::BOLD), full / 2.0 - px(PAD), m);
-        let (label, ls, (lw, lh)) = fitted(&l.label, style(role, px(VALUE) * 0.9, face::MEDIUM), full - vw - px(PAD) * 3.0, m);
+        let (value, vs, (vw, vh)) = fitted(&l.value, style(role, px(VALUE), face::BOLD), full / 2.0 - px(PAD) * 1.5, m);
+        let (label, ls, (lw, lh)) = fitted(&l.label, style(role, px(VALUE) * 0.9, face::MEDIUM), full / 2.0 - px(PAD) * 1.5, m);
         marks.push(Mark::new(MarkKind::Text { text: label, style: ls, x: place(px(PAD), lw), y: y + (h - lh) / 2.0, w: lw, h: lh }, InkRole::Fg).dim(LABEL_ALPHA));
         marks.push(Mark::new(MarkKind::Text { text: value, style: vs, x: place(full - vw - px(PAD), vw), y: y + (h - vh) / 2.0, w: vw, h: vh }, InkRole::Fg).live());
         y += h + px(HEAD_ROW_GAP);
@@ -234,7 +244,8 @@ mod tests {
             MonitorLine { graph: Some((vec![0.2, 0.9], None)), ..value(MonitorRow::CpuGraph, "", "") },
             MonitorLine { share: Some(0.91), short: Some("RAM".into()), ..value(MonitorRow::Memory, "A very long name for the memory", "91%") },
             MonitorLine { level: Some(0.5), ..value(MonitorRow::CpuTemp, "CPU temp", "50°") },
-            value(MonitorRow::Download, "Download", "112.5\u{a0}MB/s"),
+            value(MonitorRow::Download, "Download", "11112.5\u{a0}MB/s"),
+            value(MonitorRow::Upload, "Upload", "8\u{a0}KB/s"),
         ]
     }
 
@@ -247,7 +258,7 @@ mod tests {
         for rtl in [false, true] {
             let c = pills(&MonitorWidget::default(), &lines(), 1.0, rtl, &mut Fixed);
             let pills = boxes(&c);
-            assert_eq!(pills.len(), 4, "the history is part of its reading's pill");
+            assert_eq!(pills.len(), 5, "the history is part of its reading's pill");
             for (i, a) in pills.iter().enumerate() {
                 for b in &pills[i + 1..] {
                     assert!(a.2 <= b.0 || b.2 <= a.0 || a.3 <= b.1 || b.3 <= a.1, "{a:?} {b:?}");
@@ -257,7 +268,10 @@ mod tests {
                 let t = mark.bounds();
                 assert!(pills.iter().any(|p| t.0 >= p.0 - 0.1 && t.2 <= p.2 + 0.1 && t.1 >= p.1 - 0.1 && t.3 <= p.3 + 0.1), "{mark:?}");
             }
-            assert!(c.marks.iter().any(|m| matches!(&m.kind, MarkKind::Text { text, .. } if text == "112.5")), "a long rate keeps its number");
+            assert!(c.marks.iter().any(|m| matches!(&m.kind, MarkKind::Text { text, .. } if text == "11112.5")), "a long rate keeps its number");
+            // The line under a rate moves with its unit; what a share is called stays.
+            let live = |words: &str| c.marks.iter().find(|m| matches!(&m.kind, MarkKind::Text { text, .. } if text.starts_with(words))).is_some_and(|m| m.live);
+            assert!(live("MB/s") && !live("RAM"), "{rtl}");
             assert!((c.size.0 - width(&MonitorWidget::default())).abs() < 0.5);
         }
     }
@@ -283,7 +297,7 @@ mod tests {
             let c = headline(&MonitorWidget::default(), &lines(), 1.0, rtl, &mut Fixed);
             let largest = c.marks.iter().filter_map(|m| if let MarkKind::Text { text, style, .. } = &m.kind { Some((style.size, text.clone())) } else { None }).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
             assert_eq!(largest.1, "42%");
-            assert_eq!(c.marks.iter().filter(|m| matches!(m.kind, MarkKind::Rect { radius, .. } if radius > 0.0)).count(), 3, "a row each for the others");
+            assert_eq!(c.marks.iter().filter(|m| matches!(m.kind, MarkKind::Rect { radius, .. } if radius > 0.0)).count(), 4, "a row each for the others");
         }
         assert!(headline(&MonitorWidget::default(), &[], 1.0, false, &mut Fixed).marks.is_empty());
     }

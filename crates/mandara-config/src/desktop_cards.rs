@@ -364,6 +364,7 @@ pub fn new_card(card: &str, anchor: Anchor) -> DesktopWidget {
         enabled: true,
         place: Placement { anchor, x: if strip { 0.0 } else { inward(fx, dx) }, y: if strip { 0.0 } else { inward(fy, dy) }, ..Placement::default() },
         kind: WidgetKind::Card(c),
+        plain: None,
     }
 }
 

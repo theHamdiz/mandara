@@ -20,6 +20,8 @@ const CONTENT_FRACTION: f32 = 0.88;
 const MAX_FIT_SCALE: f32 = 64.0;
 /// Cover art follows tile density, bounded above the widest 4× tile.
 const COVER_MAX_PX: u32 = 1024;
+/// On a small picture of a desktop, a cover is no larger than this part of it.
+const COVER_OF_FRAME: u32 = 4;
 /// The sample player is paused a minute into a three-minute track.
 const TRACK_MS: i64 = 180_000;
 const POSITION_MS: i64 = 60_000;
@@ -27,19 +29,27 @@ const POSITION_MS: i64 = 60_000;
 const SAMPLE_LEVEL: f32 = 0.65;
 
 /// Use labelled preview data without reading the user’s accounts or media history.
+#[cfg(test)]
 pub(super) fn sample_scene(widget: &DesktopWidget, palette: &MandaraPalette, cover_px: u32) -> WidgetScene {
-    sample_scene_of(widget, palette, cover_px, None)
+    sample_scene_of(widget, palette, crate::m3::on(), cover_px, None)
 }
 
-/// [`sample_scene`] with a pet already drawn.
-fn sample_scene_of(widget: &DesktopWidget, palette: &MandaraPalette, cover_px: u32, pet: Option<super::pets::Drawn>) -> WidgetScene {
+/// The same for a desktop `frame_px` large that is painted on the UI
+/// thread: with a pet's small picture, and a cover no larger than it is there.
+pub(super) fn small_scene(widget: &DesktopWidget, palette: &MandaraPalette, frame_px: u32) -> WidgetScene {
+    let pet = if let WidgetKind::Pet(pet) = &widget.kind { info::pet(pet, 0) } else { None };
+    sample_scene_of(widget, palette, crate::m3::on(), frame_px / COVER_OF_FRAME, pet)
+}
+
+/// The same in Material's colours or not, with a pet already drawn.
+fn sample_scene_of(widget: &DesktopWidget, palette: &MandaraPalette, material: bool, cover_px: u32, pet: Option<super::pets::Drawn>) -> WidgetScene {
     let now = Local::now();
     let mut scene = WidgetScene::preview(vec![widget.clone()]);
     scene.on_surface = palette.on_surface;
     scene.surface = palette.surface_container;
     // (A solid plate that came with the language: the desktop's own ones.)
     let lent = widget.kind.look().is_some_and(|look| look.lent && look.plate == mandara_config::desktop_widgets::Plate::Solid);
-    scene.grounds = (lent || crate::m3::on()).then(|| crate::m3::desktop_grounds(palette));
+    scene.grounds = (lent || material).then(|| crate::m3::desktop_grounds(palette));
     scene.data.palette = super::super::palette_colors(palette);
     // The scene's own pets are tiny ones.
     scene.data.pets = pet.map(|drawn| (widget.id.clone(), drawn)).into_iter().collect();
@@ -116,7 +126,7 @@ pub fn thumbnail_of(widget: &DesktopWidget, pet: Option<super::pets::Drawn>, siz
     widget.place.scale = 1.0;
     widget.place.displays.clear();
     info::prepare(&mut widget);
-    let scene = sample_scene_of(&widget, palette, size.0.max(size.1), pet);
+    let scene = sample_scene_of(&widget, palette, crate::m3::on(), size.0.max(size.1), pet);
     let sampler = matches!(widget.kind, WidgetKind::Monitor(_)).then(super::sysmon::Sampler::pictured);
     let [r, g, b, _] = palette.surface_dim.to_rgba8();
     let tone = image::RgbImage::from_pixel(1, 1, image::Rgb([r, g, b]));
@@ -153,18 +163,18 @@ pub fn thumbnail_of(widget: &DesktopWidget, pet: Option<super::pets::Drawn>, siz
 /// clear of `safe` along its edges, cut to what it paints: the picture and
 /// its top left corner.
 pub fn placed(widget: &DesktopWidget, size: (u32, u32), safe: Insets, fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<(image::RgbaImage, (u32, u32))> {
-    desktop(std::slice::from_ref(widget), size, safe, fonts, palette, text)
+    desktop(std::slice::from_ref(widget), crate::m3::on(), size, safe, fonts, palette, text)
 }
 
 /// [`placed`] for all of a desktop's `widgets` in one picture, those behind
 /// the wallpaper's subject first. The cards among them are drawn live, never
-/// here.
-pub fn desktop(widgets: &[DesktopWidget], size: (u32, u32), safe: Insets, fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<(image::RgbaImage, (u32, u32))> {
-    desktop_at(&Local::now(), widgets, size, safe, fonts, palette, text)
+/// here. `material`: it is one in Material 3, whatever this process is in.
+pub fn desktop(widgets: &[DesktopWidget], material: bool, size: (u32, u32), safe: Insets, fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<(image::RgbaImage, (u32, u32))> {
+    desktop_at(&Local::now(), widgets, material, size, safe, fonts, palette, text)
 }
 
 /// [`desktop`] at `now`.
-fn desktop_at(now: &DateTime<Local>, widgets: &[DesktopWidget], size: (u32, u32), safe: Insets, fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<(image::RgbaImage, (u32, u32))> {
+fn desktop_at(now: &DateTime<Local>, widgets: &[DesktopWidget], material: bool, size: (u32, u32), safe: Insets, fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> Option<(image::RgbaImage, (u32, u32))> {
     let [r, g, b, _] = palette.surface_dim.to_rgba8();
     let tone = image::RgbImage::from_pixel(1, 1, image::Rgb([r, g, b]));
     let names: [&str; 0] = [];
@@ -173,7 +183,7 @@ fn desktop_at(now: &DateTime<Local>, widgets: &[DesktopWidget], size: (u32, u32)
     let bands = super::preview_bands();
     for depth in [Depth::Behind, Depth::Front] {
         for widget in widgets.iter().filter(|w| w.place.depth == depth && !matches!(w.kind, WidgetKind::Card(_))) {
-            let scene = sample_scene(widget, palette, size.0.max(size.1));
+            let scene = sample_scene_of(widget, palette, material, size.0.max(size.1), None);
             super::compose(&mut canvas.as_mut(), widget, &output, &scene, None, text, now, &bands);
         }
     }
@@ -329,7 +339,7 @@ mod made_looks {
     fn stands(now: &DateTime<Local>, w: &DesktopWidget, size: (u32, u32), fonts: &FontNames, palette: &MandaraPalette, text: &mut TextPainter) -> (f32, f32, f32, f32) {
         const SMALL: u32 = 3;
         let k = SMALL as f32;
-        let (p, (x, y)) = desktop_at(now, std::slice::from_ref(w), (size.0 / SMALL, size.1 / SMALL), Insets::default(), fonts, palette, text).unwrap();
+        let (p, (x, y)) = desktop_at(now, std::slice::from_ref(w), false, (size.0 / SMALL, size.1 / SMALL), Insets::default(), fonts, palette, text).unwrap();
         (x as f32 * k, y as f32 * k, (x + p.width()) as f32 * k, (y + p.height()) as f32 * k)
     }
 
@@ -435,8 +445,18 @@ mod made_looks {
             (made.def.ui_font, made.def.display_font, made.widgets)
         });
         let looks = mandara_config::looks::LOOKS.iter().map(|def| (def.ui_font, def.display_font, def.widgets()));
+        // The widgets Material gives another form, as they come and as small lists.
+        use mandara_config::desktop_widgets::{MediaLayout, MediaWidget, MonitorRow, MonitorWidget, PomodoroWidget, ProgressWidget, WeatherLayout, WeatherWidget};
+        let monitor = |rows: &[MonitorRow], width| WidgetKind::Monitor(MonitorWidget { rows: rows.to_vec(), width, ..MonitorWidget::default() });
+        let mut kinds = vec![WidgetKind::Progress(ProgressWidget::default()), WidgetKind::Pomodoro(PomodoroWidget::default())];
+        for width in [160.0, 240.0, 420.0] {
+            kinds.extend([1, 3, 6, 13].map(|rows| monitor(&MonitorRow::DEFAULT[..rows], width)));
+        }
+        kinds.extend([MediaLayout::Vinyl, MediaLayout::Card, MediaLayout::Shaped].map(|layout| WidgetKind::Media(MediaWidget { layout, ..MediaWidget::default() })));
+        kinds.extend([WeatherLayout::Hero, WeatherLayout::Compact].map(|layout| WidgetKind::Weather(WeatherWidget { layout, ..WeatherWidget::default() })));
+        let plain = ("Inter", "Inter", kinds.into_iter().map(|kind| DesktopWidget { kind, ..DesktopWidget::default() }).collect::<Vec<_>>());
         let mut plates = 0;
-        for (ui, display, widgets) in looks.chain(arts) {
+        for (ui, display, widgets) in looks.chain(arts).chain([plain]) {
             let fonts = FontNames::new(ui, display, "Alexandria", "JetBrains Mono");
             for w in widgets.iter().filter(|w| !matches!(w.kind, WidgetKind::Card(_))) {
                 let sides = |w: &DesktopWidget, text: &mut TextPainter| {

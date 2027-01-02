@@ -271,6 +271,19 @@ const ALIGNS: [(Align, &str); 4] = [(Align::Auto, tk("With the anchor")), (Align
 const PLATES: [(Plate, &str); 3] = [(Plate::None, tk("None")), (Plate::Glass, tk("Glass")), (Plate::Solid, tk("Solid"))];
 const PETS: [(dw::PetAnimal, &str); 4] = [(dw::PetAnimal::Cat, tk("Cat")), (dw::PetAnimal::Dog, tk("Dog")), (dw::PetAnimal::Rabbit, tk("Rabbit")), (dw::PetAnimal::Fox, tk("Fox"))];
 
+/// The colours widgets and what they stand on are painted in.
+fn ground_colors(p: &MandaraPalette) -> [[u8; 4]; 5] {
+    [p.primary, p.secondary, p.tertiary, p.surface_container, p.surface_container_high].map(|c| c.to_rgba8())
+}
+
+/// The shape a mark has now, and those it can have: a circle is a cookie in
+/// Material 3.
+fn mark_shapes(now: PlateShape) -> (PlateShape, Vec<(PlateShape, &'static str)>) {
+    let material = mandara_ui::m3::on();
+    let shapes = SHAPES.into_iter().filter(|(shape, _)| !material || *shape != PlateShape::Circle).collect();
+    (if material && now == PlateShape::Circle { PlateShape::Cookie } else { now }, shapes)
+}
+
 const SHAPES: [(PlateShape, &str); 9] = [
     (PlateShape::Rect, tk("Rectangle")),
     (PlateShape::Circle, tk("Circle")),
@@ -426,7 +439,7 @@ impl StudioView {
     fn refresh_layers(&mut self, painted: &[DesktopWidget], clock: Option<&DesktopWidget>, cfg: &ShellConfig, screen: &Screen, frame: (u32, u32), cx: &mut Context<Self>) {
         let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
         let primary = palette.primary;
-        let colors = [primary, palette.surface_container, palette.on_surface].map(|c| c.to_rgba8());
+        let colors = (palette.on_surface.to_rgba8(), ground_colors(&palette));
         let fonts = fonts(cx);
         let minute = chrono::Local::now().timestamp().div_euclid(SECS_PER_MINUTE);
         let lang = mandara_i18n::language();
@@ -472,7 +485,7 @@ impl StudioView {
             let s = cx.global_mut::<PageState>();
             let wp = &cfg.wallpaper;
             let k = key((
-                (mandara_ui::backdrop::widgets::content_key(w), &w.place, wp.clock_style, wp.show_date, wp.show_weather, cfg.general.clock_24h, &cfg.datetime),
+                (mandara_ui::backdrop::widgets::content_key(w), &w.place, wp.clock_style, mandara_ui::backdrop::two_tone(cfg), wp.show_date, wp.show_weather, cfg.general.clock_24h, &cfg.datetime),
                 (primary.to_rgba8(), &fonts, lang, frame, safe, minute, s.tone.is_some(), &s.thumb),
             ));
             if s.layers.get(&w.id).is_none_or(|l| l.key != k) {
@@ -621,9 +634,10 @@ impl StudioView {
             .into_any_element()
     }
 
-    /// The picture of a gallery tile or of a style (painted kinds) by its
+    /// The picture, in the design language in use, of a gallery tile or of a style (painted kinds) by its
     /// `tile` key, cached.
     fn tile_image(&mut self, tile: &str, widgets: &[DesktopWidget], picture: (f32, f32), p: &MandaraPalette, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        let language = mandara_ui::state::config(cx).read(cx).get().style.language;
         if widgets.is_empty() || widgets.iter().any(|w| !w.kind.on_wallpaper_plane()) {
             return None;
         }
@@ -635,7 +649,7 @@ impl StudioView {
             matches!(w.kind, WidgetKind::Clock(_) | WidgetKind::WorldClock(_) | WidgetKind::Countdown(_) | WidgetKind::Progress(_) | WidgetKind::Date(_) | WidgetKind::Sky(_))
         });
         let minute = timed.then(|| chrono::Local::now().timestamp().div_euclid(SECS_PER_MINUTE));
-        let k = key((tile, size, primary.to_rgba8(), p.on_primary.to_rgba8(), p.on_surface.to_rgba8(), p.surface_dim.to_rgba8(), p.surface_container.to_rgba8(), &fonts, mandara_i18n::language(), minute));
+        let k = key((tile, size, primary.to_rgba8(), p.on_primary.to_rgba8(), p.on_surface.to_rgba8(), p.surface_dim.to_rgba8(), (mandara_ui::m3::on(), ground_colors(p)), &fonts, mandara_i18n::language(), minute));
         if let Some((_, img)) = cx.global::<PageState>().tiles.get(tile).filter(|(old, _)| *old == k) {
             return Some(img.clone());
         }
@@ -673,7 +687,8 @@ impl StudioView {
         let text = s.painter.get_or_insert_with(TextPainter::new);
         text.set_fallbacks(&fonts.arabic, &fonts.fallbacks);
         let rgba = if let [widget] = widgets {
-            mandara_ui::backdrop::widgets::gallery::thumbnail_of(widget, pet, size, &fonts, p, text)?
+            // (As it is once it is on the desktop.)
+            mandara_ui::backdrop::widgets::gallery::thumbnail_of(&widget.clone().in_language(language), pet, size, &fonts, p, text)?
         } else {
             let shown: Vec<_> = widgets.iter().enumerate().map(|(i, widget)| {
                 let mut widget = widget.clone();
@@ -1017,7 +1032,15 @@ impl StudioView {
         let s = cx.try_global::<PluginRegistry>().and_then(|r| dp::style_of(w, r))?;
         let from = s.presets.get(s.current)?.clone();
         let mut tiles = Vec::new();
+        // Two styles that look the same in this design language are one: the
+        // one it has, or the first.
+        let language = mandara_ui::state::config(cx).read(cx).get().style.language;
+        let dressed = |kind: &WidgetKind| DesktopWidget { kind: kind.clone(), ..DesktopWidget::default() }.in_language(language).kind;
+        let forms: Vec<WidgetKind> = s.presets.iter().map(dressed).collect();
         for (i, (style, to)) in s.family.styles.iter().zip(&s.presets).enumerate() {
+            if i != s.current && (forms[i] == forms[s.current] || forms[..i].contains(&forms[i])) {
+                continue;
+            }
             let image = self.tile_image(&format!("{}#{}", s.family.key(), style.id), &(style.make)(), (STYLE_TILE_W_PX, STYLE_TILE_H_PX), p, cx);
             let active = i == s.current;
             let name = tr(&style.name);
@@ -1082,8 +1105,11 @@ impl StudioView {
             ClockFace::Analog | ClockFace::Numerals => {
                 let a = &c.analog;
                 if c.face == ClockFace::Analog {
-                    rows.push(choice_row(t("Dial"), id, "dial", a.dial, &SHAPES, analog_set(|a, v| a.dial = v), p, cx));
-                    rows.push(toggle_row(p, t("Filled dial"), id, "dial-fill", a.dial_fill, analog_set(|a, v| a.dial_fill = v), cx));
+                    let (shape, shapes) = mark_shapes(a.dial);
+                    rows.push(choice_row(t("Dial"), id, "dial", shape, &shapes, analog_set(|a, v| a.dial = v), p, cx));
+                    if !mandara_ui::m3::on() {
+                        rows.push(toggle_row(p, t("Filled dial"), id, "dial-fill", a.dial_fill, analog_set(|a, v| a.dial_fill = v), cx));
+                    }
                     rows.push(row(p, t("Turn the dial"), slider(id, "dial-turn", a.dial_turn, (style::ROTATION_DEG.min, style::ROTATION_DEG.max), style::ROTATION_DEG.step, "°", analog_set(|a, v| a.dial_turn = v), p)));
                     rows.push(choice_row(t("Hour marks"), id, "marks", a.marks, &DIAL_MARKS, analog_set(|a, v| a.marks = v), p, cx));
                     if c.seconds {
@@ -1110,7 +1136,8 @@ impl StudioView {
             ClockFace::Stack => rows.push(row(p, t("Line gap"), slider(id, "gap", f.line_gap, ranges::LINE_GAP, 0.01, "", face_set(|f, v| f.line_gap = v), p))),
             _ => {}
         }
-        if matches!(c.face, ClockFace::Stacked | ClockFace::Superscript | ClockFace::Stack) {
+        // (Material 3 has them always.)
+        if matches!(c.face, ClockFace::Stacked | ClockFace::Superscript | ClockFace::Stack) && !mandara_ui::m3::on() {
             rows.push(toggle_row(p, t("Two-tone digits"), id, "twotone", f.two_tone, face_set(|f, v| f.two_tone = v), cx));
         }
         match c.face {
@@ -1384,13 +1411,14 @@ impl StudioView {
                     dw::MediaLayout::Lyrics => rows.push(row(p, t("Lines"), slider(&id, "mlines", x.lines as f32, rng(kr::LYRIC_LINES), 1.0, "", media_set(|x, v: f32| x.lines = as_count(v)), p))),
                     _ => {}
                 }
-                if matches!(x.layout, dw::MediaLayout::Card | dw::MediaLayout::Vinyl | dw::MediaLayout::Shaped | dw::MediaLayout::Halftone) {
+                if matches!(x.layout, dw::MediaLayout::Card | dw::MediaLayout::Vinyl | dw::MediaLayout::Shaped | dw::MediaLayout::Halftone) && !mandara_ui::m3::on() {
                     rows.push(toggle_row(p, t("Wavy progress line"), &id, "mwave", x.wavy, media_set(|x, v| x.wavy = v), cx));
                 }
                 if !matches!(x.layout, dw::MediaLayout::Lyrics | dw::MediaLayout::Halftone) {
                     rows.push(toggle_row(p, t("Buttons"), &id, "mctl", x.controls, media_set(|x, v| x.controls = v), cx));
                     if x.controls && x.layout != dw::MediaLayout::SidePill {
-                        rows.push(choice_row(t("Play button"), &id, "mplay", x.button, &SHAPES, media_set(|x, v| x.button = v), p, cx));
+                        let (shape, shapes) = mark_shapes(x.button);
+                        rows.push(choice_row(t("Play button"), &id, "mplay", shape, &shapes, media_set(|x, v| x.button = v), p, cx));
                     }
                 }
                 rows.push(hint(t("Shows only while a player is loaded."), p));
@@ -1504,7 +1532,8 @@ impl StudioView {
                 rows.push(hint(t("Your installed Steam games, the most recently played first."), p));
             }
             WidgetKind::Profile(x) => {
-                rows.push(choice_row(t("Picture shape"), &id, "pavatar", x.avatar, &SHAPES, profile_set(|x, v| x.avatar = v), p, cx));
+                let (shape, shapes) = mark_shapes(x.avatar);
+                rows.push(choice_row(t("Picture shape"), &id, "pavatar", shape, &shapes, profile_set(|x, v| x.avatar = v), p, cx));
                 rows.push(toggle_row(p, t("user@host"), &id, "plogin", x.login, profile_set(|x, v| x.login = v), cx));
                 rows.push(toggle_row(p, t("Uptime"), &id, "puptime", x.uptime, profile_set(|x, v| x.uptime = v), cx));
                 rows.push(toggle_row(p, t("Status"), &id, "pstatus", x.show_status, profile_set(|x, v| x.show_status = v), cx));
@@ -1756,14 +1785,15 @@ impl StudioView {
                     }
                     WeatherLayout::Compact | WeatherLayout::Thermometer | WeatherLayout::HumidityRose => {}
                 }
-                if matches!(ww.layout, WeatherLayout::Hero | WeatherLayout::Compact) {
+                if matches!(ww.layout, WeatherLayout::Hero | WeatherLayout::Compact) && !mandara_ui::m3::on() {
                     rows.push(toggle_row(p, t("Icon on a shape"), &id, "wbadge", ww.badge, weather_set(|x, v| x.badge = v), cx));
                 }
             }
             WidgetKind::Date(x) => {
                 rows.push(choice_row(t("Layout"), &id, "dlayout", x.layout, &[(dw::DateLayout::Month, tk("Month")), (dw::DateLayout::Week, tk("Week strip")), (dw::DateLayout::Agenda, tk("Coming up")), (dw::DateLayout::Tile, tk("Date tile")), (dw::DateLayout::Ticket, tk("Date ticket")), (dw::DateLayout::Perpetual, tk("Perpetual calendar")), (dw::DateLayout::MoonCalendar, tk("Moon calendar"))], date_set(|x, v| x.layout = v), p, cx));
                 if matches!(x.layout, dw::DateLayout::Month | dw::DateLayout::Week | dw::DateLayout::Agenda) {
-                    rows.push(choice_row(t("Marker shape"), &id, "dmarker", x.marker, &SHAPES, date_set(|x, v| x.marker = v), p, cx));
+                    let (shape, shapes) = mark_shapes(x.marker);
+                    rows.push(choice_row(t("Marker shape"), &id, "dmarker", shape, &shapes, date_set(|x, v| x.marker = v), p, cx));
                 }
                 match x.layout {
                     dw::DateLayout::Month => {

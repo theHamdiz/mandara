@@ -15,9 +15,9 @@ Material 3 has bold headlines, and desktop widgets made of shapes and waves.
 - **Expressive widgets on the desktop.** The system monitor as a stack of pills
   that fill up, or as one huge reading. The weather on two overlapping shapes. A
   track card with a wavy line and a shaped play button, a focus timer whose ring
-  is a wave, and clock digits in two tones. Material 3 dresses the widgets you
-  have this way by itself and keeps their place and size. In Mandara and Liquid
-  glass you can pick each of them under Studio → Desktop.
+  is a wave, and clock digits in two tones. Material 3 gives the widgets you have
+  its pills, waves and two tones by itself, and no widget takes more room for it.
+  In every design language you can pick each of them under Studio → Desktop.
 - **Made looks in every design language.** Ask the look maker for Mandara, liquid
   glass or Material 3, or let it surprise you. Each of its 25 art styles now has
   three ways to look: clear, frosted, prism, milk or lens glass with light clocks,
