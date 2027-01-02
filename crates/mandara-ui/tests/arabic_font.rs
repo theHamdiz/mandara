@@ -21,6 +21,7 @@ const KNOWN: &[(&str, usize, &str)] = &[
     ("crates/mandara-studio/src/app/time_card.rs", 1, "the city, as an example search"),
     ("crates/mandara-ui/src/lock/paint.rs", 1, "tells that a picked font has Arabic letters"),
     ("crates/mandara-ui/src/timezone.rs", 1, "the city, as an example filter"),
+    ("docs/dock-and-launcher.md", 1, "the city, as an example question"),
     ("vendor/gpui_wgpu/src/cosmic_text_system.rs", 2, "keeps it out of the fallbacks; tells that a picked font has Arabic letters"),
 ];
 /// What is read besides the sources: anything that ships or tells people

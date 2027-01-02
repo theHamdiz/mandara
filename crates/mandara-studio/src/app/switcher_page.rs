@@ -104,6 +104,7 @@ impl StudioView {
                 }),
                 cx,
             );
+            field.update(cx, |f, _| f.set_min_width(DIM_90_PX));
             rows.push(
                 div()
                     .w_full()
@@ -115,7 +116,7 @@ impl StudioView {
                     .gap(px(GROUP_ROW_GAP_PX))
                     .child(div().size(px(GROUP_MARK_PX)).flex_none().row().items_center().justify_center().child(mandara_ui::plugins::workspaces::app_icon(&app, ICON_22_PX, p.on_surface, false, p)))
                     .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(TEXT_13_5_PX)).child(mandara_ui::plugins::window::app_name(&app)))
-                    .child(div().w(px(DIM_90_PX)).child(field))
+                    .child(div().w(px(DIM_90_PX)).flex_none().child(field))
                     .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("min a day")))
                     .child(
                         super::keyboard::key_target(div().id(SharedString::from(format!("limit-del-{app}"))), p)

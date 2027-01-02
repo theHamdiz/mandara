@@ -144,6 +144,7 @@ impl StudioView {
         };
         let name = field(self, "name", &skill.name, t("Name"), |s, v| s.name = v, cx);
         let keyword = field(self, "keyword", &skill.keyword, t("Keyword"), |s, v| s.keyword = v.split_whitespace().next().unwrap_or_default().trim_start_matches(['/', '>']).to_string(), cx);
+        keyword.update(cx, |f, _| f.set_min_width(DIM_110_PX));
         let about = field(self, "desc", &skill.description, t("What it does"), |s, v| s.description = v, cx);
         // One that needs words is started from the launcher, with them.
         let runs = !skill.steps.is_empty() && !skill.uses("{query}");

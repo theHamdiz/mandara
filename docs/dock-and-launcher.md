@@ -130,10 +130,12 @@
   (the `org.freedesktop.FileManager1` service, as browsers use). When none
   does, the folder opens in your file manager. With keyboard hints on
   (Beacon shows them), they show the shortcut while a file is selected.
-  The empty search field lists what a query can start with, the same in
-  every look: `/`, `=`, the AI Shell Agent's `!` while it is switched on
+  The empty search field shows what a query can start with as small chips, the
+  same in every look: `/`, `=`, the AI Shell Agent's `!` while it is switched on
   ([Local shell commands](command-agent.md)), then each provider that is on
-  with the prefix you gave it. It follows Studio while the launcher is open.
+  with the prefix you gave it. Click one to start with it. Typed, a prefix or a
+  workflow's keyword turns into a chip in front of your words; Backspace at its
+  end takes it away again. They follow Studio while the launcher is open.
   Recent-file metadata, usage history, wallpaper folders, apps and icons load in the
   background, so a slow drive keeps typing and other shell commands responsive.
   Selection follows the same item when the results refresh. Catalog snapshots

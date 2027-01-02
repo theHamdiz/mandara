@@ -976,10 +976,11 @@ impl LauncherView {
         let b = self.highlight.step(dt);
         let c = self.list_scroll.step(dt);
         let d = self.reflow.step(dt);
+        let e = self.step_field(instant, dt);
         if self.closing && !opening {
             self.release(window, cx);
             window.remove_window();
-        } else if opening || a || b || c || d {
+        } else if opening || a || b || c || d || e {
             window.request_animation_frame();
         } else {
             self.clock.idle();
@@ -999,8 +1000,8 @@ impl LauncherView {
         // A mode names what it searches; otherwise the prefix help every
         // look shares.
         let placeholder = match self.mode {
-            Some(mode) => SharedString::new_static(t(mode.placeholder())),
-            None => self.prefix_help(BAR_TEXT),
+            Some(mode) => super::launcher_hint::Placeholder::Text(mode.placeholder()),
+            None => super::launcher_hint::Placeholder::Starts(self.hint.starts(&self.ctx.providers, self.agent_enabled)),
         };
         let token = self.mode.map(|m| {
             div()

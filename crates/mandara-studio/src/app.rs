@@ -2011,6 +2011,7 @@ impl StudioView {
                 }),
                 cx,
             );
+            trigger.update(cx, |f, _| f.set_min_width(DIM_90_PX));
             let title = self.list_field(
                 format!("cmd-{i}-title"),
                 &c.title,
@@ -2052,7 +2053,7 @@ impl StudioView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child("/"),
                             )
-                            .child(div().w(px(DIM_90_PX)).child(trigger))
+                            .child(div().w(px(DIM_90_PX)).flex_none().child(trigger))
                             .child(div().flex_1().min_w(px(DIM_120_PX)).child(title)),
                     )
                     .child(

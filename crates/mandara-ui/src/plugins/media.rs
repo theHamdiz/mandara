@@ -1508,6 +1508,33 @@ fn texture(shape: PanelShape, image: Arc<RenderImage>, fit: ObjectFit, height: f
         .child(shape.clip(img(ImageSource::Render(image)).size_full().object_fit(fit)))
 }
 
+/// The mean colour along `image`'s top or bottom edge.
+fn edge_color(image: &RenderImage, top: bool) -> Option<Color> {
+    const PIXEL: usize = 4;
+    let row = usize::try_from(i32::from(image.size(0).width)).ok()? * PIXEL;
+    let bytes = image.as_bytes(0)?;
+    let row = if top { bytes.get(..row)? } else { bytes.get(bytes.len().checked_sub(row)?..)? };
+    let mut sum = [0_usize; PIXEL];
+    for pixel in row.as_chunks::<PIXEL>().0 {
+        for (sum, v) in sum.iter_mut().zip(pixel) {
+            *sum += usize::from(*v);
+        }
+    }
+    let [b, g, r, _] = sum.map(|s| (s / (row.len() / PIXEL).max(1)) as u8);
+    Some(Color::from_rgba8(r, g, b, u8::MAX))
+}
+
+/// `layers` painted over each other, the first at the bottom, as one colour.
+fn stacked(layers: impl Iterator<Item = Color>) -> Color {
+    let ([r, g, b], a) = layers.fold(([0.0_f32; 3], 0.0_f32), |(under, covered), layer| {
+        let c = layer.to_srgba();
+        let over = |v: f32, u: f32| v * c.alpha + u * (1.0 - c.alpha);
+        ([over(c.red, under[0]), over(c.green, under[1]), over(c.blue, under[2])], over(1.0, covered))
+    });
+    let channel = |v: f32| (v / a.max(f32::EPSILON) * f32::from(u8::MAX)).round() as u8;
+    Color::from_rgba8(channel(r), channel(g), channel(b), u8::MAX).with_alpha(a)
+}
+
 /// Half a texel of an image of `texels` stretched over `area`, in whole
 /// pixels.
 fn half_texel(area: (f32, f32), texels: (i32, i32)) -> f32 {
@@ -1638,6 +1665,7 @@ fn panel_view(
             redraw_in(left, window, cx);
         }
         let audio_active = crate::wallpaper::audio_playing(cx);
+        p.set_ground(None);
         let Some(snap) = snap else {
             set_size(&size_cell, panel_height(PanelState::Empty, None, true));
             if audio_active {
@@ -1685,9 +1713,10 @@ fn panel_view(
         let height = panel_height(PanelState::Track, lyrics_rows, external.is_some());
         set_size(&size_cell, height);
         let shape = PanelShape::of(cx);
-        let (attached, bottom_bar) = {
+        let (cfg_attached, attached, bottom_bar) = {
             let cfg = crate::state::config(cx).read(cx).get();
             (
+                cfg.bar_layout().is_attached(),
                 cfg.bar_layout().is_attached() && !crate::bar::vertical(cx),
                 cfg.bar().position == mandara_config::BarPosition::Bottom,
             )
@@ -1758,6 +1787,19 @@ fn panel_view(
                 linear_color_stop(surface.with_alpha(0.0).hsla(), SEAM_STOP),
             ))
         });
+        let edge = |top: bool| {
+            let tint = if top || crate::m3::on() { m.bg_top } else { m.bg_bottom };
+            if crate::m3::on() {
+                return tint.hsla();
+            }
+            let image = |image: &Option<Arc<RenderImage>>, t: f32| image.as_ref().and_then(|i| edge_color(i, top)).map(|c| c.with_alpha(art_alpha * t));
+            let settle = (!top).then(|| m.bg_bottom.with_alpha(SETTLE_ALPHA * share));
+            stacked([Some(tint.with_alpha(share)), image(&art.previous, art.previous_t), image(&art.current, art.current_t), settle].into_iter().flatten()).hsla()
+        };
+        // (Inside an edge of the panel's own surface the buttons' tab is of
+        // that surface.)
+        let flush = crate::state::config(cx).read(cx).get().panel_padding(cfg_attached) <= 0.0;
+        p.set_ground(flush.then(|| [edge(true), edge(false)]));
         let ring_art = art.cover.clone().map(ImageSource::Render);
         // Material: one flat surface of the cover's colour.
         let flat = crate::m3::on();
@@ -2156,6 +2198,23 @@ pub fn register(r: &mut PluginRegistry) {
 mod tests {
     use super::*;
     use mandara_theme::SeedColor;
+
+    #[test]
+    fn the_button_tab_gets_the_colour_of_the_panel_edge_beside_it() {
+        // (Blue, green, red, as GPUI has them: a red top row, a blue bottom one.)
+        let bgra = vec![0, 0, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255, 255, 0, 0, 255];
+        let image = RenderImage::new([image::Frame::new(image::RgbaImage::from_raw(2, 2, bgra).unwrap())]);
+        let (red, blue) = (Color::from_rgba8(255, 0, 0, 255), Color::from_rgba8(0, 0, 255, 255));
+        assert_eq!(edge_color(&image, true).unwrap().to_srgba().red, red.to_srgba().red);
+        assert_eq!(edge_color(&image, false).unwrap().to_srgba().blue, blue.to_srgba().blue);
+        // Over each other: what is opaque hides what is under it, a veil mixes.
+        let over = stacked([red, blue].into_iter()).to_srgba();
+        assert!(over.red < 0.01 && over.blue > 0.99 && over.alpha > 0.99, "{over:?}");
+        let mixed = stacked([red, blue.with_alpha(0.5)].into_iter()).to_srgba();
+        assert!((mixed.red - 0.5).abs() < 0.02 && (mixed.blue - 0.5).abs() < 0.02, "{mixed:?}");
+        let veil = stacked([red.with_alpha(0.5)].into_iter()).to_srgba();
+        assert!(veil.red > 0.98 && (veil.alpha - 0.5).abs() < 0.01, "{veil:?}");
+    }
 
     #[test]
     fn blurred_backdrop_is_small_bgra() {

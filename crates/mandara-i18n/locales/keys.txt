@@ -12406,8 +12406,6 @@ your default
 ~/Downloads/office.conf or .ovpn
 ~/Pictures/Screenshots · off = clipboard only
 ٠١٢٣ instead of 0123 in the clock panel and its calendar
-“/” slash commands
-“=” calculate
 “Add a task” row
 “Clear all” asks once more
 “Manage compositor drop-in” is off, so Mandara writes nothing for {compositor}; your own config is in charge.
@@ -12420,14 +12418,6 @@ your default
 “{name}” is not a valid container name
 “{name}” isn't a theme folder name Mandara installs
 “{name}” stopped at step {n}
-“{prefix}” GPUI Universe
-“{prefix}” actions
-“{prefix}” ask the AI agent
-“{prefix}” clipboard
-“{prefix}” emoji
-“{prefix}” files
-“{prefix}” wallpapers
-“{prefix}” windows
 “{repo}” isn't an owner/name repository
 “{text}” isn't a pause like 2s or 500ms
 “{theme}” isn't a valid theme name
