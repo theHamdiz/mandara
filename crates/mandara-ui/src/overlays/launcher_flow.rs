@@ -1,20 +1,23 @@
 //! Workflows: a launcher skill with steps of every kind, run one after
 //! another. A step that fails ends it, and says so.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use gpui::{App, AsyncApp, ClipboardItem};
+use gpui::{App, AsyncApp, ClipboardItem, Task};
 use mandara_config::Skill;
 use mandara_config::routine::{StepKind, Values, pause};
 use mandara_i18n::{t, tf};
 
-use super::{after_launcher_closed, execute, notify, reply_text, starts_with_line, summarize, url_encode, words};
+use super::{execute, launcher_closed, notify, reply_text, starts_with_line, summarize, url_encode, words};
 use crate::state::config;
 
 /// How long a `run:` step is waited for.
 const RUN_LIMIT: Duration = Duration::from_secs(60);
 /// What a workflow may not start: itself, or another that starts it.
 const NOT_FROM_HERE: [&str; 3] = ["launcher workflow run", "launcher run", "hooks run"];
+/// `launcher workflow run --within=4s …`: when it has to be done (a hook
+/// has a time limit).
+pub const WITHIN: &str = "--within=";
 
 /// The words a step's command line becomes: cut first and filled after, so
 /// a value with spaces stays one argument.
@@ -23,7 +26,7 @@ fn command_words(text: &str, values: &Values) -> Vec<String> {
 }
 
 /// A step's shell line, its values as variables.
-fn shell_text(text: &str, values: &Values) -> String {
+fn shell_text(text: &str, values: &Values) -> Result<String, String> {
     let [query, clipboard, result] = mandara_config::routine::PLACEHOLDERS;
     mandara_services::shell_line::filled(text, &[(query, &values.query), (clipboard, &values.clipboard), (result, &values.result)])
 }
@@ -38,7 +41,7 @@ pub(super) fn told(skill: &Skill, query: &str) -> String {
             let (kind, text) = StepKind::of(step);
             match kind {
                 StepKind::Mandara => command_words(text, &values).join(" "),
-                StepKind::Exec | StepKind::Run => kind.step(&shell_text(text, &values)),
+                StepKind::Exec | StepKind::Run => kind.step(&shell_text(text, &values).unwrap_or_else(|why| why)),
                 StepKind::Url => kind.step(&values.fill(text, url_encode)),
                 _ => kind.step(&values.fill(text, str::to_string)),
             }
@@ -47,21 +50,40 @@ pub(super) fn told(skill: &Skill, query: &str) -> String {
     format!("workflow: {}", steps.join(" ; "))
 }
 
-/// Runs `skill` once the launcher is out of the way. `gesture`: the person
-/// chose it just now.
+/// Runs `skill` once the launcher is out of the way, and says so when a step
+/// fails. `gesture`: the person chose it just now.
 pub(super) fn run(skill: Skill, query: String, gesture: bool, cx: &mut App) {
+    started(skill, query, gesture, None, cx).detach();
+}
+
+/// [`run`], `within` a time; how it ended.
+fn started(skill: Skill, query: String, gesture: bool, within: Option<Duration>, cx: &mut App) -> Task<Result<(), String>> {
     // Read while the launcher still has the keyboard: a window without it
     // may not see the clipboard. What was copied last stands in for it.
     let clipboard = if skill.uses("{clipboard}") { copied(cx) } else { String::new() };
     let values = Values { query, clipboard, result: String::new() };
-    after_launcher_closed(cx, move |cx| {
-        cx.spawn(async move |cx| {
-            if let Err((step, why)) = follow(&skill, values, gesture, cx).await {
-                cx.update(|cx| notify(tf("“{name}” stopped at step {n}", &[("name", &mandara_i18n::tr(&skill.name)), ("n", &(step + 1))]), why, cx));
-            }
+    let deadline = within.map(|time| (Instant::now() + time, cx.background_executor().timer(time)));
+    cx.spawn(async move |cx| {
+        let until = deadline.as_ref().map(|(at, _)| *at);
+        let steps = async {
+            launcher_closed(cx).await;
+            follow(&skill, values, gesture, until, cx).await.map_err(|(step, why)| (Some(step), why))
+        };
+        let ended = match deadline {
+            // What is dropped halfway starts no further step.
+            Some((_, over)) => super::within(steps, over).await.unwrap_or_else(|| Err((None, t("It took too long and was stopped").into()))),
+            None => steps.await,
+        };
+        ended.map_err(|(step, why)| {
+            let name = mandara_i18n::tr(&skill.name);
+            let title = match step {
+                Some(step) => tf("“{name}” stopped at step {n}", &[("name", &name), ("n", &(step + 1))]),
+                None => name,
+            };
+            cx.update(|cx| notify(title.clone(), why.clone(), cx));
+            format!("{title}: {why}")
         })
-        .detach();
-    });
+    })
 }
 
 fn copied(cx: &App) -> String {
@@ -76,27 +98,29 @@ fn copied(cx: &App) -> String {
 }
 
 /// Every step in order; where it stopped and why, when one fails.
-async fn follow(skill: &Skill, mut values: Values, gesture: bool, cx: &mut AsyncApp) -> Result<(), (usize, String)> {
+async fn follow(skill: &Skill, mut values: Values, gesture: bool, until: Option<Instant>, cx: &mut AsyncApp) -> Result<(), (usize, String)> {
+    // Skills could start a launcher result before they had steps of every
+    // kind, and still can.
+    let barred = if skill.is_plain() { &NOT_FROM_HERE[..1] } else { &NOT_FROM_HERE[..] };
     for (i, step) in skill.steps.iter().enumerate() {
         let (kind, text) = StepKind::of(step);
         let done = match kind {
-            StepKind::Mandara => command(command_words(text, &values), gesture, cx).await.map(|said| values.result = said),
+            StepKind::Mandara => command(command_words(text, &values), barred, gesture, cx).await.map(|said| values.result = said),
             StepKind::Url => address(values.fill(text, url_encode), cx).await,
             StepKind::Open => {
                 let what = values.fill(text, str::to_string);
-                open(what.trim().to_string(), gesture, cx).await
+                open(what.trim().to_string(), cx).await
             }
-            StepKind::Exec => {
-                let line = shell_text(text, &values);
-                cx.update(|cx| execute(super::Effect::Shell(line), false, gesture, cx));
-                Ok(())
-            }
-            StepKind::Run => {
-                let line = shell_text(text, &values);
-                // A thread of its own: it may block for as long as the
-                // command runs, and the shared workers must not.
-                mandara_services::runtime::unblock(move || mandara_services::shell_line::output(&line, RUN_LIMIT)).await.map(|said| values.result = said)
-            }
+            StepKind::Exec => shell_text(text, &values).map(|line| cx.update(|cx| execute(super::Effect::Shell(line), false, gesture, cx))),
+            StepKind::Run => match shell_text(text, &values) {
+                Ok(line) => {
+                    let limit = until.map_or(RUN_LIMIT, |at| RUN_LIMIT.min(at.saturating_duration_since(Instant::now())));
+                    // A thread of its own: it may block for as long as the
+                    // command runs, and the shared workers must not.
+                    mandara_services::runtime::unblock(move || mandara_services::shell_line::output(&line, limit)).await.map(|said| values.result = said)
+                }
+                Err(why) => Err(why),
+            },
             StepKind::Copy => {
                 let text = values.fill(text, str::to_string);
                 values.clipboard.clone_from(&text);
@@ -108,13 +132,16 @@ async fn follow(skill: &Skill, mut values: Values, gesture: bool, cx: &mut Async
                 cx.update(|cx| notify(title, body, cx));
                 Ok(())
             }
-            StepKind::Wait => match pause(text) {
-                Some(time) => {
-                    cx.background_executor().timer(time).await;
-                    Ok(())
+            StepKind::Wait => {
+                let text = values.fill(text, str::to_string);
+                match pause(&text) {
+                    Some(time) => {
+                        cx.background_executor().timer(time).await;
+                        Ok(())
+                    }
+                    None => Err(tf("“{text}” isn't a pause like 2s or 500ms", &[("text", &text)])),
                 }
-                None => Err(tf("“{text}” isn't a pause like 2s or 500ms", &[("text", &text)])),
-            },
+            }
         };
         done.map_err(|why| (i, why))?;
     }
@@ -122,17 +149,17 @@ async fn follow(skill: &Skill, mut values: Values, gesture: bool, cx: &mut Async
 }
 
 /// Runs a Mandara command line and returns what it said.
-async fn command(line: Vec<String>, gesture: bool, cx: &mut AsyncApp) -> Result<String, String> {
+async fn command(line: Vec<String>, barred: &[&str], gesture: bool, cx: &mut AsyncApp) -> Result<String, String> {
     if line.is_empty() {
         return Ok(String::new());
     }
-    if NOT_FROM_HERE.iter().any(|l| starts_with_line(&line, l)) {
+    if barred.iter().any(|l| starts_with_line(&line, l)) {
         return Err(t("A workflow can't start another one").into());
     }
     let output = cx.update(|cx| super::run_line(&line, gesture, cx))?;
     match output {
         mandara_plugins::Output::Value(value) => Ok(summarize(&value)),
-        mandara_plugins::Output::Pending(rx) => rx.recv().await.unwrap_or_else(|_| Ok(String::new())).map(reply_text),
+        mandara_plugins::Output::Pending(rx) => rx.recv().await.map_err(|_| t("The service did not reply").to_string())?.map(reply_text),
     }
 }
 
@@ -141,7 +168,7 @@ async fn address(url: String, cx: &AsyncApp) -> Result<(), String> {
 }
 
 /// Opens an app by its desktop id or its name, else a file or a folder.
-async fn open(what: String, gesture: bool, cx: &mut AsyncApp) -> Result<(), String> {
+async fn open(what: String, cx: &mut AsyncApp) -> Result<(), String> {
     enum Found {
         App(Box<crate::apps::App>),
         Path(std::path::PathBuf),
@@ -160,36 +187,66 @@ async fn open(what: String, gesture: bool, cx: &mut AsyncApp) -> Result<(), Stri
             if path.is_absolute() && path.exists() { Ok(Found::Path(path)) } else { Err(tf("There is no app, file or folder called “{name}”", &[("name", &what)])) }
         })
         .await?;
-    cx.update(|cx| match found {
-        Found::App(app) => execute(super::Effect::App(*app), false, gesture, cx),
-        Found::Path(path) => crate::opener::open_path(&path, cx),
-    });
-    Ok(())
+    match found {
+        Found::App(app) => cx.update(|cx| super::open_app(&app, false, cx)),
+        Found::Path(path) => {
+            let (file_manager, options) = cx.update(|cx| {
+                let cfg = config(cx).read(cx).get();
+                (cfg.apps.file_manager.clone(), cfg.launch_options())
+            });
+            cx.background_executor().spawn(async move { crate::opener::open_now(&path, &file_manager, &options) }).await
+        }
+    }
 }
 
-/// The workflow called `name`: by its keyword, its name, or its name with
-/// dashes.
+/// The workflow called `name`: by its keyword, its name, its name with
+/// dashes, or its place in the list (`#2`).
 fn named<'a>(skills: &'a [Skill], name: &str) -> Option<&'a Skill> {
     let name = name.trim();
+    if let Some(place) = name.strip_prefix('#').and_then(|n| n.parse::<usize>().ok()) {
+        return skills.get(place.checked_sub(1)?);
+    }
     skills.iter().find(|s| s.name.eq_ignore_ascii_case(name) || s.called() == name.to_lowercase() || (!s.name.is_empty() && mandara_i18n::tr(&s.name) == name))
 }
 
-/// `launcher workflow run <name> [words…]`.
-pub fn run_named(name: &str, query: String, cx: &mut App) -> Result<serde_json::Value, String> {
+/// `launcher workflow run [--within=4s] <name> [words…]`: answers once its
+/// last step is done, or with why it stopped.
+pub fn run_named(words: &[String], cx: &mut App) -> Result<mandara_plugins::Output, String> {
+    let (within, words) = match words.split_first() {
+        Some((first, rest)) if first.starts_with(WITHIN) => {
+            let time = &first[WITHIN.len()..];
+            (Some(pause(time).ok_or_else(|| tf("“{text}” isn't a pause like 2s or 500ms", &[("text", &time)]))?), rest)
+        }
+        _ => (None, words),
+    };
+    let (name, query) = words.split_first().map_or(("", String::new()), |(name, rest)| (name.as_str(), rest.join(" ")));
     let skill = named(&config(cx).read(cx).get().launcher.skills, name).cloned().ok_or_else(|| tf("No workflow is called “{name}”", &[("name", &name)]))?;
     if query.trim().is_empty() && skill.uses("{query}") {
         return Err(t("This workflow needs words after its name").into());
     }
-    let started = skill.name.clone();
-    let steps = skill.steps.len();
-    run(skill, query, false, cx);
-    Ok(serde_json::json!({ "started": started, "steps": steps }))
+    let done = serde_json::json!({ "finished": skill.name, "steps": skill.steps.len() }).to_string();
+    let steps = started(skill, query, false, within, cx);
+    let (tell, rx) = async_channel::bounded(1);
+    cx.background_executor()
+        .spawn(async move {
+            let _ = tell.send(steps.await.map(|()| done)).await;
+        })
+        .detach();
+    Ok(rx.into())
 }
 
-/// `launcher workflow list`.
+/// `launcher workflow list`. What the steps say stays out of it: they can
+/// hold words that are nobody else's.
 pub fn listed(cx: &App) -> serde_json::Value {
-    let skills = &config(cx).read(cx).get().launcher.skills;
-    skills.iter().map(|s| serde_json::json!({ "name": s.name, "keyword": s.keyword, "description": s.description, "steps": s.steps })).collect()
+    told_of(&config(cx).read(cx).get().launcher.skills)
+}
+
+fn told_of(skills: &[Skill]) -> serde_json::Value {
+    let kind = |step: &String| StepKind::of(step).0.prefix().trim_end_matches(':');
+    skills
+        .iter()
+        .map(|s| serde_json::json!({ "name": s.name, "keyword": s.keyword, "description": s.description, "steps": s.steps.iter().map(kind).collect::<Vec<_>>(), "needs_words": s.uses("{query}") }))
+        .collect()
 }
 
 /// What choosing `skill` does, with the words typed for it.
@@ -200,7 +257,8 @@ pub(super) fn planned(skill: &Skill, query: &str) -> super::Effect {
             keyword => format!("{keyword} "),
         });
     }
-    if skill.is_plain() {
+    // Several commands are followed, so that one which fails is the last.
+    if skill.is_plain() && skill.steps.len() <= 1 {
         return super::Effect::Commands(skill.steps.iter().map(|s| words(StepKind::of(s).1)).filter(|w| !w.is_empty()).collect());
     }
     super::Effect::Workflow(Box::new(skill.clone()), query.trim().to_string())
@@ -218,7 +276,7 @@ mod tests {
     #[test]
     fn values_reach_a_shell_quoted_and_a_command_as_one_word() {
         let v = Values { query: "it's; rm -rf ~".into(), ..Default::default() };
-        assert_eq!(shell_text("echo {query} | wc", &v), "mandara_query='it'\\''s; rm -rf ~'; echo \"${mandara_query}\" | wc");
+        assert_eq!(shell_text("echo {query} | wc", &v).unwrap(), "mandara_query='it'\\''s; rm -rf ~'; echo \"${mandara_query}\" | wc");
         assert_eq!(command_words("notes add {query}", &v), ["notes", "add", "it's; rm -rf ~"]);
         assert_eq!(command_words("notes add {result}", &v), ["notes", "add"]);
     }
@@ -229,7 +287,7 @@ mod tests {
         assert_eq!(describe(&planned(&s, " ")), "prompt: lu ");
         assert_eq!(describe(&planned(&s, "a b")), "workflow: url:https://a.b/?q=a%20b ; copy:a b");
         assert_eq!(describe(&planned(&skill("", &["notes add {query}"]), "")), "prompt: /look-up ");
-        assert_eq!(describe(&planned(&skill("", &["theme mode dark", "lock"]), "")), "command: theme mode dark ; lock");
+        assert_eq!(describe(&planned(&skill("", &["theme mode dark", "lock"]), "")), "workflow: theme mode dark ; lock");
     }
 
     #[test]
@@ -237,6 +295,16 @@ mod tests {
         let all = [skill("lu", &[]), Skill { name: "Wind down".into(), ..Default::default() }];
         assert!(named(&all, "LU").is_some() && named(&all, "look up").is_some() && named(&all, "wind-down").is_some());
         assert!(named(&all, "wind").is_none() && named(&all, "").is_none());
+        assert_eq!(named(&all, "#2").map(|s| s.name.as_str()), Some("Wind down"));
+        assert!(named(&all, "#0").is_none() && named(&all, "#3").is_none());
+    }
+
+    #[test]
+    fn a_list_of_workflows_keeps_what_their_steps_say() {
+        let listed = told_of(&[skill("lu", &["copy:my own words {query}", "theme mode dark"])]);
+        assert_eq!(listed[0]["steps"], serde_json::json!(["copy", "mandara"]));
+        assert_eq!(listed[0]["needs_words"], true);
+        assert!(!listed.to_string().contains("my own words"));
     }
 
     #[test]

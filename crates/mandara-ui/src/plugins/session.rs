@@ -246,8 +246,8 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         LAUNCHER_ID,
-        CommandSpec::new("launcher workflow run", mandara_i18n::tk("Start a workflow by its name or keyword, with any words it needs"), |a, cx| {
-            crate::overlays::launcher_flow::run_named(a.get(0).unwrap_or_default(), a.rest(1), cx)
+        CommandSpec::new_output("launcher workflow run", mandara_i18n::tk("Start a workflow by its name or keyword, with any words it needs"), |a, cx| {
+            crate::overlays::launcher_flow::run_named(&a.0, cx)
         })
         .arg(ArgSpec::required("name", ArgKind::String, mandara_i18n::tk("the workflow's name or keyword")))
         .arg(ArgSpec::optional("words", ArgKind::String, mandara_i18n::tk("words for {query}")))

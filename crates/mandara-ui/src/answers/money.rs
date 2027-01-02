@@ -80,9 +80,17 @@ fn asked(q: &str) -> Option<(f64, &'static str, &'static str)> {
     Some((value, from, if from == BASE { "EUR" } else { BASE }))
 }
 
-/// Whether `q` needs the day's rates.
+/// Whether `q`, put as a sum (`=`) or not, needs the day's rates.
 pub fn wants_rates(q: &str) -> bool {
-    asked(super::plain(q).trim()).is_some()
+    let q = q.trim();
+    let q = q.strip_prefix('=').unwrap_or(q);
+    // (Far more bytes than a question can have, before it is read at all.)
+    if q.len() > super::MAX_QUERY * 4 {
+        return false;
+    }
+    let q = super::plain(q);
+    let q = q.trim();
+    q.len() <= super::MAX_QUERY && asked(q).is_some()
 }
 
 fn money(value: f64, code: &str) -> String {
@@ -111,8 +119,9 @@ pub(super) fn answer(q: &str, rates: Option<&Result<Rates, String>>) -> Option<A
     };
     let of = |code: &str| if code == BASE { Some(1.0) } else { rates.rates.get(code).copied().filter(|r| *r > 0.0) };
     let base = value / of(from)?;
-    out.value = money(base * of(to)?, to);
-    out.also = ["EUR", "USD", "GBP", "EGP", "SAR"].into_iter().filter(|c| *c != from && *c != to).filter_map(|c| Some(money(base * of(c)?, c))).take(ALSO_MAX).collect();
+    let worth = |code: &str| Some(money(Some(base * of(code)?).filter(|v| v.is_finite())?, code));
+    out.value = worth(to)?;
+    out.also = ["EUR", "USD", "GBP", "EGP", "SAR"].into_iter().filter(|c| *c != from && *c != to).filter_map(worth).take(ALSO_MAX).collect();
     let day = chrono::DateTime::from_timestamp(rates.updated, 0)?.with_timezone(&chrono::Local);
     out.note = Some(tf(tk("Rates by ExchangeRate-API · {date}"), &[("date", &crate::widgets::clock::short_date(&day))]));
     Some(out)
@@ -147,6 +156,16 @@ mod tests {
         for q in ["3 all", "10 top", "euro truck simulator", "dollar", "top", "10 km to mi", "5 try", "10 pounds to kg", "usd"] {
             assert!(!wants_rates(q), "{q}");
         }
+    }
+
+    #[test]
+    fn what_is_no_amount_is_not_answered() {
+        assert!(wants_rates(" = 25 usd to egp") && wants_rates("=€5"));
+        let long = format!("{}1 usd to eur", "1+".repeat(200));
+        assert!(!wants_rates(&long) && answer("1", None).is_none());
+        let most = format!("{} usd to jpy", "9".repeat(130));
+        assert!(value(&most).is_none_or(|v| !v.contains("inf")));
+        assert!(value(&format!("{}*{} usd to jpy", "9".repeat(70), "9".repeat(70))).is_none_or(|v| !v.contains("inf")));
     }
 
     #[test]

@@ -58,7 +58,12 @@ pub(super) fn forgive(found: &mut Vec<Item>, apps: &[DesktopApp], q: &str, usage
         }
         None => Vec::new(),
     };
-    let meant = if meant.is_empty() { slips(apps, &q, usage) } else { meant };
+    let mut meant = if meant.is_empty() { slips(apps, &q, usage) } else { meant };
+    // What was chosen for these very letters before comes first.
+    let typed = typed(&q);
+    if !typed.is_empty() {
+        meant.sort_by_cached_key(|i| std::cmp::Reverse(usage.frecency(&learned_key(&typed, &super::usage_key(i)))));
+    }
     let ids: Vec<String> = meant.iter().take(FORGIVEN).map(super::usage_key).collect();
     found.retain(|i| !ids.contains(&super::usage_key(i)));
     found.splice(0..0, meant.into_iter().take(FORGIVEN));

@@ -359,6 +359,7 @@ A saying that changes every day, or your own
 A second, stronger warning
 A sense of humour is a sense of proportion.
 A shape and a tone for every icon, always the same ones
+A shell line can't use {name} inside a sum, a [[ ]] test or a here-document
 A shortcut has too many arguments or an oversized value.
 A shortcut sequence can contain at most four keys.
 A shortcut value cannot contain a null character.
@@ -2647,6 +2648,7 @@ Draw the wallpaper's foreground subject over the clock (with the Fill mode)
 Drawing
 Drawing order
 Drawing vs filling
+Drawn shapes
 Draws the cursor in software: fixes an invisible or flickering cursor on some GPUs (Hyprland, Umbriel)
 Draws the wallpaper's subject over the desktop clock and widgets: hand-tuned, or with a small depth model downloaded on demand
 Drift in on a slant
@@ -6467,7 +6469,6 @@ Order
 Order inside each list (open tasks stay above done ones)
 Order of results without a search
 Organic warp
-Ornaments
 Other
 Other items
 Other settings
@@ -8117,7 +8118,7 @@ Settings:        mandara studio
 Settings: {title}
 Setup
 Seven
-Several actions in a row behind one name. Type its keyword in the launcher, then any words it needs. In a step, {query} is what you typed after the keyword, {clipboard} what you copied, and {result} what the step before it answered. A step that fails ends the workflow and tells you why.
+Several actions in a row behind one name. Type its keyword in the launcher, then any words it needs. In a step, {query} is what you typed after the keyword, {clipboard} what you copied, and {result} what the last command or program answered. A step that fails ends the workflow and tells you why.
 Several events start with “{id}”: use more of the id
 Sha'ban
 Shade every cell holding the selected cell's digit
@@ -10756,6 +10757,7 @@ What opens when you right-click the bar between and around its items
 What plays: station, title, format, buffer, volume
 What pressing Esc during snipping does
 What scripts can show
+What should it bring?
 What should it show?
 What should your desktop show?
 What the Overview hot corner and compositor overview toggle open. Workspace modes need MangoWM 0.19+
@@ -10833,10 +10835,11 @@ Which art style do you like?
 Which bootloader and splash this machine uses, where their files are, and the backups Boot look kept
 Which colors do you like?
 Which container engine the panel talks to
+Which corners do you like?
+Which design language?
 Which edge it lives on; the power dock takes the other. Auto follows the locale (right for Arabic)
 Which lines are drawn first
 Which servers listen on which ports, who can reach them, and a quick way to end them
-Which shapes do you like?
 Which units the panel shows when it opens
 Which windows
 While a fullscreen app is focused
@@ -11054,6 +11057,8 @@ Your apps in a Launchpad-style grid, on the right of the dock; drop an app on it
 Your avatar above the password field
 Your backup archive
 Your backups will appear here
+Your bars and widgets stay
+Your bars stay
 Your best time yet
 Your bind wins; Mandara leaves this chord out of its drop-in
 Your bookmarked ayahs, newest first
@@ -11166,6 +11171,7 @@ Your version of scroll can't blur behind windows. A newer one can.
 Your wallpaper, an image of your choice or a solid color
 Your wallpaper, frosted, behind the regular sidebars; lower the opacity to see it
 Your web browser
+Your widgets stay
 Your words in the field (optional)
 Your workflows: name, keyword and steps
 Yours

@@ -37,8 +37,8 @@ Mandara is a platform as much as a shell:
   progress ring in the bar (`mandara msg progress set build 40%`) and
   finish with a notification (`progress done build`).
 - **Build workflows.** Launcher [workflows](dock-and-launcher.md#launcher-workflows)
-  chain commands, programs and addresses, and hand each step what the one
-  before it answered. Slash commands (`/g`, `/yt`, `/todo`, your own) turn the launcher into
+  chain commands, programs and addresses, and hand on what a command answered
+  or a program printed to the steps after it. Slash commands (`/g`, `/yt`, `/todo`, your own) turn the launcher into
   a command line.
 - **Theme everything, if you want.** One palette drives the shell and, for each app you switch on, your terminal,
   editors, GTK and Qt apps, browsers and compositor borders.

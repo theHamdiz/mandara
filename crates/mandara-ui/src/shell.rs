@@ -5116,7 +5116,9 @@ impl Render for ShellView {
             let drawer = edge_drawer_ends(t.edge, dx, dy, dw, dh, end, end, tab_shown, scale);
             // A panel that colours its whole surface colours its tab as well.
             let ground = self.open_panel_cx().map(|shared| (shared.clone(), shared.ground()));
-            let tint = ground.as_ref().and_then(|(_, ground)| *ground).map(|[top, bottom]| {
+            // (Inside an edge of the panel's own surface it is of that
+            // surface.)
+            let tint = ground.as_ref().and_then(|(_, ground)| *ground).filter(|_| pm.panel_pad <= 0.0).map(|[top, bottom]| {
                 let tint = if t.edge == Edge::Top { bottom } else { top };
                 edge_drawer_ends(t.edge, dx, dy, dw, dh, end, end, tint, scale)
             });

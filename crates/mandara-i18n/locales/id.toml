@@ -12985,7 +12985,6 @@
 "Movie night" = "Malam film"
 "Dark, quiet and awake" = "Gelap, tenang, dan tetap menyala"
 "New workflow" = "Alur kerja baru"
-"Several actions in a row behind one name. Type its keyword in the launcher, then any words it needs. In a step, {query} is what you typed after the keyword, {clipboard} what you copied, and {result} what the step before it answered. A step that fails ends the workflow and tells you why." = "Beberapa tindakan berurutan di balik satu nama. Ketik kata kuncinya di peluncur, lalu kata yang diperlukan. Dalam langkah, {query} adalah yang Anda ketik setelah kata kunci, {clipboard} yang Anda salin, dan {result} jawaban langkah sebelumnya. Langkah yang gagal mengakhiri alur kerja dan memberi tahu alasannya."
 "Start from" = "Mulai dari"
 "Keyword" = "Kata kunci"
 "Run it now" = "Jalankan sekarang"
@@ -12997,3 +12996,5 @@
 "Which design language?" = "Bahasa desain yang mana?"
 "Which corners do you like?" = "Sudut seperti apa yang Anda suka?"
 "Drawn shapes" = "Bentuk hiasan"
+"Several actions in a row behind one name. Type its keyword in the launcher, then any words it needs. In a step, {query} is what you typed after the keyword, {clipboard} what you copied, and {result} what the last command or program answered. A step that fails ends the workflow and tells you why." = "Beberapa tindakan berurutan di balik satu nama. Ketik kata kuncinya di peluncur, lalu kata yang diperlukan. Dalam langkah, {query} adalah yang Anda ketik setelah kata kunci, {clipboard} yang Anda salin, dan {result} jawaban perintah atau program terakhir. Langkah yang gagal mengakhiri alur kerja dan memberi tahu alasannya."
+"A shell line can't use {name} inside a sum, a [[ ]] test or a here-document" = "Baris shell tidak bisa memakai {name} di dalam hitungan, uji [[ ]], atau here-document"

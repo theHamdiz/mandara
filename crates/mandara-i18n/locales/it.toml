@@ -12883,7 +12883,6 @@
 "Movie night" = "Serata film"
 "Dark, quiet and awake" = "Scuro, silenzioso e sveglio"
 "New workflow" = "Nuovo flusso"
-"Several actions in a row behind one name. Type its keyword in the launcher, then any words it needs. In a step, {query} is what you typed after the keyword, {clipboard} what you copied, and {result} what the step before it answered. A step that fails ends the workflow and tells you why." = "Più azioni di fila dietro un solo nome. Scrivi la sua parola chiave nel launcher, poi le parole che servono. In un passaggio, {query} è ciò che hai scritto dopo la parola chiave, {clipboard} ciò che hai copiato e {result} la risposta del passaggio precedente. Un passaggio che fallisce chiude il flusso e ti dice perché."
 "Start from" = "Parti da"
 "Keyword" = "Parola chiave"
 "Run it now" = "Eseguilo ora"
@@ -12895,3 +12894,5 @@
 "Which design language?" = "Quale linguaggio di design?"
 "Which corners do you like?" = "Quali angoli ti piacciono?"
 "Drawn shapes" = "Forme disegnate"
+"Several actions in a row behind one name. Type its keyword in the launcher, then any words it needs. In a step, {query} is what you typed after the keyword, {clipboard} what you copied, and {result} what the last command or program answered. A step that fails ends the workflow and tells you why." = "Più azioni di fila dietro un solo nome. Scrivi la sua parola chiave nel launcher, poi le parole che servono. In un passaggio, {query} è ciò che hai scritto dopo la parola chiave, {clipboard} ciò che hai copiato e {result} la risposta dell'ultimo comando o programma. Un passaggio che fallisce chiude il flusso e ti dice perché."
+"A shell line can't use {name} inside a sum, a [[ ]] test or a here-document" = "Una riga di shell non può usare {name} in un calcolo, in un test [[ ]] o in un here-document"

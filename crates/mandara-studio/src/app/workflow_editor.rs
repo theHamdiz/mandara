@@ -51,7 +51,7 @@ const READY: [Ready; 4] = [
         &["url:https://duckduckgo.com/?q={query}", "url:https://en.wikipedia.org/w/index.php?search={query}", "url:https://www.youtube.com/results?search_query={query}"],
     ),
     (tk("Keep what I copied"), "keep", tk("Saves the clipboard as a note"), "note", &["notes add {clipboard}", "notify:{clipboard}"]),
-    (tk("Room on the disk"), "disk", tk("Tells how much space is left in your home"), "disk", &["run:df -h --output=avail \"$HOME\" | tail -n 1", "notify:{result}"]),
+    (tk("Room on the disk"), "disk", tk("Tells how much space is left in your home"), "disk", &["run:df -hP \"$HOME\" | awk 'NR==2 {print $4}'", "notify:{result}"]),
     (tk("Movie night"), "movie", tk("Dark, quiet and awake"), "moon", &["theme mode dark", "notifications dnd on", "keep-awake on"]),
 ];
 
@@ -60,9 +60,10 @@ fn change(cx: &mut Context<StudioView>, edit: impl FnOnce(&mut Vec<Skill>) + 'st
     cx.notify();
 }
 
-fn start(name: &str, cx: &App) {
+/// Runs the workflow at `i`: two may go by the same name.
+fn start(i: usize, cx: &App) {
     let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() else { return };
-    let words = ["launcher", "workflow", "run", name].map(String::from).to_vec();
+    let words = ["launcher", "workflow", "run", &format!("#{}", i + 1)].map(String::from).to_vec();
     std::thread::spawn(move || {
         if let Err(error) = (ipc.0)(words) {
             tracing::warn!("workflow: {error}");
@@ -112,7 +113,7 @@ impl StudioView {
             })
             .collect();
         let display = mandara_ui::fonts::fonts(cx).display.clone();
-        let help = t("Several actions in a row behind one name. Type its keyword in the launcher, then any words it needs. In a step, {query} is what you typed after the keyword, {clipboard} what you copied, and {result} what the step before it answered. A step that fails ends the workflow and tells you why.");
+        let help = t("Several actions in a row behind one name. Type its keyword in the launcher, then any words it needs. In a step, {query} is what you typed after the keyword, {clipboard} what you copied, and {result} what the last command or program answered. A step that fails ends the workflow and tells you why.");
         if !ready.is_empty() {
             cards.push(
                 div()
@@ -148,7 +149,6 @@ impl StudioView {
         let about = field(self, "desc", &skill.description, t("What it does"), |s, v| s.description = v, cx);
         // One that needs words is started from the launcher, with them.
         let runs = !skill.steps.is_empty() && !skill.uses("{query}");
-        let called = skill.name.clone();
         let head = div()
             .row()
             .items_center()
@@ -156,7 +156,7 @@ impl StudioView {
             .child(crate::app::grouped::mark_any(&skill.icon, p.primary))
             .child(div().flex_1().min_w(px(0.0)).child(name))
             .child(div().w(px(DIM_110_PX)).flex_none().child(keyword))
-            .child(round(format!("workflow-{i}-run"), "play", tk("Run it now"), runs, false, p).when(runs, |el| el.on_click(cx.listener(move |_, _: &ClickEvent, _, cx| start(&called, cx)))))
+            .child(round(format!("workflow-{i}-run"), "play", tk("Run it now"), runs, false, p).when(runs, |el| el.on_click(cx.listener(move |_, _: &ClickEvent, _, cx| start(i, cx)))))
             .child(round(format!("workflow-{i}-del"), "trash", tk("Remove"), true, true, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.list_fields.clear();
                 cx.default_global::<Picking>().0 = None;
