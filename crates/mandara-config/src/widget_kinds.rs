@@ -224,6 +224,8 @@ pub enum TimerStyle {
     Ring,
     /// The time over a row of dots, one per focus session of the set.
     Dots,
+    /// A ring whose filled part is a wave.
+    Wave,
 }
 
 /// The Pomodoro focus timer; a click starts or pauses it.
@@ -653,6 +655,8 @@ pub enum MediaLayout {
     Halftone,
     /// Synced lyrics, the current line lit.
     Lyrics,
+    /// The cover beside the track, its progress and its buttons.
+    Card,
 }
 
 /// What plays, painted on the desktop (only while a player is loaded).
@@ -675,6 +679,10 @@ pub struct MediaWidget {
     pub lines: u32,
     /// Play / pause, previous and next buttons.
     pub controls: bool,
+    /// What has played is a wave.
+    pub wavy: bool,
+    /// The shape of the play button.
+    pub button: PlateShape,
     pub look: Look,
     pub locale: TextOptions,
 }
@@ -691,6 +699,8 @@ impl Default for MediaWidget {
             dither: false,
             lines: ranges::LYRIC_LINES_DEFAULT,
             controls: true,
+            wavy: false,
+            button: PlateShape::Circle,
             look: Look::default(),
             locale: TextOptions::default(),
         }

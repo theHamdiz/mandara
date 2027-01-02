@@ -114,6 +114,7 @@ pub fn thumbnail_of(widget: &DesktopWidget, pet: Option<super::pets::Drawn>, siz
     widget.place.displays.clear();
     info::prepare(&mut widget);
     let scene = sample_scene_of(&widget, palette, size.0.max(size.1), pet);
+    let sampler = matches!(widget.kind, WidgetKind::Monitor(_)).then(super::sysmon::Sampler::pictured);
     let [r, g, b, _] = palette.surface_dim.to_rgba8();
     let tone = image::RgbImage::from_pixel(1, 1, image::Rgb([r, g, b]));
     let names: [&str; 0] = [];
@@ -126,7 +127,7 @@ pub fn thumbnail_of(widget: &DesktopWidget, pet: Option<super::pets::Drawn>, siz
             visible_layout(laid)
         }
     };
-    let laid = fitted_layout(super::lay_out(&widget, &output, &scene, None, &now, text)?);
+    let laid = fitted_layout(super::lay_out(&widget, &output, &scene, sampler.as_ref(), &now, text)?);
     let bounds = (laid.outer.2, laid.outer.3);
     let fit = scale_for(size, bounds)?;
     let mut canvas = Pixmap::new(size.0, size.1)?;
@@ -134,7 +135,7 @@ pub fn thumbnail_of(widget: &DesktopWidget, pet: Option<super::pets::Drawn>, siz
     // This virtual height changes vector/text scale only; it allocates no
         // full-display bitmap. The actual image remains exactly `size`.
         let fitted = OutputCx { physical: (size.0, (size.1 as f32 * fit).ceil().max(1.0) as u32), ..output };
-        let mut laid = fitted_layout(super::lay_out(&widget, &fitted, &scene, None, &now, text)?);
+        let mut laid = fitted_layout(super::lay_out(&widget, &fitted, &scene, sampler.as_ref(), &now, text)?);
         let (x, y) = ((size.0 as f32 - laid.outer.2) / 2.0, (size.1 as f32 - laid.outer.3) / 2.0);
         laid.origin = (x + (laid.outer.2 - laid.comp.size.0) / 2.0, y + (laid.outer.3 - laid.comp.size.1) / 2.0);
         laid.outer.0 = x;

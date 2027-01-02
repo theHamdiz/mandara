@@ -1106,6 +1106,12 @@ impl StudioView {
                 rows.push(row(p, t("Unlit dots"), slider(id, "unlit", f.unlit, ranges::UNLIT, 0.01, "", face_set(|f, v| f.unlit = v), p)));
             }
             ClockFace::Stack => rows.push(row(p, t("Line gap"), slider(id, "gap", f.line_gap, ranges::LINE_GAP, 0.01, "", face_set(|f, v| f.line_gap = v), p))),
+            _ => {}
+        }
+        if matches!(c.face, ClockFace::Stacked | ClockFace::Superscript | ClockFace::Stack) {
+            rows.push(toggle_row(p, t("Two-tone digits"), id, "twotone", f.two_tone, face_set(|f, v| f.two_tone = v), cx));
+        }
+        match c.face {
             ClockFace::Boxes => {
                 rows.push(choice_row(t("Box shape"), id, "bshape", f.box_shape, &SHAPES, face_set(|f, v| f.box_shape = v), p, cx));
                 rows.push(toggle_row(p, t("Week strip"), id, "week", f.week_strip, face_set(|f, v| f.week_strip = v), cx));
@@ -1327,7 +1333,7 @@ impl StudioView {
                 rows.push(toggle_row(p, t("Word count"), &id, "nwords", x.word_count, note_set(|x, v| x.word_count = v), cx));
             }
             WidgetKind::Pomodoro(x) => {
-                rows.push(choice_row(t("Style"), &id, "pstyle2", x.style, &[(dw::TimerStyle::Ring, tk("Ring")), (dw::TimerStyle::Dots, tk("Dots"))], timer_set(|x, v| x.style = v), p, cx));
+                rows.push(choice_row(t("Style"), &id, "pstyle2", x.style, &[(dw::TimerStyle::Ring, tk("Ring")), (dw::TimerStyle::Wave, tk("Wavy ring")), (dw::TimerStyle::Dots, tk("Dots"))], timer_set(|x, v| x.style = v), p, cx));
                 rows.push(row(p, t("Size"), slider(&id, "psize", x.size, kr::TIMER_SIZE_PX, 4.0, " px", timer_set(|x, v| x.size = v), p)));
                 rows.push(toggle_row(p, t("Skip and reset buttons"), &id, "pctl", x.controls, timer_set(|x, v| x.controls = v), cx));
                 rows.push(hint(t("Focus and break lengths are the Pomodoro plugin's settings."), p));
@@ -1347,7 +1353,7 @@ impl StudioView {
                 rows.push(choice_row(t("Tab shape"), &id, "ntshape", x.tab_shape, &SHAPES, notebook_set(|x, v| x.tab_shape = v), p, cx));
             }
             WidgetKind::Media(x) => {
-                rows.push(choice_row(t("Layout"), &id, "mlayout", x.layout, &[(dw::MediaLayout::Vinyl, tk("Record")), (dw::MediaLayout::Device, tk("Pocket player")), (dw::MediaLayout::Shaped, tk("Shaped cover")), (dw::MediaLayout::SidePill, tk("Side pill")), (dw::MediaLayout::Halftone, tk("Halftone")), (dw::MediaLayout::Lyrics, tk("Lyrics"))], media_set(|x, v| x.layout = v), p, cx));
+                rows.push(choice_row(t("Layout"), &id, "mlayout", x.layout, &[(dw::MediaLayout::Vinyl, tk("Record")), (dw::MediaLayout::Device, tk("Pocket player")), (dw::MediaLayout::Shaped, tk("Shaped cover")), (dw::MediaLayout::SidePill, tk("Side pill")), (dw::MediaLayout::Halftone, tk("Halftone")), (dw::MediaLayout::Lyrics, tk("Lyrics")), (dw::MediaLayout::Card, tk("Cover and track"))], media_set(|x, v| x.layout = v), p, cx));
                 if x.layout != dw::MediaLayout::Lyrics {
                     rows.push(row(p, t("Size"), slider(&id, "msize", x.size, kr::MEDIA_SIZE_PX, 2.0, " px", media_set(|x, v| x.size = v), p)));
                 }
@@ -1376,8 +1382,14 @@ impl StudioView {
                     dw::MediaLayout::Lyrics => rows.push(row(p, t("Lines"), slider(&id, "mlines", x.lines as f32, rng(kr::LYRIC_LINES), 1.0, "", media_set(|x, v: f32| x.lines = as_count(v)), p))),
                     _ => {}
                 }
+                if matches!(x.layout, dw::MediaLayout::Card | dw::MediaLayout::Vinyl | dw::MediaLayout::Shaped | dw::MediaLayout::Halftone) {
+                    rows.push(toggle_row(p, t("Wavy progress line"), &id, "mwave", x.wavy, media_set(|x, v| x.wavy = v), cx));
+                }
                 if !matches!(x.layout, dw::MediaLayout::Lyrics | dw::MediaLayout::Halftone) {
                     rows.push(toggle_row(p, t("Buttons"), &id, "mctl", x.controls, media_set(|x, v| x.controls = v), cx));
+                    if x.controls && x.layout != dw::MediaLayout::SidePill {
+                        rows.push(choice_row(t("Play button"), &id, "mplay", x.button, &SHAPES, media_set(|x, v| x.button = v), p, cx));
+                    }
                 }
                 rows.push(hint(t("Shows only while a player is loaded."), p));
             }
@@ -1700,7 +1712,7 @@ impl StudioView {
                 rows.push(row(p, t("Stop after silence"), slider(&id, "silence", v.silence_s as f32, (ranges::VISUALIZER_SILENCE_S.0 as f32, ranges::VISUALIZER_SILENCE_S.1 as f32), 1.0, " s", set(|v, x| v.silence_s = x as u32), p)));
             }
             WidgetKind::Weather(ww) => {
-                rows.push(choice_row(t("Layout"), &id, "wlayout", ww.layout, &[(WeatherLayout::Hero, tk("Large")), (WeatherLayout::Compact, tk("One line")), (WeatherLayout::Sentence, tk("Sentence")), (WeatherLayout::Disc, tk("Disc")), (WeatherLayout::Hourly, tk("Hourly curve")), (WeatherLayout::Ribbon, tk("Weather ribbon")), (WeatherLayout::Thermometer, tk("Thermometer")), (WeatherLayout::HumidityRose, tk("Humidity rose"))], Rc::new(|w, v| {
+                rows.push(choice_row(t("Layout"), &id, "wlayout", ww.layout, &[(WeatherLayout::Hero, tk("Large")), (WeatherLayout::Compact, tk("One line")), (WeatherLayout::Sentence, tk("Sentence")), (WeatherLayout::Disc, tk("Disc")), (WeatherLayout::Hourly, tk("Hourly curve")), (WeatherLayout::Ribbon, tk("Weather ribbon")), (WeatherLayout::Thermometer, tk("Thermometer")), (WeatherLayout::HumidityRose, tk("Humidity rose")), (WeatherLayout::Shapes, tk("Weather shapes"))], Rc::new(|w, v| {
                         if let WidgetKind::Weather(x) = &mut w.kind { x.layout = v }
                     }), p, cx));
                 match ww.layout {
@@ -1736,7 +1748,14 @@ impl StudioView {
                         rows.push(row(p, t("Days ahead"), slider(&id, "wdays", ww.days as f32, (ranges::WEATHER_DAYS.0 as f32, ranges::WEATHER_DAYS.1 as f32), 1.0, "", weather_set(|x, v: f32| x.days = as_count(v)), p)));
                         rows.push(toggle_row(p, t("Place name"), &id, "wplace", ww.location, weather_set(|x, v| x.location = v), cx));
                     }
+                    WeatherLayout::Shapes => {
+                        rows.push(row(p, t("Size"), slider(&id, "wdisc", ww.disc, kr::DISC_PX, 4.0, " px", weather_set(|x, v| x.disc = v), p)));
+                        rows.push(toggle_row(p, t("Place name"), &id, "wplace", ww.location, weather_set(|x, v| x.location = v), cx));
+                    }
                     WeatherLayout::Compact | WeatherLayout::Thermometer | WeatherLayout::HumidityRose => {}
+                }
+                if matches!(ww.layout, WeatherLayout::Hero | WeatherLayout::Compact) {
+                    rows.push(toggle_row(p, t("Icon on a shape"), &id, "wbadge", ww.badge, weather_set(|x, v| x.badge = v), cx));
                 }
             }
             WidgetKind::Date(x) => {

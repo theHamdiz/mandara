@@ -121,6 +121,7 @@ pub fn stack_face(c: &ClockWidget, s: &ClockStrings, k: f32, align: f32, rtl: bo
     let (hours, (hw, hh)) = line(vec![run(&s.hours, digits.clone(), InkRole::Fg)], 0.0, 0.0, false, m);
     let (minutes, (mw, mh)) = line(vec![run(&s.minutes, digits, InkRole::Accent)], 0.0, 0.0, false, m);
     let gap = hh * c.face_options.line_gap();
+    let (hours, minutes) = if c.face_options.two_tone { (super::layout::two_tone(hours, false, m), super::layout::two_tone(minutes, true, m)) } else { (hours, minutes) };
     let mut lines = vec![(hours, (hw, hh)), (minutes, (mw, mh))];
     if c.date {
         let ds = tracked(style(role, px(STACK_DATE), face::SEMIBOLD), size::MATRIX_TRACKING / 2.0);

@@ -1178,6 +1178,7 @@ Between focus sessions
 Between the others
 Between the sides
 Bhagavad Gita
+Big reading
 Bigger images aren't recorded
 Binary clock
 Bind Alt+Tab
@@ -2144,6 +2145,7 @@ Counter-clockwise
 Counts the tokens in ~/.claude/projects on this computer. Nothing leaves it.
 Courage is resistance to fear, mastery of fear—not absence of fear.
 Cover
+Cover and track
 Cover shape
 Covered spoilers stay blurred, and spoiler text stays masked, until you reveal them
 Crash reports
@@ -3999,6 +4001,7 @@ Icon and count
 Icon badges
 Icon colour
 Icon name or image path
+Icon on a shape
 Icon shape
 Icon size
 Icon spacing
@@ -6788,6 +6791,7 @@ Play a shell sound even while sounds are off
 Play a shell sound if sounds and that event are on (or any theme sound name)
 Play a sound for
 Play a station (by id or name), or the usual one
+Play button
 Play from here
 Play live wallpapers from folders you choose for it, with a renderer installed on your computer
 Play minesweeper: a new field, opening, flags and the field as you see it
@@ -8850,6 +8854,7 @@ System gauges
 System meters
 System monitor
 System packages
+System pills
 System process
 System services
 System sound
@@ -9239,6 +9244,7 @@ The conversion was cancelled
 The corner family of cards in panels, the sidebar and Studio; Corner roundness still sets their size
 The corner family of cards; Corner roundness still sets their size
 The cover as a screen of dots
+The cover beside the track, its progress and its buttons
 The cover cut to a new shape for every track
 The cover on a turning record
 The current NixOS system generation could not be identified.
@@ -10204,6 +10210,7 @@ Two graphics cards have a monitor named {name}; set each one in Studio → Displ
 Two round corners and two small ones, rounding out as you press
 Two rows
 Two-factor codes (TOTP / HOTP) stored in your keyring
+Two-tone digits
 Type ! in the launcher to preview local shell commands
 Type /trigger and your words in the launcher. Actions: url:<address with {query}> opens the browser, mandara:<command> runs a Mandara command (see `mandara commands`), exec:<shell command> runs a program; {query} is replaced by what you typed.
 Type a database password in Mandara's dialog
@@ -10680,6 +10687,7 @@ Waves
 Waviness
 Wavy
 Wavy gauges
+Wavy progress line
 Wavy ring
 Wavy week
 Waxing crescent
@@ -10696,6 +10704,7 @@ Weather line
 Weather request failed: {error}
 Weather ribbon
 Weather sentence
+Weather shapes
 Weather unavailable
 Weather, feeds and online services
 Weather, prayer times, world clocks and more at a glance

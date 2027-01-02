@@ -668,6 +668,33 @@ pub(super) fn caps(s: &str) -> String {
     s.to_uppercase()
 }
 
+/// Whether the digit at `i` of `n` is the accented one of its line, over or
+/// under (`below`) another: a chequerboard, whatever the hour's length.
+pub(crate) fn takes_accent(i: usize, n: usize, below: bool) -> bool {
+    (n - 1 - i).is_multiple_of(2) != below
+}
+
+/// A line of digits as one mark each, in the ink and the accent by turns.
+pub(super) fn two_tone(line: Vec<Mark>, below: bool, m: &mut dyn Measure) -> Vec<Mark> {
+    let mut out = Vec::with_capacity(line.len() * 2);
+    for mark in line {
+        let MarkKind::Text { text, style, x, y, h, .. } = &mark.kind else {
+            out.push(mark);
+            continue;
+        };
+        let n = text.chars().count();
+        for (i, (at, digit)) in text.char_indices().enumerate() {
+            // (Measured with what is before it, so it stands where it did.)
+            let left = if at == 0 { 0.0 } else { m.measure(&text[..at], style).0 };
+            let right = m.measure(&text[..at + digit.len_utf8()], style).0;
+            let kind = MarkKind::Text { text: digit.to_string(), style: style.clone(), x: x + left, y: *y, w: right - left, h: *h };
+            let ink = if takes_accent(i, n, below) { InkRole::Accent } else { InkRole::Fg };
+            out.push(Mark { kind, ink, ..mark.clone() });
+        }
+    }
+    out
+}
+
 /// Lays out a clock `face` (not the depth faces, which have their own
 /// renderer) at `k` physical px per reference px, lines aligned by `align`.
 pub fn clock(c: &ClockWidget, s: &ClockStrings, k: f32, align: f32, rtl: bool, m: &mut dyn Measure) -> Composition {
@@ -680,6 +707,9 @@ pub fn clock(c: &ClockWidget, s: &ClockStrings, k: f32, align: f32, rtl: bool, m
             let digits = style(role, px(SUPER_DIGITS), HEAVY);
             let (mut h_marks, (hw, hh)) = line(vec![run(&s.hours, digits.clone(), InkRole::Fg)], 0.0, 0.0, false, m);
             let (mut m_marks, (mw, _)) = line(vec![run(&s.minutes, digits, InkRole::Fg)], 0.0, 0.0, false, m);
+            if c.face_options.two_tone {
+                (h_marks, m_marks) = (two_tone(h_marks, false, m), two_tone(m_marks, true, m));
+            }
             let top = hh * SUPER_LINE;
             let block_w = hw.max(mw);
             for mark in &mut h_marks {
@@ -1322,6 +1352,23 @@ mod weather {
     pub const COMPACT_TEXT: f32 = 22.0;
 }
 
+/// Of a shape's box, the icon on it.
+const BADGE_ICON: f32 = 0.56;
+
+/// An icon in a box of `size` at `at`: in the accent, or on a shape filled
+/// with it.
+pub(super) fn icon_mark(name: &'static str, at: (f32, f32), size: f32, badge: bool) -> impl Iterator<Item = Mark> {
+    let ground = badge.then(|| Mark::new(MarkKind::Shaped { x: at.0, y: at.1, w: size, h: size, shape: badge_shape(), width: 0.0 }, InkRole::Accent));
+    let (side, ink) = if badge { (size * BADGE_ICON, InkRole::OnAccent) } else { (size, InkRole::Accent) };
+    let inset = (size - side) / 2.0;
+    ground.into_iter().chain([Mark::new(MarkKind::Icon { name, x: at.0 + inset, y: at.1 + inset, size: side }, ink)])
+}
+
+/// The shape behind an icon or a big reading.
+pub(super) fn badge_shape() -> mandara_core::shape::Shape {
+    super::frame::shape_of(mandara_config::desktop_widgets::PlateShape::Cookie, &Default::default(), 1.0)
+}
+
 /// The weather widget.
 pub fn weather_widget(w: &mandara_config::desktop_widgets::WeatherWidget, s: &WeatherStrings, k: f32, align: f32, m: &mut dyn Measure) -> Composition {
     use mandara_config::desktop_widgets::WeatherLayout;
@@ -1344,7 +1391,7 @@ pub fn weather_widget(w: &mandara_config::desktop_widgets::WeatherWidget, s: &We
             for (iw, kind) in items {
                 let left = if s.rtl { x - iw } else { x };
                 match kind {
-                    0 => marks.push(Mark::new(MarkKind::Icon { name: s.icon, x: left, y: (h - icon) / 2.0, size: icon }, InkRole::Accent)),
+                    0 => marks.extend(icon_mark(s.icon, (left, (h - icon) / 2.0), icon, w.badge)),
                     1 => marks.push(Mark::new(MarkKind::Text { text: s.temp.clone(), style: ts.clone(), x: left, y: (h - th) / 2.0, w: tw, h: th }, InkRole::Fg)),
                     _ => marks.push(Mark::new(MarkKind::Text { text: s.condition.clone(), style: cs.clone(), x: left, y: (h - ch) / 2.0, w: cw, h: ch }, InkRole::Fg).dim(face::DIM)),
                 }
@@ -1352,7 +1399,7 @@ pub fn weather_widget(w: &mandara_config::desktop_widgets::WeatherWidget, s: &We
             }
         }
         // Drawn from the whole forecast by `super::weather_more`.
-        WeatherLayout::Sentence | WeatherLayout::Disc | WeatherLayout::Hourly | WeatherLayout::Ribbon | WeatherLayout::Thermometer | WeatherLayout::HumidityRose => {}
+        WeatherLayout::Sentence | WeatherLayout::Disc | WeatherLayout::Hourly | WeatherLayout::Ribbon | WeatherLayout::Thermometer | WeatherLayout::HumidityRose | WeatherLayout::Shapes => {}
         WeatherLayout::Hero => {
             let icon = px(ICON);
             let ts = style(role, px(TEMP), face::LIGHT);
@@ -1372,7 +1419,7 @@ pub fn weather_widget(w: &mandara_config::desktop_widgets::WeatherWidget, s: &We
             for mk in &mut block {
                 mk.shift(text_x, 0.0);
             }
-            marks.push(Mark::new(MarkKind::Icon { name: s.icon, x: icon_x, y: (block_h - icon).max(0.0) / 2.0, size: icon }, InkRole::Accent));
+            marks.extend(icon_mark(s.icon, (icon_x, (block_h - icon).max(0.0) / 2.0), icon, w.badge));
             marks.extend(block);
             let top_w = icon + px(GAP) + block_w;
             if !s.days.is_empty() {

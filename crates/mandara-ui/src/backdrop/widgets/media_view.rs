@@ -31,6 +31,15 @@ const BUTTON: f32 = 40.0;
 const BUTTON_GAP: f32 = 10.0;
 const PROGRESS_H: f32 = 4.0;
 const LABEL_SIZE: f32 = 0.36;
+/// The corners of the card's cover and of a square play button, parts of
+/// their sizes.
+const CARD_RADIUS: f32 = 0.14;
+const BUTTON_RADIUS: f32 = 0.3;
+/// The wavy progress line: its height either way, parts of its thickness,
+/// and the length of a wave, reference px.
+const WAVE_AMP: f32 = 0.8;
+const WAVE_LEN: f32 = 24.0;
+const WAVE_POINTS: f32 = 12.0;
 const SPINDLE: f32 = 0.025;
 const GROOVE_ALPHA: f32 = 0.22;
 const SHEEN_ALPHA: f32 = 0.12;
@@ -64,14 +73,25 @@ fn mmss(ms: i64, l: &Lingo) -> String {
 /// Play / pause, previous, next as round buttons from `x` (left to
 /// right whatever the language: transport stays as on a device).
 #[allow(clippy::too_many_arguments)]
-fn transport(x: f32, y: f32, k: f32, playing: bool, marks: &mut Vec<Mark>, hits: &mut Vec<Hit>, filled: InkRole, on: InkRole, ink: InkRole) {
+fn transport(w: &MediaWidget, x: f32, y: f32, k: f32, playing: bool, marks: &mut Vec<Mark>, hits: &mut Vec<Hit>, filled: InkRole, on: InkRole, ink: InkRole) {
     let b = BUTTON * k;
     for (i, (icon, verb)) in [("previous", "previous"), (if playing { "pause" } else { "play" }, "play-pause"), ("next", "next")].into_iter().enumerate() {
         let bx = x + i as f32 * (b + BUTTON_GAP * k);
         let main = i == 1;
-        marks.push(Mark::new(MarkKind::Disc { c: (bx + b / 2.0, y + b / 2.0), r: b / 2.0 }, if main { filled } else { ink }).dim(if main { 1.0 } else { TRACK_ALPHA / 2.0 }));
+        let shape = if main { play_shape(w, b) } else { Shape::Circle };
+        marks.push(Mark::new(MarkKind::Shaped { x: bx, y, w: b, h: b, shape, width: 0.0 }, if main { filled } else { ink }).dim(if main { 1.0 } else { TRACK_ALPHA / 2.0 }));
         marks.push(Mark::new(MarkKind::Icon { name: icon, x: bx + b * 0.28, y: y + b * 0.28, size: b * 0.44 }, if main { on } else { ink }));
         hits.push(Hit { rect: (bx, y, b, b), action: Action::Media(verb.into()) });
+    }
+}
+
+/// The play button's shape at `side` px.
+fn play_shape(w: &MediaWidget, side: f32) -> Shape {
+    match shape_of(w.button, &w.look, 1.0) {
+        Shape::Rect { .. } => Shape::Rect { radius: side * BUTTON_RADIUS },
+        Shape::Skew { degrees, .. } => Shape::Skew { degrees, radius: side * BUTTON_RADIUS / 2.0 },
+        Shape::Chamfer { .. } => Shape::Chamfer { cut: side * BUTTON_RADIUS },
+        shape => shape,
     }
 }
 
@@ -92,13 +112,32 @@ fn titles(m: &MediaInfo, w: &MediaWidget, ui_rtl: bool, x: f32, y: f32, width: f
 }
 
 /// A thin progress line, live (it moves each second while playing).
-fn progress(m: &MediaInfo, now: &DateTime<Local>, x: f32, y: f32, width: f32, k: f32, ink: InkRole, marks: &mut Vec<Mark>) {
+fn progress(w: &MediaWidget, m: &MediaInfo, now: &DateTime<Local>, x: f32, y: f32, width: f32, k: f32, ink: InkRole, marks: &mut Vec<Mark>) {
     if m.live {
         return;
     }
     let h = PROGRESS_H * k;
-    marks.push(Mark::new(MarkKind::Rect { x, y, w: width, h, radius: h / 2.0, width: 0.0 }, InkRole::Fg).dim(TRACK_ALPHA).live());
     let f = if m.length_ms > 0 { position_ms(m, now) as f32 / m.length_ms as f32 } else { 0.0 };
+    if w.wavy {
+        // The wave up to where it is, a stop at the end of what is left.
+        let (mid, amp) = (y + h / 2.0, h * WAVE_AMP);
+        let played = width * f.clamp(0.0, 1.0);
+        let left = (played + h * 2.0).min(width - h);
+        marks.push(Mark::new(MarkKind::Rect { x: x + left, y, w: width - left, h, radius: h / 2.0, width: 0.0 }, InkRole::Fg).dim(TRACK_ALPHA).live());
+        marks.push(Mark::new(MarkKind::Disc { c: (x + width - h / 2.0, mid), r: h / 2.0 }, ink).live());
+        if played > h {
+            let n = ((played / (WAVE_LEN * k) * WAVE_POINTS).ceil() as usize).max(2);
+            let pts = (0..=n).map(|i| {
+                let at = h / 2.0 + (played - h) * i as f32 / n as f32;
+                (x + at, mid + amp * (at / (WAVE_LEN * k) * TAU).sin())
+            });
+            marks.push(Mark::new(MarkKind::Polyline { pts: pts.collect(), width: h }, ink).live());
+        }
+        // The plane holds the whole line, wherever it is.
+        marks.push(Mark::new(MarkKind::Rect { x, y: mid - amp - h / 2.0, w: width, h: 2.0 * amp + h, radius: 0.0, width: 0.0 }, InkRole::Fg).dim(0.0).live());
+        return;
+    }
+    marks.push(Mark::new(MarkKind::Rect { x, y, w: width, h, radius: h / 2.0, width: 0.0 }, InkRole::Fg).dim(TRACK_ALPHA).live());
     if f > 0.0 {
         marks.push(Mark::new(MarkKind::Rect { x, y, w: (width * f.clamp(0.0, 1.0)).max(h), h, radius: h / 2.0, width: 0.0 }, ink).live());
     }
@@ -122,7 +161,7 @@ pub fn media(w: &MediaWidget, m: Option<&MediaInfo>, now: &DateTime<Local>, l: &
     let mut marks = Vec::new();
     let mut hits = Vec::new();
     // Where the record or the cover starts: it leads the row it is in.
-    let lead = if l.rtl && w.layout == MediaLayout::Vinyl { (TEXT_W + GAP) * k } else { 0.0 };
+    let lead = if l.rtl && matches!(w.layout, MediaLayout::Vinyl | MediaLayout::Card) { (TEXT_W + GAP) * k } else { 0.0 };
     match w.layout {
         MediaLayout::Vinyl => {
             let c = (lead + s / 2.0, s / 2.0);
@@ -147,11 +186,40 @@ pub fn media(w: &MediaWidget, m: Option<&MediaInfo>, now: &DateTime<Local>, l: &
             marks.push(Mark::new(MarkKind::Disc { c, r: s * SPINDLE }, InkRole::Rgb(rgb)).live());
             let tx = if l.rtl { 0.0 } else { s + GAP * k };
             let h = titles(m, w, l.rtl, tx, s * 0.2, TEXT_W * k, k, &mut marks, meas);
-            progress(m, now, tx, s * 0.2 + h + GAP * k / 2.0, TEXT_W * k, k, InkRole::Accent, &mut marks);
+            progress(w, m, now, tx, s * 0.2 + h + GAP * k / 2.0, TEXT_W * k, k, InkRole::Accent, &mut marks);
             if w.controls {
                 let buttons = (3.0 * BUTTON + 2.0 * BUTTON_GAP) * k;
-                transport(if l.rtl { TEXT_W * k - buttons } else { tx }, s * 0.2 + h + GAP * k, k, m.playing, &mut marks, &mut hits, InkRole::Accent, InkRole::OnAccent, InkRole::Fg);
+                transport(w, if l.rtl { TEXT_W * k - buttons } else { tx }, s * 0.2 + h + GAP * k, k, m.playing, &mut marks, &mut hits, InkRole::Accent, InkRole::OnAccent, InkRole::Fg);
             }
+        }
+        MediaLayout::Card => {
+            let shape = match shape_of(w.look.plate_shape, &w.look, k) {
+                Shape::Rect { .. } => Shape::Rect { radius: s * CARD_RADIUS },
+                shape => shape,
+            };
+            cover(m.art.as_ref(), lead, 0.0, s, shape, 0.0, &mut marks);
+            let (x, width) = (if l.rtl { 0.0 } else { s + GAP * k }, TEXT_W * k);
+            // The words, the line and the buttons, centred beside the cover.
+            let mut side = Vec::new();
+            let mut side_hits = Vec::new();
+            let mut y = titles(m, w, l.rtl, x, 0.0, width, k, &mut side, meas) + GAP * k;
+            progress(w, m, now, x, y, width, k, InkRole::Accent, &mut side);
+            y += PROGRESS_H * k;
+            if w.controls {
+                y += GAP * k;
+                let buttons = (3.0 * BUTTON + 2.0 * BUTTON_GAP) * k;
+                transport(w, if l.rtl { width - buttons } else { x }, y, k, m.playing, &mut side, &mut side_hits, InkRole::Accent, InkRole::OnAccent, InkRole::Fg);
+                y += BUTTON * k;
+            }
+            let down = ((s - y) / 2.0).max(0.0);
+            for mark in &mut side {
+                mark.shift(0.0, down);
+            }
+            for hit in &mut side_hits {
+                hit.rect.1 += down;
+            }
+            marks.append(&mut side);
+            hits.append(&mut side_hits);
         }
         MediaLayout::Device => {
             let (bw, bh) = (s, s * BODY_ASPECT);
@@ -180,7 +248,7 @@ pub fn media(w: &MediaWidget, m: Option<&MediaInfo>, now: &DateTime<Local>, l: &
             if w.controls {
                 let b = BUTTON * k;
                 let total = 3.0 * b + 2.0 * BUTTON_GAP * k;
-                transport((bw - total) / 2.0, ly + lh + (bh - ly - lh - b) / 2.0, k, m.playing, &mut marks, &mut hits, InkRole::Accent, InkRole::OnAccent, InkRole::OnPlate);
+                transport(w, (bw - total) / 2.0, ly + lh + (bh - ly - lh - b) / 2.0, k, m.playing, &mut marks, &mut hits, InkRole::Accent, InkRole::OnAccent, InkRole::OnPlate);
             }
         }
         MediaLayout::Shaped => {
@@ -190,10 +258,10 @@ pub fn media(w: &MediaWidget, m: Option<&MediaInfo>, now: &DateTime<Local>, l: &
             let shape = shape_of(pick, &w.look, k);
             cover(m.art.as_ref(), 0.0, 0.0, s, shape, 0.0, &mut marks);
             let h = titles(m, w, l.rtl, 0.0, s + GAP * k, s, k, &mut marks, meas);
-            progress(m, now, 0.0, s + GAP * k * 1.5 + h, s, k, InkRole::Accent, &mut marks);
+            progress(w, m, now, 0.0, s + GAP * k * 1.5 + h, s, k, InkRole::Accent, &mut marks);
             if w.controls {
                 let b = BUTTON * k;
-                transport((s - 3.0 * b - 2.0 * BUTTON_GAP * k) / 2.0, s + GAP * k * 2.0 + h, k, m.playing, &mut marks, &mut hits, InkRole::Accent, InkRole::OnAccent, InkRole::Fg);
+                transport(w, (s - 3.0 * b - 2.0 * BUTTON_GAP * k) / 2.0, s + GAP * k * 2.0 + h, k, m.playing, &mut marks, &mut hits, InkRole::Accent, InkRole::OnAccent, InkRole::Fg);
             }
         }
         MediaLayout::SidePill => {
@@ -222,7 +290,7 @@ pub fn media(w: &MediaWidget, m: Option<&MediaInfo>, now: &DateTime<Local>, l: &
                 cover(None, 0.0, 0.0, s, Shape::Circle, 0.0, &mut marks);
             }
             let h = titles(m, w, l.rtl, 0.0, s + GAP * k, s.max(TEXT_W * k), k, &mut marks, meas);
-            progress(m, now, 0.0, s + GAP * k * 1.5 + h, s, k, InkRole::Accent, &mut marks);
+            progress(w, m, now, 0.0, s + GAP * k * 1.5 + h, s, k, InkRole::Accent, &mut marks);
         }
         MediaLayout::Lyrics => lyrics(w, m, now, l, k, &mut marks, meas),
     }
@@ -318,7 +386,7 @@ mod tests {
         let pic = Picture { key: 3, pixmap: std::sync::Arc::new(tiny_skia::Pixmap::new(16, 16).unwrap()) };
         let m = MediaInfo { title: "Corniche".into(), artist: "Demo".into(), playing: true, position_ms: 10_000, at_ms: now.timestamp_millis() - 2_000, rate: 1.0, length_ms: 60_000, live: false, art: Some(pic), lyrics: vec![(0, "one".into()), (11_000, "two".into()), (20_000, "three".into())], lyrics_loading: false };
         assert_eq!(position_ms(&m, &now), 12_000);
-        for layout in [MediaLayout::Vinyl, MediaLayout::Device, MediaLayout::Shaped, MediaLayout::SidePill, MediaLayout::Halftone, MediaLayout::Lyrics] {
+        for layout in [MediaLayout::Vinyl, MediaLayout::Device, MediaLayout::Shaped, MediaLayout::SidePill, MediaLayout::Halftone, MediaLayout::Lyrics, MediaLayout::Card] {
             for dither in [false, true] {
                 let c = media(&MediaWidget { layout, dither, ..Default::default() }, Some(&m), &now, &l, 1.0, &mut Fixed);
                 assert!(c.size.0 > 50.0 && c.size.1 > 50.0, "{layout:?}: {:?}", c.size);

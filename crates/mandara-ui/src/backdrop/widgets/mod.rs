@@ -37,6 +37,7 @@ pub mod layout;
 pub mod lingo;
 pub mod media_view;
 pub mod monitor_more;
+mod monitor_pills;
 mod glide;
 mod ornaments;
 pub mod passive;
@@ -1821,6 +1822,8 @@ fn content(
                 MonitorStyle::Meters => (monitor_more::meters(mw, &lines, k, rtl, m), 0.0),
                 MonitorStyle::Bars => (monitor_more::bars(mw, &lines, k, rtl, m), 0.0),
                 MonitorStyle::Thermals => (monitor_more::thermals(mw, &lines, k, rtl, m), 0.0),
+                MonitorStyle::Pills => (monitor_pills::pills(mw, &lines, k, rtl, m), 0.0),
+                MonitorStyle::Headline => (monitor_pills::headline(mw, &lines, k, rtl, m), 0.0),
             }
         }
         WidgetKind::Decoration(d) => {
@@ -1850,6 +1853,7 @@ fn content(
                         ww, &s, &text, k, align, m,
                     ))
                 }
+                WeatherLayout::Shapes => Composition::of(weather_more::shapes_layout(ww, &s, &l, scene.units, k, align, m)),
                 WeatherLayout::Disc => Composition::of(weather_more::disc_layout(
                     ww,
                     &s,

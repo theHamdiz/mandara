@@ -4,7 +4,7 @@
 //! desktop draws.
 
 use crate::desktop::DesignLanguage;
-use crate::desktop_widgets::{Chrome, ClockFace, DesktopWidget, Effect, HandStyle, Look, Plate, PlateShape, ShadowKind, Tone, WidgetKind};
+use crate::desktop_widgets::{Chrome, ClockFace, DesktopWidget, Effect, HandStyle, Look, MonitorStyle, Plate, PlateShape, ProgressStyle, ShadowKind, TimerStyle, Tone, WidgetKind};
 
 /// The plate of a widget that had none: its corners and padding, reference px.
 const RADIUS: f32 = 28.0;
@@ -55,22 +55,47 @@ impl WidgetKind {
 
 impl WidgetKind {
     /// Material's own shapes, where a widget has the plain ones: a dial is a
-    /// filled cookie and rings are waves.
+    /// filled cookie, rings are waves, stacked digits take turns in two
+    /// colours and a list of readings is one of pills.
     fn in_material(&mut self) {
+        // (A circle is the plain shape of a mark.)
+        let cookie = |shape: &mut PlateShape| {
+            if *shape == PlateShape::Circle {
+                *shape = PlateShape::Cookie;
+            }
+        };
         match self {
             Self::Clock(clock) if clock.face == ClockFace::Analog => {
                 let dial = &mut clock.analog;
                 dial.dial_fill = true;
-                if dial.dial == PlateShape::Circle {
-                    dial.dial = PlateShape::Cookie;
-                }
+                cookie(&mut dial.dial);
                 if dial.hour_hand == HandStyle::Classic {
                     dial.hour_hand = HandStyle::Fill;
                 }
             }
-            Self::Monitor(monitor) => monitor.wavy = true,
+            Self::Clock(clock) => clock.face_options.two_tone = true,
+            Self::Monitor(monitor) => {
+                monitor.wavy = true;
+                if monitor.style == MonitorStyle::Column {
+                    monitor.style = MonitorStyle::Pills;
+                }
+            }
+            Self::Weather(weather) => weather.badge = true,
+            Self::Media(media) => {
+                media.wavy = true;
+                cookie(&mut media.button);
+            }
+            Self::Progress(progress) if progress.style == ProgressStyle::Ring => progress.style = ProgressStyle::WavyRing,
+            Self::Pomodoro(timer) if timer.style == TimerStyle::Ring => timer.style = TimerStyle::Wave,
+            Self::Date(date) => cookie(&mut date.marker),
+            Self::Profile(profile) => cookie(&mut profile.avatar),
             _ => {}
         }
+    }
+
+    /// Whether each of its parts has a solid ground of its own.
+    fn is_tiles(&self) -> bool {
+        matches!(self, Self::Monitor(monitor) if monitor.style == MonitorStyle::Pills)
     }
 }
 
@@ -121,7 +146,7 @@ impl DesktopWidget {
         if language == DesignLanguage::Material {
             self.kind.in_material();
         }
-        let card = self.kind.is_card();
+        let card = self.kind.is_card() && !(plate == Plate::Solid && self.kind.is_tiles());
         if let Some(look) = self.kind.look_mut()
             && look.chrome == Chrome::None
             && (card || look.plate != Plate::None)
@@ -183,6 +208,23 @@ mod tests {
         let dial = widget(WidgetKind::Clock(ClockWidget { face: ClockFace::Analog, ..ClockWidget::default() })).in_language(DesignLanguage::Material);
         let WidgetKind::Clock(clock) = &dial.kind else { panic!("still a clock") };
         assert_eq!((clock.analog.dial, clock.analog.dial_fill, clock.look.plate), (PlateShape::Cookie, true, Plate::None));
+    }
+
+    #[test]
+    fn material_has_its_own_shape_for_every_plain_one() {
+        use crate::desktop_widgets::{DateWidget, MediaWidget, MonitorWidget, ProgressWidget};
+        let drawn = |kind| widget(kind).in_language(DesignLanguage::Material);
+        // Readings are pills that stand free, each on a ground of its own.
+        let pills = drawn(WidgetKind::Monitor(MonitorWidget::default()));
+        assert!(matches!(&pills.kind, WidgetKind::Monitor(m) if m.style == MonitorStyle::Pills && m.wavy && m.look.plate == Plate::None));
+        // Another style stays as it was chosen, on a plate.
+        let meters = drawn(WidgetKind::Monitor(MonitorWidget { style: MonitorStyle::Meters, ..MonitorWidget::default() }));
+        assert!(matches!(&meters.kind, WidgetKind::Monitor(m) if m.style == MonitorStyle::Meters && m.look.plate == Plate::Solid));
+        assert!(matches!(drawn(WidgetKind::Clock(ClockWidget::default())).kind, WidgetKind::Clock(c) if c.face_options.two_tone));
+        assert!(matches!(drawn(WidgetKind::Media(MediaWidget::default())).kind, WidgetKind::Media(m) if m.wavy && m.button == PlateShape::Cookie));
+        assert!(matches!(drawn(WidgetKind::Progress(ProgressWidget::default())).kind, WidgetKind::Progress(p) if p.style != ProgressStyle::Ring));
+        // A shape you chose stays yours.
+        assert!(matches!(drawn(WidgetKind::Date(DateWidget { marker: PlateShape::Squircle, ..DateWidget::default() })).kind, WidgetKind::Date(d) if d.marker == PlateShape::Squircle));
     }
 
     #[test]

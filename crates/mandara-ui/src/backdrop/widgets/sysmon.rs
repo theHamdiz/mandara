@@ -260,6 +260,34 @@ impl Sampler {
         Self { gpu_read: GpuRead::Peek, ..Self::new() }
     }
 
+    /// Readings of a made-up computer (pictures of a monitor to choose from).
+    pub fn pictured() -> Self {
+        const GIB: u64 = 1 << 30;
+        const MIB: f64 = (1u64 << 20) as f64;
+        let mut s = Self { samples: 2, ..Self::preview() };
+        s.reading = Reading {
+            cpu: Some(0.37),
+            memory: Some((11 * GIB, 32 * GIB)),
+            swap: Some((GIB, 8 * GIB)),
+            disk: Some((412 * GIB, 930 * GIB)),
+            cpu_temp: Some(52.0),
+            gpus: vec![GpuReading { load: Some(0.24), vram: Some((3 * GIB, 12 * GIB)), shared: Some((GIB, 16 * GIB)), temp: Some(47.0), power_w: Some(38.0) }],
+            gpus_probed: true,
+            fan_rpm: Some(1180),
+            battery: Some(0.82),
+            down: Some(4.2 * MIB),
+            up: Some(0.6 * MIB),
+        };
+        for i in 0..HISTORY {
+            // Two slow waves over each other: a history that reads as one.
+            let (a, b) = ((i as f32 * 0.21).sin(), (i as f32 * 0.57).sin());
+            s.cpu_history.push(0.42 + 0.2 * a + 0.12 * b);
+            s.down_history.push(0.5 + 0.3 * b + 0.15 * a);
+            s.up_history.push(0.22 + 0.1 * a);
+        }
+        s
+    }
+
     /// A sampler for a one-off render on a worker thread, which waits for
     /// the GPU reading (the shared one when it is fresh).
     pub fn waiting() -> Self {

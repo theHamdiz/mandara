@@ -847,6 +847,8 @@ pub struct WeatherWidget {
     /// Disc layout: its diameter and a dotted ring round it.
     pub disc: f32,
     pub dotted_ring: bool,
+    /// Large and one-line layouts: the icon on a shape filled with the accent.
+    pub badge: bool,
     /// Hourly layout: hours shown and the area under the curve.
     pub hours: u32,
     pub fill: bool,
@@ -876,6 +878,8 @@ pub enum WeatherLayout {
     Thermometer,
     /// A petal dial showing measured relative humidity.
     HumidityRose,
+    /// The temperature on a big shape, today's low on a small one over it.
+    Shapes,
 }
 
 impl Default for WeatherWidget {
@@ -888,6 +892,7 @@ impl Default for WeatherWidget {
             sentences: Vec::new(),
             disc: crate::widget_kinds::ranges::DISC_DEFAULT_PX,
             dotted_ring: true,
+            badge: false,
             hours: crate::widget_kinds::ranges::HOURS_DEFAULT,
             fill: true,
             look: Look::default(),
@@ -1667,6 +1672,8 @@ pub struct FaceOptions {
     pub labels: bool,
     /// Template face: the first line beside the others, a rule between.
     pub divider: bool,
+    /// Hours over minutes: the digits in two colours by turns.
+    pub two_tone: bool,
 }
 
 impl Default for FaceOptions {
@@ -1684,6 +1691,7 @@ impl Default for FaceOptions {
             numerals: ranges::NUMERALS_DEFAULT,
             labels: true,
             divider: false,
+            two_tone: false,
         }
     }
 }
@@ -1972,6 +1980,10 @@ pub enum MonitorStyle {
     Bars,
     /// Arc gauges with ticks for the temperatures and the fan.
     Thermals,
+    /// A pill for each reading, filled as far as it goes.
+    Pills,
+    /// The first reading in huge numerals, the others under it.
+    Headline,
 }
 
 impl Default for MonitorWidget {

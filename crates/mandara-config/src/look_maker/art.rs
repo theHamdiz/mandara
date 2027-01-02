@@ -1018,6 +1018,7 @@ fn dress_clock(clock: &mut ClockWidget, d: &Voice, seed: u64) {
     options.square_dots = d.corners == Corners::Sharp;
     options.week_strip = dice.chance(0.5);
     options.moon = dice.chance(0.4);
+    options.two_tone = Dice::new(seed, "two tones").chance(if d.corners == Corners::Round { 0.6 } else { 0.25 });
 }
 
 /// The monitor in the direction's own instruments.
@@ -1025,11 +1026,14 @@ fn dress_monitor(monitor: &mut MonitorWidget, d: &Voice, seed: u64) {
     use MonitorStyle as M;
     let mut dice = Dice::new(seed, "monitor parts");
     monitor.style = dice.pick(match d.corners {
-        Corners::Round => &[M::Gauges, M::Gauges, M::Bars][..],
-        Corners::Soft => &[M::Column, M::Gauges, M::Bars],
-        Corners::Sharp => &[M::Column, M::Meters, M::Bars],
+        Corners::Round => &[M::Gauges, M::Pills, M::Pills, M::Headline, M::Bars][..],
+        Corners::Soft => &[M::Column, M::Gauges, M::Pills, M::Headline, M::Bars],
+        Corners::Sharp => &[M::Column, M::Meters, M::Headline, M::Bars],
     });
-    if monitor.style != M::Column {
+    if monitor.style == M::Pills {
+        // Two of them in every row.
+        monitor.rows = vec![MonitorRow::Cpu, MonitorRow::CpuGraph, MonitorRow::Memory, MonitorRow::CpuTemp, MonitorRow::Disk, MonitorRow::Battery];
+    } else if monitor.style != M::Column {
         // Few enough that the column leaves room for a card under it.
         monitor.rows = vec![MonitorRow::Cpu, MonitorRow::Memory, MonitorRow::Disk];
     }
