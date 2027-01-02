@@ -30,6 +30,7 @@ use mandara_core::{SurfaceRole, ToGpui as _};
 use mandara_i18n::{t, tf};
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::components::glass::Lit as _;
 use crate::glass::ReadOn as _;
 use crate::glass::Bodied as _;
 use super::drop_zone;
@@ -1548,6 +1549,7 @@ fn confirm_close(shelf: u64, count: usize, p: &MandaraPalette) -> impl IntoEleme
             .text_size(px(text::body_s()))
             .font_weight(FontWeight::MEDIUM)
             .hover(|s| s.opacity(0.9))
+            .lit_button(DIALOG_BUTTON_H)
             .child(label)
             .on_click(move |_, _, cx| on_click(cx))
     };

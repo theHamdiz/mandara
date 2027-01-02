@@ -64,6 +64,7 @@ use super::panel_fx::{
     header_h, History, LINK_H_PX, LINK_HOVER_ALPHA, LINK_PAD_X_PX, PERCENT_STEP, PanelShape, section_h_px, SMALL_ICON_PX, ViewSet, chip,
     glass_card, header, meter, partner, percent_text, readable, section, sparkline,
 };
+use crate::components::glass::Lit as _;
 use crate::bidi::Bidi as _;
 use crate::style::DisplayText as _;
 use crate::fonts::{fonts, tabular_nums};
@@ -1314,6 +1315,7 @@ fn link(id: &'static str, palette: &MandaraPalette) -> gpui::Stateful<gpui::Div>
         .font_weight(FontWeight::MEDIUM)
         .text_color(fg.hsla())
         .hover(move |s| s.bg(hover.hsla()))
+        .lit_button(LINK_H_PX)
 }
 
 /// The "+3 more" / "Show less" link beside the temperatures label.

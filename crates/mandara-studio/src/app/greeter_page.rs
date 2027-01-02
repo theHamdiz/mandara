@@ -20,6 +20,7 @@
 //! Strings go through the greeter's catalog (`tl`), which falls back to the
 //! shell's shared catalogs — the same language as the rest of Studio.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::style::ClipRounded as _;
 use std::cell::RefCell;
@@ -689,6 +690,7 @@ impl GreeterPage {
                             .items_center()
                             .justify_center()
                             .hover(|s| s.bg(p.surface_container.hsla()))
+                            .lit_button(DIM_26_PX)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.edit(cx, |c| {
@@ -709,6 +711,7 @@ impl GreeterPage {
                             .items_center()
                             .justify_center()
                             .hover(|s| s.bg(p.surface_container.hsla()))
+                            .lit_button(DIM_26_PX)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.edit(cx, |c| c.placement_mut(e).z += 1);
@@ -724,6 +727,7 @@ impl GreeterPage {
                             .items_center()
                             .justify_center()
                             .hover(|s| s.bg(p.surface_container.hsla()))
+                            .lit_button(DIM_26_PX)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 this.edit(cx, |c| c.placement_mut(e).z -= 1);
@@ -1237,6 +1241,7 @@ impl Render for GreeterPage {
                 .text_size(px(TEXT_12_PX))
                 .when(on, |el| el.bg(p.primary.with_alpha(ALPHA_16).hsla()).text_color(p.primary.hsla()))
                 .when(!on, |el| el.bg(p.surface_container.hsla()).hover(|s| s.bg(p.surface_container_high.hsla())))
+                .lit_button(DIM_28_PX)
                 .child(icon(ic, ICON_13_PX, if on { p.primary } else { p.on_surface_variant }))
                 .child(label)
         };

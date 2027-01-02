@@ -21,6 +21,7 @@
 //! are asked for only while a preview plays, and everything read from disk
 //! goes when you leave the tab.
 
+use mandara_ui::components::glass::Lit as _;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -722,7 +723,7 @@ impl StudioView {
                     .row()
                     .items_center()
                     .justify_center()
-                    .when(!silent, |el| el.cursor_pointer().hover(|s| s.bg(p.primary.with_alpha(ALPHA_14).hsla())))
+                    .when(!silent, |el| el.cursor_pointer().hover(|s| s.bg(p.primary.with_alpha(ALPHA_14).hsla())).lit_button(DIM_30_PX))
                     .when(silent, |el| el.opacity(ALPHA_35))
                     .tooltip(tip(t("Play"), p))
                     .child(icon(if is_waiting { "waves" } else { "play" }, ICON_13_PX, p.primary))
@@ -965,6 +966,7 @@ impl StudioView {
                     .justify_center()
                     .cursor_pointer()
                     .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+                    .lit_button(DIM_34_PX)
                     .tooltip(tip(theme.homepage, p))
                     .child(icon("external", ICON_14_PX, p.on_surface_variant))
                     .on_click(move |_: &ClickEvent, _, _| super::open_link(theme.homepage)),

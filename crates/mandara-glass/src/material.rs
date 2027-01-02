@@ -50,6 +50,8 @@ const SHADE: f32 = 0.75;
 /// The share of its light and shade that glass at rest shows: an edge you
 /// feel more than see. Lifted glass catches all of it.
 const REST: f32 = 0.45;
+/// The frost of glass lying over writing: what is under it can't be read.
+const FLOAT_BLUR_PX: f32 = 9.0;
 /// A little more colour than what is under it has, as real glass shows.
 const VIBRANCY: f32 = 0.12;
 /// The whitest milk.
@@ -80,6 +82,8 @@ pub(crate) enum Optics {
     Light(f32),
     /// Bends and, if the material is, frosted.
     Bends,
+    /// The same, frosted enough to lie over writing.
+    Floats,
     /// Clear, `lift` of the way off the surface: bends and magnifies.
     Lifted(f32),
 }
@@ -93,6 +97,7 @@ impl Optics {
         match self {
             Optics::Light(share) => LensOptics { light: m.light * REST * share, shade: SHADE * REST * share, ..plain },
             Optics::Bends => LensOptics { bend: px(bend), blur: px(m.blur * BLUR_PX), dispersion: m.dispersion * DISPERSION, band: GlassBand { colour: 1.0 + VIBRANCY, ..GlassBand::CLEAR }, ..plain },
+            Optics::Floats => LensOptics { blur: px(FLOAT_BLUR_PX), light: m.light * REST, shade: SHADE * REST, ..Optics::Bends.of(side) },
             Optics::Lifted(lift) => LensOptics {
                 bend: px(bend * lift),
                 dispersion: m.dispersion * DISPERSION * lift,
@@ -187,6 +192,7 @@ mod tests {
         let clear = pane_style(34.0, 0.0, GlassBand::CLEAR, 0.5);
         assert_eq!((clear.bend, clear.light, clear.haze), (px(0.0), 0.0, 1.0));
         set_material(Material { blur: 0.0, ..Material::DEFAULT });
+        assert_eq!((Optics::Bends.of(30.0).blur, Optics::Floats.of(30.0).blur), (px(0.0), px(FLOAT_BLUR_PX)), "what lies over writing always hides it");
         let clear = pane_style(34.0, 0.0, GlassBand::CLEAR, 0.5);
         assert_eq!((clear.haze, clear.levels[0]), (0.0, 0.0), "the picture as it is");
         set_material(Material::DEFAULT);

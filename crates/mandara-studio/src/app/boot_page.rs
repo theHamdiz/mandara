@@ -21,6 +21,7 @@
 //! them, and drops everything when you leave the page. Without the
 //! companion the page offers to install it.
 
+use mandara_ui::components::glass::Lit as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -927,6 +928,7 @@ impl StudioView {
                 .font_weight(FontWeight::MEDIUM)
                 .when(on, |el| el.bg(mandara_core::oklab_gradient(HORIZONTAL_DEG, p.accent_gradient_start, p.accent_gradient_end)).text_color(p.on_primary.hsla()))
                 .when(!on, |el| el.bg(p.surface_container.hsla()).hover(|h| h.bg(p.surface_container_high.hsla())))
+                .lit_button(DIM_36_PX)
                 .child(icon(glyph, ICON_14_PX, if on { p.on_primary } else { p.on_surface_variant }))
                 .child(label)
                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
@@ -1010,6 +1012,7 @@ impl StudioView {
             .justify_center()
             .cursor_pointer()
             .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+            .lit_button(DIM_34_PX)
             .tooltip(tip(t("Look again"), p))
             .child(icon("refresh", ICON_14_PX, p.on_surface_variant))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.boot_detect(cx)));
@@ -1307,6 +1310,7 @@ impl StudioView {
             .justify_center()
             .cursor_pointer()
             .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+            .lit_button(DIM_34_PX)
             .tooltip(tip(theme.homepage, p))
             .child(icon("external", ICON_14_PX, p.on_surface_variant))
             .on_click(move |_: &ClickEvent, _, _| super::open_link(theme.homepage));

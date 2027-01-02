@@ -6,6 +6,7 @@
 //! The drawing and the lists are the same items: both can be dragged, dropped
 //! on and clicked, and every edit writes the config, so the live bar follows.
 
+use mandara_ui::components::glass::Lit as _;
 use std::rc::Rc;
 
 use gpui::{
@@ -155,6 +156,7 @@ fn tool(id: &'static str, glyph: &'static str, label: &'static str, p: &MandaraP
         .aria_label(t(label))
         .tooltip(tip(t(label), p))
         .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+        .lit_button(TOOL_PX)
         .child(icon(glyph, ICON_15_PX, p.on_surface_variant))
 }
 
@@ -211,6 +213,7 @@ impl StudioView {
                     .aria_label(name.clone())
                     .when(on, |el| el.bg(p.primary.with_alpha(ALPHA_14).hsla()))
                     .when(!on, |el| el.hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla())))
+                    .lit_button(CHIP_H_PX)
                     .child(edge_glyph(bar.position, ink))
                     .child(
                         div()
@@ -466,6 +469,7 @@ impl StudioView {
                     .tooltip(tip(tr(edge.display_name()), p))
                     .when(on, |el| el.bg(p.primary.hsla()))
                     .when(!on, |el| el.hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())))
+                    .lit_button(DIM_28_PX)
                     .child(edge_glyph(edge, if on { p.on_primary } else { p.on_surface_variant }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if let (Some(setting), Ok(value)) = (registry::by_path("/bar/position"), serde_json::to_value(edge)) {

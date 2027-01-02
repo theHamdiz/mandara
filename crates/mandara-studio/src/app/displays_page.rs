@@ -10,6 +10,7 @@
 //! (the countdown thread lives here too); night-light state is the
 //! shell's, read with `mandara msg nightlight status`.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::bidi::Bidi as _;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -312,6 +313,7 @@ fn profile_action(id: impl Into<gpui::ElementId>, glyph: &'static str, hint: &'s
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(hover.hsla()))
+        .lit_button(DIM_34_PX)
         .tooltip(tip(hint, p))
         .child(icon(glyph, ICON_14_PX, p.on_surface_variant))
 }

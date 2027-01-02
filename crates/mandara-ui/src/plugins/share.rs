@@ -57,6 +57,7 @@ use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, header_h, SMALL_ICON_PX, ViewSet, WASH_FAINT, WASH_SOFT, alpha, dot_ring, empty_state, glass_card, header, icon_chip, partner, pill_button,
     readable, redraw_in, wash,
 };
+use crate::components::glass::Lit as _;
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::{breathing_icon, icon};
@@ -470,6 +471,7 @@ fn url_row(url: &str, palette: &MandaraPalette, cx: &App) -> AnyElement {
         .rounded(px(crate::style::radius(URL_RADIUS_PX)))
         .bg(wash(WASH_FAINT, palette).hsla())
         .hover(move |s| s.bg(hover.hsla()))
+        .lit_button(URL_H)
         .cursor_pointer()
         .ltr_row()
         .items_center()

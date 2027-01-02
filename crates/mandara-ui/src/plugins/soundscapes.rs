@@ -47,6 +47,7 @@ use super::panel_fx::{
     readable, redraw_in, section,
 };
 use super::visualizer::live_glow;
+use crate::components::glass::Lit as _;
 use crate::components::notice::{Level, height, notice};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -429,6 +430,7 @@ fn presets(current: Option<&'static str>, palette: &MandaraPalette) -> AnyElemen
                 .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                 .when(active, |el| el.bg(accent.with_alpha(alpha(PRESET_ACTIVE, palette)).hsla()).text_color(accent.hsla()))
                 .when(!active, |el| el.bg(palette.on_surface.with_alpha(PRESET_IDLE_ALPHA).hsla()).text_color(palette.on_surface_variant.hsla()).hover(move |s| s.bg(hover.hsla())))
+                .lit_button(PRESET_H)
                 .child(div().min_w(px(0.0)).truncate().child(crate::bidi::paragraph(tr(p.label))))
                 .on_click(move |_, _, cx| {
                     if let Some(p) = ss::preset(key) {

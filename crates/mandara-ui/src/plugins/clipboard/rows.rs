@@ -21,6 +21,7 @@ use mandara_services::clipboard::{ClipClass, ClipCollection, ClipContent, ClipEn
 use mandara_theme::{Color, MandaraPalette};
 
 use super::tint::{self, Tok};
+use crate::components::glass::Lit as _;
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{icon_button, text, tokens};
@@ -609,10 +610,10 @@ pub fn entry_row(e: &ClipEntry, rcx: &RowCx, palette: &MandaraPalette, actions: 
         .row()
         .items_center()
         .gap(px(ACTIONS_GAP_PX))
-        .p(px(ACTIONS_PAD_PX))
-        .rounded_full()
-        .bg(crate::glass::opaque(palette.surface_container_high, palette).hsla())
-        .shadow(vec![crate::plugins::panel_fx::glow(palette.surface_dim.with_alpha(ACTIONS_SHADOW_ALPHA), ACTIONS_SHADOW_BLUR_PX, 0.0, 2.0)]);
+        .p(px(ACTIONS_PAD_PX));
+    let actions_pill = crate::components::glass::plate(actions_pill, palette.surface_container_high, ROW_BUTTON_PX / 2.0 + ACTIONS_PAD_PX, palette, || {
+        vec![crate::plugins::panel_fx::glow(palette.surface_dim.with_alpha(ACTIONS_SHADOW_ALPHA), ACTIONS_SHADOW_BLUR_PX, 0.0, 2.0)]
+    });
     let actions_pill = actions_pill
         .when(is_image && rcx.can_edit, |el| {
             el.child(icon_button(("clip-edit", i), "crop", ROW_BUTTON_PX, quiet, None, move |_, cx| {
@@ -700,6 +701,7 @@ pub fn picker(e: &ClipEntry, collections: &[ClipCollection], palette: &MandaraPa
             .font_weight(if member { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .bg(if member { tint.with_alpha(PICKER_ACTIVE_ALPHA).hsla() } else { palette.on_surface.with_alpha(PICKER_IDLE_ALPHA).hsla() })
             .hover(move |s| s.bg(tint.with_alpha(PICKER_ACTIVE_ALPHA).hsla()))
+            .lit_button(PICKER_CHIP_H_PX)
             .child(if member { icon("check", PICKER_ICON_PX, tint).into_any_element() } else { div().size(px(PICKER_DOT_PX)).rounded_full().bg(tint.hsla()).into_any_element() })
             .child(c.name.clone())
             .on_click(move |_, _, cx| toggle(id, !member, cx))
@@ -719,6 +721,7 @@ pub fn picker(e: &ClipEntry, collections: &[ClipCollection], palette: &MandaraPa
         .text_color(palette.on_surface_variant.hsla())
         .bg(palette.on_surface.with_alpha(PICKER_IDLE_ALPHA).hsla())
         .hover(|s| s.bg(wash(WASH_SOFT, palette).hsla()))
+        .lit_button(PICKER_CHIP_H_PX)
         .child(icon("plus", PICKER_ICON_PX, palette.on_surface_variant))
         .child(t("New collection"))
         .on_click(move |_, window, cx| on_new(window, cx));

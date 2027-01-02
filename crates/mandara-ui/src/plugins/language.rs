@@ -35,6 +35,7 @@ use mandara_theme::MandaraPalette;
 use serde_json::json;
 
 use super::{domain_view, model_view};
+use crate::components::glass::Lit as _;
 use crate::bidi::Bidi as _;
 use crate::hub::Domains;
 use crate::progress_fill as fill;
@@ -349,6 +350,7 @@ pub fn register(r: &mut PluginRegistry) {
                                     .text_size(px(text::body_s()))
                                     .font_weight(FontWeight::MEDIUM)
                                     .hover(|s| s.bg(palette.primary.with_alpha(SELECTED_ALPHA).hsla()))
+                                    .lit_button(KB_BUTTON_H_PX)
                                     .child(t("Switch"))
                                     .on_click(|_, _, cx| {
                                         if let Some(b) = hub(cx).read(cx).compositor.clone() {
