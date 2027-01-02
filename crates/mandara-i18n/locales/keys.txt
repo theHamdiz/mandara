@@ -2648,6 +2648,7 @@ Draw the wallpaper's foreground subject over the clock (with the Fill mode)
 Drawing
 Drawing order
 Drawing vs filling
+Drawn shapes
 Draws the cursor in software: fixes an invisible or flickering cursor on some GPUs (Hyprland, Umbriel)
 Draws the wallpaper's subject over the desktop clock and widgets: hand-tuned, or with a small depth model downloaded on demand
 Drift in on a slant
@@ -6468,7 +6469,6 @@ Order
 Order inside each list (open tasks stay above done ones)
 Order of results without a search
 Organic warp
-Ornaments
 Other
 Other items
 Other settings
@@ -10757,6 +10757,7 @@ What opens when you right-click the bar between and around its items
 What plays: station, title, format, buffer, volume
 What pressing Esc during snipping does
 What scripts can show
+What should it bring?
 What should it show?
 What should your desktop show?
 What the Overview hot corner and compositor overview toggle open. Workspace modes need MangoWM 0.19+
@@ -10834,10 +10835,11 @@ Which art style do you like?
 Which bootloader and splash this machine uses, where their files are, and the backups Boot look kept
 Which colors do you like?
 Which container engine the panel talks to
+Which corners do you like?
+Which design language?
 Which edge it lives on; the power dock takes the other. Auto follows the locale (right for Arabic)
 Which lines are drawn first
 Which servers listen on which ports, who can reach them, and a quick way to end them
-Which shapes do you like?
 Which units the panel shows when it opens
 Which windows
 While a fullscreen app is focused
@@ -11055,6 +11057,8 @@ Your apps in a Launchpad-style grid, on the right of the dock; drop an app on it
 Your avatar above the password field
 Your backup archive
 Your backups will appear here
+Your bars and widgets stay
+Your bars stay
 Your best time yet
 Your bind wins; Mandara leaves this chord out of its drop-in
 Your bookmarked ayahs, newest first
@@ -11167,6 +11171,7 @@ Your version of scroll can't blur behind windows. A newer one can.
 Your wallpaper, an image of your choice or a solid color
 Your wallpaper, frosted, behind the regular sidebars; lower the opacity to see it
 Your web browser
+Your widgets stay
 Your words in the field (optional)
 Your workflows: name, keyword and steps
 Yours

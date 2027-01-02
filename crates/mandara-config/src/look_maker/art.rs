@@ -11,11 +11,12 @@
 //! The widgets come out as an ordinary list ([`desktop`]) and the rest as
 //! ordinary settings ([`finish`]): a saved one holds nothing special.
 
-use super::{Arranged, Bar, Corners, Desk, Dice, Mood, Placed, Wishes};
+use super::voice::Voice;
+use super::{Arranged, Bar, Corners, Desk, Dice, Mood, Placed, Wishes, rounded};
 use crate::bar_styles::BarStyle as S;
 use crate::alerts::{NotificationDesign, OsdDesign};
 use crate::components::{BadgeShape, ComponentPreset as P, ListDesign, PressFeedback, TileDesign};
-use crate::desktop::{DesignLanguage, GlassStyle, InkStyle, LockAvatarShape, LockClockColor, LockClockStyle, LockFieldStyle, SurfaceTexture};
+use crate::desktop::{DesignLanguage, InkStyle, LockAvatarShape, LockClockColor, LockClockStyle, LockFieldStyle, SurfaceTexture};
 use crate::desktop_cards as cards;
 use crate::desktop_widgets::{
     Align, Anchor, Chrome, ClockFace, ClockWidget, DateLayout, DateStyle, DateWidget, DecorShape, Decoration, Depth, DesktopWidget, DialMarks, Effect, HandStyle, Look, MonitorRow,
@@ -124,6 +125,7 @@ pub(super) enum Matter {
 }
 
 /// One direction: everything in it goes together.
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub(super) struct Direction {
     pub art: Art,
     pub moods: &'static [Mood],
@@ -672,7 +674,9 @@ const MIDDLE: f32 = 0.52;
 /// Diameters of a round ornament.
 const HALO: (f32, f32) = (600.0, 780.0);
 /// The smallest a clock gets to fit one.
-const LEAST_CLOCK_SCALE: f32 = 0.6;
+const LEAST_CLOCK_SCALE: f32 = 0.75;
+/// Air between a clock and the landscape under it (reference px).
+const ABOVE_GROUND: f32 = 28.0;
 /// Wider than this (reference px), a clock in the middle takes no plate.
 const WIDE_CLOCK: f32 = 450.0;
 /// Inset from the display's edges (fractions of the display).
@@ -692,22 +696,24 @@ impl Scene {
 
 /// The scene behind `desk`, if one of the direction's fits it. `at`: where
 /// everything goes while nothing is framed in the middle.
-pub(super) fn draw_scene(seed: u64, art: Art, desk: &Desk, at: &Arranged, placed: Placed, w: &Wishes) -> Option<Scene> {
+pub(super) fn draw_scene(seed: u64, v: &Voice, desk: &Desk, at: &Arranged, placed: Placed, w: &Wishes) -> Option<Scene> {
     if w.own.ornament == Some(false) || w.amount == Some(super::Amount::Nothing) {
         return None;
     }
     let mut dice = Dice::new(seed, "scene");
-    let scenes = art.direction().scenes;
+    let scenes = v.scenes;
+    // On a plate of its language a clock would cover what frames it.
+    let framed = |face| v.language == DesignLanguage::Mandara || !crate::widget_language::stands_on_a_card(face);
     let first = (dice.next() % scenes.len() as u64) as usize;
     let held = Held::by([at.clock, at.monitor, at.calendar, at.music], desk.visualizer);
     let sided = matches!(desk.clock, Some(F::DayNumeral | F::DayBlock));
     (0..scenes.len()).map(|i| scenes[(first + i) % scenes.len()]).find(|scene| {
         let low = placed.bar_at_bottom();
         match scene {
-            Halo(..) => desk.clock.is_some_and(|f| MIDDLE * HALO.1 / 2.0 / reach(f) >= LEAST_CLOCK_SCALE),
+            Halo(..) => desk.clock.is_some_and(|f| framed(f) && MIDDLE * HALO.1 / 2.0 / reach(f) >= LEAST_CLOCK_SCALE),
             // It listens to music, so only where a visualizer may be.
-            Pulse => desk.clock.is_some_and(|f| reach(f) < 280.0) && desk.visualizer == LookVisualizer::None && w.own.visualizer.is_none() && w.amount != Some(super::Amount::Clock),
-            Lines => desk.clock.is_some_and(|f| clock_size(f).0 < 600.0),
+            Pulse => desk.clock.is_some_and(|f| framed(f) && reach(f) < 280.0) && desk.visualizer == LookVisualizer::None && w.own.visualizer.is_none() && w.amount != Some(super::Amount::Clock),
+            Lines => desk.clock.is_some_and(|f| framed(f) && clock_size(f).0 < 600.0),
             Ground(..) => !low && desk.visualizer == LookVisualizer::None,
             // Another of the same is no company.
             BigDay => !sided && held.sides().next().is_some(),
@@ -773,8 +779,9 @@ fn place(anchor: Anchor, depth: Depth) -> Placement {
 
 fn ornament(shape: DecorShape, count: u32, (width, height): (f32, f32), stroke: f32, seed: u32) -> Decoration {
     let mut look = Look::default();
-    // One ink only: more often than not the accent.
-    if matches!(shape, D::Disc | D::Circle | D::Dots | D::Stripes | D::Waves | D::Brush) && !seed.is_multiple_of(3) {
+    // One ink only: more often than not the accent. (A plain disc of the
+    // text's colour would be a hole in the picture.)
+    if shape == D::Disc || matches!(shape, D::Circle | D::Dots | D::Stripes | D::Waves | D::Brush) && !seed.is_multiple_of(3) {
         look.tone = Tone::Accent;
     }
     Decoration { look, shape, count, width, height, stroke, seed: if shape.varies() { seed } else { 0 }, ..Decoration::default() }
@@ -788,17 +795,11 @@ fn count(dice: &mut Dice, (lo, hi): (u32, u32)) -> u32 {
     lo + (dice.next() % u64::from(hi - lo + 1)) as u32
 }
 
-/// To two digits: what a slider would have set.
-fn rounded(v: f32) -> f32 {
-    (v * 100.0).round() / 100.0
-}
-
 /// `def`'s desktop: its own parts dressed in the direction's skin, and the
 /// scene with them.
-pub(super) fn desktop(def: &LookDef, art: Art, scene: Option<Scene>, seed: u64, w: &Wishes) -> Vec<DesktopWidget> {
-    let d = art.direction();
+pub(super) fn desktop(def: &LookDef, d: &Voice, scene: Option<Scene>, seed: u64, w: &Wishes) -> Vec<DesktopWidget> {
     let mut dice = Dice::new(seed, "skin");
-    let skin = dice.pick(d.skins);
+    let skin = dice.pick(d.skins).without_shapes(w.own.ornament == Some(false));
     let mut held = Held::by([def.clock.map(|(_, a)| a), def.monitor, def.calendar, def.now_playing], def.visualizer);
     let mut list = Vec::new();
     // A clock in a ring keeps to its middle.
@@ -885,23 +886,30 @@ pub(super) fn desktop(def: &LookDef, art: Art, scene: Option<Scene>, seed: u64, 
         match &mut part.kind {
             WidgetKind::Clock(clock) => {
                 let centred = scene.is_some_and(Scene::centred);
-                dress_clock(clock, art, seed);
+                dress_clock(clock, d, seed);
                 // A plate would cover what surrounds it, and a wide one reach
                 // what stands at the sides.
                 let wide = part.place.anchor == Anchor::Center && clock_size(clock.face).0 > WIDE_CLOCK;
                 let scale = skin.dress(&mut clock.look, clock_size(clock.face), centred || wide, seed);
                 part.place.scale = rounded(clock_scale.unwrap_or(part.place.scale * scale));
+                // In the middle it ends above a landscape.
+                if let Some(Ground(_, _, height)) = scene
+                    && part.place.anchor.fraction().1 == 0.5
+                {
+                    let room = REFERENCE / 2.0 - height - ABOVE_GROUND;
+                    part.place.scale = part.place.scale.min(rounded(room * 2.0 / clock_size(clock.face).1));
+                }
                 skin.tilt(&mut part.place, &mut dice);
             }
             WidgetKind::Monitor(monitor) => {
-                dress_monitor(monitor, art, seed);
+                dress_monitor(monitor, d, seed);
                 part.place.scale = skin.dress(&mut monitor.look, (260.0, 420.0), false, seed);
             }
             WidgetKind::Card(card) if card.card == cards::CALENDAR => {
                 // Painted in the direction's own style, or the card.
                 let grounded = matches!(scene, Some(Ground(..))) && part.place.anchor.fraction().1 > 0.75;
                 if !grounded && w.own.calendar.is_none() && dice.chance(0.7) {
-                    let mut date = DateWidget { layout: date_layout(art, &mut dice), marker: marker(d.corners, &mut dice), week_numbers: dice.chance(0.2), ..DateWidget::default() };
+                    let mut date = DateWidget { layout: date_layout(d.art, &mut dice), marker: marker(d.corners, &mut dice), week_numbers: dice.chance(0.2), ..DateWidget::default() };
                     part.place.scale = skin.dress(&mut date.look, (320.0, 280.0), false, seed);
                     part.kind = WidgetKind::Date(date);
                     skin.tilt(&mut part.place, &mut dice);
@@ -985,8 +993,7 @@ fn own_lines(dice: &mut Dice) -> &'static [(&'static str, f32, u16, f32, bool)] 
 }
 
 /// How a clock of this direction is built.
-fn dress_clock(clock: &mut ClockWidget, art: Art, seed: u64) {
-    let d = art.direction();
+fn dress_clock(clock: &mut ClockWidget, d: &Voice, seed: u64) {
     let mut dice = Dice::new(seed, "clock parts");
     clock.look.font = crate::desktop_widgets::FontRole::Display;
     if clock.face == F::Template {
@@ -1014,9 +1021,8 @@ fn dress_clock(clock: &mut ClockWidget, art: Art, seed: u64) {
 }
 
 /// The monitor in the direction's own instruments.
-fn dress_monitor(monitor: &mut MonitorWidget, art: Art, seed: u64) {
+fn dress_monitor(monitor: &mut MonitorWidget, d: &Voice, seed: u64) {
     use MonitorStyle as M;
-    let d = art.direction();
     let mut dice = Dice::new(seed, "monitor parts");
     monitor.style = dice.pick(match d.corners {
         Corners::Round => &[M::Gauges, M::Gauges, M::Bars][..],
@@ -1117,6 +1123,15 @@ impl Skin {
         scale
     }
 
+    /// The same on a plain plate, where no shapes are wanted.
+    fn without_shapes(self, plain: bool) -> Self {
+        match self {
+            Skin::GlassShape(_) if plain => Skin::Glass,
+            Skin::SolidShape(_) if plain => Skin::Solid,
+            skin => skin,
+        }
+    }
+
     /// Paper is never pinned up quite straight.
     fn tilt(self, place: &mut Placement, dice: &mut Dice) {
         if matches!(self, Skin::Tape | Skin::Polaroid | Skin::Torn) {
@@ -1134,9 +1149,13 @@ impl Placed {
 }
 
 /// How the direction inks the shell's own surfaces, if it does.
-pub(super) fn ink(art: Art, seed: u64) -> Option<InkStyle> {
+pub(super) fn ink(v: &Voice, seed: u64) -> Option<InkStyle> {
     let mut dice = Dice::new(seed, "ink");
-    match art.direction().matter {
+    let art = v.art;
+    if v.language != DesignLanguage::Mandara {
+        return None;
+    }
+    match v.matter {
         Matter::Ink => Some(InkStyle { outline: dice.pick(&[2.0, 3.0]), shadow: dice.pick(&[4.0, 6.0]), texture: dice.pick(&[SurfaceTexture::Halftone, SurfaceTexture::Hatch]), bubbles: dice.chance(0.6) }),
         _ if matches!(art, Art::Bauhaus | Art::Windows | Art::CutPaper) => {
             Some(InkStyle { outline: dice.pick(&[1.0, 2.0]), shadow: dice.pick(&[0.0, 3.0]), texture: SurfaceTexture::None, bubbles: false })
@@ -1145,9 +1164,6 @@ pub(super) fn ink(art: Art, seed: u64) -> Option<InkStyle> {
         _ => None,
     }
 }
-
-/// How many of the glass directions come out with controls of liquid glass.
-const LIQUID_CONTROLS: f32 = 0.45;
 
 /// Single elements a Look may have whatever else it is made of; `None` leaves
 /// one as the Look's component designs, or the defaults, have it.
@@ -1167,15 +1183,14 @@ pub struct Elements {
 const ELEMENT_CHANCE: f32 = 0.08;
 
 impl Elements {
-    /// Each from a draw of its own. [`Art::Tonal`] is made of them; any other
+    /// Each from a draw of its own. What Material carries out is made of them; any other
     /// direction has one now and then, where it suits its shapes and matter.
-    pub(super) fn draw(seed: u64, art: Art, w: &Wishes) -> Self {
+    pub(super) fn draw(seed: u64, d: &Voice, w: &Wishes) -> Self {
         use BadgeShape as B;
-        let d = art.direction();
-        let tonal = art == Art::Tonal;
+        let (art, tonal) = (d.art, d.material());
         let filled = matches!(d.matter, Matter::Matt | Matter::Frost);
         let round = d.corners == Corners::Round;
-        // `share`: how often the tonal direction has it.
+        // `share`: how often Material has it.
         let has = |part: &str, share: f32, suits: bool| Dice::new(seed, part).chance(if tonal { share } else if suits { ELEMENT_CHANCE } else { 0.0 });
         let mut e = Self::default();
         if has("list", 1.0, filled && d.corners != Corners::Sharp) {
@@ -1231,8 +1246,8 @@ impl Elements {
 
 /// Everything else a whole desktop is made of, over the Look's own settings:
 /// the bar's details, the dock, panels, sidebar, lock screen and menus.
-pub(super) fn finish(c: &mut ShellConfig, def: &LookDef, art: Art, seed: u64) {
-    let d = art.direction();
+pub(super) fn finish(c: &mut ShellConfig, def: &LookDef, d: &Voice, seed: u64) {
+    let art = d.art;
     let mut dice = Dice::new(seed, "surfaces");
     let round = def.radius_scale;
     let matter = d.matter;
@@ -1270,6 +1285,13 @@ pub(super) fn finish(c: &mut ShellConfig, def: &LookDef, art: Art, seed: u64) {
         bar.shadow = !matches!(matter, Matter::Line | Matter::Ink) && layout != BarLayout::Hairline;
         bar.tint = if d.chroma.1 > 0.12 && dice.chance(0.4) { rounded(dice.within((0.04, 0.14))) } else { 0.0 };
         bar.floating_frame = layout == BarLayout::FloatingPills && dice.chance(0.2);
+        if d.material() {
+            // Connected groups, more often than not.
+            crate::language::material_form(bar);
+            bar.item_shape = dice.pick(&[BarItemShape::Connected, BarItemShape::Connected, BarItemShape::Capsule, BarItemShape::Squircle]);
+            bar.separator = BarSeparator::None;
+            (bar.rim_width, bar.rim_intensity, bar.capsule_outline) = (0.0, 0.0, false);
+        }
         // Two rows of items in a pill, or as the width asks.
         if layout == BarLayout::FloatingPills && !bar.floating_frame {
             bar.pill_rows = dice.pick(&[BarPillRows::Single, BarPillRows::Single, BarPillRows::Auto, BarPillRows::Double]);
@@ -1319,26 +1341,12 @@ pub(super) fn finish(c: &mut ShellConfig, def: &LookDef, art: Art, seed: u64) {
         hover: if lively { HoverMotion::Lift } else { dice.pick(&[HoverMotion::Highlight, HoverMotion::Lift]) },
     };
 
-    // Some glass directions are glass down to their controls: one cast of it
-    // for all of them.
-    let mut glass = Dice::new(seed, "liquid glass");
-    if matter == Matter::Glass && glass.chance(LIQUID_CONTROLS) {
-        c.style.language = DesignLanguage::LiquidGlass;
-        c.style.glass = GlassStyle {
-            controls: true,
-            bars: glass.chance(0.8),
-            panels: glass.chance(0.8),
-            bend: rounded(glass.within((0.4, 0.9))),
-            dispersion: rounded(glass.within((0.1, 0.6))),
-            light: rounded(glass.within((0.45, 0.85))),
-            tint: rounded(glass.within((0.15, 0.5))),
-            blur: glass.pick(&[0.0, 0.0, 0.25, 0.5]),
-        };
-    }
-
-    // The tonal direction is Material's, down to the controls nobody picked.
-    if art == Art::Tonal && !c.looks.keep_components {
-        c.style.language = DesignLanguage::Material;
+    // What everything is made of, down to the controls nobody picked.
+    match d.language {
+        DesignLanguage::Mandara => {}
+        DesignLanguage::LiquidGlass => (c.style.language, c.style.glass) = (d.language, d.glass),
+        DesignLanguage::Material if !d.worn(c.looks.keep_components) => {}
+        DesignLanguage::Material => c.style.language = d.language,
     }
 
     let panels = &mut c.panels;

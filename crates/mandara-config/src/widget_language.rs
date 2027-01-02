@@ -21,6 +21,14 @@ pub enum Container {
     Tertiary,
 }
 
+/// Whether a clock of this face reads as a card.
+pub(crate) fn stands_on_a_card(face: ClockFace) -> bool {
+    matches!(
+        face,
+        ClockFace::Minimal | ClockFace::Headline | ClockFace::Greeting | ClockFace::DayNumeral | ClockFace::Stack | ClockFace::Superscript | ClockFace::Ring | ClockFace::Boxes | ClockFace::DotMatrix | ClockFace::Pixel | ClockFace::Word | ClockFace::SplitFlap | ClockFace::Binary
+    )
+}
+
 impl WidgetKind {
     /// The time stands out, the day's weather and what is counted follow it,
     /// everything to read is quiet.
@@ -38,10 +46,7 @@ impl WidgetKind {
     /// their own stand free.
     fn is_card(&self) -> bool {
         match self {
-            Self::Clock(clock) => matches!(
-                clock.face,
-                ClockFace::Minimal | ClockFace::Headline | ClockFace::Greeting | ClockFace::DayNumeral | ClockFace::Stack | ClockFace::Superscript | ClockFace::Ring | ClockFace::Boxes | ClockFace::DotMatrix | ClockFace::Pixel | ClockFace::Word | ClockFace::SplitFlap | ClockFace::Binary
-            ),
+            Self::Clock(clock) => stands_on_a_card(clock.face),
             Self::Decoration(_) | Self::Visualizer(_) | Self::Pet(_) | Self::Bubbles(_) | Self::Photo(_) | Self::Sticker(_) | Self::Note(_) | Self::Notebook(_) | Self::Jannah(_) | Self::Card(_) => false,
             _ => true,
         }

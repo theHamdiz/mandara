@@ -37,7 +37,7 @@ Key facts:
 - [Install](https://mandara.sh/docs/install.html): the one-line install, Arch packages, compositor setup, coming from another shell
 - [Usage](https://mandara.sh/docs/usage.html): starting Mandara, everyday commands, default shortcuts
 - [Mandara Studio](https://mandara.sh/docs/studio.html): the settings app, every page
-- [Your desktop](https://mandara.sh/docs/desktop.html): bar styles, Looks, desktop widgets
+- [Your desktop](https://mandara.sh/docs/desktop.html): bar styles, Looks and the look maker (new desktops in any design language, leaving alone the bars or widgets you keep), desktop widgets
 - [Plugins](https://mandara.sh/docs/plugins.html): every built-in plugin and the plugin system
 - [Local AI Shell Agent](https://mandara.sh/docs/command-agent.html): optional offline natural language shell control, models, previews and resource lifecycle
 - [Commands](https://mandara.sh/docs/commands.html): the `mandara msg` command tour

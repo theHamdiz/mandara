@@ -117,7 +117,7 @@ fn parts_of_the_desktop_never_cover_each_other() {
     for seed in seeds(3000) {
         for mood in MOODS {
             let w = Wishes { mood, ..Wishes::default() };
-            let desk = draw_desk(seed, &w, Art::draw(seed, &w));
+            let desk = draw_desk(seed, &w, &Voice::draw(seed, &w));
             let at = arrange(&desk, false);
             assert!(at.fits(&desk), "{desk:?} → {at:?}");
             assert_eq!((at.clock.is_some(), at.music.is_some(), at.calendar.is_some(), at.monitor.is_some()), (desk.clock.is_some(), desk.music, desk.calendar, desk.monitor));
@@ -509,7 +509,7 @@ fn your_corners_and_notifications_stay() {
             assert_eq!((&on.hot_corners, on.notifications.position), (&mine.hot_corners, mine.notifications.position), "{}", look.parent);
             // Every surface is as it was drawn, notifications too.
             let mut drawn = made.def.apply(&ShellConfig::default(), LookOptions::default());
-            art::finish(&mut drawn, &made.def, made.art, made.seed);
+            art::finish(&mut drawn, &made.def, &made.voice, made.seed);
             made.elements.dress(&mut drawn);
             drawn.dock.share_bar_edge = on.dock.share_bar_edge;
             styled += usize::from(on.notifications.opacity != mine.notifications.opacity || on.notifications.compact != mine.notifications.compact);
@@ -591,7 +591,7 @@ fn other_directions_have_single_elements_now_and_then() {
     let (mut plain, mut all) = (0, 0);
     for seed in seeds(1500) {
         let made = make(seed, &Wishes::default());
-        if made.art == Art::Tonal {
+        if made.language().is_material() {
             continue;
         }
         all += 1;
@@ -607,8 +607,9 @@ fn other_directions_have_single_elements_now_and_then() {
         }
         if seed % 8 == 0 {
             let look = made.look("Mine", false, "");
-            let glass = look.sets("style.language");
-            assert_eq!(look.format, if glass { ul::FORMAT } else if none { 4 } else { 5 }, "{made:?}");
+            let language = look.sets("style.language");
+            assert_eq!(language, made.language() != DesignLanguage::Mandara);
+            assert_eq!(look.format, if language { 6 } else if none { 4 } else { 5 }, "{made:?}");
         }
     }
     assert!(met.iter().all(|n| *n > 8 && *n * 6 < all), "{met:?} of {all}");
@@ -662,4 +663,368 @@ fn some_glass_looks_have_controls_of_glass() {
         assert_eq!(looks::LOOKS[0].apply(&on, LookOptions::default()).style, looks::LOOKS[0].apply(&mine, LookOptions::default()).style);
     }
     assert!(with > 5 && without > 5, "{with} {without}");
+}
+
+/// The design languages that were drawn and asked for are what the desktop is
+/// made of, and every direction can be carried out in each.
+#[test]
+fn every_direction_speaks_every_language() {
+    let mine = ShellConfig::default();
+    let mut native = std::collections::HashMap::<_, usize>::new();
+    for seed in seeds(1500) {
+        *native.entry(format!("{:?}", make(seed, &Wishes::default()).language())).or_default() += 1;
+    }
+    assert!(native.len() == 3 && native.values().all(|n| *n > 60), "{native:?}");
+    for language in DesignLanguage::ALL {
+        let open = Wishes { language: Some(language), ..Wishes::default() };
+        let mut arts = std::collections::HashSet::new();
+        for seed in seeds(400) {
+            arts.insert(make(seed, &open).art);
+        }
+        assert!(arts.len() > 15, "{language:?} has only {arts:?}");
+        for art in Art::ALL {
+            let w = Wishes { own: Own { art: Some(art), ..Own::default() }, ..open };
+            let mut met = std::collections::HashSet::new();
+            for seed in seeds(40) {
+                let made = make(seed, &w);
+                assert_eq!((made.art, made.language()), (art, language));
+                met.insert(format!("{:?}{:?}{:?}", made.widgets, made.bar, made.def.seed));
+                if seed % 5 > 0 {
+                    continue;
+                }
+                let text = look_text(&made.look("Said", false, ""));
+                let c = ul::parse(&text).unwrap_or_else(|e| panic!("{made:?}: {e:#}\n{text}")).apply(&mine, LookOptions::default()).unwrap();
+                assert_eq!(c.style.language, language);
+                match language {
+                    DesignLanguage::Mandara => assert!(!c.style.glass_shown().any()),
+                    DesignLanguage::LiquidGlass => assert!(c.style.glass_shown().controls && c.dock.material == crate::dock::DockMaterial::Liquid),
+                    DesignLanguage::Material => assert_eq!((c.panels.opacity, c.bar().rim_width), (1.0, if matches!(made.bar, Bar::Plain(_)) { 0.0 } else { c.bar().rim_width })),
+                }
+            }
+            assert!(met.len() > 36, "{art:?} in {language:?}: {} of 40", met.len());
+        }
+    }
+}
+
+/// On the plate its language lends a clock, what frames it would be covered.
+#[test]
+fn a_framed_clock_has_no_plate_of_its_language() {
+    for language in [DesignLanguage::Material, DesignLanguage::LiquidGlass] {
+        for seed in seeds(1200) {
+            let made = make(seed, &Wishes { language: Some(language), ..Wishes::default() });
+            let centre = |w: &&DesktopWidget| w.place.anchor == Anchor::Center && (w.place.y == 0.0);
+            let framed = made.widgets.iter().filter(centre).any(|w| matches!(&w.kind, crate::desktop_widgets::WidgetKind::Decoration(_) | crate::desktop_widgets::WidgetKind::Visualizer(_)));
+            if let (true, Some((face, Anchor::Center))) = (framed, made.def.clock) {
+                assert!(!crate::widget_language::stands_on_a_card(face), "{made:?}");
+            }
+        }
+    }
+}
+
+/// Without shapes nothing is drawn round the widgets and their plates are
+/// plain.
+#[test]
+fn no_shapes_means_none() {
+    use crate::desktop_widgets::{PlateShape, WidgetKind};
+    let w = Wishes { own: Own { ornament: Some(false), ..Own::default() }, ..Wishes::default() };
+    for seed in seeds(800) {
+        for part in make(seed, &w).widgets {
+            assert!(!matches!(part.kind, WidgetKind::Decoration(_)), "{part:?}");
+            if let Some(look) = part.kind.look() {
+                assert!(matches!(look.plate_shape, PlateShape::Rect | PlateShape::Chamfer | PlateShape::Skew | PlateShape::Deckle), "{part:?}");
+            }
+        }
+    }
+}
+
+/// A setup with a bar, a second one and widgets of its own.
+fn lived_in() -> ShellConfig {
+    use crate::desktop_widgets::{ClockWidget, NoteWidget, WidgetKind};
+    let mut mine = ShellConfig::default();
+    let bar = mine.bar_mut();
+    (bar.layout, bar.position, bar.opacity, bar.tint) = (BarLayout::FloatingPills, BarPosition::Bottom, 0.66, 0.2);
+    bar.right.insert(0, "my-own-plugin".into());
+    mine.bars.bars.insert("second".into(), crate::BarConfig { name: "Second".into(), ..crate::BarConfig::default() });
+    mine.bars.order.push("second".into());
+    for kind in [WidgetKind::Clock(ClockWidget::default()), WidgetKind::Note(NoteWidget::default())] {
+        mine.desktop.widgets.add(DesktopWidget { kind, ..DesktopWidget::default() });
+    }
+    mine
+}
+
+fn bars(c: &ShellConfig) -> (crate::bars::BarsConfig, crate::side_bars::SideBarsConfig, bool) {
+    (c.bars.clone(), c.side_bars.clone(), c.dock.share_bar_edge)
+}
+
+/// The bars of `c` as they are in the language of `on`.
+fn bars_in(c: &ShellConfig, on: &ShellConfig) -> (crate::bars::BarsConfig, crate::side_bars::SideBarsConfig, bool) {
+    let mut there = c.clone();
+    there.style.language = on.style.language;
+    there.language_changed(c);
+    bars(&there)
+}
+
+#[test]
+fn a_look_without_a_bar_leaves_yours() {
+    let mine = lived_in();
+    let before = looks::before_snapshot(&mine, "").unwrap();
+    for seed in seeds(60) {
+        let made = make(seed, &Wishes { your_bar: Some(YourBar::of(&mine)), ..Wishes::default() });
+        assert_eq!((made.def.layout(), made.def.position()), (BarLayout::FloatingPills, BarPosition::Bottom), "it is drawn round yours");
+        let mut look = ul::parse(&look_text(&made.look("Round it", false, ""))).unwrap();
+        look.id = "round-it".into();
+        assert_eq!(look.format, ul::FORMAT);
+        assert!(!["bar", "side_bars", "grain.bars"].iter().any(|p| look.sets(p)), "{look:?}");
+        let on = look.apply(&mine, LookOptions::default()).unwrap();
+        assert_eq!(bars(&on), bars_in(&mine, &on));
+        assert_ne!(on.theme.source, mine.theme.source);
+        // What you change on it is yours, not a change to the Look.
+        let mut changed = on.clone();
+        changed.bar_mut().opacity = 0.5;
+        assert_eq!(ul::customized(&changed, Some(&look)), ul::Customized::No);
+        let back = looks::restore(&changed, &before).unwrap();
+        assert_eq!(bars(&back), bars_in(&changed, &back));
+        // While anything else is.
+        changed.style.radius_scale = 1.95;
+        let ul::Customized::Changed { delta, .. } = ul::customized(&changed, Some(&look)) else { panic!("that is its own") };
+        assert!(delta.kept.bars && !delta.settings.contains_key("bar") && delta.unset.is_empty(), "{delta:?}");
+        // The next Look brings a bar again.
+        let next = looks::LOOKS[0].apply(&on, LookOptions::default());
+        assert_eq!(next.bar().position, looks::LOOKS[0].position());
+        assert!(!next.looks.kept.any());
+    }
+}
+
+/// On top of another Look the bar is that one's, its items switched on.
+#[test]
+fn a_look_without_a_bar_leaves_the_last_looks() {
+    let mut mine = lived_in();
+    mine.plugins.enabled.retain(|id| !looks::OPT_IN_ITEMS.contains(&id.as_str()));
+    let before = looks::before_snapshot(&mine, "").unwrap();
+    for last in looks::LOOKS {
+        let was = last.apply(&mine, LookOptions::default());
+        let made = make(4, &Wishes { your_bar: Some(YourBar::of(&was)), ..Wishes::default() });
+        let on = made.look("Over it", false, "").apply(&was, LookOptions::default()).unwrap();
+        assert_eq!(bars(&on), bars(&was), "{}", last.id);
+        let on_bars = |c: &ShellConfig| looks::OPT_IN_ITEMS.iter().filter(|id| crate::bar_styles::placed_by_you(c, id) && c.plugins.enabled.iter().any(|e| e == *id)).copied().collect::<Vec<_>>();
+        assert_eq!(on_bars(&on), on_bars(&was), "{}", last.id);
+        let (back, straight) = (looks::restore(&on, &before).unwrap(), looks::restore(&was, &before).unwrap());
+        assert_eq!(bars(&back), bars(&straight), "{}", last.id);
+        assert_eq!(back.plugins, straight.plugins, "{}", last.id);
+    }
+}
+
+#[test]
+fn a_look_without_widgets_leaves_yours() {
+    let mine = lived_in();
+    for before in [mine.clone(), looks::find("night-frame").unwrap().apply(&mine, LookOptions::default())] {
+        for seed in seeds(30) {
+            let made = make(seed, &Wishes { your_widgets: true, ..Wishes::default() });
+            assert!(made.widgets.is_empty());
+            let mut look = ul::parse(&look_text(&made.look("Bare", false, ""))).unwrap();
+            look.id = "bare".into();
+            assert_eq!(look.widgets, None);
+            let mut on = look.apply(&before, LookOptions::default()).unwrap();
+            assert_eq!(on.desktop.widgets.items, before.desktop.widgets.items);
+            on.desktop.widgets.items.pop();
+            assert_eq!(ul::customized(&on, Some(&look)), ul::Customized::No);
+            // None of them goes missing with the next one.
+            let next = looks::LOOKS[0].apply(&before, LookOptions::default());
+            let after = looks::LOOKS[0].apply(&look.apply(&before, LookOptions::default()).unwrap(), LookOptions::default());
+            let kinds = |c: &ShellConfig| c.desktop.widgets.items.iter().map(|w| w.kind.id()).collect::<Vec<_>>();
+            assert_eq!(kinds(&after), kinds(&next));
+        }
+    }
+}
+
+/// Trying one on after another, with and without parts of its own, never
+/// loses what you had.
+#[test]
+fn trying_on_without_parts_goes_back_too() {
+    let mine = lived_in();
+    let plain = looks::find("night-frame").unwrap().apply(&mine, LookOptions::default());
+    let round = make(9, &Wishes { your_bar: Some(YourBar::of(&mine)), your_widgets: true, ..Wishes::default() }).look("Round", false, "");
+    let mut over = UserLook { id: "round".into(), ..round.clone() }.apply(&mine, LookOptions::default()).unwrap();
+    over.bar_mut().opacity = 0.51;
+    let whole = make(2, &Wishes::default()).look("Whole", false, "");
+    for before in [plain, over] {
+        let read = |c: &ShellConfig| toml::from_str::<ShellConfig>(&toml::to_string(c).unwrap()).unwrap();
+        // Its own bar first, then one that leaves yours alone.
+        let first = read(&try_on(&whole, &before).unwrap());
+        let second = read(&try_on(&round, &first).unwrap());
+        assert_eq!(bars(&second), bars(&read(&before)));
+        assert_eq!(second.desktop.widgets.items, read(&before).desktop.widgets.items);
+        for on in [first, second] {
+            let back = put_back(&on).unwrap();
+            assert_eq!(bars(&back), bars(&read(&before)));
+            assert_eq!(back.desktop.widgets.items.iter().map(|w| w.kind.id()).collect::<Vec<_>>(), before.desktop.widgets.items.iter().map(|w| w.kind.id()).collect::<Vec<_>>());
+            // (A Look of yours that isn't installed counts as deleted.)
+            let was = if looks::find(&before.looks.active).is_some() { before.looks.clone() } else { Default::default() };
+            assert_eq!((back.looks.kept, back.looks.kept_own, &back.looks.active), (was.kept, was.kept_own, &was.active));
+            assert!(!matches!(ul::customized(&back, None), ul::Customized::Changed { .. }));
+        }
+    }
+}
+
+/// What you change on a bar the Look on trial leaves alone is yours: the next
+/// one leaves it as well, and it stays when you put the last Look back.
+#[test]
+fn what_you_change_on_your_own_bar_stays_while_trying() {
+    let mine = looks::find("night-frame").unwrap().apply(&lived_in(), LookOptions::default());
+    let round = |seed| make(seed, &Wishes { your_bar: Some(YourBar::of(&mine)), your_widgets: true, ..Wishes::default() }).look("Round", false, "");
+    let mut on = try_on(&round(9), &mine).unwrap();
+    on.bar_mut().opacity = 0.37;
+    on.desktop.widgets.items.pop();
+    let next = try_on(&round(10), &on).unwrap();
+    assert_eq!(bars(&next), bars(&on));
+    assert_eq!(next.desktop.widgets.items, on.desktop.widgets.items);
+    let back = put_back(&next).unwrap();
+    assert_eq!((bars(&back), &back.desktop.widgets.items), (bars(&on), &on.desktop.widgets.items));
+    // It is a change to the Look before, kept like any other.
+    let changed = |c: &ShellConfig| matches!(ul::customized(c, None), ul::Customized::Changed { .. });
+    assert!(changed(&back) && !changed(&put_back(&try_on(&round(9), &mine).unwrap()).unwrap()));
+    // One in between that brings all of its own changes nothing about it.
+    let whole = make(2, &Wishes::default()).look("Whole", false, "");
+    let between = try_on(&whole, &next).unwrap();
+    assert_ne!(bars(&between), bars(&on));
+    for after in [put_back(&between).unwrap(), try_on(&round(9), &between).unwrap(), put_back(&try_on(&round(9), &between).unwrap()).unwrap()] {
+        assert_eq!(bars(&after), bars(&on));
+        let kinds = |c: &ShellConfig| c.desktop.widgets.items.iter().map(|w| w.kind.id()).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!((after.desktop.widgets.items.len(), kinds(&after)), (on.desktop.widgets.items.len(), kinds(&on)));
+    }
+    assert!(changed(&put_back(&between).unwrap()));
+    // One that brings a bar, then not again: the one before all of them.
+    let again = try_on(&round(10), &try_on(&whole, &mine).unwrap()).unwrap();
+    assert_eq!(bars(&again), bars(&mine));
+}
+
+/// Your notes stay in sight on a Look that leaves the widgets alone, also
+/// over one that had others set aside; they are that one's again after it.
+#[test]
+fn widgets_it_leaves_alone_are_still_those_of_the_look_before() {
+    use crate::desktop_widgets::{NoteWidget, WidgetKind};
+    let note = || DesktopWidget { kind: WidgetKind::Note(NoteWidget::default()), ..DesktopWidget::default() };
+    let notes = |c: &ShellConfig| c.desktop.widgets.items.iter().filter(|w| matches!(w.kind, WidgetKind::Note(_))).count();
+    let whole = UserLook { id: "whole".into(), ..make(2, &Wishes::default()).look("Whole", false, "") };
+    let mut before = whole.apply(&lived_in(), LookOptions::default()).unwrap();
+    assert_eq!(notes(&before), 0, "the one you had waits");
+    before.desktop.widgets.add(note());
+    before.desktop.widgets.add(note());
+    let bare = UserLook { id: "bare".into(), ..make(3, &Wishes { your_widgets: true, ..Wishes::default() }).look("Bare", false, "") };
+    let on = bare.apply(&before, LookOptions::default()).unwrap();
+    assert_eq!(on.desktop.widgets.items, before.desktop.widgets.items);
+    assert_eq!(on.looks.kept_from, "whole");
+    // An ordinary one has your own again, and whole its two.
+    let plain = looks::LOOKS[0].apply(&on, LookOptions::default());
+    assert_eq!(notes(&plain), 1);
+    assert_eq!(notes(&whole.apply(&plain, LookOptions::default()).unwrap()), 2);
+    assert!(looks::aside::names(&on, "whole"));
+}
+
+/// Going back turns the plugins back too, all but those on a bar that stays.
+#[test]
+fn a_look_without_a_bar_gives_the_switches_back() {
+    for (dock, parent) in [true, false].into_iter().flat_map(|dock| looks::LOOKS.iter().map(move |l| (dock, l))) {
+        let mut mine = lived_in();
+        for list in [&mut mine.plugins.enabled, &mut mine.plugins.disabled] {
+            list.retain(|id| id != crate::dock::DOCK_PLUGIN_ID);
+        }
+        let list = if dock { &mut mine.plugins.enabled } else { &mut mine.plugins.disabled };
+        list.push(crate::dock::DOCK_PLUGIN_ID.into());
+        let before = looks::before_snapshot(&mine, "").unwrap();
+        let look = UserLook { parent: parent.id.into(), ..make(4, &Wishes { your_bar: Some(YourBar::of(&mine)), ..Wishes::default() }).look("Round", false, "") };
+        let on = look.apply(&mine, LookOptions::default()).unwrap();
+        let (mut was, mut now) = (mine.plugins.clone(), looks::restore(&on, &before).unwrap().plugins);
+        for list in [&mut was.enabled, &mut was.disabled, &mut now.enabled, &mut now.disabled] {
+            list.sort_unstable();
+        }
+        assert_eq!(now, was, "dock {dock} under {}", parent.id);
+    }
+}
+
+/// The grain and the icons of a bar are part of it.
+#[test]
+fn a_bar_left_alone_comes_back_whole() {
+    let mut mine = lived_in();
+    mine.dock.share_bar_edge = !mine.dock.share_bar_edge;
+    mine.grain.bars.amount = 0.05;
+    mine.appearance.bar_icons = crate::IconStyle::Color;
+    let round = UserLook { id: "round".into(), ..make(9, &Wishes { your_bar: Some(YourBar::of(&mine)), ..Wishes::default() }).look("Round", false, "") };
+    let worn = round.apply(&mine, LookOptions::default()).unwrap();
+    let parts = |c: &ShellConfig| (c.dock.share_bar_edge, c.grain.bars, c.appearance.bar_icons);
+    assert_eq!(parts(&worn), parts(&mine));
+    for seed in seeds(20) {
+        let on = try_on(&make(seed, &Wishes::default()).look("Whole", false, ""), &worn).unwrap();
+        assert_eq!(parts(&put_back(&on).unwrap()), parts(&mine), "{seed}");
+    }
+}
+
+/// A bar that stays is drawn in the language it stays in, there and back.
+#[test]
+fn a_bar_left_alone_follows_the_language_both_ways() {
+    use crate::desktop::DesignLanguage::{LiquidGlass, Mandara, Material};
+    let step = |was: &ShellConfig, mut next: ShellConfig| {
+        next.language_changed(was);
+        next
+    };
+    for (own, tried) in [(Mandara, Material), (LiquidGlass, Material), (Material, LiquidGlass), (Material, Material)] {
+        let mut mine = lived_in();
+        mine.bar_mut().style = None;
+        let plain = mine.clone();
+        mine.style.language = own;
+        let mine = step(&plain, mine);
+        let snapshot = looks::before_snapshot(&mine, "").unwrap();
+        let dressed = step(&mine, looks::find("night-frame").unwrap().apply(&mine, LookOptions::default()));
+        let round = |seed, from: &ShellConfig| make(seed, &Wishes { your_bar: Some(YourBar::of(from)), language: Some(tried), ..Wishes::default() }).look("Round", false, "");
+        // Over your own setup, back to it.
+        let on = step(&mine, round(9, &mine).apply(&mine, LookOptions::default()).unwrap());
+        let mut there = mine.clone();
+        there.style.language = tried;
+        assert_eq!(bars(&on).0, bars(&step(&mine, there)).0, "{own:?} {tried:?}");
+        let back = step(&on, looks::restore(&on, &snapshot).unwrap());
+        assert_eq!(bars(&back), bars(&mine), "{own:?} {tried:?}");
+        // Over a Look, one after another, and back to that.
+        let first = step(&dressed, try_on(&round(9, &dressed), &dressed).unwrap());
+        let second = step(&first, try_on(&round(10, &dressed), &first).unwrap());
+        assert_eq!(bars(&second), bars(&first), "{own:?} {tried:?}");
+        for on in [first, second] {
+            let back = step(&on, put_back(&on).unwrap());
+            assert_eq!(bars(&back), bars(&dressed), "{own:?} {tried:?}");
+            assert!(!matches!(ul::customized(&back, None), ul::Customized::Changed { .. }), "the language alone is no change");
+        }
+    }
+}
+
+/// A Look deleted while another one is tried on owns nothing once you go back.
+#[test]
+fn a_deleted_look_owns_nothing_after_a_trial() {
+    let mut c = lived_in();
+    let under = looks::kept::Under { whose: "gone".into(), ..Default::default() };
+    c.looks.trial = Some(Trial { under: Some(under), ..Trial::default() });
+    assert!(looks::aside::names(&c, "gone"));
+    looks::aside::forget(&mut c, "gone");
+    assert!(!looks::aside::names(&c, "gone"));
+}
+
+/// What you added to both while trying has no room together: the widgets of
+/// yours that don't fit wait aside, none is on a desktop that can't show it.
+#[test]
+fn going_back_never_puts_more_on_the_desktop_than_it_shows() {
+    use crate::desktop_widgets::{NoteWidget, WidgetKind, ranges::MAX_WIDGETS};
+    let clock = || DesktopWidget::default();
+    let note = || DesktopWidget { kind: WidgetKind::Note(NoteWidget::default()), ..DesktopWidget::default() };
+    let mine = looks::find("night-frame").unwrap().apply(&ShellConfig::default(), LookOptions::default());
+    let placed = mine.desktop.widgets.items.len();
+    let yours = make(3, &Wishes { your_widgets: true, ..Wishes::default() }).look("Yours", false, "");
+    let mut on = try_on(&yours, &mine).unwrap();
+    on.desktop.widgets.add(clock());
+    let mut next = try_on(&make(2, &Wishes::default()).look("Whole", false, ""), &on).unwrap();
+    next.desktop.widgets.items.clear();
+    while next.desktop.widgets.items.len() < MAX_WIDGETS - 1 {
+        next.desktop.widgets.add(note());
+    }
+    let back = put_back(&next).unwrap().desktop.widgets;
+    let looks = back.items.iter().filter(|w| ul::portable_kind(&w.kind)).count();
+    let aside = back.aside.iter().map(|a| a.widgets.len()).sum::<usize>();
+    assert_eq!((looks, back.items.len(), aside), (placed + 1, MAX_WIDGETS, placed));
 }

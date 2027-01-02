@@ -49,6 +49,11 @@ const LANGUAGES: [(&str, &str); DesignLanguage::ALL.len()] = [
     (tk("Material 3"), tk("Tonal surfaces without edges, large round shapes, and controls that change shape when you press them")),
 ];
 
+/// What `language` is called.
+pub(super) fn name(language: DesignLanguage) -> &'static str {
+    DesignLanguage::ALL.into_iter().zip(LANGUAGES).find(|(l, _)| *l == language).map_or("", |(_, (name, _))| name)
+}
+
 impl StudioView {
     /// The languages, and the settings of the one in use.
     pub(super) fn design_languages(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {

@@ -26,8 +26,9 @@ use gpui::{
 };
 use mandara_config::components::ComponentPreset;
 use mandara_config::desktop_cards;
-use mandara_config::desktop_widgets::WidgetKind;
-use mandara_config::look_maker::{self as lm, Amount, Art, Bar, Colors, Corners, Feel, Fill, Made, Mood, Place, Wishes};
+use mandara_config::desktop::DesignLanguage;
+use mandara_config::desktop_widgets::{DesktopWidget, WidgetKind};
+use mandara_config::look_maker::{self as lm, Amount, Art, Bar, Colors, Corners, Feel, Fill, Made, Mood, Place, Wishes, YourBar, Zones};
 use mandara_config::looks::{LookDef, LookVisualizer, aside};
 use mandara_config::{BarPosition, ShellConfig};
 use mandara_core::ToGpui as _;
@@ -44,7 +45,8 @@ use super::choice::{self, ChoiceItem};
 use super::compositor_page::{button, chip, tip};
 use super::grouped;
 use super::keyboard::{self, key_target, key_target_in};
-use super::looks_page::{keep_setup, keeps, mock};
+use super::language_page;
+use super::looks_page::{keep_setup, keeps, mock, your_zones};
 use super::looks_yours::Kept;
 use super::popover::{self, Anchor, Appear, TriggerBounds};
 use super::themes_page::{HERO_SPLIT_MIN_W_PX, palette_strip, section_head, strip_colors};
@@ -99,11 +101,14 @@ const SHOWN_C: f32 = 0.14;
 const NAME_FIELD: &str = "look-maker-name";
 
 type PaletteKey = ([u8; 4], SchemeVariant, bool);
-/// What a desktop's picture depends on: the Look, the preview's size, the
-/// fonts and the language.
+/// What a desktop's picture depends on: the Look, your own widgets where it
+/// leaves them, the preview's size, the fonts and the language.
 #[derive(Clone)]
 struct PictureKey {
     made: Arc<Made>,
+    /// What the desktop is made of with it on.
+    worn: DesignLanguage,
+    yours: Option<Arc<[DesktopWidget]>>,
     size: (u32, u32),
     fonts: FontNames,
     language: &'static str,
@@ -112,7 +117,12 @@ struct PictureKey {
 impl PartialEq for PictureKey {
     fn eq(&self, other: &Self) -> bool {
         // A Look is drawn once until something changes ([`Maker::drawn`]).
-        Arc::ptr_eq(&self.made, &other.made) && self.size == other.size && self.language == other.language && self.fonts == other.fonts
+        let same = match (&self.yours, &other.yours) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        same && Arc::ptr_eq(&self.made, &other.made) && self.size == other.size && self.worn == other.worn && self.language == other.language && self.fonts == other.fonts
     }
 }
 
@@ -130,6 +140,33 @@ struct Slot {
     picture: Option<Picture>,
 }
 
+/// What you have where the Look is to leave it: the previews show it.
+struct Yours {
+    bar: YourBar,
+    items: Zones,
+    widgets: Arc<[DesktopWidget]>,
+}
+
+impl Yours {
+    fn of(cfg: &ShellConfig) -> Self {
+        Self { bar: YourBar::of(cfg), items: your_zones(cfg.bar()), widgets: Self::in_sight(cfg).into() }
+    }
+
+    /// The widgets on your desktop, unless they are hidden.
+    fn in_sight(cfg: &ShellConfig) -> &[DesktopWidget] {
+        if cfg.desktop.widgets.hidden { &[] } else { &cfg.desktop.widgets.items }
+    }
+
+    /// Up to date with `cfg`. The same widgets stay the same, so nothing is
+    /// painted again for them.
+    fn refresh(&mut self, cfg: &ShellConfig) {
+        (self.bar, self.items) = (YourBar::of(cfg), your_zones(cfg.bar()));
+        if *self.widgets != *Self::in_sight(cfg) {
+            self.widgets = Self::in_sight(cfg).into();
+        }
+    }
+}
+
 /// The Look on show and the ideas beside it.
 struct Drawn {
     seed: u64,
@@ -144,6 +181,8 @@ pub(super) struct Maker {
     seed: u64,
     past: VecDeque<u64>,
     wishes: Wishes,
+    /// While something of yours is to stay.
+    yours: Option<Yours>,
     /// The style controls instead of the questions.
     style: bool,
     /// What was last said over the Looks is about this one (it was saved, or
@@ -202,6 +241,7 @@ impl Maker {
         self.menu = None;
         self.triggers = Vec::new();
         self.named = None;
+        self.yours = None;
         self.painting = None;
         self.turn += 1;
         for slot in &mut self.slots {
@@ -277,6 +317,11 @@ impl Maker {
                 d
             }
         }
+    }
+
+    /// The widgets you have, where `made` leaves them.
+    fn your_widgets(&self, made: &Made) -> Option<&[DesktopWidget]> {
+        self.yours.as_ref().filter(|_| made.kept.widgets).map(|y| &*y.widgets)
     }
 
     /// The palette of `made`, the last few kept.
@@ -358,13 +403,16 @@ fn visualizer_name(v: LookVisualizer) -> &'static str {
 
 /// Paints the desktop of `key`, all but its cards.
 fn paint_desktop(key: &PictureKey, palette: &MandaraPalette, text: &mut TextPainter) -> Option<(image::RgbaImage, (u32, u32))> {
-    let mut widgets = key.made.widgets.clone();
-    if mandara_i18n::language().is_rtl() {
+    let mut widgets = key.yours.as_deref().unwrap_or(&key.made.widgets).to_vec();
+    // (Yours are where you read them already.)
+    if key.yours.is_none() && mandara_i18n::language().is_rtl() {
         for w in &mut widgets {
             w.place.anchor = w.place.anchor.mirrored();
             w.place.x = -w.place.x;
         }
     }
+    let language = key.worn;
+    let widgets: Vec<_> = widgets.into_iter().filter(|w| w.enabled).map(|w| w.in_language(language)).collect();
     text.set_fallbacks(&key.fonts.arabic, &key.fonts.fallbacks);
     let safe = keeps(&key.made.def).scaled(key.size.1 as f32 / MOCK_H_PX);
     let picture = mandara_ui::backdrop::widgets::gallery::desktop(&widgets, key.size, safe, &key.fonts, palette, text);
@@ -372,13 +420,16 @@ fn paint_desktop(key: &PictureKey, palette: &MandaraPalette, text: &mut TextPain
     picture
 }
 
-/// `made` for the mock, without what its picture shows already.
-fn cards_only(made: &Made) -> LookDef {
+/// `made` for the mock, without what its picture shows already. `yours`: the
+/// widgets you have, where they stay.
+fn cards_only(made: &Made, yours: Option<&[DesktopWidget]>) -> LookDef {
     let mut def = made.def;
     (def.monitor, def.decoration) = (None, None);
-    if !made.widgets.iter().any(|w| matches!(&w.kind, WidgetKind::Card(c) if c.card == desktop_cards::CALENDAR)) {
-        def.calendar = None;
-    }
+    let calendar = |widgets: &[DesktopWidget]| widgets.iter().find(|w| w.enabled && matches!(&w.kind, WidgetKind::Card(c) if c.card == desktop_cards::CALENDAR)).map(|w| w.place.anchor);
+    def.calendar = match yours {
+        Some(yours) => calendar(yours),
+        None => def.calendar.filter(|_| calendar(&made.widgets).is_some()),
+    };
     def
 }
 
@@ -400,6 +451,36 @@ impl StudioView {
             self.look_follow(cx);
             cx.notify();
         }
+    }
+
+    /// Keeps what you have up to date where the Look leaves it, and tells
+    /// the Look of your bar.
+    fn look_yours(&mut self, cfg: &ShellConfig, cx: &mut Context<Self>) {
+        let maker = &mut self.look_maker;
+        let kept = maker.wishes.kept();
+        if !kept.any() {
+            maker.yours = None;
+            return;
+        }
+        // The desktop shows the one you are trying on until it follows.
+        let on_show = lm::trying(cfg).is_none() || cfg.looks.kept == kept;
+        match &mut maker.yours {
+            Some(yours) if on_show => yours.refresh(cfg),
+            Some(_) => {}
+            None if on_show => maker.yours = Some(Yours::of(cfg)),
+            None => maker.yours = Some(lm::put_back(cfg).as_ref().map_or_else(|_| Yours::of(cfg), Yours::of)),
+        }
+        if let Some(bar) = maker.yours.as_ref().filter(|_| kept.bars).map(|y| y.bar) {
+            self.look_wish(|w| w.your_bar = Some(bar), cx);
+        }
+    }
+
+    /// Leaves your bars, your widgets or both as they are, or not.
+    fn look_leave(&mut self, bars: bool, widgets: bool, cx: &mut Context<Self>) {
+        // Read again, from before the one you are trying on.
+        self.look_maker.yours = None;
+        let bar = YourBar::of(mandara_ui::state::config(cx).read(cx).get());
+        self.look_wish(|w| (w.your_bar, w.your_widgets) = (bars.then(|| w.your_bar.unwrap_or(bar)), widgets), cx);
     }
 
     fn look_go(&mut self, seed: u64, cx: &mut Context<Self>) {
@@ -545,7 +626,8 @@ impl StudioView {
         fonts.fallbacks = t.fallback_fonts.clone();
         let pixels = ((size.0 * PICTURE_DENSITY) as u32, (size.1 * PICTURE_DENSITY) as u32);
         let maker = &mut self.look_maker;
-        maker.slots[slot].jobs.set(Some(PictureKey { made: made.clone(), size: pixels, fonts, language: mandara_i18n::language().code() }));
+        let yours = maker.yours.as_ref().filter(|_| made.kept.widgets).map(|y| y.widgets.clone());
+        maker.slots[slot].jobs.set(Some(PictureKey { made: made.clone(), worn: made.worn(cfg.looks.keep_components), yours, size: pixels, fonts, language: mandara_i18n::language().code() }));
         let request = if maker.painting.is_none() { maker.slots[slot].jobs.begin() } else { None };
         if let Some(request) = request {
             let turn = maker.turn;
@@ -594,6 +676,7 @@ impl StudioView {
             let lead = super::themes_page::wallpaper_now(cfg).and_then(|path| self.wallpaper_assets(&path, cx).1.first().copied());
             self.look_wish(|w| w.wallpaper = lead.map(|c| (c.chroma(), c.hue())), cx);
         }
+        self.look_yours(cfg, cx);
         let drawn = self.look_maker.drawn();
         let trying = lm::trying(cfg).is_some();
         let head = section_head(
@@ -647,7 +730,8 @@ impl StudioView {
         let h = (w * PREVIEW_ASPECT).floor();
         let palette = self.look_maker.palette(made);
         let desktop = self.look_desktop(0, made, &palette, (w, h), cfg, cx);
-        let preview = div().w_full().h(px(h)).flex_none().child(mock(&cards_only(made), &palette, cfg, h / MOCK_H_PX, Some(desktop), Some(&made.items)));
+        let items = self.look_maker.yours.as_ref().filter(|_| made.kept.bars).map_or(&made.items, |y| &y.items);
+        let preview = div().w_full().h(px(h)).flex_none().child(mock(&cards_only(made, self.look_maker.your_widgets(made)), made.worn(cfg.looks.keep_components), &palette, cfg, h / MOCK_H_PX, Some(desktop), Some(items)));
         let field = form::input(NAME_FIELD, tk("Name"), false, cx);
         self.look_suggest(made, cx);
         let typed = form::value(NAME_FIELD, cx);
@@ -738,7 +822,7 @@ impl StudioView {
                     .gap(px(SPACE_6_PX))
                     .cursor_pointer()
                     .hover(|s| s.opacity(ALPHA_88))
-                    .child(mock(&cards_only(made), &palette, cfg, k, Some(desktop), None))
+                    .child(mock(&cards_only(made, self.look_maker.your_widgets(made)), made.worn(cfg.looks.keep_components), &palette, cfg, k, Some(desktop), None))
                     .child(div().w_full().px(px(SPACE_4_PX)).truncate().text_start().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(made.name.clone()))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.look_go(seed, cx))),
             );
@@ -1042,16 +1126,27 @@ impl StudioView {
         let amount_art = (0..amounts.len()).map(|n| desk_art(n, p)).collect();
         let corners = [(Corners::Sharp, tk("Sharp")), (Corners::Soft, tk("Soft")), (Corners::Round, tk("Round"))];
         let corner_art = [0.0, SPACE_6_PX, ICON_15_PX].map(|r| corner_art(r, p)).into();
+        let languages = DesignLanguage::ALL.map(|l| (l, language_page::name(l)));
         let feels = [(Feel::Gentle, tk("Gently")), (Feel::Quick, tk("Quickly")), (Feel::Bouncy, tk("With a bounce"))];
         let chosen = |choices: &[Choice]| choices.iter().find(|(_, on, _)| *on).map(|(name, ..)| name.clone()).unwrap_or_default();
         let mood = answers(w.mood, &moods, Wishes::answer_mood);
         let arts = answers(w.own.art, &Art::ALL.map(|a| (a, art_name(a))), |w, v| w.own.art = v);
         let feel = answers(w.feel, &feels, Wishes::answer_feel);
-        let (mood_now, art_now, feel_now) = (chosen(&mood), chosen(&arts), chosen(&feel));
+        let language = answers(w.language, &languages, |w, v| w.language = v);
+        let (mood_now, language_now, art_now, feel_now) = (chosen(&mood), chosen(&language), chosen(&arts), chosen(&feel));
         let light_art = vec![icon("sun", ICON_15_PX, p.on_surface_variant).into_any_element(), icon("moon", ICON_15_PX, p.on_surface_variant).into_any_element()];
+        let mut parts = vec![self.look_parts(p, cx)];
+        if w.your_bar.is_none() {
+            parts.push(self.look_tiles("look-place", tk("Where should the bar be?"), false, pictured(answers(w.place, &places, Wishes::answer_place), place_art, p), p, cx));
+        }
+        if !w.your_widgets {
+            parts.push(self.look_tiles("look-amount", tk("What should your desktop show?"), false, pictured(answers(w.amount, &amounts, Wishes::answer_amount), amount_art, p), p, cx));
+        }
+        parts.push(self.look_tiles("look-corners", tk("Which corners do you like?"), false, pictured(answers(w.corners, &corners, Wishes::answer_corners), corner_art, p), p, cx));
         vec![
             vec![
                 self.look_menu("look-mood", tk("How should your desktop feel?"), mood, mood_now, w.mood.is_some(), p, cx),
+                self.look_menu("look-language", tk("Which design language?"), language, language_now, w.language.is_some(), p, cx),
                 self.look_menu("look-art-question", tk("Which art style do you like?"), arts, art_now, w.own.art.is_some(), p, cx),
                 self.look_menu("look-feel", tk("How should things move?"), feel, feel_now, w.feel.is_some(), p, cx),
             ],
@@ -1059,18 +1154,61 @@ impl StudioView {
                 self.look_tiles("look-colors", tk("Which colors do you like?"), true, pictured(answers(w.colors, &colors, Wishes::answer_colors), color_art, p), p, cx),
                 self.look_tiles("look-dark", tk("Light or dark?"), false, pictured(answers(w.dark, &[(false, tk("Light")), (true, tk("Dark"))], |w, v| w.dark = v), light_art, p), p, cx),
             ],
-            vec![
-                self.look_tiles("look-place", tk("Where should the bar be?"), false, pictured(answers(w.place, &places, Wishes::answer_place), place_art, p), p, cx),
-                self.look_tiles("look-amount", tk("What should your desktop show?"), false, pictured(answers(w.amount, &amounts, Wishes::answer_amount), amount_art, p), p, cx),
-                self.look_tiles("look-corners", tk("Which shapes do you like?"), false, pictured(answers(w.corners, &corners, Wishes::answer_corners), corner_art, p), p, cx),
-            ],
+            parts,
         ]
+    }
+
+    /// What the Look brings along; what it doesn't stays as you have it.
+    fn look_parts(&self, p: &MandaraPalette, cx: &Context<Self>) -> AnyElement {
+        let w = self.look_maker.wishes;
+        let (bars, widgets) = (w.your_bar.is_none(), !w.your_widgets);
+        // They stand beside its widgets, and go with them.
+        let shapes = widgets && w.own.ornament != Some(false);
+        let stays = match (bars, widgets) {
+            (true, true) => "",
+            (false, true) => t("Your bars stay"),
+            (true, false) => t("Your widgets stay"),
+            (false, false) => t("Your bars and widgets stay"),
+        };
+        type Turn = fn(&mut StudioView, bool, &mut Context<StudioView>);
+        let parts: [(&'static str, &'static str, bool, bool, Turn); 3] = [
+            ("look-part-bars", tk("Bars"), bars, true, |this, on, cx| this.look_leave(!on, this.look_maker.wishes.your_widgets, cx)),
+            ("look-part-widgets", tk("Desktop widgets"), widgets, true, |this, on, cx| this.look_leave(this.look_maker.wishes.your_bar.is_some(), !on, cx)),
+            ("look-part-shapes", tk("Drawn shapes"), shapes, widgets, |this, on, cx| this.look_wish(|w| w.own.ornament = if on { None } else { Some(false) }, cx)),
+        ];
+        let chips = parts.map(|(id, name, on, open, turn)| {
+            let name = tr(name);
+            let el = keyboard::switch_role(chip(id, name.clone(), on, p), name, on);
+            if open {
+                key_target(el, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| turn(this, !on, cx)))
+            } else {
+                el.opacity(ALPHA_55).cursor_default()
+            }
+        });
+        div()
+            .w_full()
+            .py(px(SPACE_9_PX))
+            .row()
+            .flex_col()
+            .gap(px(SPACE_8_PX))
+            .child(
+                div()
+                    .w_full()
+                    .row()
+                    .items_center()
+                    .gap(px(SPACE_12_PX))
+                    .child(row_label(tr(tk("What should it bring?"))))
+                    .child(div().flex_none().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(stays)),
+            )
+            .child(div().row().flex_wrap().gap(px(SPACE_6_PX)).children(chips))
+            .into_any_element()
     }
 
     /// The style controls, in groups: the color, the shapes, the bar and the
     /// desktop.
     fn look_style(&mut self, cfg: &ShellConfig, drawn: &Drawn, p: &MandaraPalette, cx: &Context<Self>) -> Vec<Vec<AnyElement>> {
-        let own = self.look_maker.wishes.own;
+        let w = self.look_maker.wishes;
+        let own = w.own;
         let made = &drawn.made;
         let def = &made.def;
         /// "Automatic", then the values.
@@ -1085,7 +1223,9 @@ impl StudioView {
         let strength = vec![Color::oklch(SHOWN_L, 0.0, hue), Color::oklch(SHOWN_L, lm::CHROMA_MAX, hue)];
         let schemes = values(own.variant, SchemeVariant::ALL.map(|v| (v, tr(v.display_name()))), |w, v| w.own.variant = v);
         let arts = values(own.art, Art::ALL.map(|a| (a, tr(art_name(a)))), |w, v| w.own.art = v);
+        let languages = values(w.language, DesignLanguage::ALL.map(|l| (l, tr(language_page::name(l)))), |w, v| w.language = v);
         let colors = vec![
+            self.look_menu("look-made-of", tk("Design language"), languages, tr(language_page::name(made.worn(cfg.looks.keep_components))).into(), w.language.is_some(), p, cx),
             self.look_menu("look-art", tk("Art style"), arts, tr(art_name(made.art)).into(), own.art.is_some(), p, cx),
             self.look_slider("look-hue", tk("Hue"), own.hue.is_some(), hue, (0.0, lm::HUE_MAX, 1.0), |v| format!("{v:.0}°"), |w, v| w.own.hue = v, rainbow, color, p, cx),
             self.look_slider("look-chroma", tk("Color strength"), own.chroma.is_some(), chroma, (0.0, lm::CHROMA_MAX, 0.002), percent, |w, v| w.own.chroma = v, strength, color, p, cx),
@@ -1127,15 +1267,22 @@ impl StudioView {
             self.look_menu("look-visualizer", tk("Visualizer"), values(own.visualizer, visualizers, |w, v| w.own.visualizer = v), tr(visualizer_name(def.visualizer)).into(), own.visualizer.is_some(), p, cx),
         ];
         desk.extend(self.look_cards(made, p, cx));
-        vec![colors, shapes, bar, desk]
+        // What stays as you have it has nothing to set.
+        if w.your_bar.is_some() {
+            bar.clear();
+        }
+        if w.your_widgets {
+            desk.clear();
+        }
+        let mut groups = vec![colors, shapes, vec![self.look_parts(p, cx)], bar, desk];
+        groups.retain(|rows| !rows.is_empty());
+        groups
     }
 
-    /// Its ornaments and the cards it brings, each with its switch.
-    fn look_cards(&self, made: &Made, p: &MandaraPalette, cx: &Context<Self>) -> [AnyElement; 4] {
+    /// The cards it brings, each with its switch.
+    fn look_cards(&self, made: &Made, p: &MandaraPalette, cx: &Context<Self>) -> [AnyElement; 3] {
         type Set = fn(&mut Wishes, bool);
-        let drawn = self.look_maker.wishes.own.ornament != Some(false);
-        let cards: [(&'static str, &'static str, bool, Set); 4] = [
-            ("look-ornament", tk("Ornaments"), drawn, |w, on| w.own.ornament = if on { None } else { Some(false) }),
+        let cards: [(&'static str, &'static str, bool, Set); 3] = [
             ("look-music", tk("Now playing"), made.def.now_playing.is_some(), |w, on| w.own.music = Some(on)),
             ("look-calendar", tk("Calendar"), made.def.calendar.is_some(), |w, on| w.own.calendar = Some(on)),
             ("look-monitor", tk("System monitor"), made.def.monitor.is_some(), |w, on| w.own.monitor = Some(on)),
@@ -1311,6 +1458,26 @@ fn color_art(color: Colors, p: &MandaraPalette) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previews_show_what_stays_as_it_is_seen() {
+        use mandara_config::desktop_widgets::{Anchor, CardWidget, Placement};
+        let mut cfg = ShellConfig::default();
+        let card = WidgetKind::Card(CardWidget { card: desktop_cards::CALENDAR.into(), ..Default::default() });
+        cfg.desktop.widgets.items = vec![DesktopWidget { kind: card, place: Placement { anchor: Anchor::BottomLeft, ..Default::default() }, ..Default::default() }];
+        cfg.bar_mut().center = vec!["clock".into(), "weather".into()];
+        cfg.bar_mut().hidden_items = vec!["clock".into()];
+        let mut maker = Maker::default();
+        maker.wishes.your_widgets = true;
+        let made = maker.drawn().made.clone();
+        assert!(made.kept.widgets);
+        let mut yours = Yours::of(&cfg);
+        assert_eq!(yours.items[1], ["weather"]);
+        assert_eq!(cards_only(&made, Some(&yours.widgets)).calendar, Some(Anchor::BottomLeft));
+        cfg.desktop.widgets.hidden = true;
+        yours.refresh(&cfg);
+        assert!(yours.widgets.is_empty() && cards_only(&made, Some(&yours.widgets)).calendar.is_none());
+    }
 
     #[test]
     fn you_can_go_back_a_bounded_way() {

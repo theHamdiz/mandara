@@ -732,7 +732,7 @@ fn newer_designs_are_saved_and_only_they_need_a_newer_version() {
     assert_eq!(format, DESIGNS_FORMAT);
     // A design language: another Look gives yours back.
     let (format, _, _, on) = saved(|c| c.style.language = DesignLanguage::LiquidGlass);
-    assert_eq!((format, on.style.glass_shown().any()), (FORMAT, true));
+    assert_eq!((format, on.style.glass_shown().any()), (MADE_OF_FORMAT, true));
     assert_eq!(corniche().apply(&on, LookOptions::default()).style.language, DesignLanguage::Mandara);
     // One that says nothing of it leaves yours on, and isn't changed by it.
     let mut mine = ShellConfig::default();

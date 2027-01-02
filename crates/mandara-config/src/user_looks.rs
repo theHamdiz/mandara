@@ -57,7 +57,7 @@ use toml::{Table, Value};
 
 use crate::ShellConfig;
 use crate::desktop_widgets::{DesktopWidget, WidgetKind};
-use crate::looks::{self, LookDef, LookOptions};
+use crate::looks::{self, LookDef, LookOptions, kept::Kept};
 
 mod tidy;
 pub use tidy::tidy_in;
@@ -73,8 +73,11 @@ pub use tidy::tidy_in;
 /// or holds an ornament ([`crate::desktop_widgets::DecorShape::ornament`]).
 ///
 /// Format 5 is a Look that uses a design from after format 4 ([`later`]),
-/// format 6 one of a design language ([`LANGUAGE_PATHS`]).
-pub const FORMAT: u32 = 6;
+/// format 6 one of a design language ([`LANGUAGE_PATHS`]), format 7 one that
+/// leaves your bars or widgets alone ([`UserLook::kept`]).
+pub const FORMAT: u32 = 7;
+/// The format of a Look that says what it is made of.
+const MADE_OF_FORMAT: u32 = 6;
 /// The format of a Look with later designs and no language.
 const DESIGNS_FORMAT: u32 = 5;
 /// The format of a Look that brings a whole desktop.
@@ -138,8 +141,11 @@ fn drop_later_defaults(settings: &mut Table) {
 }
 
 fn format_of(delta: &Delta) -> u32 {
-    if LANGUAGE_PATHS.iter().any(|p| crate::profiles::get_path(&delta.settings, p).is_some()) {
+    if delta.kept.any() {
         return FORMAT;
+    }
+    if LANGUAGE_PATHS.iter().any(|p| crate::profiles::get_path(&delta.settings, p).is_some()) {
+        return MADE_OF_FORMAT;
     }
     if later(&delta.settings) {
         return DESIGNS_FORMAT;
@@ -286,6 +292,8 @@ pub struct Delta {
     pub widgets: Option<Vec<DesktopWidget>>,
     /// See [`UserLook::whole_desktop`].
     pub whole_desktop: bool,
+    /// See [`UserLook::kept`].
+    pub kept: Kept,
 }
 
 /// What a Look owns, `whole` when it brings a whole desktop.
@@ -358,6 +366,7 @@ pub fn projection(cfg: &ShellConfig) -> Table {
     for b in BOOKKEEPING {
         crate::profiles::set_path(&mut out, b, None);
     }
+    cfg.looks.kept.leave_out(&mut out);
     let yours: Vec<String> = crate::bar_items::yours(cfg)
         .into_iter()
         .map(|m| m.id)
@@ -380,7 +389,8 @@ pub fn projection(cfg: &ShellConfig) -> Table {
 /// ([`portable_kind`]: adding, moving or removing one is a change to it).
 pub fn owned_print(cfg: &ShellConfig) -> String {
     let mut text = toml::to_string(&projection(cfg)).unwrap_or_default();
-    for w in cfg.desktop.widgets.items.iter().filter(|w| portable_kind(&w.kind)) {
+    let widgets = cfg.desktop.widgets.items.iter().filter(|w| !cfg.looks.kept.widgets && portable_kind(&w.kind));
+    for w in widgets {
         text.push('|');
         text.push_str(&w.id);
         text.push(':');
@@ -431,9 +441,11 @@ pub fn delta_over(parent: &LookDef, cfg: &ShellConfig) -> Delta {
         },
     );
     let (mut settings, mut unset) = (Table::new(), Vec::new());
+    let mut parents = projection(&base);
+    cfg.looks.kept.leave_out(&mut parents);
     diff(
         &projection(cfg),
-        &projection(&base),
+        &parents,
         "",
         &mut settings,
         &mut unset,
@@ -487,7 +499,7 @@ pub fn delta_over(parent: &LookDef, cfg: &ShellConfig) -> Delta {
         .map(|w| looks::widget_print(&portable_widget(w)))
         .collect();
     let same = now.iter().map(looks::widget_print).eq(parents);
-    let widgets = (!same).then(|| {
+    let widgets = (!same && !cfg.looks.kept.widgets).then(|| {
         let mut held = now;
         if cfg.general.locale.is_rtl() {
             held.iter_mut().for_each(looks::mirror);
@@ -499,6 +511,7 @@ pub fn delta_over(parent: &LookDef, cfg: &ShellConfig) -> Delta {
         unset,
         widgets,
         whole_desktop: cfg.looks.whole_desktop,
+        kept: cfg.looks.kept,
     }
 }
 
@@ -527,6 +540,9 @@ pub struct UserLook {
     pub whole_desktop: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unset: Vec<String>,
+    /// What of your desktop it leaves as you have it.
+    #[serde(default, skip_serializing_if = "Kept::nothing")]
+    pub kept: Kept,
     #[serde(default)]
     pub settings: Table,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -547,6 +563,11 @@ impl UserLook {
         looks::find(&self.parent)
     }
 
+    /// Whether this Look may set `path`.
+    fn owns(&self, path: &str) -> bool {
+        owned(path, self.whole_desktop) && !self.kept.holds(path)
+    }
+
     /// Whether this Look has a value of its own for the setting at `path`.
     pub(crate) fn sets(&self, path: &str) -> bool {
         crate::profiles::get_path(&self.settings, path).is_some()
@@ -558,6 +579,7 @@ impl UserLook {
             unset: self.unset.clone(),
             widgets: self.widgets.clone(),
             whole_desktop: self.whole_desktop,
+            kept: self.kept,
         }
     }
 
@@ -598,6 +620,7 @@ impl UserLook {
             created: created.into(),
             wallpaper_colors: false,
             whole_desktop: delta.whole_desktop,
+            kept: delta.kept,
             unset: delta.unset,
             settings: delta.settings,
             widgets: delta.widgets,
@@ -611,6 +634,7 @@ impl UserLook {
         self.settings = delta.settings;
         self.unset = delta.unset;
         self.whole_desktop = delta.whole_desktop;
+        self.kept = delta.kept;
         self.widgets = delta.widgets;
     }
 
@@ -745,13 +769,17 @@ pub fn sanitize(look: &mut UserLook) {
     looks::leaves(&look.settings, "", &mut leaves);
     for (path, value) in leaves {
         // (Reading the file refuses a corner that runs a command.)
-        if !owned(&path, look.whole_desktop) || runs_command(&path, &value) {
+        if !look.owns(&path) || runs_command(&path, &value) {
             crate::profiles::set_path(&mut look.settings, &path, None);
         }
     }
     prune(&mut look.settings);
-    let whole = look.whole_desktop;
-    look.unset.retain(|p| owned(p, whole));
+    let mut unset = std::mem::take(&mut look.unset);
+    unset.retain(|p| look.owns(p));
+    look.unset = unset;
+    if look.kept.widgets {
+        look.widgets = None;
+    }
     if let Some(w) = &mut look.widgets {
         w.retain(|w| portable_kind(&w.kind));
         for x in w.iter_mut() {
@@ -873,7 +901,7 @@ fn parse_arranged(text: &str, rtl: impl FnOnce() -> bool) -> Result<UserLook> {
         bail!("the look changes too many settings");
     }
     for (path, v) in &leaves {
-        if !owned(path, look.whole_desktop) {
+        if !look.owns(path) {
             bail!("{path}: a look can't change this setting");
         }
         check_value(path, v)?;
@@ -910,7 +938,7 @@ fn parse_arranged(text: &str, rtl: impl FnOnce() -> bool) -> Result<UserLook> {
         bail!("the look unsets too many settings");
     }
     for path in &look.unset {
-        if !owned(path, look.whole_desktop) || path_like(path) {
+        if !look.owns(path) || path_like(path) {
             bail!("{path}: a look can't change this setting");
         }
     }
@@ -1110,6 +1138,7 @@ pub fn builtin_file(look: &LookDef, created: &str) -> UserLook {
         created: created.into(),
         wallpaper_colors: false,
         whole_desktop: false,
+        kept: Kept::default(),
         unset: Vec::new(),
         settings: Table::new(),
         widgets: None,
@@ -1397,7 +1426,7 @@ fn same_delta(a: &Delta, b: &Delta) -> bool {
         w.as_ref()
             .map(|w| w.iter().map(looks::widget_print).collect::<Vec<_>>())
     };
-    a.settings == b.settings && a.unset == b.unset && a.whole_desktop == b.whole_desktop && prints(&a.widgets) == prints(&b.widgets)
+    a.settings == b.settings && a.unset == b.unset && (a.whole_desktop, a.kept) == (b.whole_desktop, b.kept) && prints(&a.widgets) == prints(&b.widgets)
 }
 
 #[cfg(test)]

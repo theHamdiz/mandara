@@ -20,16 +20,20 @@
 
 mod art;
 mod items;
+mod voice;
 
 pub use art::{Art, Elements, ORNAMENT_AREA, clock_size};
 pub use items::{Fill, Zones};
+use voice::Voice;
 
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::bar_styles::BarStyle;
 use crate::components::ComponentPreset;
+use crate::desktop::DesignLanguage;
 use crate::desktop_widgets::{Anchor, ClockFace, DesktopWidget};
+use crate::looks::kept::{Changed, Kept, Under};
 use crate::looks::{self, LookBar, LookDef, LookDock, LookOptions, LookVisualizer};
 use crate::motion::Preset as Motion;
 use crate::user_looks::{self, UserLook};
@@ -165,6 +169,8 @@ pub struct Wishes {
     pub mood: Option<Mood>,
     pub colors: Option<Colors>,
     pub dark: Option<bool>,
+    /// What everything is made of.
+    pub language: Option<DesignLanguage>,
     pub place: Option<Place>,
     pub amount: Option<Amount>,
     pub corners: Option<Corners>,
@@ -172,10 +178,41 @@ pub struct Wishes {
     /// Your wallpaper's main colour (OKLCH chroma and hue), for
     /// [`Colors::Wallpaper`].
     pub wallpaper: Option<(f32, f32)>,
+    /// Your own bar, which then stays as it is: the Look is drawn round it.
+    pub your_bar: Option<YourBar>,
+    /// Your own desktop widgets stay, and it brings none.
+    pub your_widgets: bool,
     pub own: Own,
 }
 
+/// The bar you have, where a Look is to leave it alone.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct YourBar {
+    look: LookBar,
+    hides: bool,
+}
+
+impl YourBar {
+    pub fn of(cfg: &ShellConfig) -> Self {
+        let bar = cfg.bar();
+        Self { look: LookBar::of(bar), hides: bar.auto_hide.mode != crate::desktop::AutoHideMode::default() }
+    }
+
+    fn placed(self) -> Placed {
+        let bar = match self.look {
+            LookBar::Plain { layout, .. } => Bar::Plain(layout),
+            LookBar::Style(style) => Bar::Style(style),
+        };
+        Placed { bar, position: self.look.position(), hides: self.hides }
+    }
+}
+
 impl Wishes {
+    /// What it leaves of yours.
+    pub fn kept(&self) -> Kept {
+        Kept { bars: self.your_bar.is_some(), widgets: self.your_widgets }
+    }
+
     // An answer replaces what you set yourself for the same part before it:
     // the last thing you asked for counts.
 
@@ -279,6 +316,11 @@ impl Dice {
     }
 }
 
+/// To two digits: what a slider would have set.
+fn rounded(v: f32) -> f32 {
+    (v * 100.0).round() / 100.0
+}
+
 /// How much likelier a mood makes the parts that suit it.
 const LIKED_WEIGHT: u64 = 6;
 /// How often a Look is dark when you don't say.
@@ -296,7 +338,7 @@ const GRAY_CHROMA: f32 = 0.025;
 /// How far a hue strays from your wallpaper's (degrees).
 const WALLPAPER_STRAY: f32 = 14.0;
 
-fn draw_color(seed: u64, w: &Wishes, art: Art) -> ((f32, f32, f32), SchemeVariant) {
+fn draw_color(seed: u64, w: &Wishes, art: &Voice) -> ((f32, f32, f32), SchemeVariant) {
     let mut dice = Dice::new(seed, "color");
     let hue = match w.colors {
         Some(Colors::Blues) => dice.within((195.0, 262.0)),
@@ -309,7 +351,7 @@ fn draw_color(seed: u64, w: &Wishes, art: Art) -> ((f32, f32, f32), SchemeVarian
             at + dice.within((-WALLPAPER_STRAY, WALLPAPER_STRAY))
         }
         Some(Colors::Grays) => dice.within((0.0, HUE_MAX)),
-        None => match art.direction().hues {
+        None => match art.hues {
             [] => dice.within((0.0, HUE_MAX)),
             hues => {
                 let hues = dice.pick(hues);
@@ -325,7 +367,7 @@ fn draw_color(seed: u64, w: &Wishes, art: Art) -> ((f32, f32, f32), SchemeVarian
         Some(Mood::Lively | Mood::Playful) => (0.13, 0.2),
         None => (0.05, 0.18),
     };
-    let strength = if w.colors.is_none() { art.direction().chroma } else { strength };
+    let strength = if w.colors.is_none() { art.chroma } else { strength };
     let strength = dice.within(strength);
     let chroma = match w.colors {
         Some(Colors::Grays) => dice.within((0.0, GRAY_CHROMA)),
@@ -347,10 +389,10 @@ fn draw_color(seed: u64, w: &Wishes, art: Art) -> ((f32, f32, f32), SchemeVarian
             // The one that keeps the strength you set.
             V::Fidelity
         } else {
-            if art == Art::Tonal && !asked {
+            if art.material() && !asked {
                 return dice.pick(&[V::TonalSpot, V::TonalSpot, V::Vibrant, V::Expressive, V::Content, V::Rainbow]);
             }
-            let liked = art.direction().variants;
+            let liked = art.variants;
             let from: &[V] = if asked {
                 &[V::TonalSpot, V::Vibrant, V::Fidelity]
             } else {
@@ -373,7 +415,10 @@ struct Placed {
     hides: bool,
 }
 
-fn draw_bar(seed: u64, w: &Wishes, art: Art) -> Placed {
+fn draw_bar(seed: u64, w: &Wishes, art: &Voice) -> Placed {
+    if let Some(yours) = w.your_bar {
+        return yours.placed();
+    }
     let mut dice = Dice::new(seed, "bar");
     let edges = |place: Option<Place>, dice: &mut Dice| match place {
         Some(Place::Top | Place::Hidden) => BarPosition::Top,
@@ -411,7 +456,7 @@ fn draw_bar(seed: u64, w: &Wishes, art: Art) -> Placed {
     if w.own.position.is_none() {
         from.extend(BarStyle::ALL.into_iter().filter(|s| s.position() == position).map(Bar::Style));
     }
-    let liked = art.direction().bars;
+    let liked = art.bars;
     Placed { bar: dice.pick_liked(&from, liked), position, hides: false }
 }
 
@@ -453,7 +498,7 @@ struct Desk {
     visualizer: LookVisualizer,
 }
 
-fn draw_desk(seed: u64, w: &Wishes, art: Art) -> Desk {
+fn draw_desk(seed: u64, w: &Wishes, art: &Voice) -> Desk {
     let mut dice = Dice::new(seed, "desk");
     let amount = w.amount.unwrap_or_else(|| {
         let from: &[Amount] = match w.mood {
@@ -490,6 +535,9 @@ fn draw_desk(seed: u64, w: &Wishes, art: Art) -> Desk {
             }
         }
     }
+    if w.your_widgets {
+        return Desk { clock: None, music: false, calendar: false, monitor: false, visualizer: LookVisualizer::None };
+    }
     let own = &w.own;
     desk.clock = own.clock.unwrap_or(desk.clock);
     desk.music = own.music.unwrap_or(desk.music);
@@ -501,8 +549,8 @@ fn draw_desk(seed: u64, w: &Wishes, art: Art) -> Desk {
 
 /// One of the direction's own faces. (The Arabic face is a choice of your
 /// own, never a surprise.)
-fn draw_clock(seed: u64, art: Art) -> ClockFace {
-    Dice::new(seed, "clock").pick(art.direction().clocks)
+fn draw_clock(seed: u64, art: &Voice) -> ClockFace {
+    Dice::new(seed, "clock").pick(art.clocks)
 }
 
 /// Where a clock face looks right, best first.
@@ -598,10 +646,10 @@ fn arrange(desk: &Desk, centred: bool) -> Arranged {
 
 // ── Shapes, motion, type ────────────────────────────────────────────────
 
-fn draw_shapes(seed: u64, w: &Wishes, art: Art) -> (f32, ComponentPreset) {
+fn draw_shapes(seed: u64, w: &Wishes, art: &Voice) -> (f32, ComponentPreset) {
     use ComponentPreset as P;
     let mut dice = Dice::new(seed, "shapes");
-    let corners = w.corners.unwrap_or(art.direction().corners);
+    let corners = w.corners.unwrap_or(art.corners);
     let (radius, from): (_, &[P]) = match corners {
         Corners::Sharp => ((0.2, 0.55), &[P::Minimal, P::BrutalistSoft, P::Hairline, P::Blocks]),
         Corners::Soft => ((0.8, 1.1), &[P::Classic, P::MaterialYou, P::Glass, P::SoftTouch, P::Minimal]),
@@ -610,18 +658,19 @@ fn draw_shapes(seed: u64, w: &Wishes, art: Art) -> (f32, ComponentPreset) {
     // In steps of the setting's own slider.
     let radius = (dice.within(radius) * 20.0).round() / 20.0;
     let own = &w.own;
-    (own.radius.map_or(radius, |r| r.clamp(0.0, RADIUS_MAX)), own.components.unwrap_or_else(|| dice.pick(if w.corners.is_none() { art.direction().components } else { from })))
+    (own.radius.map_or(radius, |r| r.clamp(0.0, RADIUS_MAX)), own.components.unwrap_or_else(|| dice.pick(if w.corners.is_none() { art.components } else { from })))
 }
 
-fn draw_motion(seed: u64, w: &Wishes, art: Art) -> Motion {
+fn draw_motion(seed: u64, w: &Wishes, art: &Voice) -> Motion {
     use Motion as M;
     if let Some(own) = w.own.motion {
         return own;
     }
-    if art == Art::Tonal && w.feel.is_none() {
+    let mut dice = Dice::new(seed, "motion");
+    // Material's own spring, but where the mood asks for another.
+    if art.material() && w.feel.is_none() && (art.art == Art::Tonal || dice.chance(0.7)) {
         return M::Expressive;
     }
-    let mut dice = Dice::new(seed, "motion");
     let feel = w.feel.unwrap_or_else(|| {
         let liked: &[Feel] = match w.mood {
             Some(Mood::Calm | Mood::Elegant) => &[Feel::Gentle],
@@ -639,8 +688,10 @@ fn draw_motion(seed: u64, w: &Wishes, art: Art) -> Motion {
 }
 
 /// The text's face and the headings'.
-fn draw_fonts(seed: u64, w: &Wishes, art: Art) -> (&'static str, &'static str) {
-    let (ui, display) = Dice::new(seed, "type").pick(art.direction().fonts);
+fn draw_fonts(seed: u64, w: &Wishes, art: &Voice) -> (&'static str, &'static str) {
+    let (ui, display) = Dice::new(seed, "type").pick(art.fonts);
+    // Left as shipped, they are Material's own.
+    let (ui, display) = if art.material() && ui == display && ui == "Inter" { ("Inter", "Alexandria") } else { (ui, display) };
     match w.own.display_font {
         // Monospace text goes with monospace headings, and only there.
         Some(own) => (if own == "JetBrains Mono" { ui } else { "Inter" }, own),
@@ -749,6 +800,10 @@ pub struct Made {
     pub widgets: Vec<DesktopWidget>,
     /// The art direction it follows.
     pub art: Art,
+    /// That direction in its design language.
+    voice: Voice,
+    /// What it leaves of yours.
+    pub kept: Kept,
     /// The single elements it has besides its component designs.
     pub elements: Elements,
     /// The number it was made from.
@@ -759,18 +814,20 @@ pub struct Made {
 
 /// The Look `seed` gives under `wishes` (see the module docs).
 pub fn make(seed: u64, wishes: &Wishes) -> Made {
-    let art = Art::draw(seed, wishes);
+    let voice = Voice::draw(seed, wishes);
+    let art = &voice;
     let placed = draw_bar(seed, wishes, art);
     let parent = parent_of(placed);
     let (color, variant) = draw_color(seed, wishes, art);
-    let dark = wishes.dark.or(art.direction().dark).unwrap_or_else(|| Dice::new(seed, "dark").chance(DARK_CHANCE));
+    let dark = wishes.dark.or(art.dark).unwrap_or_else(|| Dice::new(seed, "dark").chance(DARK_CHANCE));
     let desk = draw_desk(seed, wishes, art);
     let open = arrange(&desk, false);
-    let scene = art::draw_scene(seed, art, &desk, &open, placed, wishes);
+    let scene = if wishes.your_widgets { None } else { art::draw_scene(seed, art, &desk, &open, placed, wishes) };
     let at = if scene.is_some_and(art::Scene::centred) { arrange(&desk, true) } else { open };
     let (radius_scale, components) = draw_shapes(seed, wishes, art);
     let (ui_font, display_font) = draw_fonts(seed, wishes, art);
     let bar = match placed.bar {
+        _ if let Some(yours) = wishes.your_bar => yours.look,
         Bar::Style(_) => parent.bar,
         Bar::Plain(layout) => {
             let mut dice = Dice::new(seed, "glass");
@@ -785,7 +842,7 @@ pub fn make(seed: u64, wishes: &Wishes) -> Made {
                     1.0
                 },
                 capsules: !side && layout == BarLayout::MinimalEdge && dice.chance(0.35),
-                height: None,
+                height: art.material().then_some(crate::language::MATERIAL_BAR_PX),
             }
         }
     };
@@ -825,8 +882,8 @@ pub fn make(seed: u64, wishes: &Wishes) -> Made {
         ..*parent
     };
     let accent = accent_of(&def);
-    let widgets = art::desktop(&def, art, scene, seed, wishes);
-    Made { name: two_words(seed, accent, dark), seed, art, elements: Elements::draw(seed, art, wishes), widgets, def, parent, bar: placed.bar, items: items::draw(seed ^ wishes.own.items, placed, wishes.mood, wishes.own.fill, shares_edge(seed, placed)) }
+    let widgets = if wishes.your_widgets { Vec::new() } else { art::desktop(&def, art, scene, seed, wishes) };
+    Made { name: two_words(seed, accent, dark), seed, art: voice.art, voice, kept: wishes.kept(), elements: Elements::draw(seed, art, wishes), widgets, def, parent, bar: placed.bar, items: items::draw(seed ^ wishes.own.items, placed, wishes.mood, wishes.own.fill, shares_edge(seed, placed)) }
 }
 
 /// Whether the dock sits between the pills of a bottom bar.
@@ -841,6 +898,17 @@ fn accent_of(def: &LookDef) -> Color {
 }
 
 impl Made {
+    /// What it is drawn for.
+    pub fn language(&self) -> DesignLanguage {
+        self.voice.language
+    }
+
+    /// What the desktop is made of with it on, where your own component
+    /// designs stay (`keep_components`) or not.
+    pub fn worn(&self, keep_components: bool) -> DesignLanguage {
+        if self.voice.worn(keep_components) { self.voice.language } else { DesignLanguage::default() }
+    }
+
     fn shares_edge(&self) -> bool {
         matches!(self.def.bar, LookBar::Plain { layout: BarLayout::FloatingPills, position: BarPosition::Bottom, .. }) && self.def.dock == LookDock::On { magnification: false }
     }
@@ -861,13 +929,14 @@ impl Made {
         plain.looks.keep_components = keep_components;
         let mut applied = self.def.apply(&plain, LookOptions::default());
         crate::bar_items::replace_bar(&mut applied, &self.items);
-        art::finish(&mut applied, &self.def, self.art, self.seed);
+        art::finish(&mut applied, &self.def, &self.voice, self.seed);
         self.elements.dress(&mut applied);
         applied.dock.share_bar_edge = self.shares_edge() && applied.dock_inline_blocker(None).is_none();
         applied.looks.widgets = looks::merge_widgets(&mut applied, self.widgets.clone());
         // It says what the whole desktop looks like, also where that is the
         // default: nothing of the Look before it shines through.
         applied.looks.whole_desktop = true;
+        applied.looks.kept = self.kept;
         let mut look = UserLook::child(self.parent, user_looks::delta_with_held(self.parent, &applied, None), &[], created);
         look.name = user_looks::clean_name(name).unwrap_or_else(|| self.name.clone());
         look.id = TRIAL_ID.into();
@@ -894,18 +963,25 @@ pub struct Trial {
     /// Look's own file meanwhile, and where its colours came from.
     pub setup: Option<UserLook>,
     pub colors: Option<ThemeSource>,
+    /// Where that Look left your bars or widgets alone: those.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub under: Option<Under>,
+    /// What you changed meanwhile on what a Look on trial left alone.
+    #[serde(skip_serializing_if = "Changed::nothing")]
+    pub changed: Changed,
 }
 
 /// What [`put_back`] needs of `cfg`, for the Look `look` tried on over it.
 fn trial_over(cfg: &ShellConfig, look: &UserLook) -> Trial {
     let back = cfg.looks.active.clone();
-    let mut trial = Trial { parent: look.parent.clone(), name: look.name.clone(), back, displays: Vec::new(), setup: None, colors: None };
+    let mut trial = Trial { parent: look.parent.clone(), name: look.name.clone(), back, displays: Vec::new(), setup: None, colors: None, under: None, changed: Changed::default() };
     if !trial.back.is_empty() {
         let own = user_looks::find(&trial.back);
         let parent = looks::find(&trial.back).or_else(|| own.as_ref()?.parent()).unwrap_or(&looks::LOOKS[0]);
         let mut setup = user_looks::whole_setup(parent, cfg, &[], "");
         setup.id.clone_from(&trial.back);
         trial.setup = Some(setup);
+        trial.under = cfg.looks.kept.any().then(|| Under::of(cfg));
         trial.colors = Some(cfg.theme.source.clone());
         trial.displays = user_looks::portable_widgets(&mut cfg.clone()).map(|w| std::mem::take(&mut w.place.displays)).collect();
         if trial.displays.iter().all(Vec::is_empty) {
@@ -917,11 +993,28 @@ fn trial_over(cfg: &ShellConfig, look: &UserLook) -> Trial {
 
 /// `cfg` with `look` tried on. Nothing is saved; [`put_back`] undoes it.
 pub fn try_on(look: &UserLook, cfg: &ShellConfig) -> Result<ShellConfig> {
-    let mut next = look.apply(cfg, LookOptions::default())?;
+    // What it leaves alone is yours, not that of the one you tried before it.
+    // (What that one left alone too is yours as it is now.)
+    let on = cfg.looks.kept;
+    let both = Kept { bars: look.kept.bars && on.bars, widgets: look.kept.widgets && on.widgets };
+    let yours = (look.kept != both && trying(cfg).is_some())
+        .then(|| {
+            let mut yours = put_back(cfg)?;
+            both.stay(&mut yours, cfg);
+            anyhow::Ok(yours)
+        })
+        .transpose()?;
+    let mut next = look.apply(yours.as_ref().unwrap_or(cfg), LookOptions::default())?;
     next.looks.active = TRIAL_ID.into();
     next.looks.trial = Some(match &cfg.looks.trial {
         // Another one after the last: you still go back to what you had.
-        Some(trial) => Trial { parent: look.parent.clone(), name: look.name.clone(), ..trial.clone() },
+        Some(trial) => {
+            let mut trial = Trial { parent: look.parent.clone(), name: look.name.clone(), ..trial.clone() };
+            if cfg.looks.active == TRIAL_ID {
+                trial.changed.note(cfg, on, look.kept);
+            }
+            trial
+        }
         None => trial_over(cfg, look),
     });
     Ok(next)
@@ -937,7 +1030,14 @@ pub fn trying(cfg: &ShellConfig) -> Option<&Trial> {
 pub fn put_back(cfg: &ShellConfig) -> Result<ShellConfig> {
     let trial = trying(cfg).context("no look is being tried on")?;
     if let Some(setup) = &trial.setup {
-        let mut next = setup.apply(cfg, LookOptions::default())?;
+        let mut from = cfg.clone();
+        if let Some(under) = &trial.under {
+            under.put_back(setup.kept, &mut from);
+        }
+        let mut next = setup.apply(&from, LookOptions::default())?;
+        if let Some(under) = &trial.under {
+            under.recorded(&mut next.looks);
+        }
         match (&mut next.theme.source, &trial.colors) {
             // Your own pick of the wallpaper's colours, not the Look's.
             (ThemeSource::Wallpaper { variant, seed, .. }, Some(ThemeSource::Wallpaper { variant: was_variant, seed: was_seed, .. })) => (*variant, *seed) = (*was_variant, *was_seed),
@@ -947,7 +1047,16 @@ pub fn put_back(cfg: &ShellConfig) -> Result<ShellConfig> {
         for (w, displays) in user_looks::portable_widgets(&mut next).zip(&trial.displays) {
             w.place.displays.clone_from(displays);
         }
+        // (Seen from the Look as it was: what you changed since is a change
+        // to it.)
         next.looks.print = user_looks::owned_print(&next);
+        // What it left alone is as you have it now.
+        let left = cfg.looks.kept;
+        left.stay(&mut next, cfg);
+        if left.widgets {
+            (next.looks.widgets, next.looks.mirrored) = (cfg.looks.widgets.clone(), cfg.looks.mirrored);
+        }
+        trial.changed.put(&mut next);
         // Deleted meanwhile: the desktop stays, as when a Look that is on is
         // deleted.
         if looks::find(&trial.back).is_none() && user_looks::find(&trial.back).is_none() {
@@ -956,7 +1065,9 @@ pub fn put_back(cfg: &ShellConfig) -> Result<ShellConfig> {
         return Ok(next);
     }
     let before = crate::profiles::find(looks::BEFORE_PROFILE).context("your setup from before isn't saved")?;
-    looks::restore(cfg, &before)
+    let mut mine = looks::restore(cfg, &before)?;
+    trial.changed.put(&mut mine);
+    Ok(mine)
 }
 
 #[cfg(test)]
