@@ -95,12 +95,18 @@ fn reply_timeout(args: &[String]) -> Duration {
         (Some("agent"), Some("preview")) => {
             mandara_services::command_agent::IDLE_TIMEOUT + CLIENT_READ_TIMEOUT
         }
+        // A workflow is answered for once its last step is done.
+        (Some("launcher"), Some("workflow")) if args.get(2).is_some_and(|command| command == "run") => WORKFLOW_REPLY_TIMEOUT,
         (Some("universe"), _) => {
             mandara_services::studio_feed::REQUEST_TIMEOUT + CLIENT_READ_TIMEOUT
         }
         _ => REPLY_TIMEOUT,
     }
 }
+
+/// Longer than any hook may take, and than a workflow with a long pause.
+const WORKFLOW_REPLY_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+
 /// Stack of a per-connection server thread: it only parses one line and
 /// waits for the reply, so the default 2 MiB stack is waste.
 const CLIENT_THREAD_STACK: usize = 128 * 1024;

@@ -178,7 +178,12 @@ fn date(text: &str, today: NaiveDate, side: Side) -> Option<NaiveDate> {
     if let Ok(iso) = NaiveDate::parse_from_str(text, "%Y-%m-%d") {
         return (text.len() >= ISO_LEN - 2).then_some(iso);
     }
-    let name = text.strip_prefix("next ").or_else(|| text.strip_prefix("last ")).unwrap_or(text);
+    // What is said of a day of the week comes before what is asked.
+    let (name, side) = match (text.strip_prefix("next "), text.strip_prefix("last ")) {
+        (Some(name), _) => (name, Side::Ahead),
+        (_, Some(name)) => (name, Side::Behind),
+        _ => (text, side),
+    };
     if let Some(day) = WEEKDAYS.iter().position(|names| names.contains(&name)) {
         let ahead = (day as u64 + DAYS_A_WEEK - u64::from(today.weekday().num_days_from_monday())) % DAYS_A_WEEK;
         return match side {
@@ -324,6 +329,17 @@ fn written(q: &str, day: NaiveDate, today: NaiveDate) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_named_weekday_lies_where_it_is_said_to() {
+        let saturday = NaiveDate::from_ymd_opt(2027, 1, 2).unwrap();
+        let day = |text, side| date(text, saturday, side).unwrap().to_string();
+        for side in [Side::Ahead, Side::Behind] {
+            assert_eq!(day("last friday", side), "2027-01-01");
+            assert_eq!(day("next friday", side), "2027-01-08");
+        }
+        assert_eq!((day("friday", Side::Ahead), day("friday", Side::Behind)), ("2027-01-08".into(), "2027-01-01".into()));
+    }
 
     /// Saturday 2 January 2027, 14:30 here.
     fn now() -> DateTime<Local> {

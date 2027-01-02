@@ -1236,7 +1236,8 @@ pub fn monitor_gauges(w: &MonitorWidget, lines: &[MonitorLine], k: f32, rtl: boo
     let (shares, rest): (Vec<&MonitorLine>, Vec<&MonitorLine>) = lines.iter().partition(|l| l.share.is_some());
     let width = px(w.width.clamp(mandara_config::desktop_widgets::ranges::MONITOR_WIDTH_PX.0, mandara_config::desktop_widgets::ranges::MONITOR_WIDTH_PX.1));
     let cell = 2.0 * px(R) + px(GAP);
-    let per_row = ((width + px(GAP)) / cell).floor().max(1.0) as usize;
+    // (Counted at full size: a smaller drawing keeps its columns.)
+    let per_row = ((width / k.max(f32::EPSILON) + GAP) / (2.0 * R + GAP)).floor().max(1.0) as usize;
     let mut marks = Vec::new();
     let vs = style(role, px(VALUE), face::SEMIBOLD);
     let ls = tracked(style(role, px(LABEL), face::MEDIUM), TRACKING);

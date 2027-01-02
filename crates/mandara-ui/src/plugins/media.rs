@@ -1508,7 +1508,7 @@ fn texture(shape: PanelShape, image: Arc<RenderImage>, fit: ObjectFit, height: f
         .child(shape.clip(img(ImageSource::Render(image)).size_full().object_fit(fit)))
 }
 
-/// The mean colour along `image`'s top or bottom edge.
+/// The mean colour along `image`'s top or bottom edge, as opaque as it is.
 fn edge_color(image: &RenderImage, top: bool) -> Option<Color> {
     const PIXEL: usize = 4;
     let row = usize::try_from(i32::from(image.size(0).width)).ok()? * PIXEL;
@@ -1516,12 +1516,15 @@ fn edge_color(image: &RenderImage, top: bool) -> Option<Color> {
     let row = if top { bytes.get(..row)? } else { bytes.get(bytes.len().checked_sub(row)?..)? };
     let mut sum = [0_usize; PIXEL];
     for pixel in row.as_chunks::<PIXEL>().0 {
-        for (sum, v) in sum.iter_mut().zip(pixel) {
-            *sum += usize::from(*v);
+        let alpha = usize::from(pixel[PIXEL - 1]);
+        for (sum, v) in sum.iter_mut().zip(&pixel[..PIXEL - 1]) {
+            *sum += usize::from(*v) * alpha;
         }
+        sum[PIXEL - 1] += alpha;
     }
-    let [b, g, r, _] = sum.map(|s| (s / (row.len() / PIXEL).max(1)) as u8);
-    Some(Color::from_rgba8(r, g, b, u8::MAX))
+    let [b, g, r, alpha] = sum;
+    let mean = |s: usize| (s / alpha.max(1)) as u8;
+    Some(Color::from_rgba8(mean(r), mean(g), mean(b), (alpha / (row.len() / PIXEL).max(1)) as u8))
 }
 
 /// `layers` painted over each other, the first at the bottom, as one colour.
@@ -1713,10 +1716,9 @@ fn panel_view(
         let height = panel_height(PanelState::Track, lyrics_rows, external.is_some());
         set_size(&size_cell, height);
         let shape = PanelShape::of(cx);
-        let (cfg_attached, attached, bottom_bar) = {
+        let (attached, bottom_bar) = {
             let cfg = crate::state::config(cx).read(cx).get();
             (
-                cfg.bar_layout().is_attached(),
                 cfg.bar_layout().is_attached() && !crate::bar::vertical(cx),
                 cfg.bar().position == mandara_config::BarPosition::Bottom,
             )
@@ -1792,14 +1794,11 @@ fn panel_view(
             if crate::m3::on() {
                 return tint.hsla();
             }
-            let image = |image: &Option<Arc<RenderImage>>, t: f32| image.as_ref().and_then(|i| edge_color(i, top)).map(|c| c.with_alpha(art_alpha * t));
+            let image = |image: &Option<Arc<RenderImage>>, t: f32| image.as_ref().and_then(|i| edge_color(i, top)).map(|c| c.with_alpha(c.alpha() * art_alpha * t));
             let settle = (!top).then(|| m.bg_bottom.with_alpha(SETTLE_ALPHA * share));
             stacked([Some(tint.with_alpha(share)), image(&art.previous, art.previous_t), image(&art.current, art.current_t), settle].into_iter().flatten()).hsla()
         };
-        // (Inside an edge of the panel's own surface the buttons' tab is of
-        // that surface.)
-        let flush = crate::state::config(cx).read(cx).get().panel_padding(cfg_attached) <= 0.0;
-        p.set_ground(flush.then(|| [edge(true), edge(false)]));
+        p.set_ground(Some([edge(true), edge(false)]));
         let ring_art = art.cover.clone().map(ImageSource::Render);
         // Material: one flat surface of the cover's colour.
         let flat = crate::m3::on();

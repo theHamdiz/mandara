@@ -245,8 +245,8 @@ JSON save; a failed write can be retried without dropping the in-memory edits.
 
 ```bash
 mandara msg launcher pin firefox     # unpin|hide|unhide|rename|icon <app>; launcher usage list|reset; launcher emoji <words>
-mandara msg launcher workflow list   # your workflows with their keywords and steps (JSON)
-mandara msg launcher workflow run movie   # start one by its name or keyword; words after it fill {query}
+mandara msg launcher workflow list   # your workflows: name, keyword, the kinds of their steps (JSON)
+mandara msg launcher workflow run focus   # run one of yours by its name, its keyword or its place in that list (#2) and wait for it; words after it fill {query}
 mandara msg launcher synonyms off    # on|off|toggle: Files, File manager and Folders find skwir; Music, Music player and Songs find Playhead ([launcher] app_synonyms)
 mandara msg universe search git      # GPUI Universe matches, each with the link that opens it
 mandara msg universe open GitComet   # open a project by name or by its https link

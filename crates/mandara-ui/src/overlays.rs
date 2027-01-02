@@ -1772,7 +1772,7 @@ fn slash_effect(command: &mandara_config::SlashCommand, query: &str) -> Effect {
     } else if let Some(cmd) = action.strip_prefix("mandara:") {
         Effect::Commands(vec![words(&cmd.replace("{query}", query))])
     } else if let Some(sh) = action.strip_prefix("exec:") {
-        Effect::Shell(mandara_services::shell_line::filled(sh, &[("{query}", query)]))
+        mandara_services::shell_line::filled(sh, &[("{query}", query)]).map_or_else(Effect::Fail, Effect::Shell)
     } else {
         Effect::Fail(tf(
             "slash command /{trigger}: unknown action {action} (use url:, mandara: or exec:)",
@@ -1969,20 +1969,38 @@ fn describe_planned(item: &Item, query: &str, cx: &App) -> String {
 /// isn't open), plus a frame for the compositor to drop it.
 fn after_launcher_closed(cx: &mut App, f: impl FnOnce(&mut App) + 'static) {
     cx.spawn(async move |cx| {
-        for _ in 0..120 {
-            let open = cx.update(|cx| {
-                cx.try_global::<Overlays>()
-                    .is_some_and(|o| is_open(&o.launcher, cx))
-            });
-            if !open {
-                break;
-            }
-            cx.background_executor().timer(CLOSE_POLL).await;
-        }
-        cx.background_executor().timer(REFOCUS_SETTLE).await;
+        launcher_closed(cx).await;
         cx.update(f);
     })
     .detach();
+}
+
+async fn launcher_closed(cx: &mut gpui::AsyncApp) {
+    for _ in 0..120 {
+        let open = cx.update(|cx| {
+            cx.try_global::<Overlays>()
+                .is_some_and(|o| is_open(&o.launcher, cx))
+        });
+        if !open {
+            break;
+        }
+        cx.background_executor().timer(CLOSE_POLL).await;
+    }
+    cx.background_executor().timer(REFOCUS_SETTLE).await;
+}
+
+/// Brings `app`'s window forward where that is wanted, or starts it.
+fn open_app(app: &DesktopApp, force_launch: bool, cx: &mut App) -> Result<(), String> {
+    if !force_launch
+        && prefers_focus(app, cx)
+        && let Some(id) = running_window_for(app, cx)
+    {
+        // Activate restores minimized windows (foreign-toplevel).
+        crate::windows::activate(id, cx);
+        return Ok(());
+    }
+    let options = config(cx).read(cx).get().launch_options();
+    apps::launch_with(app, None, &options)
 }
 
 /// Carries out an effect (after the launcher started closing).
@@ -1994,16 +2012,7 @@ fn execute(effect: Effect, force_launch: bool, gesture: bool, cx: &mut App) {
     match effect {
         Effect::Prompt(_) => {}
         Effect::App(app) => {
-            if !force_launch
-                && prefers_focus(&app, cx)
-                && let Some(id) = running_window_for(&app, cx)
-            {
-                // Activate restores minimized windows (foreign-toplevel).
-                crate::windows::activate(id, cx);
-                return;
-            }
-            let options = config(cx).read(cx).get().launch_options();
-            if let Err(err) = apps::launch_with(&app, None, &options) {
+            if let Err(err) = open_app(&app, force_launch, cx) {
                 notify_failure(&app.name, err, cx);
             }
         }
@@ -2583,7 +2592,7 @@ fn with_results(
         let deadline = cx.background_executor().timer(LAUNCHER_DATA_TIMEOUT);
         cx.background_executor().spawn(within(facts, deadline))
     });
-    let rates = crate::answers::wants_rates(query.trim_start_matches('=')).then(|| {
+    let rates = crate::answers::wants_rates(&query).then(|| {
         let rates = crate::desktop_feeds::day_rates(crate::answers::RATES_BASE, cx);
         let deadline = cx.background_executor().timer(LAUNCHER_DATA_TIMEOUT);
         cx.background_executor().spawn(within(rates, deadline))
@@ -2924,6 +2933,9 @@ pub struct LauncherView {
     sections: Vec<(usize, &'static str)>,
     /// Scroll offset of the grouped list (springs to follow the selection).
     list_scroll: SpringValue<f32>,
+    /// Where the list is scrolled to at the end of a first card taller than
+    /// the list ([`launcher_looks::ListLayout::lead_end`]).
+    lead_end: f32,
     /// Grid: its scroll position, columns last laid out, the category chip
     /// picked (`None`: All), the chips offered, and the reflow (0 → 1)
     /// from the slots tiles had before the last keystroke.
@@ -3311,6 +3323,7 @@ impl LauncherView {
             look: config(cx).read(cx).get().launcher.look.clone(),
             sections: Vec::new(),
             list_scroll: SpringValue::new(0.0, HIGHLIGHT_SPRING),
+            lead_end: 0.0,
             grid_scroll: gpui::UniformListScrollHandle::new(),
             grid_cols: 0,
             category: None,
@@ -3713,7 +3726,7 @@ impl LauncherView {
 
     /// Gets the day's exchange rates the first time money is asked about.
     fn ask_rates(&mut self, query: &str, cx: &mut Context<Self>) {
-        if self.ctx.world.rates.is_some() || self.rates_task.is_some() || !crate::answers::wants_rates(query.trim_start_matches('=')) {
+        if self.ctx.world.rates.is_some() || self.rates_task.is_some() || !crate::answers::wants_rates(query) {
             return;
         }
         let rates = crate::desktop_feeds::day_rates(crate::answers::RATES_BASE, cx);
@@ -3835,6 +3848,19 @@ impl LauncherView {
         }
     }
 
+    /// Scrolls `by` px within a first card that is taller than the list;
+    /// false when it isn't, or is at its end.
+    fn read_on(&mut self, by: f32, cx: &mut Context<Self>) -> bool {
+        let at = self.list_scroll.target();
+        let to = (at + by).clamp(0.0, self.lead_end.max(0.0));
+        if self.selected != 0 || self.grid_active() || (to - at).abs() < 0.5 {
+            return false;
+        }
+        self.list_scroll.set_target(to);
+        cx.notify();
+        true
+    }
+
     /// A wheel notch (or a touchpad's pixels adding up to `row` px) steps
     /// the selection by `step`; rows sliding under a still pointer don't
     /// take it back by hover until the pointer moves.
@@ -3854,6 +3880,11 @@ impl LauncherView {
             }
         };
         if rows == 0.0 {
+            return;
+        }
+        if self.read_on(rows * row, cx) {
+            self.wheel_hold = true;
+            cx.stop_propagation();
             return;
         }
         let next = self.selected as isize + rows as isize * step as isize;
@@ -4165,6 +4196,8 @@ impl LauncherView {
         match key {
             "escape" => self.close(cx),
             "enter" => self.activate(self.selected, Press::of(&k.modifiers), cx),
+            "down" if self.read_on(row_h(), cx) => {}
+            "up" if self.read_on(-row_h(), cx) => {}
             "down" | "tab" if count > 0 => self.selected = (self.selected + 1) % count,
             "up" if count > 0 => self.selected = (self.selected + count - 1) % count,
             "left" => self.caret = self.caret.saturating_sub(1),
@@ -5404,6 +5437,7 @@ impl Render for LauncherView {
                 ));
                 self.highlight.set_target(top);
             }
+            self.lead_end = lay.lead_end(list_h);
         } else if !grid {
             self.highlight
                 .set_target(self.selected.saturating_sub(first_visible) as f32 * cell_h);
@@ -6342,6 +6376,11 @@ mod tests {
                     assert_line(&registry, words, false, &e.label);
                 }
                 Effect::Url(_) | Effect::Shell(_) => assert!(matches!(e.run, Run::Slash { .. })),
+                Effect::Workflow(skill, _) => {
+                    for step in &skill.steps {
+                        assert_line(&registry, &words(mandara_config::routine::StepKind::of(step).1), true, &e.label);
+                    }
+                }
                 other => panic!("{} → {}", e.label, describe(&other)),
             }
         }
@@ -6969,7 +7008,7 @@ mod tests {
         let results = search("/wind", &[], &index);
         assert_eq!(
             effect(&results, "/wind"),
-            "command: notifications dnd off ; pomodoro reset ; theme mode dark"
+            "workflow: notifications dnd off ; pomodoro reset ; theme mode dark"
         );
     }
 
@@ -7509,6 +7548,7 @@ mod tests {
                 look: cfg.launcher.look,
                 sections: Vec::new(),
                 list_scroll: SpringValue::new(0.0, HIGHLIGHT_SPRING),
+                lead_end: 0.0,
                 grid_scroll: gpui::UniformListScrollHandle::new(),
                 grid_cols: 0,
                 category: None,

@@ -230,25 +230,28 @@ word up on the web, in Wikipedia and on YouTube. Its name finds it too, and
 `/keyword` works the same way.
 
 Make them in **Studio → Launcher → Apps → Workflows**: a name, a
-keyword and steps in order. A few ready-made ones are a good start. Each step is
-one of these:
+keyword and steps in order. A few ready-made ones, like the `all` above, are a
+good start: add one there and it is yours. Each step is one of these:
 
 | Step | What it does | Example |
 | --- | --- | --- |
-| Mandara command | anything `mandara msg` can do | `theme mode dark` |
+| Mandara command | what `mandara msg` can do, except starting another workflow | `theme mode dark` |
 | Open | an app by its name or id, a file or a folder | `~/Documents` |
 | Web address | opens it in your browser | `https://en.wikipedia.org/w/index.php?search={query}` |
 | Read output | runs a shell line, waits for it (a minute at most) and keeps what it prints | `date +%A` |
-| Start a program | starts it and goes on | `steam` |
+| Start a program | starts it and goes on, without waiting to see how it ends | `steam` |
 | Copy text | puts the text on the clipboard | `{result}` |
 | Notification | shows the text | `{result}` |
 | Pause | waits, up to ten minutes | `2s` |
 
 Any step can hold `{query}` (what you typed after the keyword), `{clipboard}`
-(what you copied) and `{result}` (what the step before it answered). In an
-address they are encoded, and in a shell line they are quoted, so a stray
-character can't turn into a command. A step that fails ends the workflow, and a
-notification tells you which one and why.
+(what you copied) and `{result}` (what the last Mandara command or *Read output*
+step answered; the other steps leave it as it was). In an address they are
+encoded, and in a shell line they are quoted, so a stray character can't turn
+into a command. For the same reason they can't stand where a shell works things
+out itself: in a sum like `$((…))`, a `[[ … ]]` test or a here-document. A step
+that fails ends the workflow, and a notification tells you which one and why. A
+program from *Start a program* counts as done once it has started.
 
 From a terminal, a shortcut or a hook:
 
@@ -256,6 +259,9 @@ From a terminal, a shortcut or a hook:
 mandara msg launcher workflow list
 mandara msg launcher workflow run all lighthouse
 ```
+
+The second one waits for the last step and fails when a step does, so a script
+or a hook can go on from there.
 
 In `config.toml` a workflow is a `[[launcher.skills]]` entry, each step a line
 that begins with its kind (`mandara:` may be left out):
@@ -265,7 +271,7 @@ that begins with its kind (`mandara:` may be left out):
 name = "Room on the disk"
 keyword = "disk"
 icon = "disk"
-steps = ["run:df -h --output=avail \"$HOME\" | tail -n 1", "notify:{result}"]
+steps = ["run:df -hP \"$HOME\" | awk 'NR==2 {print $4}'", "notify:{result}"]
 ```
 
 The other kinds are `url:`, `open:`, `exec:`, `copy:` and `wait:`.

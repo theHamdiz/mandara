@@ -13,8 +13,8 @@ one keyword.
 
 - **Launcher workflows.** Put several actions behind one keyword: open an app, go
   to an address, read what a program prints, copy it, pause, show a notification
-  or run any Mandara command. Type the keyword and your words, and each step can
-  use them, the clipboard, or what the step before it answered. Build them in
+  or run a Mandara command. Type the keyword and your words, and each step can
+  use them, the clipboard, or what the last command or program answered. Build them in
   Studio → Launcher → Apps, where a few ready-made ones wait for you.
   The skills you had are workflows now and work as before.
 - **Time, dates and money.** `time in tokyo`, `3pm london to cairo`, `days until

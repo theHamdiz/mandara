@@ -13318,7 +13318,7 @@
 "Movie night" = "ليلة فيلم"
 "Dark, quiet and awake" = "داكن وهادئ ومستيقظ"
 "New workflow" = "سير عمل جديد"
-"Several actions in a row behind one name. Type its keyword in the launcher, then any words it needs. In a step, {query} is what you typed after the keyword, {clipboard} what you copied, and {result} what the step before it answered. A step that fails ends the workflow and tells you why." = "عدة إجراءات متتالية وراء اسم واحد. اكتب كلمته المفتاحية في المشغّل ثم ما يلزمه من كلمات. داخل الخطوة، {query} هو ما كتبته بعد الكلمة المفتاحية، و{clipboard} ما نسخته، و{result} ما أجابت به الخطوة السابقة. الخطوة التي تفشل تُنهي سير العمل وتخبرك بالسبب."
+"Several actions in a row behind one name. Type its keyword in the launcher, then any words it needs. In a step, {query} is what you typed after the keyword, {clipboard} what you copied, and {result} what the last command or program answered. A step that fails ends the workflow and tells you why." = "عدة إجراءات متتالية وراء اسم واحد. اكتب كلمته المفتاحية في المشغّل ثم ما يلزمه من كلمات. داخل الخطوة، {query} هو ما كتبته بعد الكلمة المفتاحية، و{clipboard} ما نسخته، و{result} ما أجاب به آخر أمر أو برنامج. الخطوة التي تفشل تُنهي سير العمل وتخبرك بالسبب."
 "Start from" = "ابدأ من"
 "Keyword" = "الكلمة المفتاحية"
 "Run it now" = "شغّله الآن"
@@ -13329,3 +13329,4 @@
 "two:{count} days" = "يومان"
 "few:{count} days" = "{count} أيام"
 "many:{count} days" = "{count} يومًا"
+"A shell line can't use {name} inside a sum, a [[ ]] test or a here-document" = "لا يمكن لسطر الأوامر استخدام {name} داخل عملية حسابية أو اختبار [[ ]] أو نص مضمّن (<<)"
