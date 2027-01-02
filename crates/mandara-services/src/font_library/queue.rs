@@ -387,6 +387,12 @@ impl Queue {
         out
     }
 
+    /// A thread works on the jobs, and says [`Event::Idle`] after the last.
+    /// (None does when the system had none to give.)
+    pub fn at_work(&self) -> bool {
+        self.0.inner.lock().workers > 0
+    }
+
     pub fn summary(&self) -> Summary {
         let inner = self.0.inner.lock();
         Summary {

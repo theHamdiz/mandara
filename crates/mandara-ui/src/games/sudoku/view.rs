@@ -149,8 +149,6 @@ pub struct SudokuView {
     focus: FocusHandle,
     surface: Surface,
     opened: Opening,
-    /// The card's input region was set for this size.
-    input: Option<(f32, f32)>,
     /// The new-game chooser is open.
     choosing: bool,
     picker: Picker<Choice>,
@@ -240,7 +238,7 @@ impl SudokuView {
             });
             subscriptions.push(activation);
         }
-        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), input: None, choosing: false, picker: Picker::default(), settle: None, measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
+        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), choosing: false, picker: Picker::default(), settle: None, measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
     }
 
     fn desktop(&self) -> Option<&crate::cards::CardOf> {
@@ -431,8 +429,6 @@ impl Render for SudokuView {
             if p.progress() > 0.0 && self.opened.drawn(attention::panel_open(crate::plugins::sudoku::ID, cx)) {
                 self.focus.focus(window, cx);
             }
-        } else if self.desktop().is_some() {
-            crate::cards::now_playing::card_input(&mut self.input, w, h, window);
         }
         let s = |v: f32| v * u;
         let now = Instant::now();

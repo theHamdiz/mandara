@@ -931,7 +931,7 @@ impl Render for JigsawView {
         let layout = if self.frame.is_panel() { Layout::panel() } else { Layout::card(width) };
         let card = layout.size();
         let (id, model) = (self.id, self.frame.model.clone());
-        if !self.frame.begin(card, window, cx) {
+        if !self.frame.begin(window, cx) {
             return div().into_any_element();
         }
         let scale = window.scale_factor();

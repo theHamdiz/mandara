@@ -111,7 +111,6 @@ pub struct TilesView {
     focus: FocusHandle,
     surface: Surface,
     opened: Opening,
-    input: Option<(f32, f32)>,
     drawn: Vec<Drawn>,
     /// The model's epoch and move this view shows.
     seen: (u64, u64),
@@ -178,7 +177,7 @@ impl TilesView {
             // The card's own look (and, on the desktop, its size).
             subscriptions.push(cx.observe(&crate::state::config(cx), |_, _, cx| cx.notify()));
         }
-        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), input: None, drawn: Vec::with_capacity(MAX_CELLS), seen: (u64::MAX, 0), clock: FrameClock::new(), swipe: Swipe::default(), dealt: 0, picker: Picker::default(), measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
+        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), drawn: Vec::with_capacity(MAX_CELLS), seen: (u64::MAX, 0), clock: FrameClock::new(), swipe: Swipe::default(), dealt: 0, picker: Picker::default(), measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
     }
 
     fn geometry(&self, cx: &App) -> (f32, GameStyle) {
@@ -363,12 +362,11 @@ impl Render for TilesView {
         let (u, style) = self.geometry(cx);
         let palette = sidebar_card::palette(&self.surface, style, window, cx);
         let (w, h) = size(u);
-        if let Surface::Panel(p) = &self.surface {
-            if p.progress() > 0.0 && self.opened.drawn(attention::panel_open(crate::plugins::tiles::ID, cx)) {
-                self.focus.focus(window, cx);
-            }
-        } else if matches!(self.surface, Surface::Desktop { .. }) {
-            crate::cards::now_playing::card_input(&mut self.input, w, h, window);
+        if let Surface::Panel(p) = &self.surface
+            && p.progress() > 0.0
+            && self.opened.drawn(attention::panel_open(crate::plugins::tiles::ID, cx))
+        {
+            self.focus.focus(window, cx);
         }
         self.catch_up(cx);
         self.forget_choice(cx);
