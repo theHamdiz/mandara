@@ -1732,8 +1732,8 @@ do what, where notifications pop up and which edge the dock is on stay
 yours.
 
 It can leave parts of your desktop alone: *What should it bring?* switches off
-its drawn shapes, its desktop widgets or its bars. Such a Look owns nothing
-there (`kept = { bars = true }`, `widgets` the same way, in `[looks]` while it is
+its desktop widgets or its bars, and yours stay. (*Drawn shapes* only leaves out
+the shapes it would draw itself.) Such a Look owns nothing there (`kept = { bars = true }`, `widgets` the same way, in `[looks]` while it is
 on and in its file once saved): your bars and side bars, or your widgets, stay
 just as they were, and what you change on them meanwhile is yours, never saved
 into the Look.

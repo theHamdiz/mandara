@@ -57,6 +57,9 @@ pub(super) struct Installs {
     noting: Arc<Noting>,
     /// What is still to be done once Studio's window is closed.
     closing: Option<Vec<Left>>,
+    /// The queue has begun jobs, and its last word on them has not come yet:
+    /// one is done there a moment before it is heard of here.
+    working: bool,
     /// The shell is being told of new fonts, and again after that.
     telling: bool,
     tell_again: bool,
@@ -78,11 +81,19 @@ pub(super) fn forget_page(cx: &mut App) {
 /// Queues `jobs`, starting the queue when there is none. Whoever calls it
 /// has the bar shown again.
 pub(super) fn add(env: &Env, jobs: impl IntoIterator<Item = (Key, Work, u64)>, cx: &mut App) {
+    // (A queue without jobs would never say that it is done.)
+    let mut jobs = jobs.into_iter().peekable();
+    if jobs.peek().is_none() {
+        return;
+    }
     cx.default_global::<Installs>().notes.clear();
     open(env, cx);
-    if let Some(queue) = &cx.global::<Installs>().queue {
+    let state = cx.default_global::<Installs>();
+    if let Some(queue) = &state.queue {
         queue.set_sources(env.added.clone());
-        if queue.add(jobs) > 0 {
+        let refused = queue.add(jobs);
+        state.working |= queue.summary().active();
+        if refused > 0 {
             keep_note(false, t(FULL), cx);
         }
     }
@@ -288,14 +299,14 @@ pub(super) fn close(done: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     if !cx.has_global::<Installs>() {
         return done(cx);
     }
-    let active = summary(cx).active();
+    let (active, busy) = (summary(cx).active() || cx.global::<Installs>().working, still_at_it(cx));
     let state = cx.global_mut::<Installs>();
     state.adding = None;
     if state.closing.is_some() {
         // Opened and closed again meanwhile: the first one ends Studio.
         return;
     }
-    if !active && !state.telling {
+    if !busy {
         return done(cx);
     }
     let batch = state.queue.as_ref().filter(|_| active).map(|queue| (queue.env().clone(), queue.finish()));
@@ -305,7 +316,7 @@ pub(super) fn close(done: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     let (env, left) = batch.map_or((None, Vec::new()), |(env, left)| (Some(env), left));
     cx.global_mut::<Installs>().closing = Some(left);
     cx.spawn(async move |cx| {
-        let busy = |cx: &mut App| cx.windows().is_empty() && (summary(cx).active() || cx.global::<Installs>().telling);
+        let busy = |cx: &mut App| cx.windows().is_empty() && still_at_it(cx);
         for (stop, within) in [(false, FINISH_WITHIN), (true, STOP_WITHIN)] {
             if stop && cx.update(|cx| busy(cx)) {
                 cx.update(|cx| cancel(None, cx));
@@ -343,6 +354,12 @@ pub(super) fn close(done: impl FnOnce(&mut App) + 'static, cx: &mut App) {
         cx.update(done);
     })
     .detach();
+}
+
+/// Whether fonts are being worked on, or what came of it is still on its way.
+fn still_at_it(cx: &App) -> bool {
+    let state = cx.global::<Installs>();
+    summary(cx).active() || state.working || state.telling
 }
 
 fn queue(cx: &App) -> Option<&Queue> {
@@ -408,6 +425,7 @@ pub(super) fn stop(cx: &mut App) {
         let state = cx.global_mut::<Installs>();
         // Dropping the queue cancels its jobs.
         state.queue = None;
+        state.working = false;
         state.adding = None;
         state.notes = Vec::new();
         state.page = None;
@@ -457,6 +475,9 @@ pub(super) fn tell_shell(cx: &mut App) {
 
 fn on_event(serial: u64, event: Event, cx: &mut App) {
     let current = cx.default_global::<Installs>().serial == serial && queue(cx).is_some();
+    if matches!(event, Event::Started(_)) && current {
+        cx.default_global::<Installs>().working = true;
+    }
     if let Event::Finished(key, outcome) = &event
         && current
     {
@@ -470,6 +491,8 @@ fn on_event(serial: u64, event: Event, cx: &mut App) {
         }
     }
     if let Event::Idle { changed } = event {
+        let state = cx.default_global::<Installs>();
+        state.working &= state.serial != serial;
         if current {
             rest(cx);
         }

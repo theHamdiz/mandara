@@ -33,7 +33,13 @@ pub const SHARED: &str = "";
 
 /// Whose widgets are on the desktop.
 pub(super) fn owner(looks: &LooksState) -> &str {
-    if looks.whole_desktop && !looks.kept.widgets { &looks.active } else { SHARED }
+    if looks.kept.widgets {
+        &looks.kept_from
+    } else if looks.whole_desktop {
+        &looks.active
+    } else {
+        SHARED
+    }
 }
 
 /// Sets the widgets of `from` aside and brings those of `to` back.
@@ -51,24 +57,40 @@ pub(super) fn change(list: &mut DesktopWidgetsConfig, from: &str, to: &str, inco
     let room = MAX_WIDGETS.saturating_sub(list.items.iter().filter(|w| !portable_kind(&w.kind)).count() + incoming);
     let rest = back.split_off(room.min(back.len()));
     put(list, to, rest);
-    for mut w in back {
-        if list.items.iter().any(|x| x.id == w.id) {
-            w.id = list.next_id(w.kind.id());
-        }
-        list.items.push(w);
-    }
+    add(list, back);
 }
 
-/// Adds to `list`, the desktop of a snapshot, what `now` has of yours since
-/// then; what finds no room stays aside.
-pub(super) fn add_to_snapshot(list: &mut DesktopWidgetsConfig, mut now: DesktopWidgetsConfig) {
-    let waiting = take(&mut now, SHARED);
+/// Adds to `list`, the desktop of a snapshot with the widgets of `whose`,
+/// what `now` has of yours since then; what finds no room stays aside.
+pub(super) fn add_to_snapshot(list: &mut DesktopWidgetsConfig, mut now: DesktopWidgetsConfig, whose: &str) {
+    let waiting = take(&mut now, whose);
     let live = std::mem::take(&mut now.items).into_iter().filter(|w| !portable_kind(&w.kind));
     list.aside = now.aside;
     let mut added: Vec<_> = live.chain(waiting).filter(|w| !list.items.iter().any(|x| x.id == w.id)).collect();
     let rest = added.split_off(MAX_WIDGETS.saturating_sub(list.items.len()).min(added.len()));
     list.items.extend(added);
-    put(list, SHARED, rest);
+    put(list, whose, rest);
+}
+
+/// `theirs` takes the place of the widgets of the kinds a Look brings. Your
+/// others go on after them; what finds no room is set aside.
+pub(super) fn around(c: &mut ShellConfig, theirs: Vec<DesktopWidget>) {
+    let whose = owner(&c.looks).to_string();
+    let list = &mut c.desktop.widgets;
+    let mut yours: Vec<_> = std::mem::replace(&mut list.items, theirs).into_iter().filter(|w| !portable_kind(&w.kind)).collect();
+    let rest = yours.split_off(MAX_WIDGETS.saturating_sub(list.items.len()).min(yours.len()));
+    put(list, &whose, rest);
+    add(list, yours);
+}
+
+/// `widgets` go on the desktop, each under an id of its own.
+fn add(list: &mut DesktopWidgetsConfig, widgets: Vec<DesktopWidget>) {
+    for mut w in widgets {
+        if list.items.iter().any(|x| x.id == w.id) {
+            w.id = list.next_id(w.kind.id());
+        }
+        list.items.push(w);
+    }
 }
 
 fn take(list: &mut DesktopWidgetsConfig, look: &str) -> Vec<DesktopWidget> {
@@ -91,9 +113,18 @@ fn put(list: &mut DesktopWidgetsConfig, look: &str, widgets: Vec<DesktopWidget>)
 /// the same id starts in the gallery. What was set aside for it goes to your
 /// ordinary desktop, and what it had set aside is back.
 pub fn forget(c: &mut ShellConfig, id: &str) {
-    let list = &mut c.desktop.widgets;
-    let theirs = take(list, id);
-    put(list, SHARED, theirs);
+    let hand_over = |list: &mut DesktopWidgetsConfig, whose: &mut String| {
+        let theirs = take(list, id);
+        put(list, SHARED, theirs);
+        if whose == id {
+            whose.clear();
+        }
+    };
+    hand_over(&mut c.desktop.widgets, &mut c.looks.kept_from);
+    // What going back from a trial brings is none of its either.
+    if let Some(under) = c.looks.trial.as_mut().and_then(|trial| trial.under.as_mut()) {
+        hand_over(&mut under.widgets, &mut under.whose);
+    }
     if c.looks.active == id {
         no_look(c);
     } else if owner(&c.looks) == SHARED {
@@ -108,7 +139,7 @@ pub(crate) fn no_look(c: &mut ShellConfig) {
     bring_back(&mut c.desktop.widgets);
     c.looks.active.clear();
     c.looks.whole_desktop = false;
-    (c.looks.kept, c.looks.kept_own) = Default::default();
+    (c.looks.kept, c.looks.kept_own, c.looks.kept_from) = Default::default();
 }
 
 /// Adds what waits aside for your ordinary desktop to the widgets in sight,
@@ -118,16 +149,12 @@ fn bring_back(list: &mut DesktopWidgetsConfig) {
     let room = MAX_WIDGETS.saturating_sub(list.items.len());
     let rest = back.split_off(room.min(back.len()));
     put(list, SHARED, rest);
-    for mut w in back {
-        if list.items.iter().any(|x| x.id == w.id) {
-            w.id = list.next_id(w.kind.id());
-        }
-        list.items.push(w);
-    }
+    add(list, back);
 }
 
 /// Whether anything of `c` names your Look `id`: it is on, put away, or has
 /// widgets set aside.
 pub fn names(c: &ShellConfig, id: &str) -> bool {
-    c.looks.active == id || c.looks.hidden.iter().any(|x| x == id) || c.desktop.widgets.aside.iter().any(|a| a.look == id)
+    let under = c.looks.trial.as_ref().and_then(|trial| trial.under.as_ref());
+    c.looks.active == id || c.looks.kept_from == id || under.is_some_and(|u| u.whose == id || u.widgets.aside.iter().any(|a| a.look == id)) || c.looks.hidden.iter().any(|x| x == id) || c.desktop.widgets.aside.iter().any(|a| a.look == id)
 }

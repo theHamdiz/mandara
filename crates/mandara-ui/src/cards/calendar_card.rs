@@ -65,14 +65,14 @@ pub fn shift_month(year: i32, month: u32, delta: i32) -> (i32, u32) {
 }
 
 pub struct CalendarView {
-    widget: String,
+    widget: super::CardOf,
     /// Months away from the current one.
     offset: i32,
     input: Option<(f32, f32)>,
 }
 
 impl CalendarView {
-    pub fn new(widget: String, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(widget: super::CardOf, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&crate::state::config(cx), |_, _, cx| cx.notify()).detach();
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()).detach();
         if let Some(store) = crate::calendar::store(cx) {
@@ -83,7 +83,7 @@ impl CalendarView {
 
     fn options(&self, cx: &App) -> (CalendarOptions, f32) {
         let cfg = crate::state::config(cx).read(cx).get();
-        cfg.desktop.widgets.get(&self.widget).map(|w| (dc::as_card(w).map(dc::options).unwrap_or_default(), w.place.scale())).unwrap_or((CalendarOptions::default(), 1.0))
+        self.widget.placed(cfg, dc::CALENDAR, cx).map(|w| (dc::as_card(w).map(dc::options).unwrap_or_default(), w.place.scale())).unwrap_or((CalendarOptions::default(), 1.0))
     }
 }
 

@@ -44,6 +44,14 @@ impl Kind {
             _ => Kind::Wave,
         }
     }
+
+    fn card(self) -> &'static str {
+        match self {
+            Kind::Framed => FRAMED_BARS,
+            Kind::Mirrored => MIRRORED_BARS,
+            Kind::Wave => mandara_config::desktop_cards::WAVE,
+        }
+    }
 }
 
 /// Smoothing toward louder / quieter levels, per frame at 60 Hz (scaled
@@ -144,7 +152,7 @@ pub fn keep_listening(audible: bool, silent_since: &mut Option<Instant>, now: In
 pub struct VisualizerView {
     /// Nobody can see it: it listens to nothing and stands still.
     held: bool,
-    widget: String,
+    widget: super::CardOf,
     kind: Kind,
     spectrum: Option<Spectrum>,
     /// Smoothed band levels.
@@ -170,7 +178,7 @@ pub struct VisualizerView {
 }
 
 impl VisualizerView {
-    pub fn new(widget: String, kind: Kind, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(widget: super::CardOf, kind: Kind, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&crate::hub::hub(cx), |this: &mut Self, hub, cx| {
             let now = MediaPresence::of(cx);
             // A new track (or play / pause) wakes a sleeping visualizer.
@@ -375,7 +383,7 @@ impl Render for VisualizerView {
         }
         let palette = crate::glass::surface_palette(window, cx);
         let cfg = crate::state::config(cx).read(cx).snapshot();
-        let widget = cfg.desktop.widgets.get(&self.widget).cloned();
+        let widget = self.widget.placed(&cfg, self.kind.card(), cx).cloned();
         let card = widget.as_ref().and_then(dc::as_card).cloned().unwrap_or_default();
         let now = Instant::now();
         let playing = !self.held && MediaPresence::of(cx).audio_playing();
@@ -464,7 +472,7 @@ mod tests {
     fn bare(kind: Kind) -> VisualizerView {
         VisualizerView {
             held: false,
-            widget: String::new(),
+            widget: crate::cards::CardOf { widget: String::new(), surface: 0u64.into() },
             kind,
             spectrum: None,
             levels: [1.0; BANDS],

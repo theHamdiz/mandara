@@ -106,6 +106,8 @@ type PaletteKey = ([u8; 4], SchemeVariant, bool);
 #[derive(Clone)]
 struct PictureKey {
     made: Arc<Made>,
+    /// What the desktop is made of with it on.
+    worn: DesignLanguage,
     yours: Option<Arc<[DesktopWidget]>>,
     size: (u32, u32),
     fonts: FontNames,
@@ -120,7 +122,7 @@ impl PartialEq for PictureKey {
             (None, None) => true,
             _ => false,
         };
-        same && Arc::ptr_eq(&self.made, &other.made) && self.size == other.size && self.language == other.language && self.fonts == other.fonts
+        same && Arc::ptr_eq(&self.made, &other.made) && self.size == other.size && self.worn == other.worn && self.language == other.language && self.fonts == other.fonts
     }
 }
 
@@ -147,15 +149,20 @@ struct Yours {
 
 impl Yours {
     fn of(cfg: &ShellConfig) -> Self {
-        Self { bar: YourBar::of(cfg), items: your_zones(cfg.bar()), widgets: cfg.desktop.widgets.items.as_slice().into() }
+        Self { bar: YourBar::of(cfg), items: your_zones(cfg.bar()), widgets: Self::in_sight(cfg).into() }
+    }
+
+    /// The widgets on your desktop, unless they are hidden.
+    fn in_sight(cfg: &ShellConfig) -> &[DesktopWidget] {
+        if cfg.desktop.widgets.hidden { &[] } else { &cfg.desktop.widgets.items }
     }
 
     /// Up to date with `cfg`. The same widgets stay the same, so nothing is
     /// painted again for them.
     fn refresh(&mut self, cfg: &ShellConfig) {
         (self.bar, self.items) = (YourBar::of(cfg), your_zones(cfg.bar()));
-        if *self.widgets != *cfg.desktop.widgets.items {
-            self.widgets = cfg.desktop.widgets.items.as_slice().into();
+        if *self.widgets != *Self::in_sight(cfg) {
+            self.widgets = Self::in_sight(cfg).into();
         }
     }
 }
@@ -312,6 +319,11 @@ impl Maker {
         }
     }
 
+    /// The widgets you have, where `made` leaves them.
+    fn your_widgets(&self, made: &Made) -> Option<&[DesktopWidget]> {
+        self.yours.as_ref().filter(|_| made.kept.widgets).map(|y| &*y.widgets)
+    }
+
     /// The palette of `made`, the last few kept.
     fn palette(&mut self, made: &Made) -> MandaraPalette {
         let color = made.def.seed_color();
@@ -399,7 +411,7 @@ fn paint_desktop(key: &PictureKey, palette: &MandaraPalette, text: &mut TextPain
             w.place.x = -w.place.x;
         }
     }
-    let language = key.made.language();
+    let language = key.worn;
     let widgets: Vec<_> = widgets.into_iter().filter(|w| w.enabled).map(|w| w.in_language(language)).collect();
     text.set_fallbacks(&key.fonts.arabic, &key.fonts.fallbacks);
     let safe = keeps(&key.made.def).scaled(key.size.1 as f32 / MOCK_H_PX);
@@ -408,13 +420,16 @@ fn paint_desktop(key: &PictureKey, palette: &MandaraPalette, text: &mut TextPain
     picture
 }
 
-/// `made` for the mock, without what its picture shows already.
-fn cards_only(made: &Made) -> LookDef {
+/// `made` for the mock, without what its picture shows already. `yours`: the
+/// widgets you have, where they stay.
+fn cards_only(made: &Made, yours: Option<&[DesktopWidget]>) -> LookDef {
     let mut def = made.def;
     (def.monitor, def.decoration) = (None, None);
-    if !made.widgets.iter().any(|w| matches!(&w.kind, WidgetKind::Card(c) if c.card == desktop_cards::CALENDAR)) {
-        def.calendar = None;
-    }
+    let calendar = |widgets: &[DesktopWidget]| widgets.iter().find(|w| w.enabled && matches!(&w.kind, WidgetKind::Card(c) if c.card == desktop_cards::CALENDAR)).map(|w| w.place.anchor);
+    def.calendar = match yours {
+        Some(yours) => calendar(yours),
+        None => def.calendar.filter(|_| calendar(&made.widgets).is_some()),
+    };
     def
 }
 
@@ -612,7 +627,7 @@ impl StudioView {
         let pixels = ((size.0 * PICTURE_DENSITY) as u32, (size.1 * PICTURE_DENSITY) as u32);
         let maker = &mut self.look_maker;
         let yours = maker.yours.as_ref().filter(|_| made.kept.widgets).map(|y| y.widgets.clone());
-        maker.slots[slot].jobs.set(Some(PictureKey { made: made.clone(), yours, size: pixels, fonts, language: mandara_i18n::language().code() }));
+        maker.slots[slot].jobs.set(Some(PictureKey { made: made.clone(), worn: made.worn(cfg.looks.keep_components), yours, size: pixels, fonts, language: mandara_i18n::language().code() }));
         let request = if maker.painting.is_none() { maker.slots[slot].jobs.begin() } else { None };
         if let Some(request) = request {
             let turn = maker.turn;
@@ -716,7 +731,7 @@ impl StudioView {
         let palette = self.look_maker.palette(made);
         let desktop = self.look_desktop(0, made, &palette, (w, h), cfg, cx);
         let items = self.look_maker.yours.as_ref().filter(|_| made.kept.bars).map_or(&made.items, |y| &y.items);
-        let preview = div().w_full().h(px(h)).flex_none().child(mock(&cards_only(made), made.language(), &palette, cfg, h / MOCK_H_PX, Some(desktop), Some(items)));
+        let preview = div().w_full().h(px(h)).flex_none().child(mock(&cards_only(made, self.look_maker.your_widgets(made)), made.worn(cfg.looks.keep_components), &palette, cfg, h / MOCK_H_PX, Some(desktop), Some(items)));
         let field = form::input(NAME_FIELD, tk("Name"), false, cx);
         self.look_suggest(made, cx);
         let typed = form::value(NAME_FIELD, cx);
@@ -807,7 +822,7 @@ impl StudioView {
                     .gap(px(SPACE_6_PX))
                     .cursor_pointer()
                     .hover(|s| s.opacity(ALPHA_88))
-                    .child(mock(&cards_only(made), made.language(), &palette, cfg, k, Some(desktop), None))
+                    .child(mock(&cards_only(made, self.look_maker.your_widgets(made)), made.worn(cfg.looks.keep_components), &palette, cfg, k, Some(desktop), None))
                     .child(div().w_full().px(px(SPACE_4_PX)).truncate().text_start().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(made.name.clone()))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.look_go(seed, cx))),
             );
@@ -1210,7 +1225,7 @@ impl StudioView {
         let arts = values(own.art, Art::ALL.map(|a| (a, tr(art_name(a)))), |w, v| w.own.art = v);
         let languages = values(w.language, DesignLanguage::ALL.map(|l| (l, tr(language_page::name(l)))), |w, v| w.language = v);
         let colors = vec![
-            self.look_menu("look-made-of", tk("Design language"), languages, tr(language_page::name(made.language())).into(), w.language.is_some(), p, cx),
+            self.look_menu("look-made-of", tk("Design language"), languages, tr(language_page::name(made.worn(cfg.looks.keep_components))).into(), w.language.is_some(), p, cx),
             self.look_menu("look-art", tk("Art style"), arts, tr(art_name(made.art)).into(), own.art.is_some(), p, cx),
             self.look_slider("look-hue", tk("Hue"), own.hue.is_some(), hue, (0.0, lm::HUE_MAX, 1.0), |v| format!("{v:.0}°"), |w, v| w.own.hue = v, rainbow, color, p, cx),
             self.look_slider("look-chroma", tk("Color strength"), own.chroma.is_some(), chroma, (0.0, lm::CHROMA_MAX, 0.002), percent, |w, v| w.own.chroma = v, strength, color, p, cx),
@@ -1443,6 +1458,26 @@ fn color_art(color: Colors, p: &MandaraPalette) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previews_show_what_stays_as_it_is_seen() {
+        use mandara_config::desktop_widgets::{Anchor, CardWidget, Placement};
+        let mut cfg = ShellConfig::default();
+        let card = WidgetKind::Card(CardWidget { card: desktop_cards::CALENDAR.into(), ..Default::default() });
+        cfg.desktop.widgets.items = vec![DesktopWidget { kind: card, place: Placement { anchor: Anchor::BottomLeft, ..Default::default() }, ..Default::default() }];
+        cfg.bar_mut().center = vec!["clock".into(), "weather".into()];
+        cfg.bar_mut().hidden_items = vec!["clock".into()];
+        let mut maker = Maker::default();
+        maker.wishes.your_widgets = true;
+        let made = maker.drawn().made.clone();
+        assert!(made.kept.widgets);
+        let mut yours = Yours::of(&cfg);
+        assert_eq!(yours.items[1], ["weather"]);
+        assert_eq!(cards_only(&made, Some(&yours.widgets)).calendar, Some(Anchor::BottomLeft));
+        cfg.desktop.widgets.hidden = true;
+        yours.refresh(&cfg);
+        assert!(yours.widgets.is_empty() && cards_only(&made, Some(&yours.widgets)).calendar.is_none());
+    }
 
     #[test]
     fn you_can_go_back_a_bounded_way() {

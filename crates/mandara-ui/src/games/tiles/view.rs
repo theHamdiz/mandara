@@ -187,7 +187,7 @@ impl TilesView {
         }
         let Surface::Desktop { widget } = &self.surface else { return (1.0, GameStyle::Solid) };
         let cfg = crate::state::config(cx).read(cx).get();
-        cfg.desktop.widgets.get(widget).map_or((1.0, GameStyle::default()), |w| {
+        widget.placed(cfg, mandara_config::desktop_cards::TILES, cx).map_or((1.0, GameStyle::default()), |w| {
             let o: mandara_config::desktop_cards::GameCardOptions = mandara_config::desktop_cards::as_card(w).map(mandara_config::desktop_cards::options).unwrap_or_default();
             (o.width(mandara_config::desktop_cards::TILES) / REF_W * w.place.scale(), o.style)
         })

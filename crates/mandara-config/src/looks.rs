@@ -190,6 +190,10 @@ pub struct LooksState {
     pub kept: Kept,
     #[serde(skip_serializing_if = "Kept::nothing")]
     pub kept_own: Kept,
+    /// Whose widgets those on the desktop are, where it leaves them: as in
+    /// [`aside::Aside::look`].
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kept_from: String,
     /// The desktop widgets the look added.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub widgets: Vec<OwnedWidget>,
@@ -238,6 +242,7 @@ impl Default for LooksState {
             whole_desktop: false,
             kept: Kept::default(),
             kept_own: Kept::default(),
+            kept_from: String::new(),
             widgets: Vec::new(),
             widgets_tracked: false,
             mirrored: None,
@@ -1305,7 +1310,6 @@ impl LookDef {
         // piece by piece.)
         let on_kept = kept.bars(&mut c, cfg, &prev, &mut settings);
         let (widgets, mirrored) = if kept.widgets {
-            aside::change(&mut c.desktop.widgets, aside::owner(&prev), aside::SHARED, 0);
             (prev.widgets.clone(), prev.mirrored)
         } else {
             let mut target = layer
@@ -1325,6 +1329,7 @@ impl LookDef {
         // back off; what both need stays on (and stays the looks' doing).
         undo_plugins(&mut c, &prev, &wants);
         let kept_own = kept.own_after(&prev);
+        let kept_from = if kept.widgets { aside::owner(&prev).to_owned() } else { String::new() };
         let mut state = LooksState {
             active: active.to_string(),
             wallpaper_colors: matches!(c.theme.source, ThemeSource::Wallpaper { .. }),
@@ -1334,6 +1339,7 @@ impl LookDef {
             whole_desktop: whole,
             kept,
             kept_own,
+            kept_from,
             widgets,
             widgets_tracked: true,
             mirrored,
@@ -1754,6 +1760,9 @@ pub fn restore(
     // person's call), so `c` still has the look's switches: take back
     // exactly the ones the look made and keep every other one.
     let mut c = crate::profiles::apply(&look_off, before)?;
+    // Bars and widgets the Look left alone were your own all the while, and
+    // what is on them stays on.
+    cfg.looks.kept_own.stay(&mut c, cfg);
     undo_plugins(&mut c, &cfg.looks, &[]);
     // What a Look set aside is yours, too, and what you added while a whole
     // one was on stays with it.
@@ -1763,7 +1772,7 @@ pub fn restore(
     // of the kinds it carries, and what you changed of those while one was
     // on is kept as a look of your own. Widgets of the other kinds you
     // added since (notes, photos…) a look never touched: they stay.
-    aside::add_to_snapshot(&mut c.desktop.widgets, now);
+    aside::add_to_snapshot(&mut c.desktop.widgets, now, aside::SHARED);
     crate::desktop_widgets::sync_depth_clock(&mut c);
     // Snapshot positions win even for a hidden rail. Only items added
     // since the snapshot need their current placement merged back in.
@@ -1774,7 +1783,6 @@ pub fn restore(
     });
     bar_items::bring_back(&mut c, &mine, shown_before);
     bar_items::hidden(cfg).keep(&mut c);
-    // Bars and widgets the Look left alone were your own all the while.
     cfg.looks.kept_own.stay(&mut c, cfg);
     // Which sliders are visualizers, and keeping your component designs,
     // are your choices, not the look's.

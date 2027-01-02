@@ -90,6 +90,8 @@ pub struct Scene {
     pub items: Vec<Item>,
     pub bars: SmallVec<[Bar; 4]>,
     pub pills: SmallVec<[Pill; 6]>,
+    /// How fast each item goes, px a second. Empty: they all rest.
+    pub speeds: Vec<(f32, f32)>,
     /// The corner radius of everything else.
     pub radius: f32,
 }
@@ -98,6 +100,13 @@ impl Scene {
     /// Whether `bar` of this scene is there in `other` as it is.
     pub fn keeps(&self, bar: usize, other: &Scene) -> bool {
         self.bars.get(bar).is_some_and(|b| other.bars.iter().any(|o| b.is(o)))
+    }
+
+    /// How fast `items` go together.
+    fn speed(&self, items: &[usize]) -> (f32, f32) {
+        let (x, y) = items.iter().filter_map(|i| self.speeds.get(*i)).fold((0.0, 0.0), |sum, v| (sum.0 + v.0, sum.1 + v.1));
+        let n = items.len().max(1) as f32;
+        (x / n, y / n)
     }
 
     fn pill(&self, zone: usize) -> Option<&Pill> {
@@ -236,7 +245,7 @@ impl Leg {
         // The further, the longer: as the square root, so that a long way is
         // flown faster than a short one.
         let time = mix(1.0, LONGEST_STRETCH, (far / w.hypot(h).max(1.0)).sqrt().min(1.0));
-        let spring = SpringConfig::new(spring.stiffness / (time * time), spring.damping / time, spring.mass);
+        let spring = SpringConfig::new(spring.stiffness / (time * time), spring.damping / time, spring.mass).for_a_way_of(far);
         let (nx, ny) = if far > 0.0 { (-dy / far, dx / far) } else { (0.0, 0.0) };
         // How far to its side the middle of the screen is.
         let aside = (w / 2.0 - (a.0 + b.0) / 2.0) * nx + (h / 2.0 - (a.1 + b.1) / 2.0) * ny;
@@ -244,6 +253,32 @@ impl Leg {
         let mut way = SpringValue::new(0.0, spring).with_rest_epsilon(REST);
         way.set_target(1.0);
         Self { fate, riders, from, to, bow: (nx * bow, ny * bow), wait: 0.0, way, lifts: far > BOW_FROM_PX && !stays }
+    }
+
+    /// Sets out at `speed`, px a second: what it has of it along its way.
+    fn pushed(mut self, (x, y): (f32, f32)) -> Self {
+        let (a, b) = (center(&self.from.rect), center(&self.to.rect));
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let far = dx.hypot(dy);
+        if far > STILL_PX {
+            self.way.add_velocity([(x * dx + y * dy) / (far * far), 0.0, 0.0, 0.0]);
+        }
+        self
+    }
+
+    /// How fast it goes, px a second.
+    pub fn speed(&self) -> (f32, f32) {
+        if self.wait > 0.0 {
+            return (0.0, 0.0);
+        }
+        let (a, b) = (center(&self.from.rect), center(&self.to.rect));
+        let v = self.way.velocity()[0];
+        ((b.0 - a.0) * v, (b.1 - a.1) * v)
+    }
+
+    /// Whether it is on its way already.
+    fn goes(&self) -> bool {
+        self.way.velocity()[0] != 0.0
     }
 
     fn distance(&self) -> f32 {
@@ -311,11 +346,14 @@ impl Leg {
 
     /// Moves it on by `dt` seconds. `true` until it has landed.
     fn step(&mut self, dt: f32) -> bool {
-        if self.wait > 0.0 {
-            self.wait -= dt * mandara_core::spring::time_scale();
+        // (Motion may have been switched off since: then nothing waits.)
+        if self.wait > 0.0 && !mandara_core::spring::motion_profile().reduce {
+            // (A bar that doesn't animate doesn't wait either.)
+            let speed = mandara_core::spring::surface_speed();
+            self.wait = if speed > 0.0 { self.wait - dt * mandara_core::spring::time_scale() * speed } else { 0.0 };
             return true;
         }
-        self.way.step(dt)
+        self.way.step_tuned(dt)
     }
 }
 
@@ -371,7 +409,7 @@ impl Plan {
             let a = over_kept(plate(old, &olds), stays_old);
             let b = over_kept(plate(new, &news), stays_new);
             let riders = group.iter().map(|(o, n)| Rider { old: Some(*o), new: Some(*n) }).collect();
-            legs.push(Leg::new(Fate::Moves, riders, a, b, spring, surface, stays_old && stays_new));
+            legs.push(Leg::new(Fate::Moves, riders, a, b, spring, surface, stays_old && stays_new).pushed(old.speed(&olds)));
         }
         legs.retain(|leg| !leg.is_still(old, new));
         // The nearest lands first: it sets out first, and the rest follow in
@@ -379,14 +417,14 @@ impl Plan {
         legs.sort_by(|a, b| a.distance().total_cmp(&b.distance()));
         let gap = GAP_S.min(LONGEST_WAIT_S / legs.len().max(1) as f32);
         for (i, leg) in legs.iter_mut().enumerate() {
-            leg.wait = gap * i as f32;
+            leg.wait = if leg.goes() { 0.0 } else { gap * i as f32 };
         }
         let moving = legs.len();
         let over = |r: Plate, out: Outward| Plate { rect: shifted(r.rect, (out.0 * EDGE_TRAVEL_PX, out.1 * EDGE_TRAVEL_PX)), alpha: 0.0, ..r };
         for (o, item) in old.items.iter().enumerate().filter(|(o, _)| !taken[*o]) {
             let here = Plate { rect: item.rect, ..over_kept(plate(old, &[o]), was_kept(o)) };
             let riders = SmallVec::from_elem(Rider { old: Some(o), new: None }, 1);
-            legs.push(Leg::new(Fate::Leaves, riders, here, over(here, old.bars[item.bar].outward), spring, surface, true));
+            legs.push(Leg::new(Fate::Leaves, riders, here, over(here, old.bars[item.bar].outward), spring, surface, true).pushed(old.speed(&[o])));
         }
         // New ones come in once the others are mostly there.
         let after = if moving == 0 { 0.0 } else { FRESH_AFTER * settle_s(spring) + gap * moving as f32 };
@@ -541,6 +579,35 @@ mod tests {
         assert!((0.25..0.9).contains(&took), "{took}");
     }
 
+    /// Another change on the way: what flew goes on as fast, and nothing that
+    /// is in the air waits for its turn.
+    #[test]
+    fn what_is_in_the_air_sets_out_again_as_fast_as_it_went() {
+        let (top, left) = (across(&["a", "b", "c"], 4.0, 0), down(&["a", "b", "c"]));
+        let mut first = plan(&top, &left);
+        for _ in 0..30 {
+            first.step(1.0 / 144.0);
+        }
+        let mut air = left.clone();
+        for (i, item) in air.items.iter_mut().enumerate() {
+            let (leg, _) = first.leg_of(i).unwrap();
+            item.rect = leg.seat(None, Some(item.rect));
+            item.at.0 = 100 + i;
+            air.speeds.push(leg.speed());
+        }
+        let bottom = across(&["a", "b", "c"], 960.0, 0);
+        let second = plan(&air, &bottom);
+        for (i, v) in air.speeds.iter().enumerate() {
+            let (leg, _) = second.leg_of(i).unwrap();
+            assert_eq!(leg.wait, 0.0);
+            let (a, b) = (center(&leg.from.rect), center(&leg.to.rect));
+            let way = (b.0 - a.0, b.1 - a.1);
+            let along = |v: (f32, f32)| (v.0 * way.0 + v.1 * way.1) / way.0.hypot(way.1);
+            assert!(v.0.hypot(v.1) > 10.0, "{v:?}");
+            assert!((along(leg.speed()) - along(*v)).abs() < 0.5, "{:?} {v:?}", leg.speed());
+        }
+    }
+
     #[test]
     fn a_bar_that_turns_sends_each_item_on_its_own_nearest_first() {
         let p = plan(&across(&["a", "b", "c", "d"], 4.0, 0), &down(&["a", "b", "c", "d"]));
@@ -584,7 +651,9 @@ mod tests {
     fn a_longer_way_takes_longer_but_not_in_proportion() {
         let one = |to: f32| {
             let mut p = plan(&across(&["a"], 4.0, 0), &across(&["a"], to, 0));
-            play(&mut p, |_| {})
+            let mut frames = 0;
+            play(&mut p, |p| frames += u32::from(p.landed() < 0.95));
+            frames as f32
         };
         let (near, far) = (one(104.0), one(904.0));
         assert!(far > near && far < near * 2.5, "{near} {far}");

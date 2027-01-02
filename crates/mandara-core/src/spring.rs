@@ -198,6 +198,23 @@ impl SpringConfig {
         Self::new(stiffness, 2.0 * stiffness.sqrt(), DEFAULT_MASS)
     }
 
+    /// This spring in the current motion profile, for something that flies
+    /// `far` px. A spring overshoots by a share of its way: what is a little
+    /// bounce at the end of a hop would throw it off the screen at the end
+    /// of a long flight, so that is damped as much as it takes to stay
+    /// within [`OVERSHOOT_PX`]. Step it with [`SpringValue::step_tuned`].
+    pub fn for_a_way_of(self, far: f32) -> Self {
+        motion_profile().tune(self).lands_softly(far)
+    }
+
+    fn lands_softly(self, far: f32) -> Self {
+        let spring = self.sanitized();
+        let times = (far / OVERSHOOT_PX).max(1.0).ln();
+        let ratio = times / times.hypot(std::f32::consts::PI);
+        let critical = 2.0 * (spring.stiffness * spring.mass).sqrt();
+        Self::new(spring.stiffness, spring.damping.max(ratio * critical), spring.mass)
+    }
+
     pub fn damping_ratio(&self) -> f32 {
         self.damping / (2.0 * (self.stiffness * self.mass).sqrt())
     }
@@ -391,6 +408,10 @@ pub struct SpringValue<T: Springable> {
 /// epsilon has to be slower still ([`SpringValue::is_animating`]).
 pub const REST_VELOCITY_FACTOR: f32 = 10.0;
 
+/// The furthest anything flies past its place, px
+/// ([`SpringConfig::for_a_way_of`]).
+pub const OVERSHOOT_PX: f32 = 7.0;
+
 impl<T: Springable> SpringValue<T> {
     pub fn new(value: T, config: SpringConfig) -> Self {
         let c = value.to_channels();
@@ -515,6 +536,12 @@ impl<T: Springable> SpringValue<T> {
         self.step_in(dt, &motion_profile())
     }
 
+    /// [`SpringValue::step`] of a spring that was made from one the motion
+    /// profile had tuned already ([`SpringConfig::for_a_way_of`]).
+    pub fn step_tuned(&mut self, dt: f32) -> bool {
+        self.step_in(dt, &MotionProfile { feel: SpringConfig::default(), ..motion_profile() })
+    }
+
     /// [`SpringValue::step`] under an explicit motion profile.
     pub fn step_in(&mut self, dt: f32, profile: &MotionProfile) -> bool {
         let surface_speed = SURFACE_SPEED.with(std::cell::Cell::get);
@@ -556,6 +583,25 @@ impl<T: Springable> SpringValue<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn however_bouncy_the_spring_nothing_flies_far_past_its_place() {
+        let bouncy = MotionProfile::new(280.0, 9.0, 1.0, false).tune(SpringConfig::default());
+        for far in [20.0_f32, 200.0, 900.0, 3800.0] {
+            let mut way = SpringValue::new(0.0_f32, bouncy.lands_softly(far)).with_rest_epsilon(0.25 / far);
+            way.set_target(1.0);
+            let mut most = 0.0_f32;
+            while way.step_tuned(1.0 / 144.0) {
+                most = most.max(way.value());
+            }
+            let past = (most - 1.0) * far;
+            assert!(past <= OVERSHOOT_PX + 0.5, "{past} px past the end of {far}");
+            assert!(past > 1.0, "it still bounces a little: {past} of {far}");
+        }
+        // One that doesn't bounce stays as it is.
+        let calm = SpringConfig::new(200.0, 40.0, 1.0);
+        assert_eq!(calm.lands_softly(900.0), calm);
+    }
 
     #[track_caller]
     fn assert_close(a: f32, b: f32, within: f32) {

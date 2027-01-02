@@ -3095,8 +3095,9 @@ impl Render for ShellView {
                 shell_state.panel_pinned,
             )
         };
+        // (Nor does it hide while its items are still on their way to it.)
         self.autohide
-            .update(&cfg, &self.monitor, panel_open || sidebar_up);
+            .update(&cfg, &self.monitor, panel_open || sidebar_up || self.flight.is_some());
         crate::bar::autohide::note_slid_away(
             window.window_handle().window_id(),
             self.autohide.is_hidden(),
@@ -3111,7 +3112,9 @@ impl Render for ShellView {
             && (self.panel_hovered || self.tab_hovered || panel_pinned);
         self.tab.set_target(if tab_wanted { 1.0 } else { 0.0 });
         let dt = self.clock.tick_vsync(now, window.refresh_interval(cx));
-        let flies = self.advance_flight(&cfg, dt);
+        // (One more frame once it landed: what waited for it goes on then.)
+        let flew = self.flight.is_some();
+        let flies = self.advance_flight(&cfg, dt) || flew;
         if self.step(dt, panel_open, &cfg.motion.surfaces) | flies {
             window.request_animation_frame();
         } else {
@@ -4677,8 +4680,9 @@ impl Render for ShellView {
                     radius: chip_radius + CAPSULE_PAD_PX * 0.5,
                     fill: look.fill,
                     edge: look.edge,
+                    shown: arrival,
                 };
-                root = root.child(ground.draw(arrival));
+                root = root.child(ground.draw(1.0));
                 self.grounds.push(ground);
             }
             // `bar.item_capsules` / a pills side bar: every item on a
@@ -4801,6 +4805,8 @@ impl Render for ShellView {
                     let has_action = slot.panel.is_some() || slot.on_click.is_some();
                     let id = slot.id.clone();
                     let id2 = id.clone();
+                    // (An item on its way is pressed where it is seen.)
+                    let r = spots[i].map_or(r, |spot| spot.rect);
                     root = root.child(
                         place(r)
                             .id(("slot", z * SLOT_ID_STRIDE + i))
@@ -4814,7 +4820,8 @@ impl Render for ShellView {
                                 el.with_corners(crate::bar::items::wash_corners(&placed))
                             })
                             // Click-through bars: only the chips take input.
-                            .when(click_through, |el| el.child(self.mask.region()))
+                            // (And between two bars, what is on its way.)
+                            .when(click_through || self.flight.is_some(), |el| el.child(self.mask.region()))
                             .bg(tint.hsla())
                             .when(has_action, |el| el.cursor_pointer())
                             .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
@@ -4898,7 +4905,8 @@ impl Render for ShellView {
                 // content that can't shrink to it.
                 let limit = slot.limit.get().unwrap_or(f32::INFINITY);
                 let natural = content_length(slot, zone_vertical, look.room);
-                let clamped = rest[i].is_some() && natural >= limit - SQUEEZED_EPSILON_PX;
+                let out = rest[i].is_none().then(|| self.squeezed_out(&host)).flatten();
+                let clamped = out.as_ref().map_or(rest[i].is_some() && natural >= limit - SQUEEZED_EPSILON_PX, |out| out.clamped);
                 // Padded along the bar, or centred in a squared-up item.
                 let capsule = zm.capsule_min > 0.0 && slot.capsule;
                 let lead = zm.content_inset_for(natural.min(limit), capsule);
@@ -4938,6 +4946,9 @@ impl Render for ShellView {
                 };
                 let mut content = Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) };
                 let (mut shown, mut clip) = (1.0, None);
+                if let Some(out) = &out {
+                    (content, shown, clip) = (out.content, out.shown, out.clip);
+                }
                 if let (Some(rest), Some(spot)) = (&rest[i], &spots[i]) {
                     if spot.rect != *rest {
                         content = rearrange::along_with(content, rest, &spot.rect);
@@ -4953,6 +4964,8 @@ impl Render for ShellView {
                         weight: look.weight,
                         under: look.under.hsla(),
                         tile: tiles.get(i).copied().flatten().map(|placed| (placed, self.tile_color(slot, look, &placed, &palette), look.edge)),
+                        shown: spot.content,
+                        tile_shown: spot.tile,
                     });
                 }
                 root = root.child(rearrange::clipped(content, clip, |el| {
@@ -5742,6 +5755,7 @@ impl Render for ShellView {
 /// a new GPUI window mid-slide costs a swapchain and pipelines).
 /// Owns an output's strips and their config observer for that output's lifetime.
 pub struct ExclusionStrips {
+    monitor: String,
     windows: Rc<std::cell::RefCell<Vec<gpui::AnyWindowHandle>>>,
     subscription: gpui::Subscription,
 }
@@ -5749,6 +5763,7 @@ pub struct ExclusionStrips {
 impl ExclusionStrips {
     pub fn close(self, cx: &mut App) {
         drop(self.subscription);
+        crate::plugins::dock::strips_gone(&self.monitor, cx);
         for handle in self.windows.borrow_mut().drain(..) {
             if cx
                 .windows()
@@ -5774,6 +5789,7 @@ pub fn open_exclusion_strips(
     let opened: Rc<Cell<[bool; 6]>> = Rc::default();
     let windows = Rc::new(std::cell::RefCell::new(Vec::new()));
     let opened_windows = windows.clone();
+    let strips_of = monitor.clone();
     let ensure = move |cx: &mut App| {
         let cfg = config(cx).read(cx).snapshot();
         let sidebar_reserves = sidebar_may_reserve(&cfg);
@@ -5834,6 +5850,7 @@ pub fn open_exclusion_strips(
     let on_config = ensure.clone();
     let subscription = cx.observe(&config(cx), move |_, cx| on_config(cx));
     ExclusionStrips {
+        monitor: strips_of,
         windows,
         subscription,
     }
@@ -6052,6 +6069,9 @@ impl Render for ExclusionView {
             window.set_exclusive_zone(px(zone));
             window.set_input_region(Some(&[]));
             self.recheck = None;
+            if self.position == BarPosition::Bottom {
+                crate::plugins::dock::stand_off(&self.monitor, zone - dock.1, cx);
+            }
         } else if let Some(wait) = self.settle.due_in(now) {
             self.recheck = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(wait).await;
