@@ -239,6 +239,16 @@ impl SideBar {
         f32::from(self.pill_radius.value())
     }
 
+    /// Puts everything where it is headed.
+    pub(super) fn settle(&mut self) {
+        for g in &mut self.groups {
+            g.snap_to_target();
+        }
+        self.backdrop.snap_to_target();
+        self.pill_radius.snap_to_target();
+        self.shown.snap_to_target();
+    }
+
     fn step(&mut self, dt: f32) -> bool {
         let mut animating = false;
         for g in &mut self.groups {
@@ -435,6 +445,14 @@ impl ShellView {
         }
     }
 
+    /// The shape group `g` of side bar `s` lies on, and its radius: its own
+    /// pill, or the island all three share.
+    pub(super) fn side_pill(&self, s: usize, g: usize, island: bool) -> (Bounds<Pixels>, f32) {
+        let bar = &self.sides[s];
+        let shape = if island { bar.backdrop.value() } else { bar.groups[g].value() };
+        (self.side_rect(s, shape), bar.pill_radius())
+    }
+
     /// Chip rects of every visible slot in side bar zone `z`.
     pub(super) fn side_slot_rects(&self, z: usize) -> SlotRects {
         let Some(Zone::Side(s, g)) = zone_kind(z, self.extras.len()) else {
@@ -566,7 +584,8 @@ impl ShellView {
         scale: f32,
         frost: Option<&Arc<RenderImage>>,
         out: (f32, f32),
-        joined_glass: &crate::glass::Layer,
+        joined_glass: &rearrange::Frame,
+        bar_layer: &dyn Fn(f32) -> crate::glass::Layer,
         clear: Option<&dyn Fn(Color, f32) -> crate::glass::Layer>,
     ) -> Vec<AnyElement> {
         let mut els = Vec::new();
@@ -581,7 +600,11 @@ impl ShellView {
             }
             let right = s == 1;
             let shown = bar.shown();
+            let key = rearrange::side_key(s);
+            let flies = self.bar_flies(key);
             if joined {
+                let joined_glass = rearrange::Frame { layer: bar_layer(1.0), bar: key, flies, ..joined_glass.clone() };
+                let joined_fill = joined_glass.fill(joined_fill);
                 let col = side::joined_column(
                     right,
                     self.surface.0,
@@ -626,6 +649,10 @@ impl ShellView {
             let body = self.side_fill(cfg, s, palette);
             let fill = if clear.is_some() { gpui::transparent_black() } else { body.hsla() };
             let rim_k = sb.rim_intensity() * if crate::style::borders() { 1.0 } else { 0.0 };
+            let rim_width = ranges::BAR_RIM_WIDTH.clamp(
+                cfg.bar().rim_width,
+                mandara_config::surfaces::defaults::BAR_RIM_WIDTH_PX,
+            );
             let rim = mandara_core::glass_rim_width(
                 palette
                     .specular_rim_light
@@ -633,10 +660,7 @@ impl ShellView {
                 palette
                     .specular_rim_shadow
                     .with_alpha(RIM_SHADOW_ALPHA * rim_k),
-                ranges::BAR_RIM_WIDTH.clamp(
-                    cfg.bar().rim_width,
-                    mandara_config::surfaces::defaults::BAR_RIM_WIDTH_PX,
-                ),
+                rim_width,
             );
             let mut depth = if sb.shadow {
                 crate::plugins::panel_fx::elevation_scaled(
@@ -648,7 +672,7 @@ impl ShellView {
                 Vec::new()
             };
             depth.extend(rim);
-            if clear.is_some() {
+            if clear.is_some() || flies {
                 // The sheet of glass has its own light and shadow.
                 depth.clear();
             }
@@ -670,15 +694,28 @@ impl ShellView {
                 Some(clear) => clear(body, crate::glass::cast(sb.shadow, cfg.bar().shadow_strength)),
                 None => crate::glass::Layer::Blur(self.blur.layer(cfg.bar().blur && !frosted && fill.a < OPAQUE_ALPHA)),
             };
+            let glass = rearrange::Frame {
+                layer: glass,
+                notes: joined_glass.notes.clone(),
+                bar: key,
+                coat: rearrange::Coat {
+                    fill: body,
+                    shadow: crate::glass::cast(sb.shadow, cfg.bar().shadow_strength),
+                    rim: (rim_k, rim_width),
+                    blur: cfg.bar().blur && !frosted,
+                },
+                flies,
+            };
+            let fill = glass.fill(fill);
             for (shape, radius) in shapes {
                 let b = self.side_rect(s, shape);
-                glass.rounded(b, Corners::all(px(radius)));
+                glass.rounded(b, radius);
                 let (x, y) = (f32::from(b.origin.x), f32::from(b.origin.y));
                 els.push(
                     place(b)
                         .rounded(px(radius))
                         .shadow(depth.clone())
-                        .when_some(frost.filter(|_| sb.glass), |el, frost| {
+                        .when_some(frost.filter(|_| sb.glass && !flies), |el, frost| {
                             // The wallpaper, frosted, under a translucent fill.
                             el.child(
                                 div()

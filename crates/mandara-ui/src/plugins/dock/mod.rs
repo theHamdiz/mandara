@@ -121,6 +121,8 @@ const MAX_LEAVING: usize = 8;
 const LEAVE_MAX: Duration = Duration::from_millis(900);
 /// Longest wait for the next attention burst (a guard on the clock).
 const ATTENTION_WAKE_MAX_S: f32 = 10.0;
+/// The dock has moved over once it is this close, px.
+const STEP_REST_PX: f32 = 0.5;
 const HIDE_STIFFNESS: f32 = 380.0;
 const HIDE_DAMPING: f32 = 28.0;
 /// Pointer travel (logical px) before a press on an icon drags it.
@@ -702,6 +704,12 @@ pub struct DockView {
     /// are drawn during the rest).
     attention_wake: Option<gpui::Task<()>>,
     hide: SpringValue<f32>,
+    /// How far off the edge its seat is, and what is left of the way there
+    /// after a bar took its place or gave it back (px, toward the screen).
+    stands: f32,
+    seat: Seat,
+    step_over: SpringValue<f32>,
+    margin: i32,
     clock: FrameClock,
     /// The glass, for the compositor to blur behind (`dock.blur`).
     blur: BlurRegistry,
@@ -843,6 +851,10 @@ impl DockView {
             centres: Vec::with_capacity(MAX_DOCK_ITEMS),
             attention_wake: None,
             hide: SpringValue::new(1.0, SpringConfig::new(HIDE_STIFFNESS, HIDE_DAMPING, 1.0)),
+            stands: 0.0,
+            seat: Seat::default(),
+            step_over: SpringValue::new(0.0, SpringConfig::default()).with_rest_epsilon(STEP_REST_PX),
+            margin: 0,
             clock: FrameClock::new(),
             blur: BlurRegistry::new(),
             pointer: None,
@@ -1080,6 +1092,24 @@ impl DockView {
         }
         let live = crate::bar::gaps::Live::on(cfg, &self.monitor, cx);
         crate::shell::ExclusionView::zone_for(BarPosition::Bottom, cfg, &self.monitor, &live) - crate::shell::ExclusionView::dock_zone(BarPosition::Bottom, cfg, &live)
+    }
+
+    /// Takes its seat on the surface it has: when a bar came to its edge, or
+    /// left it, the dock moves over from where it stood.
+    fn take_seat(&mut self, seat: Seat, window: &Window, cx: &mut Context<Self>) {
+        let stands = self.off_edge(cx);
+        if seat == self.seat && stands == self.stands {
+            return;
+        }
+        if seat.zone != self.seat.zone {
+            window.set_exclusive_zone(px(seat.zone as f32));
+        }
+        let left = self.step_over.value() + self.stands - stands;
+        (self.seat, self.stands) = (seat, stands);
+        let hidden = self.hide.value() >= 1.0;
+        self.step_over.snap_to(if hidden { 0.0 } else { left });
+        self.step_over.set_target(0.0);
+        cx.notify();
     }
 
     fn rect(&self, key: &str) -> Option<(f32, f32, f32, f32)> {
@@ -1711,6 +1741,13 @@ impl Render for DockView {
         self.hide.set_instant(reduce || feel.instant());
         self.hide.set_target(if visible { 0.0 } else { 1.0 });
         moving |= self.hide.step(dt);
+        // To its new place from where it stood.
+        moving |= self.step_over.step(dt);
+        let margin = self.seat.margin + self.step_over.value().round() as i32;
+        if margin != self.margin {
+            self.margin = margin;
+            window.set_layer_margin((px(0.0), px(0.0), px(margin as f32), px(0.0)));
+        }
         if let Some(until) = self.shown_until.filter(|_| held_out) {
             // Drawn again when that time is over, not on every frame until then.
             redraw_in(until.saturating_duration_since(now) + EXPIRY_MARGIN, window, cx);
@@ -2661,7 +2698,8 @@ impl Seat {
 
 }
 
-/// What a dock surface was opened with (a change reopens it).
+/// What a dock surface was opened with (a change reopens it, all but one of
+/// its seat).
 #[derive(Clone, Debug, PartialEq)]
 struct SurfaceKey {
     position: DockPosition,
@@ -2703,6 +2741,7 @@ fn surface_key(
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ExistingSurfaceAction {
+    /// (On another seat, perhaps.)
     Keep { origin: (f32, f32) },
     Close,
 }
@@ -2722,7 +2761,7 @@ fn classify_existing_surface(
         return Some(ExistingSurfaceAction::Close);
     };
     let (_, _, want_key) = surface_key(d, seat, thickness, output, display);
-    if want_key == *current_key {
+    if want_key == (SurfaceKey { seat, ..current_key.clone() }) {
         Some(ExistingSurfaceAction::Keep { origin: (output.x as f32, output.y as f32) })
     } else {
         Some(ExistingSurfaceAction::Close)
@@ -2869,16 +2908,18 @@ fn reconcile(cx: &mut App) {
     let all: Vec<_> = outputs(cx).into_iter().filter(|o| o.has_size()).collect();
     let names: Vec<String> = all.iter().map(|o| o.name.clone()).collect();
     let mut docks = std::mem::take(&mut cx.default_global::<Docks>().0);
-    docks.retain(|(name, k, h)| {
+    docks.retain_mut(|(name, k, h)| {
         let target = all.iter().find(|o| o.name == *name).map(|o| (o, crate::outputs::display_for(&o.name, cx)));
         let seat = Seat::of(&d, room_on(&cfg, name, cx), inline_active_for(&cfg, name, cx));
         match classify_existing_surface(alive(h, cx), k, target, &d, seat, thickness) {
             Some(ExistingSurfaceAction::Keep { origin }) => {
-                let _ = h.update(cx, |v, _, cx| {
+                k.seat = seat;
+                let _ = h.update(cx, |v, window, cx| {
                     if v.origin != origin {
                         v.origin = origin;
                         cx.notify();
                     }
+                    v.take_seat(seat, window, cx);
                 });
                 true
             }
@@ -2914,7 +2955,13 @@ fn reconcile(cx: &mut App) {
         }
         let n = o.name.clone();
         let origin = (o.x as f32, o.y as f32);
-        match cx.open_window(options, move |_, cx| cx.new(|cx| DockView::new(n, origin, true, cx))) {
+        let seated = move |n, cx: &mut Context<DockView>| {
+            let mut view = DockView::new(n, origin, true, cx);
+            view.stands = view.off_edge(cx);
+            (view.seat, view.margin) = (seat, seat.margin);
+            view
+        };
+        match cx.open_window(options, move |_, cx| cx.new(|cx| seated(n, cx))) {
             Ok(h) => {
                 tracing::info!("dock: shown on {}", o.name);
                 docks.push((o.name.clone(), key, h));
@@ -3538,10 +3585,10 @@ mod tests {
             Some(ExistingSurfaceAction::Keep { origin: (0.0, 0.0) }),
         );
 
-        // Toggling inline mode reopens the surface with the new exclusive zone.
+        // Between the pills or above them, it is the same surface.
         assert_eq!(
             classify_existing_surface(true, &key_hdmi1, Some((&hdmi1, Some(gpui::DisplayId::new(1)))), &d, Seat::of(&d, DockRoom::BetweenPills, true), thickness),
-            Some(ExistingSurfaceAction::Close),
+            Some(ExistingSurfaceAction::Keep { origin: (0.0, 0.0) }),
         );
 
         // Recreated wl_output (new DisplayId) with identical geometry forces a reopen even before Closed lands.
