@@ -340,9 +340,25 @@ impl OwnWindow {
     }
 
     /// Has it done to the window of `app_id`, which has the focus when its
-    /// title bar was just clicked; to no other. Returns whether it was.
-    pub fn request(self, app_id: &str) -> bool {
-        Self::over_ipc() && mango::MangoDriver::from_env().is_some_and(|mango| self.ask(&mango, app_id))
+    /// title bar was just clicked; to no other. Asks away from the caller's
+    /// thread: the compositor may take its time to answer. Returns whether it
+    /// is asked ([`Self::over_ipc`]).
+    pub fn request(self, app_id: &'static str) -> bool {
+        if !Self::over_ipc() {
+            return false;
+        }
+        let ask = move || {
+            if !mango::MangoDriver::from_env().is_some_and(|mango| self.ask(&mango, app_id)) {
+                tracing::warn!("{self:?}: the compositor did not do it to {app_id}");
+            }
+        };
+        match std::thread::Builder::new().name("own-window".into()).spawn(ask) {
+            Ok(_) => true,
+            Err(err) => {
+                tracing::warn!("{self:?}: {err}");
+                false
+            }
+        }
     }
 
     fn ask(self, mango: &mango::MangoDriver, app_id: &str) -> bool {
