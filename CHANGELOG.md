@@ -7,6 +7,7 @@ About → What's new shows it too.
 ## Unreleased
 
 Change your Look, and the desktop rearranges itself: every item flies to its new place.
+Material 3 has bold headlines, and desktop widgets made of shapes and waves.
 
 ### New
 
@@ -16,6 +17,18 @@ Change your Look, and the desktop rearranges itself: every item flies to its new
   sinks out of sight. Every way is worked out from where things are on your
   screen, in your own motion preset. Change your mind halfway and it all
   goes on from where it is. See [Changing the arrangement](docs/motion.md#changing-the-arrangement).
+- **Expressive widgets on the desktop.** The system monitor as a stack of pills
+  that fill up, or as one huge reading. The weather on two overlapping shapes. A
+  track card with a wavy line and a shaped play button, a focus timer whose ring
+  is a wave, and clock digits in two tones. Material 3 gives the widgets you have
+  its pills, waves and two tones by itself, and no widget takes more room for it.
+  In every design language you can pick each of them under Studio → Desktop.
+
+### Improved
+
+- **Material 3 speaks up.** Headlines, large numerals and clocks are set in a heavy,
+  wide cut of Google Sans Flex, and each Studio page is headed by its icon on a
+  shape. Arabic stays in Alexandria, just as bold.
 
 ### Fixed
 
@@ -26,16 +39,9 @@ Change your Look, and the desktop rearranges itself: every item flies to its new
 
 The launcher learns how you search and runs several actions behind one keyword.
 The look maker speaks every design language and leaves alone what you want to keep.
-Material 3 has bold headlines, and desktop widgets made of shapes and waves.
 
 ### New
 
-- **Expressive widgets on the desktop.** The system monitor as a stack of pills
-  that fill up, or as one huge reading. The weather on two overlapping shapes. A
-  track card with a wavy line and a shaped play button, a focus timer whose ring
-  is a wave, and clock digits in two tones. Material 3 gives the widgets you have
-  its pills, waves and two tones by itself, and no widget takes more room for it.
-  In every design language you can pick each of them under Studio → Desktop.
 - **Made looks in every design language.** Ask the look maker for Mandara, liquid
   glass or Material 3, or let it surprise you. Each of its 25 art styles now has
   three ways to look: clear, frosted, prism, milk or lens glass with light clocks,
@@ -60,12 +66,6 @@ Material 3 has bold headlines, and desktop widgets made of shapes and waves.
   with (`=` for sums, `@` for windows, `:` for emoji and the others) as small
   chips you can click. Type one and it becomes a chip in the field, and so does
   a workflow's keyword. They glide in and out, and keep still with reduced motion.
-
-### Improved
-
-- **Material 3 speaks up.** Headlines, large numerals and clocks are set in a heavy,
-  wide cut of Google Sans Flex, and each Studio page is headed by its icon on a
-  shape. Arabic stays in Alexandria, just as bold.
 
 ### Fixed
 
