@@ -1436,6 +1436,17 @@ impl Host {
         }
     }
 
+    /// Planes `a` and `b` change places with everything they show: what was
+    /// painted as one goes on as the other, with no repaint.
+    pub fn swap_planes(&mut self, id: u32, a: usize, b: usize) {
+        let Some(c) = self.state.canvas_mut(id) else { return };
+        if c.planes.len() <= a.max(b) {
+            c.planes.resize_with(a.max(b) + 1, Plane::default);
+        }
+        c.planes.swap(a, b);
+        c.order_dirty = true;
+    }
+
     /// Alpha multiplier of a plane (no-op without `wp_alpha_modifier_v1`).
     pub fn set_alpha(&mut self, id: u32, index: usize, alpha: f32) {
         let Some(p) = self.plane(id, index) else { return };
@@ -1772,11 +1783,35 @@ pub trait Planes {
     fn frame_ready(&self, id: u32) -> bool;
     /// See [`Host::move_plane`].
     fn move_plane(&mut self, id: u32, index: usize, to: Rect) -> bool;
+    /// See [`Host::swap_planes`].
+    fn swap_planes(&mut self, id: u32, a: usize, b: usize);
+    /// See [`Host::set_view`].
+    fn set_view(&mut self, id: u32, index: usize, view: Option<View>);
+    /// See [`Host::set_alpha`].
+    fn set_alpha(&mut self, id: u32, index: usize, alpha: f32);
+    /// See [`Host::supports_alpha`].
+    fn supports_alpha(&self) -> bool;
 }
 
 impl Planes for Host {
     fn move_plane(&mut self, id: u32, index: usize, to: Rect) -> bool {
         Host::move_plane(self, id, index, to)
+    }
+
+    fn swap_planes(&mut self, id: u32, a: usize, b: usize) {
+        Host::swap_planes(self, id, a, b);
+    }
+
+    fn set_view(&mut self, id: u32, index: usize, view: Option<View>) {
+        Host::set_view(self, id, index, view);
+    }
+
+    fn set_alpha(&mut self, id: u32, index: usize, alpha: f32) {
+        Host::set_alpha(self, id, index, alpha);
+    }
+
+    fn supports_alpha(&self) -> bool {
+        Host::supports_alpha(self)
     }
 
     fn paint(&mut self, id: u32, index: usize, place: Place, damage: Option<Rect>, keep: bool, clear: bool, paint: impl FnOnce(&mut tiny_skia::PixmapMut<'_>)) -> Result<bool> {

@@ -37,6 +37,7 @@ pub mod layout;
 pub mod lingo;
 pub mod media_view;
 pub mod monitor_more;
+mod glide;
 mod ornaments;
 pub mod passive;
 pub mod productive;
@@ -869,6 +870,8 @@ struct State {
     hits: Option<HitMap>,
     /// A text longer than the widget, where it was scrolled to.
     reading: Option<Reading>,
+    /// How it gets to its place.
+    way: glide::Way,
 }
 
 impl State {
@@ -952,11 +955,13 @@ pub struct OutWidgets {
     states: Vec<State>,
     /// The widget a finger drags, and the first row it had in sight then.
     grab: Option<(String, usize)>,
+    ways: glide::Ways,
 }
 
 impl OutWidgets {
     pub fn clear(&mut self) {
         self.states = Vec::new();
+        self.ways = Default::default();
     }
 
     /// The first row in sight of `w`'s long text here (its top for a text that
@@ -1045,6 +1050,7 @@ impl OutWidgets {
     pub fn remove_all(&mut self, host: &mut impl Planes, id: u32) {
         remove_unused(host, id, &Layers::default());
         self.states = Vec::new();
+        self.ways.forget();
     }
 }
 
@@ -1054,7 +1060,8 @@ impl OutWidgets {
 /// turned into a kind that uses fewer planes), and removed planes keep no
 /// buffer or surface.
 fn remove_unused(host: &mut impl Planes, id: u32, layers: &Layers) {
-    for i in 0..ranges::MAX_WIDGETS {
+    // (Those that fade out have as many again.)
+    for i in 0..2 * ranges::MAX_WIDGETS {
         let (a, b) = planes(i);
         for p in [a, b] {
             if !layers.behind.contains(&p) && !layers.front.contains(&p) && host.has_plane(id, p) {
@@ -2443,6 +2450,8 @@ pub fn step_static(
         .iter()
         .any(|name| scene.visible.iter().any(|visible| visible == name));
     let mut released_scratch = false;
+    let cfgs: smallvec::SmallVec<[Option<u64>; 8]> = scene.items.iter().take(ranges::MAX_WIDGETS).map(|w| shows(w, o).then(|| content_key(w))).collect();
+    let glides = ws.arrange(host, o, scene, &cfgs, visible);
     // Forget widgets that went away or moved index (their planes are
     // removed at the end, with every other plane no shown widget stacks).
     for (i, st) in ws.states.iter_mut().enumerate() {
@@ -2472,7 +2481,7 @@ pub fn step_static(
     {
         let (p_static, p_live) = planes(i);
         let st = &mut ws.states[i];
-        let cfg = content_key(w);
+        let Some(cfg) = cfgs[i] else { continue };
         if st.id != w.id || st.cfg != cfg {
             released_scratch |= st
                 .vis
@@ -2481,6 +2490,7 @@ pub fn step_static(
             *st = State {
                 id: w.id.clone(),
                 cfg,
+                way: glide::Way::of(w),
                 ..State::default()
             };
         }
@@ -2583,7 +2593,13 @@ pub fn step_static(
             laid.comp.show(first);
             let rect = laid.rect(false, o.scale120, output);
             let live_rect = laid.rect(true, o.scale120, output);
-            st.outer = laid.outer;
+            let before = std::mem::replace(&mut st.outer, laid.outer);
+            if glides && !moving {
+                // (A widget that only got wider, a clock at ten, didn't move.)
+                let at = (before.0 - laid.outer.0, before.1 - laid.outer.1);
+                let moved = (before.2, before.3) == (laid.outer.2, laid.outer.3) && at.0.abs().max(at.1.abs()) > MOVE_EPSILON_PX;
+                st.lands(moved.then_some(before), o.scale120);
+            }
             st.crowded = laid.crowded;
             st.hits = HitMap::of(&laid);
             st.painted_at = (laid.outer.0, laid.outer.1);
@@ -2648,6 +2664,8 @@ pub fn step_static(
             live,
         );
     }
+    ws.stack_ghosts(&mut layers);
+    ws.show_ways(host, o.id, o.scale120);
     remove_unused(host, o.id, &layers);
     if released_scratch {
         mandara_services::memory::request_trim();
@@ -4150,6 +4168,14 @@ pub(super) mod tests {
         moves: usize,
         /// Every buffer is still with the compositor.
         busy: bool,
+        /// Where planes are shown instead, and how visible they are.
+        views: std::collections::BTreeMap<usize, mandara_core::shm_canvas::View>,
+        alphas: std::collections::BTreeMap<usize, f32>,
+    }
+
+    fn swap_keys<T>(map: &mut std::collections::BTreeMap<usize, T>, a: usize, b: usize) {
+        let (at_a, at_b) = (map.remove(&a), map.remove(&b));
+        map.extend(at_a.map(|v| (b, v)).into_iter().chain(at_b.map(|v| (a, v))));
     }
 
     impl Planes for Recorder {
@@ -4183,6 +4209,7 @@ pub(super) mod tests {
         fn hide(&mut self, _id: u32, index: usize) {
             self.bytes.remove(&index);
             self.rects.remove(&index);
+            self.views.remove(&index);
         }
 
         fn remove_plane(&mut self, id: u32, index: usize) {
@@ -4199,6 +4226,31 @@ pub(super) mod tests {
         }
 
         fn frame_ready(&self, _id: u32) -> bool {
+            true
+        }
+
+        fn swap_planes(&mut self, _id: u32, a: usize, b: usize) {
+            let (at_a, at_b) = (self.exists.remove(&a), self.exists.remove(&b));
+            self.exists.extend(at_a.then_some(b).into_iter().chain(at_b.then_some(a)));
+            swap_keys(&mut self.bytes, a, b);
+            swap_keys(&mut self.rects, a, b);
+            swap_keys(&mut self.keeps, a, b);
+            swap_keys(&mut self.views, a, b);
+            swap_keys(&mut self.alphas, a, b);
+        }
+
+        fn set_view(&mut self, _id: u32, index: usize, view: Option<mandara_core::shm_canvas::View>) {
+            match view {
+                Some(view) => self.views.insert(index, view),
+                None => self.views.remove(&index),
+            };
+        }
+
+        fn set_alpha(&mut self, _id: u32, index: usize, alpha: f32) {
+            self.alphas.insert(index, alpha);
+        }
+
+        fn supports_alpha(&self) -> bool {
             true
         }
 
@@ -4238,6 +4290,87 @@ pub(super) mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    /// A desktop rearranged: what stays glides with its pixels, what is gone
+    /// fades out on planes of its own and leaves nothing behind.
+    #[test]
+    fn a_new_arrangement_takes_every_widget_from_where_it_is() {
+        use mandara_config::desktop_widgets::{Anchor, DecorShape};
+        let fonts = FontNames::default();
+        let names = ["DP-1"];
+        let o = OutputCx {
+            id: 1,
+            names: &names,
+            logical: (1920.0, 1080.0),
+            physical: (1920, 1080),
+            scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
+            tone: None,
+            primary: Color::oklch(0.6, 0.15, 200.0),
+            fonts: &fonts,
+            depth: false,
+            subject: None,
+            safe: Insets::default(),
+        };
+        let mut text = TextPainter::new();
+        let (mut host, mut ws, shared) = (Recorder::default(), OutWidgets::default(), Shared::default());
+        let now = Local::now();
+        let mut arrange = |host: &mut Recorder, ws: &mut OutWidgets, items: Vec<DesktopWidget>| {
+            step_static(host, ws, &o, &scene(items), &shared, &mut text, now, 0).unwrap()
+        };
+        let land = |host: &mut Recorder, ws: &mut OutWidgets| {
+            let mut at = Instant::now();
+            for _ in 0..600 {
+                at += Duration::from_millis(16);
+                if !ws.step_glides(host, 1, o.scale120, at) {
+                    return;
+                }
+            }
+            panic!("still on its way");
+        };
+        let star = shape("star", DecorShape::Disc, Anchor::TopLeft);
+        let ring = shape("ring", DecorShape::Circle, Anchor::Center);
+        arrange(&mut host, &mut ws, vec![star.clone(), ring.clone()]);
+        assert!(!ws.gliding(), "the first ones are just there");
+        let (painted, was) = (host.paints, host.rects[&planes(1).0]);
+
+        // The first is gone: the second keeps its pixels in its seat, and is
+        // seen where it was until it goes to its new corner.
+        let corner = shape("ring", DecorShape::Circle, Anchor::BottomRight);
+        let layers = arrange(&mut host, &mut ws, vec![corner.clone()]);
+        assert!(ws.gliding());
+        assert_eq!(host.paints, painted + 1, "painted once, where it will be");
+        let plane = planes(0).0;
+        assert_ne!(host.rects[&plane], was);
+        let seen = host.views[&plane].dest;
+        assert!((seen.0 - was.x).abs() <= 1 && (seen.1 - was.y).abs() <= 1, "{seen:?} for {was:?}");
+        assert_eq!(layers.front.len(), 3, "the one that is gone still has its two planes");
+        land(&mut host, &mut ws);
+        assert_eq!(host.mapped(), [plane]);
+        assert!(host.views.is_empty() && host.exists.len() == 1, "{:?}", host.exists);
+        assert_eq!(host.paints, painted + 1, "nothing was painted on the way");
+
+        // Another look of it, elsewhere: both are seen, in the same place.
+        let other = shape("another", DecorShape::Disc, Anchor::TopLeft);
+        let was = host.rects[&plane];
+        // (Long after it was last changed: until then it just follows.)
+        ws.states[0].way.changed = None;
+        arrange(&mut host, &mut ws, vec![other]);
+        let middle = |r: (i32, i32, i32, i32)| (r.0 + r.2 / 2, r.1 + r.3 / 2);
+        let (new, before) = (middle(host.views[&plane].dest), (was.x + was.w as i32 / 2, was.y + was.h as i32 / 2));
+        assert!((new.0 - before.0).abs() <= 2 && (new.1 - before.1).abs() <= 2, "{new:?} from {before:?}");
+        assert_eq!(host.alphas[&plane], 0.0, "it shows as the old one goes");
+        assert_eq!(host.mapped().len(), 2);
+        // The last one goes while they are on their way: nothing is left.
+        arrange(&mut host, &mut ws, Vec::new());
+        assert!(ws.any());
+        land(&mut host, &mut ws);
+        assert!(!ws.any() && host.exists.is_empty(), "{:?}", host.exists);
+
+        // A wallpaper's transition takes the desktop as it will be.
+        ws.keep_still(true);
+        arrange(&mut host, &mut ws, vec![star]);
+        assert!(!ws.gliding() && host.views.is_empty());
     }
 
     /// Dragging a widget in edit mode slides its planes (no repaint per
@@ -4878,6 +5011,11 @@ pub(super) mod tests {
         let mut step = |cfg: &DesktopWidgetsConfig, host: &mut Recorder, ws: &mut OutWidgets| {
             let items: Vec<DesktopWidget> = cfg.painted().cloned().collect();
             step_static(host, ws, &o, &scene(items), &shared, &mut text, now, 0).expect("step");
+            // (What is gone fades out first.)
+            let mut at = Instant::now();
+            while ws.step_glides(host, 1, o.scale120, at) {
+                at += Duration::from_millis(16);
+            }
         };
         let disc = shape("decoration-1", DecorShape::Disc, Anchor::TopLeft);
         let stripes = shape("decoration-2", DecorShape::Stripes, Anchor::BottomRight);

@@ -479,6 +479,14 @@ impl<T: Springable> SpringValue<T> {
         self.exit = false;
     }
 
+    /// Moves it by `by` as it goes on to where it was going: for a value
+    /// measured from something that moved.
+    pub fn shift(&mut self, by: T) {
+        for (v, by) in self.position.iter_mut().zip(by.to_channels()) {
+            *v += by;
+        }
+    }
+
     pub fn snap_to_target(&mut self) {
         self.position = self.target;
         self.velocity = [0.0; 4];

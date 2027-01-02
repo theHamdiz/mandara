@@ -1939,8 +1939,12 @@ impl Renderer {
             host.set_base(id, None);
             self.backdrop.clear(id);
             let text = text_painter(&mut self.text, scene);
+            if self.outs[i].widgets.gliding() && !host.frame_ready(id) {
+                return Ok(());
+            }
             decor(host, &mut self.outs[i], scene, text, self.viewport, &self.wshared)?;
-            host.commit(id, false)?;
+            let gliding = self.outs[i].widgets.step_glides(host, id, geom.scale120, Instant::now());
+            host.commit(id, gliding)?;
             return Ok(());
         };
         // Load what should be shown (what a transition surface is taking
@@ -2003,7 +2007,7 @@ impl Renderer {
             }
         }
         // Animations and the clock layer.
-        let animating = out.trans.is_some() || out.slots.iter().flatten().any(|s| matches!(s.cut_fade, CutFade::In(_) | CutFade::Out(_)));
+        let animating = out.trans.is_some() || out.slots.iter().flatten().any(|s| matches!(s.cut_fade, CutFade::In(_) | CutFade::Out(_))) || out.widgets.gliding();
         if animating && !host.frame_ready(id) {
             return Ok(());
         }
@@ -2024,7 +2028,9 @@ impl Renderer {
         }
         apply_alphas(host, &mut self.outs[i], self.alpha, now);
         let out = &mut self.outs[i];
-        let animating = out.trans.is_some() || out.slots.iter().flatten().any(|s| matches!(s.cut_fade, CutFade::In(_) | CutFade::Out(_)));
+        // (From after the painting, which the first frame would skip over.)
+        let gliding = out.widgets.step_glides(host, id, geom.scale120, Instant::now());
+        let animating = gliding || out.trans.is_some() || out.slots.iter().flatten().any(|s| matches!(s.cut_fade, CutFade::In(_) | CutFade::Out(_)));
         host.commit(id, animating)?;
         if let Some(serial) = out.swapped.take() {
             let _ = self.events.send_blocking(Event::OverlaySwapped(id, serial));
@@ -2333,7 +2339,7 @@ impl Renderer {
             at(BACKDROP_CONFIGURE_POLL);
         }
         for out in &self.outs {
-            let animating = out.trans.is_some() || out.slots.iter().flatten().any(|s| matches!(s.cut_fade, CutFade::In(_) | CutFade::Out(_)));
+            let animating = out.widgets.gliding() || out.trans.is_some() || out.slots.iter().flatten().any(|s| matches!(s.cut_fade, CutFade::In(_) | CutFade::Out(_)));
             if out.trans.as_ref().is_some_and(|t| t.held) {
                 at(BACKDROP_CONFIGURE_POLL);
             } else if animating {
@@ -2936,7 +2942,8 @@ fn decor(host: &mut Host, out: &mut Out, scene: &Scene, text: &mut TextPainter, 
         hide_decor(host, out);
         return Ok(());
     };
-    if !(cfg.desktop_clock || has_widgets) {
+    // (The last widget fades out before all is put away.)
+    if !(cfg.desktop_clock || has_widgets || out.widgets.any()) {
         hide_decor(host, out);
         return Ok(());
     }
@@ -2970,6 +2977,7 @@ fn decor(host: &mut Host, out: &mut Out, scene: &Scene, text: &mut TextPainter, 
         let subject = slot.and_then(|s| s.cut.as_deref()).map(|c| &c.map);
         let wallpaper_key = key(slot.map(|s| &s.want.path));
         let o = output_cx(out, scene, geom, &names, tone, subject);
+        out.widgets.keep_still(out.trans.is_some() || out.cover.is_some());
         widgets::step_static(host, &mut out.widgets, &o, &scene.widgets, wshared, text, chrono::Local::now(), wallpaper_key)?
     };
 
