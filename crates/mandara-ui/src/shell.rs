@@ -4680,8 +4680,9 @@ impl Render for ShellView {
                     radius: chip_radius + CAPSULE_PAD_PX * 0.5,
                     fill: look.fill,
                     edge: look.edge,
+                    shown: arrival,
                 };
-                root = root.child(ground.draw(arrival));
+                root = root.child(ground.draw(1.0));
                 self.grounds.push(ground);
             }
             // `bar.item_capsules` / a pills side bar: every item on a
@@ -4819,7 +4820,8 @@ impl Render for ShellView {
                                 el.with_corners(crate::bar::items::wash_corners(&placed))
                             })
                             // Click-through bars: only the chips take input.
-                            .when(click_through, |el| el.child(self.mask.region()))
+                            // (And between two bars, what is on its way.)
+                            .when(click_through || self.flight.is_some(), |el| el.child(self.mask.region()))
                             .bg(tint.hsla())
                             .when(has_action, |el| el.cursor_pointer())
                             .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
@@ -4903,12 +4905,12 @@ impl Render for ShellView {
                 // content that can't shrink to it.
                 let limit = slot.limit.get().unwrap_or(f32::INFINITY);
                 let natural = content_length(slot, zone_vertical, look.room);
-                let clamped = rest[i].is_some() && natural >= limit - SQUEEZED_EPSILON_PX;
+                let out = rest[i].is_none().then(|| self.squeezed_out(&host)).flatten();
+                let clamped = out.as_ref().map_or(rest[i].is_some() && natural >= limit - SQUEEZED_EPSILON_PX, |out| out.clamped);
                 // Padded along the bar, or centred in a squared-up item.
                 let capsule = zm.capsule_min > 0.0 && slot.capsule;
                 let lead = zm.content_inset_for(natural.min(limit), capsule);
-                let out = rest[i].is_none().then(|| self.squeezed_out(&host)).flatten();
-                let (x, y, w, h) = match rest[i].filter(|_| spots[i].is_some()).or(out.map(|spot| spot.rect)) {
+                let (x, y, w, h) = match rest[i].filter(|_| spots[i].is_some()) {
                     // A side bar's chip: content centred across, padded along.
                     Some(r) if zone_vertical => (
                         f32::from(r.origin.x)
@@ -4943,7 +4945,10 @@ impl Render for ShellView {
                     ),
                 };
                 let mut content = Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) };
-                let (mut shown, mut clip) = (out.map_or(1.0, |spot| spot.content), None);
+                let (mut shown, mut clip) = (1.0, None);
+                if let Some(out) = &out {
+                    (content, shown, clip) = (out.content, out.shown, out.clip);
+                }
                 if let (Some(rest), Some(spot)) = (&rest[i], &spots[i]) {
                     if spot.rect != *rest {
                         content = rearrange::along_with(content, rest, &spot.rect);
@@ -5750,6 +5755,7 @@ impl Render for ShellView {
 /// a new GPUI window mid-slide costs a swapchain and pipelines).
 /// Owns an output's strips and their config observer for that output's lifetime.
 pub struct ExclusionStrips {
+    monitor: String,
     windows: Rc<std::cell::RefCell<Vec<gpui::AnyWindowHandle>>>,
     subscription: gpui::Subscription,
 }
@@ -5757,6 +5763,7 @@ pub struct ExclusionStrips {
 impl ExclusionStrips {
     pub fn close(self, cx: &mut App) {
         drop(self.subscription);
+        crate::plugins::dock::strips_gone(&self.monitor, cx);
         for handle in self.windows.borrow_mut().drain(..) {
             if cx
                 .windows()
@@ -5782,6 +5789,7 @@ pub fn open_exclusion_strips(
     let opened: Rc<Cell<[bool; 6]>> = Rc::default();
     let windows = Rc::new(std::cell::RefCell::new(Vec::new()));
     let opened_windows = windows.clone();
+    let strips_of = monitor.clone();
     let ensure = move |cx: &mut App| {
         let cfg = config(cx).read(cx).snapshot();
         let sidebar_reserves = sidebar_may_reserve(&cfg);
@@ -5842,6 +5850,7 @@ pub fn open_exclusion_strips(
     let on_config = ensure.clone();
     let subscription = cx.observe(&config(cx), move |_, cx| on_config(cx));
     ExclusionStrips {
+        monitor: strips_of,
         windows,
         subscription,
     }

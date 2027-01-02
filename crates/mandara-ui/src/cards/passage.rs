@@ -18,7 +18,9 @@ const WAIT_S: f32 = 0.14;
 /// Its surface closes once it is out of sight, or after this long if the
 /// compositor asks for no frames of it.
 const GONE_AFTER: Duration = Duration::from_millis(1500);
-/// A way shorter than this, px, is the same place seen from another bar.
+/// A way shorter than this, px, is the same place seen from another bar: as
+/// far as a card can be seen beside its place, its surface being no larger.
+/// One that is further behind by now crosses over.
 const NEARBY_PX: f32 = super::SHADOW_PAD_PX;
 /// Progress closer to its end than this can't be seen.
 const REST: f32 = 0.004;
@@ -79,7 +81,7 @@ impl From {
                 let (dx, dy) = ((was.0 - now.0) as f32, (was.1 - now.1) as f32);
                 if (was.2, was.3) != (now.2, now.3) {
                     Self::Here
-                } else if dx.abs() <= NEARBY_PX && dy.abs() <= NEARBY_PX {
+                } else if (dx + seen.pose.by.0).abs() <= NEARBY_PX && (dy + seen.pose.by.1).abs() <= NEARBY_PX {
                     Self::Beside((dx, dy), seen)
                 } else {
                     Self::Nowhere
@@ -171,6 +173,11 @@ mod tests {
         assert_eq!(From::surface(None, now, false), From::Nowhere);
         assert_eq!(From::surface(at(100, 30), now, false), From::Beside((0.0, -10.0), Seen::REST));
         assert_eq!(From::surface(at(900, 40), now, false), From::Nowhere);
+        // Still on its way from the last time: both ways together.
+        let behind = |by| Some(((100, 30, 300, 300), Seen { pose: Pose { by: (0.0, by), shown: 1.0 }, ..Seen::REST }));
+        assert_eq!(From::surface(behind(-8.0), now, false), From::Nowhere, "-18 px is off its surface");
+        assert!(matches!(From::surface(behind(-3.0), now, false), From::Beside(..)));
+        assert!(matches!(From::surface(behind(14.0), now, false), From::Beside(..)));
         // Its size is being set, or it is being dragged.
         assert_eq!(From::surface(Some(((100, 30, 320, 300), Seen::REST)), now, false), From::Here);
         assert_eq!(From::surface(at(900, 40), now, true), From::Here);

@@ -866,9 +866,9 @@ pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String]
     if items.is_empty() {
         crate::desktop_media::retain_asked(cx);
         let mut ws = widgets::WidgetScene::default();
-        if cfg.wallpaper.desktop_clock {
-            note_visibility(&mut ws, cfg, outputs, cx);
-        }
+        // (A clock that was just switched off goes out of sight where the
+        // desktop shows.)
+        note_visibility(&mut ws, cfg, outputs, cx);
         return ws;
     }
     let mut ws = widgets::WidgetScene { items, units: cfg.units(), wind_unit: cfg.weather.wind_unit, h24: cfg.general.clock_24h, rtl: cfg.general.locale.is_rtl(), week_start: crate::plugins::clock::week_start_days(cx), ..widgets::WidgetScene::default() };

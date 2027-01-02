@@ -520,6 +520,11 @@ impl CardOf {
         Self { widget, surface: window.window_handle().window_id() }
     }
 
+    /// The widget's name.
+    pub(crate) fn id(&self) -> &str {
+        &self.widget
+    }
+
     /// The widget as it is set now, if it is a card of kind `card`.
     pub(crate) fn placed<'a>(&self, cfg: &'a ShellConfig, card: &str, cx: &'a App) -> Option<&'a DesktopWidget> {
         placed(cfg, &self.widget, self.surface, card, cx)
@@ -710,12 +715,12 @@ fn reconcile(cx: &mut App) {
             );
             // (One that only makes room is replaced where it is.)
             let next = entry.key.elsewhere(want.iter().map(|(key, _)| key));
-            let replaced = next.is_some_and(|key| From::surface(Some((entry.key.rect, Seen::REST)), key.rect, still) != From::Nowhere);
+            let seen = entry.handle.seen(cx);
+            let replaced = next.is_some_and(|key| From::surface(Some((entry.key.rect, seen)), key.rect, still) != From::Nowhere);
             let now = still || replaced || current_display != entry.display;
             if !now && let Handle::Other(surface) = &entry.handle {
                 host.leaving.push(((*surface).into(), entry.widget));
             }
-            let seen = entry.handle.seen(cx);
             entry.handle.close(now, cx);
             before.push((entry.key, seen));
         }
@@ -843,7 +848,7 @@ fn reconcile(cx: &mut App) {
                 );
                 cx.open_window(opts, move |window, cx| {
                     let view = crate::plugins::external::desktop_card_view(
-                        &card, widget, size, window, cx,
+                        &card, CardOf::on(window, widget), size, window, cx,
                     )
                     .unwrap_or_else(|| cx.new(|_| gpui::Empty).into());
                     cx.new(|_| Root::new(view, place, from))

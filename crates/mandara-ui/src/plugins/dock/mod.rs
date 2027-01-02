@@ -1807,6 +1807,7 @@ impl Render for DockView {
             cx.defer(release_stacks);
         }
         // To its new place from where it stood.
+        self.step_over.set_instant(reduce || feel.instant());
         moving |= self.step_over.step(dt);
         let margin = self.margin_now();
         give_margin(&mut self.margin, margin, window);
@@ -2987,6 +2988,14 @@ pub(crate) fn stand_off(monitor: &str, room: f32, cx: &mut App) {
         cx.defer(move |cx| {
             let _ = dock.update(cx, |v, window, cx| v.take_seat(v.seat, window, cx));
         });
+    }
+}
+
+/// The strips of `monitor` are gone: what comes to its bottom edge next says
+/// anew how far it keeps a dock off it.
+pub(crate) fn strips_gone(monitor: &str, cx: &mut App) {
+    if cx.has_global::<Strips>() {
+        cx.global_mut::<Strips>().0.remove(monitor);
     }
 }
 

@@ -217,13 +217,16 @@ pub(super) struct Ground {
     pub radius: f32,
     pub fill: Color,
     pub edge: Option<Color>,
+    /// How visible it was.
+    pub shown: f32,
 }
 
 impl Ground {
-    pub fn draw(&self, alpha: f32) -> gpui::Div {
+    /// `left`: how much of it is still to be seen.
+    pub fn draw(&self, left: f32) -> gpui::Div {
         place(self.rect)
             .rounded(px(self.radius))
-            .opacity(alpha)
+            .opacity(self.shown * left)
             .bg(self.fill.hsla())
             .when_some(self.edge, |el, edge| el.border(px(super::item_edge_px())).border_color(edge.hsla()))
     }
@@ -468,7 +471,12 @@ impl ShellView {
         }
         // (The list of shapes is written over in this frame.)
         let shapes = self.shapes.borrow().clone();
-        let grounds = std::mem::take(&mut self.grounds);
+        let mut grounds = std::mem::take(&mut self.grounds);
+        // (And those that were going go on.)
+        if let Some(f) = &self.flight {
+            let left = f.grounds_left();
+            grounds.extend(f.grounds.iter().map(|ground| Ground { shown: ground.shown * left, ..*ground }).filter(|ground| ground.shown > HIDDEN_EPSILON));
+        }
         self.flight = Some(Box::new(Rearrangement { old, ghosts, shapes, grounds, new: Scene::default(), plan: None, waited: 0 }));
         self.applied = None;
     }
@@ -659,13 +667,14 @@ impl ShellView {
     }
 
     /// Where an item is that still has its place in a zone, but no room there
-    /// any more: it goes like one that was taken away.
-    pub(super) fn squeezed_out(&self, host: &Entity<ChipHost>) -> Option<Spot> {
+    /// any more: it goes like one that was taken away, as long as it was.
+    pub(super) fn squeezed_out(&self, host: &Entity<ChipHost>) -> Option<Leaving> {
         let f = self.flight.as_ref()?;
         let o = f.ghosts.iter().position(|ghost| ghost.host.as_ref() == Some(host))?;
         let (leg, _) = f.plan.as_ref()?.leg_from(o)?;
         if leg.fate != Fate::Leaves { return None }
-        self.old_spot(f, o).filter(|spot| spot.content > HIDDEN_EPSILON)
+        let (spot, chip) = (self.old_spot(f, o).filter(|spot| spot.content > HIDDEN_EPSILON)?, &f.ghosts[o].chip);
+        Some(Leaving { content: along_with(chip.content, &chip.rect, &spot.rect), clamped: chip.clamped, shown: spot.content, clip: spot.clip.then_some(spot.rect) })
     }
 
     /// The bars' shapes and the items' plates on their way, as one piece of
@@ -820,7 +829,7 @@ impl ShellView {
     /// The capsules of zones and of items that have none where they are going.
     pub(super) fn flight_tiles(&self) -> Vec<AnyElement> {
         let Some(f) = &self.flight else { return Vec::new() };
-        let left = 1.0 - ramp(PILL_LEAVES.0, PILL_LEAVES.1, f.plan.as_ref().map_or(0.0, Plan::landed));
+        let left = f.grounds_left();
         let grounds = f.grounds.iter().filter(|_| left > HIDDEN_EPSILON).map(|ground| ground.draw(left).into_any_element());
         let tiles = f
             .ghosts
@@ -875,7 +884,20 @@ impl ShellView {
     }
 }
 
+/// An item that is leaving, as its host draws it.
+pub(super) struct Leaving {
+    pub content: Bounds<Pixels>,
+    pub clamped: bool,
+    pub shown: f32,
+    pub clip: Option<Bounds<Pixels>>,
+}
+
 impl Rearrangement {
+    /// How much of the old zones' capsules is still to be seen.
+    fn grounds_left(&self) -> f32 {
+        1.0 - ramp(PILL_LEAVES.0, PILL_LEAVES.1, self.plan.as_ref().map_or(0.0, Plan::landed))
+    }
+
     /// The bar with this key was not there before, or not like this.
     fn flies(&self, key: u32) -> bool {
         self.new.bars.iter().position(|b| b.key == key).is_some_and(|b| !self.new.keeps(b, &self.old))

@@ -2734,7 +2734,7 @@ fn push_layers(layers: &mut Layers, st: &State, a: Option<usize>, b: Option<usiz
     list.extend(a);
     list.extend(b);
     if st.behind {
-        layers.reach = layers.reach.union(&st.envelope);
+        layers.reach = layers.reach.union(&st.envelope).union(&st.way_reach());
     }
 }
 

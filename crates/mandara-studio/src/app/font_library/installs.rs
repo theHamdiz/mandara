@@ -81,6 +81,11 @@ pub(super) fn forget_page(cx: &mut App) {
 /// Queues `jobs`, starting the queue when there is none. Whoever calls it
 /// has the bar shown again.
 pub(super) fn add(env: &Env, jobs: impl IntoIterator<Item = (Key, Work, u64)>, cx: &mut App) {
+    // (A queue without jobs would never say that it is done.)
+    let mut jobs = jobs.into_iter().peekable();
+    if jobs.peek().is_none() {
+        return;
+    }
     cx.default_global::<Installs>().notes.clear();
     open(env, cx);
     let state = cx.default_global::<Installs>();

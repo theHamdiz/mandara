@@ -113,6 +113,21 @@ impl Pose {
         (cx + self.by.0 - w / 2.0, cy + self.by.1 - h / 2.0, w, h)
     }
 
+    /// A widget painted in the box `b`, in the middle of the box `a` and as
+    /// large.
+    fn onto(a: Box4, b: Box4) -> Self {
+        let ((ax, ay), (bx, by)) = (middle(a), middle(b));
+        Self { by: (ax - bx, ay - by), scale: (extent(a) / extent(b)).clamp(SIZES.0, SIZES.1), alpha: 1.0 }
+    }
+
+    /// Where the pictures of a widget in the box `outer` are seen.
+    fn reach(self, pieces: &[Piece], outer: Box4) -> Rect {
+        let (cx, cy) = middle(outer);
+        let x = |v: i32| cx + self.by.0 + (v as f32 - cx) * self.scale;
+        let y = |v: i32| cy + self.by.1 + (v as f32 - cy) * self.scale;
+        pieces.iter().map(|piece| piece.rect).filter(|r| !r.is_empty()).fold(Rect::default(), |all, r| all.union(&Rect::from_edges(x(r.x), y(r.y), x(r.right()), y(r.bottom()))))
+    }
+
     /// What of a widget painted in the box `b` is seen at `p`.
     fn under(self, b: Box4, p: (f32, f32)) -> Option<(f32, f32)> {
         let (cx, cy) = middle(b);
@@ -143,10 +158,19 @@ impl Pose {
 
 /// Coming or going, `0.0` – `1.0` over `lasts` seconds.
 #[derive(Copy, Clone, Debug)]
-struct Fade {
+pub(super) struct Fade {
     age: f32,
     lasts: f32,
     out: bool,
+}
+
+impl Fade {
+    /// Out of sight from as faint as `alpha`, which would take `lasts` from
+    /// full sight: the curve of [`Glide::pose`], the other way round.
+    fn out_from(alpha: f32, lasts: f32) -> Self {
+        let gone = 0.5 - ((1.0 - 2.0 * (1.0 - alpha)).clamp(-1.0, 1.0).asin() / 3.0).sin();
+        Self { age: gone * lasts, lasts, out: true }
+    }
 }
 
 /// How fast something goes, physical px a second: across, down, and in
@@ -193,9 +217,10 @@ impl Glide {
         it
     }
 
-    /// Where it is, out of sight: what it becomes takes it along.
-    fn hands_over(wait: f32) -> Self {
-        Self { fade: Some(Fade { age: 0.0, lasts: FADE_IN_S, out: true }), ..Self::from((0.0, 0.0), 1.0, wait) }
+    /// Where it is, out of sight, from as faint as it is (`alpha`): what it
+    /// becomes takes it along.
+    fn hands_over(wait: f32, alpha: f32) -> Self {
+        Self { fade: Some(Fade::out_from(alpha, FADE_IN_S)), ..Self::from((0.0, 0.0), 1.0, wait) }
     }
 
     /// Down and out of sight, for a widget painted in the box `outer` that is
@@ -206,9 +231,7 @@ impl Glide {
         it.push(now.map_or_else(Speed::default, |now| now.speed(outer)), outer);
         it.y.set_target(SINK_PX * k);
         it.size.set_target(-SHRINK);
-        // (From as faint as it is: the curve below, the other way round.)
-        let gone = 0.5 - ((1.0 - 2.0 * (1.0 - seen.alpha)).clamp(-1.0, 1.0).asin() / 3.0).sin();
-        it.fade = Some(Fade { age: gone * FADE_OUT_S, lasts: FADE_OUT_S, out: true });
+        it.fade = Some(Fade::out_from(seen.alpha, FADE_OUT_S));
         it
     }
 
@@ -281,8 +304,8 @@ pub(super) enum Arrival {
     Rises { wait: f32 },
     /// It was there, or one of its kind: in this box, on its way like this,
     /// looking otherwise. `hands_over`: the planes of that one fade out on
-    /// the way.
-    From { shown: Box4, speed: Speed, hands_over: bool, wait: f32 },
+    /// the way. `fade`: it was still coming into sight, and goes on with that.
+    From { shown: Box4, speed: Speed, hands_over: bool, fade: Option<Fade>, wait: f32 },
 }
 
 /// What a [`Ghost`] turns into.
@@ -392,6 +415,11 @@ impl State {
         self.way.glide.as_ref().map_or_else(Speed::default, |g| g.speed(self.outer))
     }
 
+    /// What the way it has before it crosses: it is painted where it ends.
+    pub(super) fn way_reach(&self) -> Rect {
+        self.way.glide.as_ref().map(|g| g.pose().reach(&pieces((0, 0), (self.rect, self.live_rect)), self.outer)).unwrap_or_default()
+    }
+
     /// The place of its picture that is seen at `p`, physical px: while it
     /// is on its way, not the one it was painted for.
     pub(super) fn picture_at(&self, p: (f32, f32)) -> Option<(f32, f32)> {
@@ -416,8 +444,10 @@ impl State {
                 let k = scale120 as f32 / SCALE_DENOMINATOR as f32;
                 self.way.glide = Some(Box::new(Glide::rises(k, wait)));
             }
-            Some(Arrival::From { shown, speed, hands_over, wait }) => {
-                self.way.glide = Some(Box::new(Glide::between(shown, speed, now, hands_over, wait)));
+            Some(Arrival::From { shown, speed, hands_over, fade, wait }) => {
+                let mut glide = Glide::between(shown, speed, now, hands_over, wait);
+                glide.fade = glide.fade.or(fade);
+                self.way.glide = Some(Box::new(glide));
             }
             None if !moved || before.2 <= 0.0 => {}
             None if (before.2, before.3) == (now.2, now.3) => {
@@ -504,6 +534,7 @@ impl OutWidgets {
                 }
                 let edited = clock.changed.replace(Instant::now()).is_some_and(|at| at.elapsed() < EDITED_AGAIN);
                 let same = was.look == now.look || edited || !fades;
+                let alpha = clock.glide.as_ref().map_or(1.0, |g| g.pose().alpha);
                 let mut glide = Glide::between(seen, speed, now.outer, !same, 0.0);
                 if same && let Some(before) = &clock.glide {
                     (glide.fade, glide.wait) = (before.fade, before.wait);
@@ -511,7 +542,7 @@ impl OutWidgets {
                 clock.glide = Some(glide);
                 if !same {
                     drop(clock.ghost.take(), host);
-                    clock.ghost = ghost(host, was, Glide::hands_over(0.0), Some(Becomes::Clock));
+                    clock.ghost = ghost(host, was, Glide::hands_over(0.0, alpha), Some(Becomes::Clock));
                 }
                 !same
             }
@@ -629,9 +660,9 @@ impl OutWidgets {
                 {
                     clock.fresh = false;
                     let (shown, speed) = (ghost.glide.pose().of(ghost.outer), ghost.glide.speed(ghost.outer));
-                    ghost.glide = Glide::hands_over(0.0);
+                    ghost.glide = Glide::hands_over(0.0, ghost.glide.pose().alpha);
                     ghost.becomes = Some(Becomes::Widget(w.id.clone()));
-                    self.states[i] = fresh(Some(Arrival::From { shown, speed, hands_over: true, wait: 0.0 }), Some(now));
+                    self.states[i] = fresh(Some(Arrival::From { shown, speed, hands_over: true, fade: None, wait: 0.0 }), Some(now));
                     continue;
                 }
                 let arrival = fades.then_some(Arrival::Rises { wait: ARRIVE_S + new as f32 * NEXT_ARRIVAL_S });
@@ -653,7 +684,11 @@ impl OutWidgets {
             }
             let painted = !(st.rect.is_empty() && st.live_rect.is_empty());
             let (shown, direct) = (st.seen(), direct(&st, i));
-            let arrival = painted.then_some(Arrival::From { shown, speed: st.speed(), hands_over: !direct, wait: moved as f32 * NEXT_S });
+            let glide = st.way.glide.as_deref();
+            let (alpha, fade) = (glide.map_or(1.0, |g| g.pose().alpha), glide.and_then(|g| g.fade).filter(|_| direct));
+            let wait = (moved as f32 * NEXT_S).max(glide.filter(|_| direct).map_or(0.0, |g| g.wait));
+            // (One that hasn't been painted yet still comes the way it was to.)
+            let arrival = if painted { Some(Arrival::From { shown, speed: st.speed(), hands_over: !direct, fade, wait }) } else { st.way.arrival };
             if direct {
                 if i != j {
                     take(host);
@@ -665,7 +700,7 @@ impl OutWidgets {
                     outer: st.outer,
                     behind: st.behind,
                     envelope: st.envelope,
-                    glide: Glide::hands_over(moved as f32 * NEXT_S),
+                    glide: Glide::hands_over(moved as f32 * NEXT_S, alpha),
                     becomes: Some(Becomes::Widget(w.id.clone())),
                 });
             }
@@ -691,7 +726,8 @@ impl OutWidgets {
             {
                 clock.fresh = false;
                 clock.glide = Some(Glide::between(seen, speed, shown.outer, true, 0.0));
-                (glide, becomes) = (Glide::hands_over(0.0), Some(Becomes::Clock));
+                let alpha = st.way.glide.as_ref().map_or(1.0, |g| g.pose().alpha);
+                (glide, becomes) = (Glide::hands_over(0.0, alpha), Some(Becomes::Clock));
             }
             let pieces = SmallVec::from_slice(&pieces(ghost_planes(j), (st.rect, st.live_rect)));
             self.ways.ghosts.push(Ghost { pieces, outer: st.outer, behind: st.behind, envelope: st.envelope, glide, becomes });
@@ -702,13 +738,35 @@ impl OutWidgets {
 
     /// The planes of what fades out, under the others.
     pub(super) fn stack_ghosts(&self, layers: &mut Layers) {
-        for ghost in self.ways.clock.ghost.iter().chain(&self.ways.ghosts) {
+        let clock = &self.ways.clock;
+        if let (Some(glide), Some(shown)) = (&clock.glide, &clock.shown) {
+            layers.reach = layers.reach.union(&glide.pose().reach(&shown.pieces, shown.outer));
+        }
+        for ghost in clock.ghost.iter().chain(&self.ways.ghosts) {
             let list = if ghost.behind { &mut layers.behind } else { &mut layers.front };
             list.extend(ghost.pieces.iter().map(|piece| piece.plane));
             if ghost.behind {
-                layers.reach = layers.reach.union(&ghost.envelope);
+                // From where it is to where what it becomes will be.
+                let end = match &ghost.becomes {
+                    Some(Becomes::Widget(name)) => self.states.iter().find(|st| st.id == *name).map(|st| st.outer),
+                    Some(Becomes::Clock) => clock.shown.as_ref().map(|shown| shown.outer),
+                    None => None,
+                };
+                let way = [Some(self.ghost_pose(ghost)), end.map(|end| Pose::onto(end, ghost.outer))];
+                layers.reach = way.iter().flatten().fold(layers.reach.union(&ghost.envelope), |reach, pose| reach.union(&pose.reach(&ghost.pieces, ghost.outer)));
             }
         }
+    }
+
+    /// Where a widget on its way out is seen: with the one it becomes, and as
+    /// large.
+    fn ghost_pose(&self, ghost: &Ghost) -> Pose {
+        let pose = ghost.glide.pose();
+        let seen = ghost.becomes.as_ref().and_then(|it| match it {
+            Becomes::Widget(name) => self.states.iter().find(|st| st.id == *name).map(State::seen),
+            Becomes::Clock => self.ways.clock.seen(),
+        });
+        seen.map_or(pose, |seen| Pose { alpha: pose.alpha, ..Pose::onto(seen, ghost.outer) })
     }
 
     /// Shows everything that is on its way where it is now.
@@ -723,18 +781,7 @@ impl OutWidgets {
             glide.pose().show(host, id, &shown.pieces, shown.outer, scale120);
         }
         for ghost in clock.ghost.iter().chain(&self.ways.ghosts) {
-            let mut pose = ghost.glide.pose();
-            let seen = ghost.becomes.as_ref().and_then(|it| match it {
-                Becomes::Widget(name) => self.states.iter().find(|st| st.id == *name).map(State::seen),
-                Becomes::Clock => clock.seen(),
-            });
-            if let Some(seen) = seen {
-                // In the middle of the one it becomes, and as large.
-                let ((ax, ay), (bx, by)) = (middle(seen), middle(ghost.outer));
-                pose.by = (ax - bx, ay - by);
-                pose.scale = (extent(seen) / extent(ghost.outer)).clamp(SIZES.0, SIZES.1);
-            }
-            pose.show(host, id, &ghost.pieces, ghost.outer, scale120);
+            self.ghost_pose(ghost).show(host, id, &ghost.pieces, ghost.outer, scale120);
         }
     }
 
@@ -818,6 +865,36 @@ mod tests {
         assert!(was.alpha > 0.05 && was.alpha < 0.95, "{}", was.alpha);
         assert!((away.alpha - was.alpha).abs() < 1e-3 && (away.scale - was.scale).abs() < 1e-3, "{away:?} {was:?}");
         assert_eq!(Glide::away(1.0, None, NOW).pose().alpha, 1.0);
+    }
+
+    /// One that is still coming into sight when its place changes, or that
+    /// turns into another look then, is as faint as it was.
+    #[test]
+    fn what_is_still_faint_stays_so_on_another_way() {
+        let mut st = State { outer: NOW, ..State::default() };
+        let mut rises = Glide::rises(1.0, 0.0);
+        for _ in 0..8 {
+            rises.step(1.0 / 60.0);
+        }
+        let was = rises.pose();
+        st.way.arrival = Some(Arrival::From { shown: was.of(NOW), speed: rises.speed(NOW), hands_over: false, fade: rises.fade, wait: 0.0 });
+        st.lands(WAS, true, 120);
+        assert_eq!(st.way.glide.as_ref().unwrap().pose().alpha, was.alpha);
+        assert!((Glide::hands_over(0.03, was.alpha).pose().alpha - was.alpha).abs() < 1e-3);
+        assert_eq!(Glide::hands_over(0.0, 1.0).pose().alpha, 1.0);
+    }
+
+    /// The subject covers a widget behind it all the way, also where it comes
+    /// from.
+    #[test]
+    fn a_way_reaches_from_where_it_is_seen() {
+        let whole = |b: Box4| Rect::new(b.0 as i32, b.1 as i32, b.2 as u32, b.3 as u32);
+        let mut st = State { outer: NOW, rect: whole(NOW), ..State::default() };
+        assert!(st.way_reach().is_empty(), "at rest it only is where it is");
+        st.way.glide = Some(Box::new(Glide::between(WAS, Speed::default(), NOW, false, 0.0)));
+        assert_eq!(st.way_reach(), whole(WAS));
+        let twice = (100.0, 100.0, 400.0, 200.0);
+        assert_eq!(Pose::onto(twice, NOW).reach(&[Piece::whole(0, whole(NOW))], NOW), whole(twice));
     }
 
     #[test]
