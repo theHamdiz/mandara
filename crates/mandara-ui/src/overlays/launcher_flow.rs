@@ -9,7 +9,7 @@ use mandara_config::routine::{StepKind, Values, WORKFLOW_MAX, pause, time};
 use mandara_services::hooks::ENV_PREFIX;
 use mandara_i18n::{t, tf};
 
-use super::{execute, launcher_closed, notify, reply_text, starts_with_line, summarize, url_encode, words};
+use super::{launcher_closed, notify, reply_text, starts_with_line, summarize, url_encode, words};
 use crate::state::config;
 
 /// How long a `run:` step is waited for.
@@ -131,7 +131,7 @@ async fn follow(skill: &Skill, mut values: Values, terms: &Terms, until: Instant
                 let what = values.fill(text, str::to_string);
                 open(what.trim().to_string(), cx).await
             }
-            StepKind::Exec => shell_line(text, &values).map(|line| cx.update(|cx| execute(super::Effect::Shell(line), false, gesture, cx))),
+            StepKind::Exec => shell_line(text, &values).and_then(|line| super::start_shell(&line)),
             StepKind::Run => match shell_line(text, &values) {
                 Ok(line) => {
                     let limit = RUN_LIMIT.min(until.saturating_duration_since(Instant::now()));
@@ -219,11 +219,12 @@ async fn open(what: String, cx: &mut AsyncApp) -> Result<(), String> {
     }
 }
 
-/// The workflow called `name`: by its keyword, its name or its name with
-/// dashes.
+/// The workflow called `name`: by its name, else by its keyword or its name
+/// with dashes.
 fn named<'a>(skills: &'a [Skill], name: &str) -> Option<&'a Skill> {
     let name = name.trim();
-    skills.iter().find(|s| s.name.eq_ignore_ascii_case(name) || s.called() == name.to_lowercase() || (!s.name.is_empty() && mandara_i18n::tr(&s.name) == name))
+    let by_name = |s: &&Skill| !name.is_empty() && s.name.eq_ignore_ascii_case(name);
+    skills.iter().find(by_name).or_else(|| skills.iter().find(|s| s.called() == name.to_lowercase() || (!s.name.is_empty() && mandara_i18n::tr(&s.name) == name)))
 }
 
 /// What stands before the name in `launcher workflow run`: its terms, and
@@ -232,7 +233,8 @@ fn options(mut words: &[String]) -> Result<(Terms, Option<usize>, &[String]), St
     let mut terms = Terms { gesture: false, within: WORKFLOW_MAX, vars: String::new() };
     while let Some((first, rest)) = words.split_first() {
         if let Some(text) = first.strip_prefix(WITHIN) {
-            terms.within = time(text).ok_or_else(|| tf("“{text}” isn't a pause like 2s or 500ms", &[("text", &text)]))?.min(WORKFLOW_MAX);
+            // (A hook's own time stands first, and no longer one replaces it.)
+            terms.within = time(text).ok_or_else(|| tf("“{text}” isn't a pause like 2s or 500ms", &[("text", &text)]))?.min(terms.within);
         } else if let Some((name, value)) = first.strip_prefix(VAR).and_then(|var| var.split_once('=')) {
             // Only what Mandara tells of an event: nothing that changes how
             // programs run.
@@ -337,6 +339,9 @@ mod tests {
         assert!(named(&all, "wind").is_none() && named(&all, "").is_none());
         let odd = [Skill { name: "#2".into(), ..Default::default() }, skill("lu", &[])];
         assert_eq!(named(&odd, "#2").map(|s| s.name.as_str()), Some("#2"));
+        // A name comes before another's keyword.
+        let both = [skill("report", &[]), Skill { name: "Report".into(), ..Default::default() }];
+        assert_eq!(named(&both, "report").map(|s| s.name.as_str()), Some("Report"));
     }
 
     #[test]
@@ -350,6 +355,7 @@ mod tests {
         let (terms, place, rest) = options(&words).unwrap();
         assert_eq!((terms.within, place, rest), (WORKFLOW_MAX, Some(2), &words[1..]));
         assert!(options(&line("--within=9h x")).is_err());
+        assert_eq!(options(&line("--within=3s --within=1m x")).unwrap().0.within, Duration::from_secs(3));
         assert_eq!(options(&line("--within=900m x")).unwrap().0.within, WORKFLOW_MAX);
     }
 
