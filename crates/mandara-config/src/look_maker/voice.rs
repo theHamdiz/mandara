@@ -57,7 +57,7 @@ const TONAL_SCENES: &[Scene] = &[
     Scene::Ground(D::Waves, (4, 8), 220.0),
 ];
 const ROUND_TONAL_SKINS: &[Skin] = &[Skin::SolidShape(PlateShape::Cookie), Skin::SolidShape(PlateShape::Flower), Skin::SolidShape(PlateShape::Circle), Skin::Solid, Skin::Bare];
-const SOFT_TONAL_SKINS: &[Skin] = &[Skin::SolidShape(PlateShape::Squircle), Skin::SolidShape(PlateShape::Pentagon), Skin::Solid, Skin::Solid, Skin::Bare];
+const SOFT_TONAL_SKINS: &[Skin] = &[Skin::SolidShape(PlateShape::Squircle), Skin::Solid, Skin::Solid, Skin::Bare];
 /// What glass shows best: large thin figures, and light that moves behind them.
 const GLASS_CLOCKS: &[F] = &[F::Minimal, F::Stacked, F::Ring, F::Analog, F::Stack, F::Superscript, F::Orbit];
 const GLASS_SCENES: &[Scene] = &[Scene::Halo(D::Rings, (4, 9), 1.5), Scene::Pulse, Scene::Corner(D::Orbits, (3, 6), (380.0, 380.0)), Scene::Ground(D::Waves, (8, 18), 260.0), Scene::Corner(D::Disc, (1, 1), (420.0, 420.0))];

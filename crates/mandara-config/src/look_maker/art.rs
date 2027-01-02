@@ -674,7 +674,9 @@ const MIDDLE: f32 = 0.52;
 /// Diameters of a round ornament.
 const HALO: (f32, f32) = (600.0, 780.0);
 /// The smallest a clock gets to fit one.
-const LEAST_CLOCK_SCALE: f32 = 0.6;
+const LEAST_CLOCK_SCALE: f32 = 0.75;
+/// Air between a clock and the landscape under it (reference px).
+const ABOVE_GROUND: f32 = 28.0;
 /// Wider than this (reference px), a clock in the middle takes no plate.
 const WIDE_CLOCK: f32 = 450.0;
 /// Inset from the display's edges (fractions of the display).
@@ -777,8 +779,9 @@ fn place(anchor: Anchor, depth: Depth) -> Placement {
 
 fn ornament(shape: DecorShape, count: u32, (width, height): (f32, f32), stroke: f32, seed: u32) -> Decoration {
     let mut look = Look::default();
-    // One ink only: more often than not the accent.
-    if matches!(shape, D::Disc | D::Circle | D::Dots | D::Stripes | D::Waves | D::Brush) && !seed.is_multiple_of(3) {
+    // One ink only: more often than not the accent. (A plain disc of the
+    // text's colour would be a hole in the picture.)
+    if shape == D::Disc || matches!(shape, D::Circle | D::Dots | D::Stripes | D::Waves | D::Brush) && !seed.is_multiple_of(3) {
         look.tone = Tone::Accent;
     }
     Decoration { look, shape, count, width, height, stroke, seed: if shape.varies() { seed } else { 0 }, ..Decoration::default() }
@@ -889,6 +892,13 @@ pub(super) fn desktop(def: &LookDef, d: &Voice, scene: Option<Scene>, seed: u64,
                 let wide = part.place.anchor == Anchor::Center && clock_size(clock.face).0 > WIDE_CLOCK;
                 let scale = skin.dress(&mut clock.look, clock_size(clock.face), centred || wide, seed);
                 part.place.scale = rounded(clock_scale.unwrap_or(part.place.scale * scale));
+                // In the middle it ends above a landscape.
+                if let Some(Ground(_, _, height)) = scene
+                    && part.place.anchor.fraction().1 == 0.5
+                {
+                    let room = REFERENCE / 2.0 - height - ABOVE_GROUND;
+                    part.place.scale = part.place.scale.min(rounded(room * 2.0 / clock_size(clock.face).1));
+                }
                 skin.tilt(&mut part.place, &mut dice);
             }
             WidgetKind::Monitor(monitor) => {

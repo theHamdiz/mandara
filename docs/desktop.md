@@ -167,8 +167,9 @@ names stay as you wrote them.
   *Use my wallpaper's colors* keeps its palette.
   `mandara msg look list|apply|restore` scripts them.
 - **New Looks, made for you:** *Make a new look* on the same tab draws as
-  many as you like, from a few friendly questions or from the style you set
-  yourself. Try one on, put your desktop back with one click, and press
+  many as you like, in any of the three design languages, from a few friendly
+  questions or from the style you set yourself. Leave out its shapes, its
+  widgets or its bars, and yours stay as they are. Try one on, put your desktop back with one click, and press
   *Save* to keep it; nothing is saved before that.
 - **Design languages:** everything Mandara draws can be its own surfaces,
   liquid glass or Material 3, plugins included. Pick one at the top of Studio →

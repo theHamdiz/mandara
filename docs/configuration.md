@@ -1708,8 +1708,8 @@ ui_font = "Rubik"
 ```
 
 Studio → Themes → Looks also **makes new Looks** for you, as many as you like:
-answer a few questions (the mood, the colors, light or dark, where the bar is,
-what the desktop shows) or set the style yourself, and *New look* draws the
+answer a few questions (the mood, the design language, the colors, light or
+dark, where the bar is, what the desktop shows) or set the style yourself, and *New look* draws the
 rest. *Try it on* puts one on your desktop without saving it (`looks.trial` in
 `config.toml`; no file in `looks/`), *Put back* returns to what you had, and
 only *Save* makes it a look of your own.
@@ -1725,6 +1725,13 @@ replaces (notes, weather, photos and the rest) are set aside, never deleted
 or an ordinary look (each whole desktop keeps a set of its own); what the look set returns to what you had. Which corners
 do what, where notifications pop up and which edge the dock is on stay
 yours.
+
+It can leave parts of your desktop alone: *What should it bring?* switches off
+its drawn shapes, its desktop widgets or its bars. Such a Look owns nothing
+there (`kept = { bars = true }`, `widgets` the same way, in `[looks]` while it is
+on and in its file once saved): your bars and side bars, or your widgets, stay
+just as they were, and what you change on them meanwhile is yours, never saved
+into the Look.
 
 **Export and import** (`mandara msg look export <id> [file]`, by default
 `~/Downloads/<id>.mandara-look.toml`; `look import <file>`; Studio's

@@ -7,10 +7,19 @@ About → What's new shows it too.
 ## Unreleased
 
 The launcher answers you, learns how you search, and runs several actions behind
-one keyword.
+one keyword. The look maker speaks every design language and leaves alone what
+you want to keep.
 
 ### New
 
+- **Made looks in every design language.** Ask the look maker for Mandara, liquid
+  glass or Material 3, or let it surprise you. Each of its 25 art styles now has
+  three ways to look: clear, frosted, prism, milk or lens glass with light clocks,
+  or tonal plates with shaped clocks and connected buttons. Styles also borrow a
+  scene, a clock or a typeface from each other, so far more desktops come out.
+- **Keep what you like.** *What should it bring?* in the look maker switches off its
+  drawn shapes, its desktop widgets or its bars. Yours stay exactly as they are,
+  in the preview too.
 - **Launcher workflows.** Put several actions behind one keyword: open an app, go
   to an address, read what a program prints, copy it, pause, show a notification
   or run any Mandara command. Type the keyword and your words, and each step can

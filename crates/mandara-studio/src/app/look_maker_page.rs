@@ -752,7 +752,6 @@ impl StudioView {
         };
         let note = match told {
             Some((text, _)) => text,
-            None if trying && made.kept.widgets => t("On your desktop now, not saved. Your own desktop widgets stay where they are.").to_string(),
             None if trying && cfg.desktop.widgets.aside.iter().any(|a| a.look == aside::SHARED && !a.widgets.is_empty()) => {
                 t("On your desktop now, not saved. Your own desktop widgets are set aside and come back with your setup.").to_string()
             }
@@ -1160,7 +1159,7 @@ impl StudioView {
         let parts: [(&'static str, &'static str, bool, bool, Turn); 3] = [
             ("look-part-bars", tk("Bars"), bars, true, |this, on, cx| this.look_leave(!on, this.look_maker.wishes.your_widgets, cx)),
             ("look-part-widgets", tk("Desktop widgets"), widgets, true, |this, on, cx| this.look_leave(this.look_maker.wishes.your_bar.is_some(), !on, cx)),
-            ("look-part-shapes", tk("Shapes"), shapes, widgets, |this, on, cx| this.look_wish(|w| w.own.ornament = if on { None } else { Some(false) }, cx)),
+            ("look-part-shapes", tk("Drawn shapes"), shapes, widgets, |this, on, cx| this.look_wish(|w| w.own.ornament = if on { None } else { Some(false) }, cx)),
         ];
         let chips = parts.map(|(id, name, on, open, turn)| {
             let name = tr(name);
