@@ -28,6 +28,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use mandara_config::bar_styles::BarStyle;
+use mandara_config::desktop::DesignLanguage;
 use mandara_config::desktop_cards::{
     self as dc, CALENDAR, FRAMED_BARS, MIRRORED_BARS, NOW_PLAYING, WAVE,
 };
@@ -476,7 +477,7 @@ fn look_palette(i: usize) -> MandaraPalette {
 /// A cheap live mock of a look, drawn with its own palette (its text
 /// decoration painted like the desktop's).
 pub(super) fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyElement {
-    mock(look, lp, cfg, 1.0, None, None)
+    mock(look, DesignLanguage::Mandara, lp, cfg, 1.0, None, None)
 }
 
 /// The items of the side bar a look's bar style joins to the bar, if it does.
@@ -554,6 +555,17 @@ fn mock_item(id: &str, side: bool, lp: &MandaraPalette, k: f32) -> AnyElement {
     glyph(name, quiet)
 }
 
+/// The items [`mock_item`] has a picture of.
+const MOCK_ITEMS: [&str; 26] = [
+    "clock", "workspaces", "active-window", "media", mandara_config::bar_styles::TASKBAR, "launcher", "tray", "network", "bluetooth", "audio", "power", "notifications", "session", "weather",
+    "clipboard", "screenshot", "color-picker", "wallpaper", "keybinds", "todo", "notes", "pomodoro", "resources", "mini-stats", "net-speed", "drives",
+];
+
+/// What is on your `bar`, for [`mock`]; one it has no picture of is a dot.
+pub(super) fn your_zones(bar: &mandara_config::BarConfig) -> Zones {
+    [&bar.left, &bar.center, &bar.right].map(|ids| ids.iter().map(|id| MOCK_ITEMS.into_iter().find(|known| known == id).unwrap_or("")).collect())
+}
+
 /// `zones` down a side bar's `strip`: at its top, middle and bottom.
 fn mock_column(strip: gpui::Div, zones: [&[&'static str]; 3], lp: &MandaraPalette, k: f32) -> gpui::Div {
     let zone = |ids: &[&'static str]| div().flex_none().row().flex_col().items_center().gap(px(THUMB_ITEM_GAP_PX * k)).children(ids.iter().map(|id| mock_item(id, true, lp, k)));
@@ -563,9 +575,18 @@ fn mock_column(strip: gpui::Div, zones: [&[&'static str]; 3], lp: &MandaraPalett
     strip.py(px(THUMB_CORNER_PX * k)).row().flex_col().items_center().child(part(zone(top)).justify_start()).child(zone(middle)).child(part(zone(bottom)).justify_end())
 }
 
+/// What a bar on [`mock`] is made of.
+fn mock_fill(language: DesignLanguage, lp: &MandaraPalette) -> Color {
+    match language {
+        DesignLanguage::Mandara => lp.surface_container_high,
+        DesignLanguage::LiquidGlass => lp.on_surface.with_alpha(ALPHA_14),
+        DesignLanguage::Material => lp.surface_container_high.mix(lp.primary, ALPHA_12),
+    }
+}
+
 /// The bar's items on [`mock`]: in the bar it drew, or in the pills they make
 /// up themselves. Mirrored right to left, as the bar is.
-fn mock_items(look: &LookDef, items: &Zones, lp: &MandaraPalette, k: f32) -> gpui::Div {
+fn mock_items(look: &LookDef, language: DesignLanguage, items: &Zones, lp: &MandaraPalette, k: f32) -> gpui::Div {
     let s = |v: f32| px(v * k);
     let side = look.position().is_vertical();
     let item_k = if look.layout() == BarLayout::Hairline { k * THUMB_HAIRLINE_ITEM } else { k };
@@ -578,7 +599,7 @@ fn mock_items(look: &LookDef, items: &Zones, lp: &MandaraPalette, k: f32) -> gpu
         let strip = div().absolute().top_0().bottom_0().map(|el| if look.position() == BarPosition::Right { el.right_0() } else { el.left_0() }).w(s(THUMB_SIDE_PX));
         return mock_column(strip, [start, middle, end], lp, k);
     }
-    let pill = |el: gpui::Div| el.h(s(THUMB_BAR_PX)).px(s(THUMB_ITEM_GAP_PX * 1.5)).rounded_full().bg(lp.surface_container_high.hsla());
+    let pill = |el: gpui::Div| el.h(s(THUMB_BAR_PX)).px(s(THUMB_ITEM_GAP_PX * 1.5)).rounded_full().bg(mock_fill(language, lp).hsla());
     let layout = look.layout();
     let row = |off: f32, inset: f32, h: f32| {
         let el = div().absolute().left(s(inset)).right(s(inset)).h(s(h)).row().items_center();
@@ -602,13 +623,13 @@ fn mock_items(look: &LookDef, items: &Zones, lp: &MandaraPalette, k: f32) -> gpu
 /// [`thumbnail`] `k` times as large. A large one also shows the look's
 /// roundness, the bar's `items` and `clock`, its clock as the desktop paints
 /// it.
-pub(super) fn mock(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig, k: f32, clock: Option<AnyElement>, items: Option<&Zones>) -> AnyElement {
+pub(super) fn mock(look: &LookDef, language: DesignLanguage, lp: &MandaraPalette, cfg: &ShellConfig, k: f32, clock: Option<AnyElement>, items: Option<&Zones>) -> AnyElement {
     let detail = k > 1.0;
     let s = |v: f32| px(v * k);
     // Corners follow the look where there is room to see them.
     let corner = |r: f32| px(r * k * if detail { look.radius_scale } else { 1.0 });
     let height = THUMB_H_PX * k;
-    let bar_fill = lp.surface_container_high.hsla();
+    let bar_fill = mock_fill(language, lp).hsla();
     let accent = lp.primary.hsla();
     let side = look.position().is_vertical();
     let mut root = div()
@@ -727,7 +748,7 @@ pub(super) fn mock(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig, k: f3
         let strip = div().absolute().left_0().top(s(room.top)).bottom(s(room.bottom)).w(s(THUMB_SIDE_PX)).bg(bar_fill);
         root = root.child(if items.is_some() { mock_column(strip, rail, lp, k) } else { strip });
     }
-    root = root.children(items.map(|items| mock_items(look, items, lp, k)));
+    root = root.children(items.map(|items| mock_items(look, language, items, lp, k)));
     if look.screen_frame() && side {
         root = root.child(
             div()

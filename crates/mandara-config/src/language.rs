@@ -97,6 +97,14 @@ fn drawn_typography(typography: &TypographyConfig, language: DesignLanguage, lan
     Cow::Owned(t)
 }
 
+/// How thick Material's bar is.
+pub(crate) const MATERIAL_BAR_PX: f32 = BarForm::MATERIAL.height;
+
+/// Gives a Look's own bar Material's form.
+pub(crate) fn material_form(bar: &mut BarConfig) {
+    BarForm::MATERIAL.write(bar);
+}
+
 /// The bar's settings a language decides.
 #[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -267,7 +275,8 @@ impl ShellConfig {
         if !(from || to) {
             return;
         }
-        let looks_bar = (self.looks != was.looks).then(|| self.bars.primary_id().map(str::to_owned)).flatten();
+        // (Bars it leaves alone are yours, and follow.)
+        let looks_bar = (self.looks != was.looks && !self.looks.kept.bars).then(|| self.bars.primary_id().map(str::to_owned)).flatten();
         for (id, bar) in self.bars.bars.iter_mut().filter(|(id, _)| looks_bar.as_ref() != Some(*id)) {
             match was.bars.bars.get(id).filter(|_| from) {
                 _ if !to => BarForm::out_of_material(bar),
