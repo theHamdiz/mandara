@@ -192,14 +192,7 @@ impl Widgets {
 
     /// The others on `c` stay, over these.
     fn put(&self, c: &mut ShellConfig) {
-        let list = &mut c.desktop.widgets;
-        let others = std::mem::replace(&mut list.items, self.items.clone()).into_iter().filter(|w| !portable_kind(&w.kind));
-        for mut w in others.collect::<Vec<_>>() {
-            if list.items.iter().any(|x| x.id == w.id) {
-                w.id = list.next_id(w.kind.id());
-            }
-            list.items.push(w);
-        }
+        super::aside::around(c, self.items.clone());
         if !c.looks.active.is_empty() {
             (c.looks.widgets, c.looks.mirrored) = (self.owned.clone(), self.mirrored);
         }

@@ -1005,3 +1005,26 @@ fn a_deleted_look_owns_nothing_after_a_trial() {
     looks::aside::forget(&mut c, "gone");
     assert!(!looks::aside::names(&c, "gone"));
 }
+
+/// What you added to both while trying has no room together: the widgets of
+/// yours that don't fit wait aside, none is on a desktop that can't show it.
+#[test]
+fn going_back_never_puts_more_on_the_desktop_than_it_shows() {
+    use crate::desktop_widgets::{NoteWidget, WidgetKind, ranges::MAX_WIDGETS};
+    let clock = || DesktopWidget::default();
+    let note = || DesktopWidget { kind: WidgetKind::Note(NoteWidget::default()), ..DesktopWidget::default() };
+    let mine = looks::find("night-frame").unwrap().apply(&ShellConfig::default(), LookOptions::default());
+    let placed = mine.desktop.widgets.items.len();
+    let yours = make(3, &Wishes { your_widgets: true, ..Wishes::default() }).look("Yours", false, "");
+    let mut on = try_on(&yours, &mine).unwrap();
+    on.desktop.widgets.add(clock());
+    let mut next = try_on(&make(2, &Wishes::default()).look("Whole", false, ""), &on).unwrap();
+    next.desktop.widgets.items.clear();
+    while next.desktop.widgets.items.len() < MAX_WIDGETS - 1 {
+        next.desktop.widgets.add(note());
+    }
+    let back = put_back(&next).unwrap().desktop.widgets;
+    let looks = back.items.iter().filter(|w| ul::portable_kind(&w.kind)).count();
+    let aside = back.aside.iter().map(|a| a.widgets.len()).sum::<usize>();
+    assert_eq!((looks, back.items.len(), aside), (placed + 1, MAX_WIDGETS, placed));
+}

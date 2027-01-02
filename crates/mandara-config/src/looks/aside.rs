@@ -57,12 +57,7 @@ pub(super) fn change(list: &mut DesktopWidgetsConfig, from: &str, to: &str, inco
     let room = MAX_WIDGETS.saturating_sub(list.items.iter().filter(|w| !portable_kind(&w.kind)).count() + incoming);
     let rest = back.split_off(room.min(back.len()));
     put(list, to, rest);
-    for mut w in back {
-        if list.items.iter().any(|x| x.id == w.id) {
-            w.id = list.next_id(w.kind.id());
-        }
-        list.items.push(w);
-    }
+    add(list, back);
 }
 
 /// Adds to `list`, the desktop of a snapshot with the widgets of `whose`,
@@ -75,6 +70,27 @@ pub(super) fn add_to_snapshot(list: &mut DesktopWidgetsConfig, mut now: DesktopW
     let rest = added.split_off(MAX_WIDGETS.saturating_sub(list.items.len()).min(added.len()));
     list.items.extend(added);
     put(list, whose, rest);
+}
+
+/// `theirs` takes the place of the widgets of the kinds a Look brings. Your
+/// others go on after them; what finds no room is set aside.
+pub(super) fn around(c: &mut ShellConfig, theirs: Vec<DesktopWidget>) {
+    let whose = owner(&c.looks).to_string();
+    let list = &mut c.desktop.widgets;
+    let mut yours: Vec<_> = std::mem::replace(&mut list.items, theirs).into_iter().filter(|w| !portable_kind(&w.kind)).collect();
+    let rest = yours.split_off(MAX_WIDGETS.saturating_sub(list.items.len()).min(yours.len()));
+    put(list, &whose, rest);
+    add(list, yours);
+}
+
+/// `widgets` go on the desktop, each under an id of its own.
+fn add(list: &mut DesktopWidgetsConfig, widgets: Vec<DesktopWidget>) {
+    for mut w in widgets {
+        if list.items.iter().any(|x| x.id == w.id) {
+            w.id = list.next_id(w.kind.id());
+        }
+        list.items.push(w);
+    }
 }
 
 fn take(list: &mut DesktopWidgetsConfig, look: &str) -> Vec<DesktopWidget> {
@@ -133,12 +149,7 @@ fn bring_back(list: &mut DesktopWidgetsConfig) {
     let room = MAX_WIDGETS.saturating_sub(list.items.len());
     let rest = back.split_off(room.min(back.len()));
     put(list, SHARED, rest);
-    for mut w in back {
-        if list.items.iter().any(|x| x.id == w.id) {
-            w.id = list.next_id(w.kind.id());
-        }
-        list.items.push(w);
-    }
+    add(list, back);
 }
 
 /// Whether anything of `c` names your Look `id`: it is on, put away, or has
