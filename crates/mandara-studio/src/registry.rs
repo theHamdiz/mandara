@@ -1844,7 +1844,7 @@ fn build() -> Vec<Setting> {
             "/launcher/enabled",
             tk("Enable launcher"),
             tk(
-                "Apps, settings, commands, “/” slash commands and skills, “=” calculator; off disables the keybind, edge and menu entry",
+                "Apps, settings, commands, “/” slash commands and workflows, “=” calculator; off disables the keybind, edge and menu entry",
             ),
             Toggle,
         ),

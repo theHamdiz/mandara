@@ -83,7 +83,7 @@ fn clock(time: NaiveTime, h24: bool) -> String {
 
 /// `3pm tokyo`, `15:00 in london to dubai`: a time there, here or elsewhere.
 fn there(q: &str, now: DateTime<Local>, h24: bool) -> Option<Answer> {
-    let (clock_part, rest) = q.char_indices().filter(|(_, c)| *c == ' ').map(|(i, _)| (&q[..i], q[i..].trim())).filter_map(|(a, b)| Some((time_of_day(a)?, b))).last()?;
+    let (clock_part, rest) = q.char_indices().rev().filter(|(_, c)| *c == ' ').map(|(i, _)| (&q[..i], q[i..].trim())).find_map(|(a, b)| Some((time_of_day(a)?, b)))?;
     let rest = after(rest, &["in ", "at ", "في "]).unwrap_or(rest);
     let (from, to) = match super::split(rest).find_map(|(a, b)| Some((place(a)?, place(b)?))) {
         Some((from, to)) => (from, Some(to)),
@@ -317,7 +317,7 @@ fn dated(q: &str, today: NaiveDate) -> Option<Answer> {
 fn written(q: &str, day: NaiveDate, today: NaiveDate) -> Answer {
     let mut out = Answer::new(Kind::Date, q, long_date(&day));
     out.note = Some(relative_label(today, day));
-    out.also = vec![day.to_string(), mandara_i18n::tf("Week {n}", &[("n", &day.iso_week().week())])];
+    out.also = vec![day.to_string(), mandara_i18n::tf("Week {week}", &[("week", &day.iso_week().week())])];
     out
 }
 

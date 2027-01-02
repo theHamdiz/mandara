@@ -125,6 +125,15 @@ fn plate(h: f32, chosen: bool, ink: &Ink) -> Div {
         .border_color(if chosen { ink.accent.with_alpha(RING_ALPHA).hsla() } else { gpui::transparent_black() })
 }
 
+/// A value as it is set in a right-to-left sentence: figures and codes run
+/// left to right, a day or a time the way its words do.
+fn said(kind: Kind, value: &str) -> String {
+    match kind {
+        Kind::Time | Kind::Date => value.to_string(),
+        _ => crate::bidi::ltr_isolate(value),
+    }
+}
+
 /// A value's text in the largest step that lets it stand on one line of
 /// `room` px (figures are about six tenths of their size wide).
 fn value_px(value: &str, room: f32) -> f32 {
@@ -177,7 +186,7 @@ impl LauncherView {
         };
         let shown = answers::grouped(&a.value);
         let asked = match &a.note {
-            Some(note) => format!("{} · {}", crate::bidi::ltr_isolate(&a.asked), crate::bidi::isolate(note)),
+            Some(note) => format!("{} · {note}", crate::bidi::ltr_isolate(&a.asked)),
             None => crate::bidi::ltr_isolate(&a.asked),
         };
         let room = (width - PAD * 2.0 - BADGE - tokens::MD - COPY_ROOM).max(VALUE_PX);
@@ -203,7 +212,7 @@ impl LauncherView {
                             .font_features(crate::fonts::tabular_nums())
                             .whitespace_nowrap()
                             .text_color(ink.text.hsla())
-                            .child(crate::bidi::ltr_isolate(&shown)),
+                            .child(said(a.kind, &shown)),
                     ),
             )
             .when(a.ready, |el| el.child(copies(ink, p)));
@@ -215,7 +224,7 @@ impl LauncherView {
                 false => chip.rounded_full().bg(wash(panel_fx::WASH_SOFT, p).hsla()).hover(|s| s.bg(wash(panel_fx::WASH_STRONG, p).hsla())),
             };
             glass::lit_as_styled(chip, CHIP_H)
-                .child(div().truncate().child(crate::bidi::ltr_isolate(&answers::grouped(other))))
+                .child(div().truncate().child(said(a.kind, &answers::grouped(other))))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.launch("", Effect::Copy(copied.clone()), false, cx);

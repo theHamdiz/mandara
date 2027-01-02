@@ -48,7 +48,7 @@ For a visual tour, try the [Look previews on the website](https://mandara.sh/).
 | [Connected plugins](integrations.md) | Translation, paired phones, feeds, Reddit and Home Assistant |
 | [Local shell commands](command-agent.md) | Offline natural language control, model downloads and the Studio test bench |
 | [Local AI](local-ai.md) | Chat with models on a server you run: Ollama, llama.cpp, Jan, LM Studio and others |
-| [Scripting, automation and agents](agent-ready.md) | Driving Mandara from scripts and AI agents, hooks and skills |
+| [Scripting, automation and agents](agent-ready.md) | Driving Mandara from scripts and AI agents, hooks and workflows |
 | [Commands](commands.md) | The command tour, grouped by area |
 | [Configuration](configuration.md) | Every setting, by Studio page |
 | [Performance](performance.md) | Memory, video memory and CPU, and how they're kept low |

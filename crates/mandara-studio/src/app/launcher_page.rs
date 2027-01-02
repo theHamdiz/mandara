@@ -3,7 +3,7 @@
 //! screen diagram of the seven placements), Search (one row per kind of
 //! result, the ranking and a glance at what it has learnt: frecency from
 //! `launcher-usage.toml`), Results, Apps (your own names and icons,
-//! `[launcher.overrides]`, slash commands and skills) and Behaviour.
+//! `[launcher.overrides]`, slash commands and workflows) and Behaviour.
 
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::style::ClipRounded as _;

@@ -8,7 +8,7 @@ and a crash only disables that plugin. The shell keeps running.
 
 Plugins can go deep: rich native views in the bar, panels, the sidebar, on
 the desktop and as tabs in Studio's pages; launcher results; commands people
-run from the terminal, compositor shortcuts, hooks, skills and agents;
+run from the terminal, compositor shortcuts, hooks, workflows and agents;
 private storage and timers; and the desktop's own services (media,
 wallpapers, folders, windows, workspaces, the clipboard, notifications, the
 network, other plugins), each behind a capability the person grants and can
@@ -559,7 +559,7 @@ title = "Moon Studio"
 icon = "moon"
 
 # Commands: `mandara msg plugins run moon-phase remind`, from a compositor
-# shortcut, a hook, a skill or an agent. `mandara msg plugins commands`
+# shortcut, a hook, a workflow or an agent. `mandara msg plugins commands`
 # lists every plugin's.
 [[commands]]
 name = "remind"
@@ -689,7 +689,7 @@ split, the desktop menu's look, and the night light: `/night_light/enabled`,
 item that switches it and sets its warmth.
 It can never reach (Mandara refuses them whatever you declare, and checks
 again on every request): what runs or opens something (apps, commands,
-hooks, scripts, launcher commands, skills and providers, startup apps,
+hooks, scripts, launcher commands, workflows and providers, startup apps,
 click actions, bar contents), files, folders, paths and web addresses,
 plugins, grants and the lists of plugins switched on or removed, shortcuts
 and keybinds, the compositor's rules, binds and include lines, the
@@ -874,7 +874,7 @@ reading, so you never need both for one area.
 | `power` | Battery, power profile and keep awake | nothing |
 | `session` | Lock, sleep, log out and shut down | `quit`, `restart`, `session do`, `session reboot-to`, `session run` |
 | `windows` | Windows, workspaces and compositor | `compositor dispatch`, `compositor fix`, `compositor install-include`, `compositor sync` |
-| `apps` | Apps, launcher and tray | `apps autostart add`, `apps autostart enable`, `apps default set`, `apps install`, `apps jobs trash-file`, `apps uninstall`, `launcher run` |
+| `apps` | Apps, launcher and tray | `apps autostart add`, `apps autostart enable`, `apps default set`, `apps install`, `apps jobs trash-file`, `apps uninstall`, `launcher run`, `launcher workflow run` |
 | `notifications` | Notifications and progress | nothing |
 | `clipboard` | Clipboard history | `clipboard copy * paste`, `clipboard edit` |
 | `capture` | Screenshots, recording and color picker | `ocr`, `panel capture` |

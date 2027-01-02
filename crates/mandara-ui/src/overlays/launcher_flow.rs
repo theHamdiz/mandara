@@ -8,7 +8,7 @@ use mandara_config::Skill;
 use mandara_config::routine::{StepKind, Values, pause};
 use mandara_i18n::{t, tf};
 
-use super::{after_launcher_closed, describe, execute, notify, plan, reply_text, shell_quote, starts_with_line, summarize, url_encode, words};
+use super::{after_launcher_closed, execute, notify, reply_text, shell_quote, starts_with_line, summarize, url_encode, words};
 use crate::state::config;
 
 /// How long a `run:` step is waited for.
@@ -212,6 +212,7 @@ pub(super) fn planned(skill: &Skill, query: &str) -> super::Effect {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{describe, plan};
     use super::*;
 
     fn skill(keyword: &str, steps: &[&str]) -> Skill {

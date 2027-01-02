@@ -2304,7 +2304,7 @@ fn tier(item: &Item, q: &str) -> u8 {
 
 const LOOSE: u8 = 4;
 
-/// `/trigger words…`: slash commands and skills by trigger, then any
+/// `/trigger words…`: slash commands and workflows by trigger, then any
 /// documented command whose path the typed words start with (the rest
 /// become its arguments).
 fn slash_results(rest: &str, index: &[Item]) -> Vec<Item> {
@@ -2833,7 +2833,7 @@ pub struct LauncherView {
     blink_task: Option<gpui::Task<()>>,
     catalog_key: CatalogRequest,
     wallpapers_key: String,
-    /// Actions, plugins, commands, settings, slash commands and skills.
+    /// Actions, plugins, commands, settings, slash commands and workflows.
     /// Actions, plugins, commands and the rest: made once the drawer is out,
     /// or for the first letter typed before that.
     index: Option<Vec<Item>>,

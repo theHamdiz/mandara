@@ -6,11 +6,23 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The launcher answers you: sums, units, colors and your system, each on a card of
-its own.
+The launcher answers you, learns how you search, and runs several actions behind
+one keyword.
 
 ### New
 
+- **Launcher workflows.** Put several actions behind one keyword: open an app, go
+  to an address, read what a program prints, copy it, pause, show a notification
+  or run any Mandara command. Type the keyword and your words, and each step can
+  use them, the clipboard, or what the step before it answered. Build them in
+  Studio → Launcher → Apps, where a few ready-made ones wait for you.
+  The skills you had are workflows now and work as before.
+- **Time, dates and money.** `time in tokyo`, `3pm london to cairo`, `days until
+  25 dec`, `in 3 weeks` and `25 usd to egp` are answered on the same card, in
+  Arabic too. Exchange rates are fetched only when you ask for them.
+- **A launcher that learns your words.** What you choose for `fi` comes first the
+  next time. Initials work (`vsc`), a slip of the finger still finds the app, and
+  so does a name typed with the Arabic layout on.
 - **Answers above the results.** Type `10 km to mi`, `72 f`, `#3a86ff`, `0xff` or
   a sum, and the launcher shows the answer on a large card, with other ways to
   write it under it. Enter copies it; a click on another value copies that one.
