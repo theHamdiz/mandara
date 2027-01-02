@@ -14,7 +14,7 @@ use mandara_config::desktop_cards::{self as dc, CalendarOptions};
 use mandara_core::ToGpui;
 use mandara_theme::MandaraPalette;
 
-use super::now_playing::{card_input, glass};
+use super::now_playing::glass;
 use super::SHADOW_PAD_PX;
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -68,7 +68,6 @@ pub struct CalendarView {
     widget: super::CardOf,
     /// Months away from the current one.
     offset: i32,
-    input: Option<(f32, f32)>,
 }
 
 impl CalendarView {
@@ -78,7 +77,7 @@ impl CalendarView {
         if let Some(store) = crate::calendar::store(cx) {
             cx.observe(&store, |_, _, cx| cx.notify()).detach();
         }
-        Self { widget, offset: 0, input: None }
+        Self { widget, offset: 0 }
     }
 
     fn options(&self, cx: &App) -> (CalendarOptions, f32) {
@@ -125,7 +124,6 @@ impl Render for CalendarView {
         let palette = crate::glass::surface_palette(window, cx);
         let (opts, k) = self.options(cx);
         let (w, h) = card_size(&opts, k);
-        card_input(&mut self.input, w, h, window);
         let s = |v: f32| v * k;
         let now = Local::now();
         let today = now.date_naive();

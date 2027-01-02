@@ -363,12 +363,41 @@ pub struct Root {
     fades: Option<gpui::Entity<now_playing::NowPlayingView>>,
     /// It is coming, going, or making room.
     passage: Option<Passage>,
+    /// Where it can be pressed, as last told the compositor.
+    pressed_at: Option<Option<(i32, i32)>>,
+}
+
+/// A card fainter than this lets presses through.
+const PRESSED_FROM: f32 = 0.5;
+
+/// Whether `card` can be pressed, and its surface's root keeps track of where
+/// (the others see to that themselves).
+fn is_pressed(card: &str) -> bool {
+    card == CALENDAR || dc::GAMES.contains(&card) || dc::parse_plugin_card(card).is_some()
 }
 
 impl Root {
     fn new(view: gpui::AnyView, place: Key, from: From) -> Self {
         let passage = Passage::new(from, is_strip(&place.card));
-        Self { view, place, fades: None, passage }
+        Self { view, place, fades: None, passage, pressed_at: None }
+    }
+
+    /// Presses reach the card where it is seen, and what is below it through
+    /// its shadow.
+    fn take_presses(&mut self, pose: passage::Pose, window: &mut gpui::Window) {
+        if !is_pressed(&self.place.card) {
+            return;
+        }
+        let at = (pose.shown >= PRESSED_FROM).then(|| (pose.by.0.round() as i32, pose.by.1.round() as i32));
+        if self.pressed_at.replace(at) == Some(at) {
+            return;
+        }
+        let (_, _, w, h) = self.place.rect;
+        let card = at.map(|(x, y)| Bounds {
+            origin: point(px(SHADOW_PAD_PX + x as f32), px(SHADOW_PAD_PX + y as f32)),
+            size: size(px(w as f32 - 2.0 * SHADOW_PAD_PX), px(h as f32 - 2.0 * SHADOW_PAD_PX)),
+        });
+        window.set_input_region(Some(card.as_slice()));
     }
 
     /// Out of sight, then its surface closes.
@@ -437,6 +466,7 @@ impl gpui::Render for Root {
         } else {
             self.passage = None;
         }
+        self.take_presses(pose.unwrap_or(passage::Pose::REST), window);
         let (pane, behind) = self.pane(window, cx).unzip();
         gpui::div()
             .relative()
@@ -696,7 +726,10 @@ fn reconcile(cx: &mut App) {
     let still = crate::desktop_edit::active(cx) || mandara_core::spring::motion_profile().reduce;
     let mut keep = Vec::new();
     let mut before: Vec<(Key, Seen)> = Vec::new();
-    for mut entry in std::mem::take(&mut host.open) {
+    let open = std::mem::take(&mut host.open);
+    // What is opened below, and may take the place of one that closes.
+    let fresh: Vec<&Key> = want.iter().map(|(key, _)| key).filter(|key| open.iter().all(|entry| entry.key != **key)).collect();
+    for mut entry in open {
         let live = alive(entry.handle.any(), cx);
         if !live {
             continue;
@@ -714,7 +747,7 @@ fn reconcile(cx: &mut App) {
                 entry.key.output
             );
             // (One that only makes room is replaced where it is.)
-            let next = entry.key.elsewhere(want.iter().map(|(key, _)| key));
+            let next = entry.key.elsewhere(fresh.iter().copied());
             let seen = entry.handle.seen(cx);
             let replaced = next.is_some_and(|key| From::surface(Some((entry.key.rect, seen)), key.rect, still) != From::Nowhere);
             let now = still || replaced || current_display != entry.display;

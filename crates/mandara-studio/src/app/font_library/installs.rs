@@ -92,7 +92,7 @@ pub(super) fn add(env: &Env, jobs: impl IntoIterator<Item = (Key, Work, u64)>, c
     if let Some(queue) = &state.queue {
         queue.set_sources(env.added.clone());
         let refused = queue.add(jobs);
-        state.working |= queue.summary().active();
+        state.working |= queue.at_work();
         if refused > 0 {
             keep_note(false, t(FULL), cx);
         }

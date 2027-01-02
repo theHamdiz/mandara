@@ -859,6 +859,8 @@ impl DockView {
             stands: 0.0,
             seat: Seat::default(),
             bows_out: false,
+            // (In step with the bar that comes or goes, which takes this long;
+            // the dock's own springs are quicker.)
             step_over: SpringValue::new(0.0, SpringConfig::default()).with_rest_epsilon(STEP_REST_PX),
             margin: 0,
             clock: FrameClock::new(),

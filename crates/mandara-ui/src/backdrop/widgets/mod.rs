@@ -2738,7 +2738,7 @@ fn behind_subject(w: &DesktopWidget, o: &OutputCx<'_>, area: &Rect) -> bool {
     crate::depth::coverage(map, fraction) < HIDDEN_BEHIND_COVERAGE
 }
 
-fn push_layers(layers: &mut Layers, st: &State, a: Option<usize>, b: Option<usize>) {
+fn push_layers(layers: &mut Layers, st: &mut State, a: Option<usize>, b: Option<usize>) {
     let list = if st.behind {
         &mut layers.behind
     } else {

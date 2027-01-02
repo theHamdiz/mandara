@@ -473,7 +473,7 @@ impl ShellView {
         let shapes = self.shapes.borrow().clone();
         let mut grounds = std::mem::take(&mut self.grounds);
         // (And those that were going go on.)
-        if let Some(f) = &self.flight {
+        if let Some(f) = &flying {
             let left = f.grounds_left();
             grounds.extend(f.grounds.iter().map(|ground| Ground { shown: ground.shown * left, ..*ground }).filter(|ground| ground.shown > HIDDEN_EPSILON));
         }

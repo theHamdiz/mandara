@@ -328,6 +328,20 @@ pub(super) struct Ghost {
     becomes: Option<Becomes>,
 }
 
+impl Ghost {
+    /// Where it is seen: with the one of `states` it becomes, or the
+    /// wallpaper's clock, seen in the box `clock`, and as large.
+    fn pose(&self, states: &[State], clock: Option<Box4>) -> Pose {
+        let pose = self.glide.pose();
+        let seen = match &self.becomes {
+            Some(Becomes::Widget(name)) => states.iter().find(|st| st.id == *name).map(State::seen),
+            Some(Becomes::Clock) => clock,
+            None => None,
+        };
+        seen.map_or(pose, |seen| Pose { alpha: pose.alpha, ..Pose::onto(seen, self.outer) })
+    }
+}
+
 /// The wallpaper's own clock, where it is and where it was before.
 #[derive(Default)]
 struct ClockWay {
@@ -335,6 +349,8 @@ struct ClockWay {
     /// When it last changed.
     changed: Option<Instant>,
     glide: Option<Glide>,
+    /// As [`Way::crossed`].
+    crossed: Rect,
     /// What it was, or the clock that is gone.
     ghost: Option<Ghost>,
     /// It came or went just now: a clock among the widgets may be the same.
@@ -378,6 +394,9 @@ pub(super) struct Way {
     pub(super) changed: Option<Instant>,
     arrival: Option<Arrival>,
     glide: Option<Box<Glide>>,
+    /// Where it was seen on the way it has: the same until it is there, so
+    /// that the subject over it is cut once.
+    crossed: Rect,
 }
 
 /// [`content_key`] without where it is anchored, which changes little of what
@@ -385,6 +404,13 @@ pub(super) struct Way {
 fn look_key(w: &DesktopWidget) -> u64 {
     let place = &w.place;
     key((cache_key::debug(&w.kind), place.opacity.to_bits(), place.rotation.to_bits(), place.flip_x, place.flip_y))
+}
+
+/// Adds to `crossed` where the pictures of a widget painted in the box `outer`
+/// are and will be, while it is on its way as `glide`.
+fn crossed(crossed: &mut Rect, glide: Option<&Glide>, pieces: &[Piece], outer: Box4) -> Rect {
+    *crossed = glide.map_or_else(Rect::default, |g| crossed.union(&g.pose().reach(pieces, outer)).union(&Pose::REST.reach(pieces, outer)));
+    *crossed
 }
 
 fn is_clock(kind: Discriminant<WidgetKind>) -> bool {
@@ -415,9 +441,10 @@ impl State {
         self.way.glide.as_ref().map_or_else(Speed::default, |g| g.speed(self.outer))
     }
 
-    /// What the way it has before it crosses: it is painted where it ends.
-    pub(super) fn way_reach(&self) -> Rect {
-        self.way.glide.as_ref().map(|g| g.pose().reach(&pieces((0, 0), (self.rect, self.live_rect)), self.outer)).unwrap_or_default()
+    /// What its way crosses: from where it was seen first to where it ends.
+    pub(super) fn way_reach(&mut self) -> Rect {
+        let pieces = pieces((0, 0), (self.rect, self.live_rect));
+        crossed(&mut self.way.crossed, self.way.glide.as_deref(), &pieces, self.outer)
     }
 
     /// The place of its picture that is seen at `p`, physical px: while it
@@ -615,7 +642,6 @@ impl OutWidgets {
         if self.states.len() >= cfgs.len() && self.states.iter().enumerate().all(|(i, st)| same(st, i)) {
             return true;
         }
-        self.drop_ghosts(host, o.id);
         self.ways.freed = self.states.iter().enumerate().any(|(i, st)| !same(st, i) && st.scratch() > 0);
         let now = Instant::now();
         let k = o.scale120 as f32 / SCALE_DENOMINATOR as f32;
@@ -637,10 +663,29 @@ impl OutWidgets {
         let stays = |i: usize, j: usize, st: &State| i == j && (Some(st.cfg) == cfgs[i] && st.id == scene.items[i].id);
         // Its planes show the new one at once.
         let direct = |st: &State, i: usize| !fades || st.way.look == look_key(&scene.items[i]) || st.way.changed.is_some_and(|at| now.saturating_duration_since(at) < EDITED_AGAIN);
+        let keeps = |j: usize, st: &State| was.iter().position(|w| *w == Some(j)).is_some_and(|i| stays(i, j, st) || (i == j && direct(st, i)));
+        // What one that goes on as it is was turning from goes on with it, if
+        // nothing else needs its planes.
+        let goes_on = |ghost: &mut Ghost| {
+            let Some(Becomes::Widget(name)) = &mut ghost.becomes else { return false };
+            let Some(j) = old.iter().position(|st| st.as_ref().is_some_and(|st| st.id == *name)) else { return false };
+            let Some((st, i)) = old[j].as_ref().zip(was.iter().position(|w| *w == Some(j))) else { return false };
+            let on = (direct(st, i) || stays(i, j, st)) && old.iter().enumerate().all(|(j, st)| st.as_ref().is_none_or(|st| keeps(j, st)) || ghost.pieces.iter().all(|piece| piece.plane != ghost_planes(j).0 && piece.plane != ghost_planes(j).1));
+            if on {
+                name.clone_from(&scene.items[i].id);
+            }
+            on
+        };
+        self.ways.ghosts.retain_mut(|ghost| {
+            let on = goes_on(ghost);
+            if !on {
+                ghost.pieces.iter().for_each(|piece| host.remove_plane(o.id, piece.plane));
+            }
+            on
+        });
         for (j, st) in old.iter().enumerate() {
             let Some(st) = st else { continue };
-            let to = was.iter().position(|w| *w == Some(j));
-            if !to.is_some_and(|i| stays(i, j, st) || (i == j && direct(st, i))) {
+            if !keeps(j, st) {
                 let (from, aside) = (planes(j), ghost_planes(j));
                 host.swap_planes(o.id, from.0, aside.0);
                 host.swap_planes(o.id, from.1, aside.1);
@@ -737,36 +782,28 @@ impl OutWidgets {
     }
 
     /// The planes of what fades out, under the others.
-    pub(super) fn stack_ghosts(&self, layers: &mut Layers) {
-        let clock = &self.ways.clock;
-        if let (Some(glide), Some(shown)) = (&clock.glide, &clock.shown) {
-            layers.reach = layers.reach.union(&glide.pose().reach(&shown.pieces, shown.outer));
-        }
-        for ghost in clock.ghost.iter().chain(&self.ways.ghosts) {
+    pub(super) fn stack_ghosts(&mut self, layers: &mut Layers) {
+        let Ways { ghosts, clock, .. } = &mut self.ways;
+        let (seen, ends) = (clock.seen(), clock.shown.as_ref().map(|shown| shown.outer));
+        let way = clock.shown.as_ref().map(|shown| crossed(&mut clock.crossed, clock.glide.as_ref(), &shown.pieces, shown.outer));
+        layers.reach = layers.reach.union(&way.unwrap_or_default());
+        for ghost in clock.ghost.iter_mut().chain(ghosts) {
             let list = if ghost.behind { &mut layers.behind } else { &mut layers.front };
             list.extend(ghost.pieces.iter().map(|piece| piece.plane));
             if ghost.behind {
                 // From where it is to where what it becomes will be.
                 let end = match &ghost.becomes {
                     Some(Becomes::Widget(name)) => self.states.iter().find(|st| st.id == *name).map(|st| st.outer),
-                    Some(Becomes::Clock) => clock.shown.as_ref().map(|shown| shown.outer),
+                    Some(Becomes::Clock) => ends,
                     None => None,
                 };
-                let way = [Some(self.ghost_pose(ghost)), end.map(|end| Pose::onto(end, ghost.outer))];
-                layers.reach = way.iter().flatten().fold(layers.reach.union(&ghost.envelope), |reach, pose| reach.union(&pose.reach(&ghost.pieces, ghost.outer)));
+                let end = end.map_or(Pose::REST, |end| Pose::onto(end, ghost.outer));
+                for pose in [ghost.pose(&self.states, seen), end] {
+                    ghost.envelope = ghost.envelope.union(&pose.reach(&ghost.pieces, ghost.outer));
+                }
+                layers.reach = layers.reach.union(&ghost.envelope);
             }
         }
-    }
-
-    /// Where a widget on its way out is seen: with the one it becomes, and as
-    /// large.
-    fn ghost_pose(&self, ghost: &Ghost) -> Pose {
-        let pose = ghost.glide.pose();
-        let seen = ghost.becomes.as_ref().and_then(|it| match it {
-            Becomes::Widget(name) => self.states.iter().find(|st| st.id == *name).map(State::seen),
-            Becomes::Clock => self.ways.clock.seen(),
-        });
-        seen.map_or(pose, |seen| Pose { alpha: pose.alpha, ..Pose::onto(seen, ghost.outer) })
     }
 
     /// Shows everything that is on its way where it is now.
@@ -781,7 +818,7 @@ impl OutWidgets {
             glide.pose().show(host, id, &shown.pieces, shown.outer, scale120);
         }
         for ghost in clock.ghost.iter().chain(&self.ways.ghosts) {
-            self.ghost_pose(ghost).show(host, id, &ghost.pieces, ghost.outer, scale120);
+            ghost.pose(&self.states, clock.seen()).show(host, id, &ghost.pieces, ghost.outer, scale120);
         }
     }
 
@@ -892,7 +929,14 @@ mod tests {
         let mut st = State { outer: NOW, rect: whole(NOW), ..State::default() };
         assert!(st.way_reach().is_empty(), "at rest it only is where it is");
         st.way.glide = Some(Box::new(Glide::between(WAS, Speed::default(), NOW, false, 0.0)));
-        assert_eq!(st.way_reach(), whole(WAS));
+        let all = whole(WAS).union(&whole(NOW));
+        assert_eq!(st.way_reach(), all);
+        for _ in 0..12 {
+            st.way.glide.as_mut().unwrap().step(1.0 / 60.0);
+        }
+        assert_eq!(st.way_reach(), all, "the same until it is there");
+        st.way.glide = None;
+        assert!(st.way_reach().is_empty());
         let twice = (100.0, 100.0, 400.0, 200.0);
         assert_eq!(Pose::onto(twice, NOW).reach(&[Piece::whole(0, whole(NOW))], NOW), whole(twice));
     }

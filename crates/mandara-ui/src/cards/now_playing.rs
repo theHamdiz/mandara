@@ -243,7 +243,7 @@ pub(crate) fn glass(palette: &MandaraPalette, radius: f32, opacity: f32) -> gpui
 
 /// Sets the surface's input region to the card (the shadow pad and the
 /// rounded corners' outside click through).
-pub(crate) fn card_input(input: &mut Option<(f32, f32)>, w: f32, h: f32, window: &mut Window) {
+fn card_input(input: &mut Option<(f32, f32)>, w: f32, h: f32, window: &mut Window) {
     if *input != Some((w, h)) {
         *input = Some((w, h));
         window.set_input_region(Some(&[Bounds { origin: point(px(SHADOW_PAD_PX), px(SHADOW_PAD_PX)), size: size(px(w), px(h)) }]));
