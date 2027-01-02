@@ -708,7 +708,7 @@ mod tests {
         use crate::OwnWindow::{Minimize, ToggleMaximized};
         assert!(!Minimize.ask(&mango, "another's"));
         assert!(ToggleMaximized.ask(&mango, "ours") && Minimize.ask(&mango, "ours"));
-        assert_eq!(asked.try_iter().collect::<Vec<_>>(), ["togglemaximizescreen", "minimized"]);
+        assert_eq!(asked.try_iter().collect::<Vec<_>>(), ["togglemaximizescreen client,1", "minimized client,1"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

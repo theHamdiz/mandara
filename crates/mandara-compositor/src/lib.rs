@@ -350,7 +350,9 @@ impl OwnWindow {
             Self::ToggleMaximized => "togglemaximizescreen",
             Self::Minimize => "minimized",
         };
-        matches!(mango.get_active_client(), Ok(Some(client)) if client.app_id == app_id) && mango.dispatch(func, &[]).is_ok()
+        let Ok(Some(client)) = mango.get_active_client() else { return false };
+        // Named, should the focus move on in between.
+        client.app_id == app_id && mango.request(&format!("dispatch {func} client,{}", client.id)).is_ok()
     }
 }
 
