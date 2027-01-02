@@ -131,6 +131,7 @@ pub struct ShellView {
     flight: Option<Box<rearrange::Rearrangement>>,
     shapes: Rc<std::cell::RefCell<Vec<rearrange::Drawn>>>,
     chips: Vec<rearrange::Chip>,
+    grounds: Vec<rearrange::Ground>,
     arranged: Option<rearrange::Arranged>,
     main_bar: u32,
     side_shape: mandara_config::side_bars::SideBarShape,
@@ -890,6 +891,7 @@ impl ShellView {
             flight: None,
             shapes: Rc::default(),
             chips: Vec::new(),
+            grounds: Vec::new(),
             arranged: None,
             main_bar: 0,
             side_shape: Default::default(),
@@ -4596,6 +4598,7 @@ impl Render for ShellView {
         // out from.
         let mut chips = std::mem::take(&mut self.chips);
         chips.clear();
+        self.grounds.clear();
         for z in 0..zone_count(self.extras.len()) {
             let look = match zone_kind(z, self.extras.len()) {
                 None => continue,
@@ -4618,7 +4621,8 @@ impl Render for ShellView {
                 .enumerate()
                 .map(|(i, (slot, rest))| self.spot((z, i), slot.host.as_ref(), *rest))
                 .collect();
-            let rects: SlotRects = spots.iter().map(|spot| spot.map(|spot| spot.rect)).collect();
+            // (Where they will be: their capsules and marks are theirs there.)
+            let rects: SlotRects = rest.iter().zip(&spots).map(|(rest, spot)| spot.map(|spot| rest.unwrap_or(spot.rect))).collect();
             let arrival = self.bar_arrival(z);
             // Edge-frame chips take the bar radius; chips inside a pill or
             // the island stay concentric with it.
@@ -4651,20 +4655,17 @@ impl Render for ShellView {
                     f32::from(u.size.width) + pad_x * 2.0,
                     f32::from(u.size.height) + pad_y * 2.0,
                 );
-                root = root.child(
-                    div()
-                        .absolute()
-                        .left(px(px_snap(x)))
-                        .top(px(px_snap(y)))
-                        .w(px(px_snap(w)))
-                        .h(px(px_snap(h)))
-                        .rounded(px(chip_radius + CAPSULE_PAD_PX * 0.5))
-                        .opacity(arrival)
-                        .bg(look.fill.hsla())
-                        .when_some(look.edge, |el, edge| {
-                            el.border(px(item_edge_px())).border_color(edge.hsla())
-                        }),
-                );
+                let ground = rearrange::Ground {
+                    rect: Bounds {
+                        origin: point(px(px_snap(x)), px(px_snap(y))),
+                        size: size(px(px_snap(w)), px(px_snap(h))),
+                    },
+                    radius: chip_radius + CAPSULE_PAD_PX * 0.5,
+                    fill: look.fill,
+                    edge: look.edge,
+                };
+                root = root.child(ground.draw(arrival));
+                self.grounds.push(ground);
             }
             // `bar.item_capsules` / a pills side bar: every item on a
             // capsule of its own.
@@ -4699,15 +4700,15 @@ impl Render for ShellView {
                     rects
                         .iter()
                         .enumerate()
-                        .map(|(i, _)| {
+                        .map(|(i, r)| {
                             let pos = visible.iter().position(|&slot| slot == i)?;
                             let (index, count) = match pos.checked_sub(row_start) {
                                 Some(pos) => crate::bar::items::capsule_run(second, pos)?,
                                 None => crate::bar::items::capsule_run(first, pos)?,
                             };
-                            let spot = spots[i]?;
-                            let placed = crate::bar::items::tile(&item_look, spot.rect, zm.screen_index(index, count), count);
-                            Some(if spot.lift > 0.0 { rearrange::lifted(placed, spot.lift) } else { placed })
+                            let (r, spot) = ((*r)?, spots[i]?);
+                            let placed = crate::bar::items::tile(&item_look, r, zm.screen_index(index, count), count);
+                            Some(if spot.rect == r { placed } else { rearrange::carried(placed, &r, &spot) })
                         })
                         .collect()
                 } else {

@@ -708,6 +708,9 @@ pub struct DockView {
     /// after a bar took its place or gave it back (px, toward the screen).
     stands: f32,
     seat: Seat,
+    /// It was switched off, or goes to another edge: its surface closes as
+    /// soon as it is out of sight.
+    bows_out: bool,
     step_over: SpringValue<f32>,
     margin: i32,
     clock: FrameClock,
@@ -853,6 +856,7 @@ impl DockView {
             hide: SpringValue::new(1.0, SpringConfig::new(HIDE_STIFFNESS, HIDE_DAMPING, 1.0)),
             stands: 0.0,
             seat: Seat::default(),
+            bows_out: false,
             step_over: SpringValue::new(0.0, SpringConfig::default()).with_rest_epsilon(STEP_REST_PX),
             margin: 0,
             clock: FrameClock::new(),
@@ -1094,10 +1098,27 @@ impl DockView {
         crate::shell::ExclusionView::zone_for(BarPosition::Bottom, cfg, &self.monitor, &live) - crate::shell::ExclusionView::dock_zone(BarPosition::Bottom, cfg, &live)
     }
 
+    /// [`Self::off_edge`], for a dock at that edge.
+    fn stands_off(&self, cx: &App) -> f32 {
+        if self.cfg.position == DockPosition::Bottom { self.off_edge(cx) } else { 0.0 }
+    }
+
+    /// Slides out the way it hides, gives its room back, and closes.
+    fn bow_out(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.bows_out = true;
+        // Where it stands, whatever comes to its edge meanwhile.
+        self.seat = match self.cfg.position {
+            DockPosition::Bottom => Seat { zone: crate::desktop_menu::IGNORE_ZONES as i32, margin: self.seat.margin + self.stands.round() as i32 },
+            DockPosition::Left | DockPosition::Right => Seat::default(),
+        };
+        window.set_exclusive_zone(px(self.seat.zone as f32));
+        cx.notify();
+    }
+
     /// Takes its seat on the surface it has: when a bar came to its edge, or
     /// left it, the dock moves over from where it stood.
     fn take_seat(&mut self, seat: Seat, window: &Window, cx: &mut Context<Self>) {
-        let stands = self.off_edge(cx);
+        let stands = self.stands_off(cx);
         if seat == self.seat && stands == self.stands {
             return;
         }
@@ -1392,7 +1413,10 @@ impl DockView {
 impl Render for DockView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _frame = crate::plugins::diagnostics::frame(cx.entity_id().as_u64());
-        self.refresh(cx);
+        // (One that bows out stays what it was.)
+        if !self.bows_out {
+            self.refresh(cx);
+        }
         self.prune_leaving(Instant::now());
         self.sync_smart_watch(cx);
         self.sync_reveal(window, cx);
@@ -1739,8 +1763,11 @@ impl Render for DockView {
             self.hide.set_config(hide_spring);
         }
         self.hide.set_instant(reduce || feel.instant());
-        self.hide.set_target(if visible { 0.0 } else { 1.0 });
+        self.hide.set_target(if visible && !self.bows_out { 0.0 } else { 1.0 });
         moving |= self.hide.step(dt);
+        if self.bows_out && self.hide.value() >= 1.0 {
+            window.remove_window();
+        }
         // To its new place from where it stood.
         moving |= self.step_over.step(dt);
         let margin = self.seat.margin + self.step_over.value().round() as i32;
@@ -2925,7 +2952,9 @@ fn reconcile(cx: &mut App) {
             }
             Some(ExistingSurfaceAction::Close) => {
                 previews::close_on(name, cx);
-                let _ = h.update(cx, |_, window, _| window.remove_window());
+                // (To another edge: out here while it comes in there.)
+                let moves = k.position != d.position && names.contains(name);
+                let _ = h.update(cx, |v, window, cx| if moves { v.bow_out(window, cx) } else { window.remove_window() });
                 false
             }
             None => false,
@@ -2937,7 +2966,8 @@ fn reconcile(cx: &mut App) {
         let close = to_close.contains(name);
         if close {
             previews::close_on(name, cx);
-            let _ = h.update(cx, |_, window, _| window.remove_window());
+            let there = names.contains(name);
+            let _ = h.update(cx, |v, window, cx| if there { v.bow_out(window, cx) } else { window.remove_window() });
         }
         !close
     });
@@ -2957,7 +2987,7 @@ fn reconcile(cx: &mut App) {
         let origin = (o.x as f32, o.y as f32);
         let seated = move |n, cx: &mut Context<DockView>| {
             let mut view = DockView::new(n, origin, true, cx);
-            view.stands = view.off_edge(cx);
+            view.stands = view.stands_off(cx);
             (view.seat, view.margin) = (seat, seat.margin);
             view
         };

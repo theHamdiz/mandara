@@ -81,7 +81,7 @@ fn len_across(r: &Bounds<Pixels>, vertical: bool) -> (f32, f32) {
 }
 
 /// The square of side `d` centred in `r`.
-fn centred_square(r: Bounds<Pixels>, d: f32) -> Bounds<Pixels> {
+pub(crate) fn centred_square(r: Bounds<Pixels>, d: f32) -> Bounds<Pixels> {
     let (w, h) = (f32::from(r.size.width), f32::from(r.size.height));
     Bounds {
         origin: point(

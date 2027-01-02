@@ -142,6 +142,68 @@ pub(super) struct Chip {
     pub tile: Option<(Placed, Color, Option<Color>)>,
 }
 
+/// How deep a frame round the screen is at its left, top, right and bottom:
+/// each side comes in from its own edge. All `None` for a bar that is at one
+/// edge only.
+fn frame_sides(shapes: &[Drawn], bar: u32, (w, h): (f32, f32)) -> [Option<f32>; 4] {
+    const FLUSH_PX: f32 = 1.0;
+    let mut sides = [None; 4];
+    for drawn in shapes.iter().filter(|d| d.bar == bar) {
+        let Outline::Rect(b) = drawn.outline else { continue };
+        let (x, y) = (f32::from(b.origin.x), f32::from(b.origin.y));
+        let (bw, bh) = (f32::from(b.size.width), f32::from(b.size.height));
+        let side = match bw > bh {
+            true if y <= FLUSH_PX => 1,
+            true if y + bh >= h - FLUSH_PX => 3,
+            false if x <= FLUSH_PX => 0,
+            false if x + bw >= w - FLUSH_PX => 2,
+            _ => continue,
+        };
+        sides[side] = Some(bw.min(bh));
+    }
+    if sides.iter().flatten().count() > 1 { sides } else { [None; 4] }
+}
+
+/// Which way, and how far, a shape of such a frame is off the screen.
+fn frame_way(outline: &Outline, sides: &[Option<f32>; 4], (w, h): (f32, f32)) -> (f32, f32) {
+    let across = |v: f32, all: f32, near: usize, far: usize| match v < all / 2.0 {
+        true => -sides[near].unwrap_or(0.0),
+        false => sides[far].unwrap_or(0.0),
+    };
+    match *outline {
+        Outline::Rect(b) => {
+            let middle = middle(&b);
+            if b.size.width > b.size.height {
+                (0.0, across(f32::from(middle.y), h, 1, 3))
+            } else {
+                (across(f32::from(middle.x), w, 0, 2), 0.0)
+            }
+        }
+        // (A rounded corner goes with both its sides.)
+        Outline::Flare(x, y, ..) => (across(x, w, 0, 2), across(y, h, 1, 3)),
+        Outline::Rounded(..) | Outline::Drawer(..) => (0.0, 0.0),
+    }
+}
+
+/// The capsule a whole zone sits on, as it was drawn.
+#[derive(Copy, Clone)]
+pub(super) struct Ground {
+    pub rect: Bounds<Pixels>,
+    pub radius: f32,
+    pub fill: Color,
+    pub edge: Option<Color>,
+}
+
+impl Ground {
+    pub fn draw(&self, alpha: f32) -> gpui::Div {
+        place(self.rect)
+            .rounded(px(self.radius))
+            .opacity(alpha)
+            .bg(self.fill.hsla())
+            .when_some(self.edge, |el, edge| el.border(px(super::item_edge_px())).border_color(edge.hsla()))
+    }
+}
+
 /// An item of the old arrangement, still there until it has arrived.
 struct Ghost {
     host: Option<Entity<ChipHost>>,
@@ -154,6 +216,7 @@ pub(super) struct Rearrangement {
     /// One for each item of `old`.
     ghosts: Vec<Ghost>,
     shapes: Vec<Drawn>,
+    grounds: Vec<Ground>,
     new: Scene,
     /// Worked out as soon as the new items are measured.
     plan: Option<Plan>,
@@ -194,8 +257,26 @@ pub(super) fn along_with(b: Bounds<Pixels>, rest: &Bounds<Pixels>, now: &Bounds<
 /// bar make of it: at most this, px.
 const IN_AIR_RADIUS_PX: f32 = 16.0;
 
+/// The capsule of an item that rests at `rest`, where the item is now: a
+/// badge stays one, and a capsule is as long as its item.
+pub(super) fn carried(placed: Placed, rest: &Bounds<Pixels>, spot: &Spot) -> Placed {
+    let (a, b) = (rest.size, spot.rect.size);
+    let bounds = if placed.icon {
+        crate::bar::items::centred_square(spot.rect, f32::from(b.width.min(b.height).min(placed.bounds.size.width)))
+    } else {
+        let over = (a.width - placed.bounds.size.width, a.height - placed.bounds.size.height);
+        let size = size((b.width - over.0).max(px(0.0)), (b.height - over.1).max(px(0.0)));
+        let middle = middle(&spot.rect);
+        Bounds { origin: point(middle.x - size.width * 0.5, middle.y - size.height * 0.5), size }
+    };
+    lifted(Placed { bounds, ..placed }, spot.lift)
+}
+
 /// `placed` as it is that far up.
-pub(super) fn lifted(placed: Placed, lift: f32) -> Placed {
+fn lifted(placed: Placed, lift: f32) -> Placed {
+    if lift <= 0.0 {
+        return placed;
+    }
     let crate::bar::items::Tile::Rounded(corners) = placed.tile else { return placed };
     let round = placed.bounds.size.width.min(placed.bounds.size.height).min(px(IN_AIR_RADIUS_PX * 2.0)) * 0.5;
     let k = lift.clamp(0.0, 1.0);
@@ -326,7 +407,8 @@ impl ShellView {
         }
         // (The list of shapes is written over in this frame.)
         let shapes = self.shapes.borrow().clone();
-        self.flight = Some(Box::new(Rearrangement { old, ghosts, shapes, new: Scene::default(), plan: None, waited: 0 }));
+        let grounds = std::mem::take(&mut self.grounds);
+        self.flight = Some(Box::new(Rearrangement { old, ghosts, shapes, grounds, new: Scene::default(), plan: None, waited: 0 }));
         self.applied = None;
     }
 
@@ -546,7 +628,13 @@ impl ShellView {
                     None if landing => 1.0 - ramp(ARRIVES.0, ARRIVES.1, landed),
                     None => ramp(LEAVES.0, LEAVES.1, landed),
                 };
-                let by = (bar.outward.0 * bar.depth * off, bar.outward.1 * bar.depth * off);
+                let sides = frame_sides(shapes, drawn.bar, self.surface);
+                let way = if sides.iter().any(Option::is_some) {
+                    frame_way(&drawn.outline, &sides, self.surface)
+                } else {
+                    (bar.outward.0 * bar.depth, bar.outward.1 * bar.depth)
+                };
+                let by = (way.0 * off, way.1 * off);
                 // (Once off its edge nothing of it is left: a frame round
                 // the screen reaches further than its bar.)
                 let alpha = alpha * (1.0 - ramp(0.6, 1.0, off));
@@ -645,20 +733,22 @@ impl ShellView {
         })
     }
 
-    /// The capsules of items that have none where they are going.
+    /// The capsules of zones and of items that have none where they are going.
     pub(super) fn flight_tiles(&self) -> Vec<AnyElement> {
         let Some(f) = &self.flight else { return Vec::new() };
-        f.ghosts
+        let left = 1.0 - ramp(PILL_LEAVES.0, PILL_LEAVES.1, f.plan.as_ref().map_or(0.0, Plan::landed));
+        let grounds = f.grounds.iter().filter(|_| left > HIDDEN_EPSILON).map(|ground| ground.draw(left).into_any_element());
+        let tiles = f
+            .ghosts
             .iter()
             .enumerate()
             .filter_map(|(o, ghost)| {
                 let (placed, color, edge) = ghost.chip.tile.as_ref()?;
                 let spot = self.old_spot(f, o).filter(|spot| spot.tile > HIDDEN_EPSILON)?;
                 let fade = |c: Color| c.with_alpha(c.alpha() * spot.tile);
-                let placed = Placed { bounds: along_with(placed.bounds, &ghost.chip.rect, &spot.rect), ..*placed };
-                Some(item_tile(&placed, fade(*color), edge.map(fade)))
-            })
-            .collect()
+                Some(item_tile(&carried(*placed, &ghost.chip.rect, &spot), fade(*color), edge.map(fade)))
+            });
+        grounds.chain(tiles).collect()
     }
 
     /// The items that are leaving, and the old selves of those that turn:
@@ -735,6 +825,28 @@ impl Outline {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_side_of_a_frame_comes_from_its_own_edge() {
+        use super::*;
+        let coat = Coat { fill: Color::from_rgba8(0, 0, 0, 255), blur: false, shadow: 0.0, rim: (0.0, 1.0) };
+        let at = |x: f32, y: f32, w: f32, h: f32| Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) };
+        let drawn = |outline| Drawn { bar: 1, outline, coat, alpha: 1.0 };
+        let strip = drawn(Outline::Rect(at(0.0, 0.0, 40.0, 1000.0)));
+        assert_eq!(frame_sides(&[strip], 1, (1600.0, 1000.0)), [None; 4], "a bar at one edge");
+        let corner = Outline::Flare(1588.0, 8.0, 12.0, FlareCenter::BottomLeft);
+        let frame = [
+            strip,
+            drawn(Outline::Rect(at(40.0, 0.0, 1560.0, 8.0))),
+            drawn(Outline::Rect(at(1588.0, 8.0, 12.0, 992.0))),
+            drawn(Outline::Rect(at(40.0, 994.0, 1548.0, 6.0))),
+            drawn(corner),
+        ];
+        let sides = frame_sides(&frame, 1, (1600.0, 1000.0));
+        assert_eq!(sides, [Some(40.0), Some(8.0), Some(12.0), Some(6.0)]);
+        let way = |i: usize| frame_way(&frame[i].outline, &sides, (1600.0, 1000.0));
+        assert_eq!([way(0), way(1), way(2), way(3), way(4)], [(-40.0, 0.0), (0.0, -8.0), (12.0, 0.0), (0.0, 6.0), (12.0, -8.0)]);
+    }
+
     #[test]
     fn one_self_of_an_item_shows_at_a_time() {
         for i in 0..=100 {
