@@ -190,8 +190,7 @@ impl StudioView {
                 .text_size(px(TEXT_12_5_PX))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if enabled && mandara_ui::m3::on() { p.primary.hsla() } else if enabled { p.on_surface.hsla() } else { p.on_surface_variant.with_alpha(ALPHA_50).hsla() })
-                .when(enabled, |el| super::keyboard::key_target(el, p).cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())))
-                .lit_button(DIM_30_PX)
+                .when(enabled, |el| super::keyboard::key_target(el, p).cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())).lit_button(DIM_30_PX))
                 .child(label)
         };
         let set_all = |open: bool| {

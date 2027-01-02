@@ -67,12 +67,10 @@ pub fn lit_as_styled<E: ParentElement + gpui::Styled>(mut el: E, h: f32) -> E {
 
 /// The milk of a plate's glass, on dark and light themes.
 const PLATE_MILK: (f32, f32) = (0.14, 0.74);
-/// How far a plate of Material 3 stands out from the card it is on.
-const PLATE_TONE: f32 = 0.16;
 
 /// The body of a small plate lying over other content (a row's buttons, an
-/// arrow at a list's end): frosted glass on a surface of glass, a brighter
-/// tone in Material 3, elsewhere `fill` and its `shadow`. Call it before its
+/// arrow at a list's end): frosted glass on a surface of glass, the tonal
+/// color in Material 3, elsewhere `fill` and its `shadow`. Call it before its
 /// content is added.
 pub fn plate<E: ParentElement + gpui::Styled>(el: E, fill: Color, radius: f32, palette: &MandaraPalette, shadow: impl FnOnce() -> Vec<gpui::BoxShadow>) -> E {
     if crate::style::glass_controls() && crate::glass::lies_on_glass(palette) {
@@ -81,9 +79,23 @@ pub fn plate<E: ParentElement + gpui::Styled>(el: E, fill: Color, radius: f32, p
     }
     let solid = crate::glass::opaque(fill, palette);
     if crate::m3::on() {
-        return el.rounded(px(radius)).bg(solid.mix(palette.on_surface, PLATE_TONE).hsla());
+        return el.rounded(px(radius)).bg(crate::m3::Tone::secondary_container(palette).bg.hsla());
     }
     el.rounded(px(radius)).bg(solid.hsla()).shadow(shadow())
+}
+
+/// How much of a picture's glass is the surface's own color.
+const PICTURE_TINT: f32 = 0.62;
+
+/// [`plate`] over a picture, which may be as light as its writing: glass
+/// keeps enough of the theme's surface to be read on, and everywhere else
+/// `fill` stays as it is given.
+pub fn plate_over_picture<E: ParentElement + gpui::Styled>(el: E, fill: Color, radius: f32) -> E {
+    let el = el.rounded(px(radius));
+    if crate::style::glass_controls() {
+        return el.child(sheet().corners(px(radius)).tint(fill.with_alpha(PICTURE_TINT).hsla()).floats());
+    }
+    el.bg(fill.hsla())
 }
 
 /// What the pointer brings on a button without a fill, in `ink`: on glass a

@@ -130,7 +130,7 @@ fn post_block(m: &mut Model, settings: &Settings, p: &MandaraPalette, scale: f32
         if post.media.len() > 1 {
             let last = post.media.len() - 1;
             frame = frame.child(div().absolute().bottom(px(tokens::SM)).left_0().right_0().flex().justify_center()
-                .child(div().row().items_center().gap(px(tokens::SM)).px(px(tokens::SM)).map(|el| crate::components::glass::plate(el, p.surface_container, GALLERY_BUTTON_PX / 2.0, p, Vec::new))
+                .child(div().row().items_center().gap(px(tokens::SM)).px(px(tokens::SM)).map(|el| crate::components::glass::plate_over_picture(el, crate::glass::opaque(p.surface_container, p).with_alpha(alpha::SECONDARY_TEXT), GALLERY_BUTTON_PX / 2.0))
                     .child(icon_button("reddit-gallery-prev", crate::bidi::dir_icon("chevron-left"), GALLERY_BUTTON_PX, p.on_surface, None, move |_, cx| with_model(cx, |m| if let Some(r) = &mut m.reader { r.gallery = r.gallery.saturating_sub(1) })))
                     .child(div().font_features(crate::fonts::tabular_nums()).text_size(px(text::label())).child(format!("{} / {}", gallery + 1, last + 1)))
                     .child(icon_button("reddit-gallery-next", crate::bidi::dir_icon("chevron-right"), GALLERY_BUTTON_PX, p.on_surface, None, move |_, cx| with_model(cx, |m| if let Some(r) = &mut m.reader { r.gallery = (r.gallery + 1).min(last) })))));

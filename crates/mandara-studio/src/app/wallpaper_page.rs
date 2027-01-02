@@ -816,7 +816,7 @@ impl StudioView {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .map(|el| if listed { el.bg(p.primary.hsla()) } else { mandara_ui::components::glass::plate(el, p.surface_base, TILE_BUTTON_PX / 2.0, p, Vec::new) })
+                    .map(|el| if listed { el.bg(p.primary.hsla()) } else { mandara_ui::components::glass::plate_over_picture(el, p.surface_base.with_alpha(ALPHA_85), TILE_BUTTON_PX / 2.0) })
                     .when(!listed, |el| el.opacity(0.0).group_hover(group.clone(), |s| s.opacity(1.0)))
                     .tooltip(tip(if listed { t("In the slideshow playlist: click to remove") } else { t("Add to the slideshow playlist") }, p))
                     .child(icon(if listed { "check" } else { "plus" }, ICON_12_PX, if listed { p.on_primary } else { p.primary }))

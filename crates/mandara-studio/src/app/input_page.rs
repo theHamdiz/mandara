@@ -203,8 +203,7 @@ impl StudioView {
                     .row()
                     .items_center()
                     .justify_center()
-                    .when(to.is_some(), |el| el.cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())))
-                    .lit_button(DIM_28_PX)
+                    .when(to.is_some(), |el| el.cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())).lit_button(DIM_28_PX))
                     .when(to.is_none(), |el| el.opacity(ALPHA_30))
                     .child(icon(glyph, ICON_13_PX, p.on_surface_variant))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {

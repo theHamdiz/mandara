@@ -414,8 +414,7 @@ impl StudioView {
                     .row()
                     .items_center()
                     .justify_center()
-                    .when(enabled, |el| el.cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())))
-                    .lit_button(DIM_28_PX)
+                    .when(enabled, |el| el.cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())).lit_button(DIM_28_PX))
                     .when(!enabled, |el| el.opacity(ALPHA_30))
                     .child(icon(g, ICON_14_PX, p.on_surface_variant))
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
