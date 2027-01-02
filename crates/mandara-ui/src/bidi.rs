@@ -154,6 +154,12 @@ pub fn ltr_isolate(text: &str) -> String {
     isolate(text, rtl())
 }
 
+/// What someone typed, quoted in a sentence: kept left to right in a
+/// right-to-left one unless it is right-to-left itself.
+pub fn typed(text: &str) -> String {
+    isolate(text, rtl() && !has_rtl(text))
+}
+
 fn isolate(text: &str, rtl: bool) -> String {
     if rtl { format!("{LRI}{text}{PDI}") } else { text.to_string() }
 }

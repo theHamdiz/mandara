@@ -33,7 +33,7 @@ const CHIP_H: f32 = 28.0;
 const CHIPS_GAP: f32 = 10.0;
 /// The system's card: its logo, a line of facts, and a meter with its label.
 const LOGO: f32 = 60.0;
-const FACT_H: f32 = 38.0;
+const FACT_H: f32 = 44.0;
 const FACT_ROWS: f32 = 4.0;
 const METERS_H: f32 = 30.0;
 const METER_H: f32 = 6.0;
@@ -41,6 +41,8 @@ const DOT: f32 = 14.0;
 const COLUMN_GAP: f32 = 20.0;
 /// The ring of a chosen card.
 const RING_ALPHA: f32 = 0.55;
+/// The quieter writing on a filled card.
+const SOFT_ALPHA: f32 = 0.78;
 
 /// The first result when it is an answer, and how tall its card is.
 pub(super) fn lead_h(results: &[Item]) -> Option<f32> {
@@ -100,10 +102,14 @@ struct Ink {
     accent: Color,
 }
 
-fn ink(p: &MandaraPalette) -> Ink {
+fn ink(chosen: bool, p: &MandaraPalette) -> Ink {
     if m3::on() {
-        let plate = Tone::surface_highest(p);
-        return Ink { plate: plate.bg, badge: Tone::primary_container(p), text: p.on_surface, soft: p.on_surface_variant, accent: p.primary };
+        // Filled like the chosen row of a list.
+        if chosen {
+            let plate = Tone::secondary_container(p);
+            return Ink { plate: plate.bg, badge: Tone::primary(p), text: plate.fg, soft: plate.fg.with_alpha(SOFT_ALPHA), accent: p.primary };
+        }
+        return Ink { plate: Tone::surface_highest(p).bg, badge: Tone::primary_container(p), text: p.on_surface, soft: p.on_surface_variant, accent: p.primary };
     }
     let accent = readable(p.primary, p);
     Ink { plate: wash(panel_fx::WASH_SOFT, p), badge: Tone { bg: accent.with_alpha(panel_fx::alpha(panel_fx::TINT_FILL, p)), fg: accent }, text: p.on_surface, soft: p.on_surface_variant, accent }
@@ -122,7 +128,7 @@ fn plate(h: f32, chosen: bool, ink: &Ink) -> Div {
         .lit(r)
         .p(px(PAD))
         .border_1()
-        .border_color(if chosen { ink.accent.with_alpha(RING_ALPHA).hsla() } else { gpui::transparent_black() })
+        .border_color(if chosen && !m3::on() { ink.accent.with_alpha(RING_ALPHA).hsla() } else { gpui::transparent_black() })
 }
 
 /// A value's text in the largest step that lets it stand on one line of
@@ -137,7 +143,7 @@ impl LauncherView {
     /// The card of the first result, `h` tall with the room under it.
     pub(super) fn answer_card(&mut self, item: &Item, h: f32, width: f32, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let chosen = self.selected == 0;
-        let ink = ink(p);
+        let ink = ink(chosen, p);
         let body = match item {
             Item::Answer(a) => self.reply(a, width, &ink, p, cx),
             Item::System(facts) => self.system(facts.as_deref(), &ink, p),
