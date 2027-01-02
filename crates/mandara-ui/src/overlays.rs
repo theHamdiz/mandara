@@ -2159,16 +2159,23 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
             Vec::new()
         };
         let names: Vec<String> = lines.iter().map(|i| item_names(i).0).collect();
+        let answer = crate::answers::answer_now(q, false, &ctx.world);
+        let system = answer.is_none() && crate::answers::wants_system(q);
+        // Beneath an answer, what merely shares some letters would distract.
+        let worst = if answer.is_some() || system { LOOSE - 1 } else { LOOSE };
+        let low = q.to_lowercase();
         let fuzzy = rank_with(fuzzy(pool, q), q, &ctx.usage)
             .into_iter()
-            .filter(|i| !names.contains(&item_names(i).0));
+            .filter(|i| !names.contains(&item_names(i).0) && tier(i, &low) <= worst);
         let called = called_skills(q, index);
         let called_names: Vec<String> = called.iter().map(usage_key).collect();
         let mut found: Vec<Item> = called
             .into_iter()
             .chain(lines.into_iter().chain(fuzzy).filter(|i| called_names.is_empty() || !called_names.contains(&usage_key(i))))
             .collect();
-        launcher_rank::forgive(&mut found, apps, q, &ctx.usage);
+        if worst == LOOSE {
+            launcher_rank::forgive(&mut found, apps, q, &ctx.usage);
+        }
         if let Some(open) = reddit_entry(q, index) {
             found.insert(0, open);
         }
@@ -2194,12 +2201,9 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
             );
         }
         // A question the launcher can answer itself is answered first.
-        if let Some(answer) = crate::answers::answer_now(q, false, &ctx.world) {
-            // Answered: what merely shares some letters would only distract.
-            found.retain(|i| tier(i, q) < LOOSE);
+        if let Some(answer) = answer {
             found.insert(0, Item::Answer(answer));
-        } else if crate::answers::wants_system(q) {
-            found.retain(|i| tier(i, q) < LOOSE);
+        } else if system {
             found.insert(0, Item::System(ctx.system.clone()));
         }
         // Last: search the web for it (the first `url:` slash command).
