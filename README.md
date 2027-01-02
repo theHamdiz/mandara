@@ -80,6 +80,10 @@ Written in Rust on [GPUI](https://github.com/zed-industries/zed), Mandara brings
 the bar, dock, launcher, widgets and everyday desktop tools together in one
 native program. It runs on **MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl and Zoolander**.
 
+The launcher answers sums, units, money and time zones as you type, and
+[workflows](docs/dock-and-launcher.md#launcher-workflows) put several actions
+behind one keyword.
+
 You can ask for changes, too. Enable optional local AI control and type
 `!switch to dark mode` in the launcher. Review the action, then press Enter.
 Your words stay on your computer. [Meet the AI Shell Agent](docs/command-agent.md).

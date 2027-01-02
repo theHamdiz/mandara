@@ -26,7 +26,7 @@
 // 7. Measure release builds before and after. Never give up speed for memory,
 //    never lose an update, and add no other memory allocator.
 
-mod days;
+pub(crate) mod days;
 mod event_form;
 mod panel;
 

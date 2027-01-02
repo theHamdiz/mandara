@@ -137,6 +137,7 @@ mod wallgen_logic;
 mod wallgen_page;
 mod widgets_preview;
 pub mod wallpaper_page;
+mod workflow_editor;
 
 use crate::perf::{self, PerfMonitor};
 use crate::registry::{self, Control, Section, Setting};
@@ -1958,7 +1959,7 @@ impl StudioView {
         field
     }
 
-    /// Slash commands and skills: edit, add and remove.
+    /// Slash commands and workflows: edit, add and remove.
     fn launcher_editor(
         &mut self,
         cfg: &ShellConfig,
@@ -2010,6 +2011,7 @@ impl StudioView {
                 }),
                 cx,
             );
+            trigger.update(cx, |f, _| f.set_min_width(DIM_90_PX));
             let title = self.list_field(
                 format!("cmd-{i}-title"),
                 &c.title,
@@ -2051,7 +2053,7 @@ impl StudioView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child("/"),
                             )
-                            .child(div().w(px(DIM_90_PX)).child(trigger))
+                            .child(div().w(px(DIM_90_PX)).flex_none().child(trigger))
                             .child(div().flex_1().min_w(px(DIM_120_PX)).child(title)),
                     )
                     .child(
@@ -2093,99 +2095,6 @@ impl StudioView {
                 },
             )),
         ));
-        // Skills.
-        let mut skills = div().row().flex_col().gap(px(SPACE_8_PX));
-        for (i, sk) in cfg.launcher.skills.iter().enumerate() {
-            let name = self.list_field(
-                format!("skill-{i}-name"),
-                &sk.name,
-                t("Name"),
-                Rc::new(move |cfg, v| {
-                    if let Some(s) = cfg.launcher.skills.get_mut(i) {
-                        s.name = v
-                    }
-                }),
-                cx,
-            );
-            let desc = self.list_field(
-                format!("skill-{i}-desc"),
-                &sk.description,
-                t("What it does"),
-                Rc::new(move |cfg, v| {
-                    if let Some(s) = cfg.launcher.skills.get_mut(i) {
-                        s.description = v
-                    }
-                }),
-                cx,
-            );
-            let steps = self.list_field(
-                format!("skill-{i}-steps"),
-                &sk.steps.join("; "),
-                t("commands separated by ;  e.g. notifications dnd on; pomodoro start"),
-                Rc::new(move |cfg, v| {
-                    if let Some(s) = cfg.launcher.skills.get_mut(i) {
-                        s.steps = v
-                            .split(';')
-                            .map(|x| x.trim().to_string())
-                            .filter(|x| !x.is_empty())
-                            .collect();
-                    }
-                }),
-                cx,
-            );
-            skills = skills.child(
-                div()
-                    .p(px(SPACE_10_PX))
-                    .rounded(px(RADIUS_14_PX))
-                    .bg(p.surface_container_high.fade(ALPHA_50).hsla())
-                    .row()
-                    .flex_col()
-                    .gap(px(SPACE_8_PX))
-                    .child(
-                        div()
-                            .row()
-                            .when(stack, |el| el.flex_col())
-                            .gap(px(SPACE_8_PX))
-                            .child(div().w(px(DIM_180_PX)).child(name))
-                            .child(div().flex_1().min_w(px(0.0)).child(desc)),
-                    )
-                    .child(
-                        div()
-                            .row()
-                            .gap(px(SPACE_8_PX))
-                            .items_center()
-                            .child(div().flex_1().min_w(px(0.0)).child(steps))
-                            .child(
-                                delete_btn(SharedString::from(format!("skill-del-{i}")), p)
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        this.list_fields.clear();
-                                        update_config(cx, |c| {
-                                            if i < c.launcher.skills.len() {
-                                                c.launcher.skills.remove(i);
-                                            }
-                                        });
-                                    })),
-                            ),
-                    ),
-            );
-        }
-        skills = skills.child(
-            div().row().child(
-                add_btn("skill-add", t("Add skill"), p).on_click(cx.listener(
-                    |this, _: &ClickEvent, _, cx| {
-                        this.list_fields.clear();
-                        update_config(cx, |c| {
-                            c.launcher.skills.push(mandara_config::Skill {
-                                name: t("New skill").into(),
-                                description: String::new(),
-                                steps: vec!["theme mode toggle".into()],
-                                icon: "grid".into(),
-                            })
-                        });
-                    },
-                )),
-            ),
-        );
         // A page section each (launcher_page.rs): the heading with its
         // help, then the list in a card.
         let display = mandara_ui::fonts::fonts(cx).display.clone();
@@ -2211,7 +2120,7 @@ impl StudioView {
                 cmds,
                 p,
             ))
-            .child(group(t("Skills"), t("Named routines: each step is a Mandara command, run in order. Find them by name in the launcher or as /name."), skills, p))
+            .child(self.launcher_workflows(cfg, p, cx))
             .into_any_element()
     }
 

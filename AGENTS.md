@@ -178,7 +178,8 @@ mandara studio plugins --plugin weather --settings   # open Studio on a page or 
 The catalog is generated from the code (`CommandSpec`s in the plugin
 registry), so it is always complete; [docs/commands.md](docs/commands.md)
 is a guided tour by area. Users can also chain commands into named
-launcher *skills*, run them from slash commands and attach them to hooks on
+launcher *workflows* (`mandara msg launcher workflow list`, `launcher workflow
+run <name> [words…]`), start them with a keyword and attach them to hooks on
 desktop events, all through the same commands.
 
 **Verify safely.** Never test against someone's real session:

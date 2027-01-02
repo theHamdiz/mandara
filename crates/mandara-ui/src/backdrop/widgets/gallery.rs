@@ -415,4 +415,39 @@ mod made_looks {
             }
         }
     }
+
+    /// A design language changes what a widget stands on, never how much of
+    /// the desktop it takes.
+    #[test]
+    fn no_design_language_makes_a_widget_larger() {
+        use mandara_config::desktop::DesignLanguage;
+        /// Line heights are whole pixels: a card of many lines is a few off.
+        const ROUNDED: f32 = 4.0;
+        let mut text = TextPainter::new();
+        let palette = mandara_theme::engine::default_palette(true);
+        let (now, size) = (at((20, 19)), (1920, 1080));
+        let arts = (0..).zip(Art::ALL).map(|(n, art)| {
+            let made = make(n, &Wishes { own: Own { art: Some(art), ..Own::default() }, ..Wishes::default() });
+            (made.def.ui_font, made.def.display_font, made.widgets)
+        });
+        let looks = mandara_config::looks::LOOKS.iter().map(|def| (def.ui_font, def.display_font, def.widgets()));
+        let mut plates = 0;
+        for (ui, display, widgets) in looks.chain(arts) {
+            let fonts = FontNames::new(ui, display, "Alexandria", "JetBrains Mono");
+            for w in widgets.iter().filter(|w| !matches!(w.kind, WidgetKind::Card(_))) {
+                let sides = |w: &DesktopWidget, text: &mut TextPainter| {
+                    let (l, t, r, b) = takes(&now, w, size, &fonts, &palette, text);
+                    (r - l, b - t)
+                };
+                let own = sides(w, &mut text);
+                for language in [DesignLanguage::Material, DesignLanguage::LiquidGlass] {
+                    let drawn = w.clone().in_language(language);
+                    let (width, height) = sides(&drawn, &mut text);
+                    assert!(width <= own.0 + ROUNDED && height <= own.1 + ROUNDED, "{} in {language:?}: {width}×{height}, {own:?} without", w.kind.id());
+                    plates += usize::from(drawn.kind.look().is_some_and(|look| look.lent));
+                }
+            }
+        }
+        assert!(plates > 40, "only {plates} stand on a lent plate");
+    }
 }

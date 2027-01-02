@@ -256,7 +256,7 @@ fn group_of(item: &Item) -> &'static str {
         },
         Item::Entry(e) => match e.run {
             Run::Slash { .. } => tk("Web & shortcuts"),
-            Run::Skill(_) => tk("Skills"),
+            Run::Skill { .. } => tk("Workflows"),
             Run::Command { .. } => tk("Actions & settings"),
         },
     }
@@ -933,8 +933,7 @@ impl LauncherView {
         let chips = grid && look.grid_categories && !self.categories.is_empty();
         let lead = super::launcher_answer::lead_h(&self.results).filter(|_| !grid);
         // An answer shows whole even when the card is set lower than that.
-        let below = (sh - place.card.y - crate::kit::tokens::LG).max(0.0);
-        let room = (place.card.h.max(lead.map_or(0.0, |h| h + card_pad() * 2.0 + hints_h).min(below)) - card_pad() * 2.0 - hints_h).max(row_h);
+        let room = (place.card.h.max(lead.map_or(0.0, |h| h + card_pad() * 2.0 + hints_h).min(place.room)) - card_pad() * 2.0 - hints_h).max(row_h);
         let inner_w = place.card.w - card_pad() * 2.0;
         let g = grid_geom(inner_w, look.grid_icon(), look.grid_columns);
         self.grid_cols = g.cols;
@@ -977,10 +976,11 @@ impl LauncherView {
         let b = self.highlight.step(dt);
         let c = self.list_scroll.step(dt);
         let d = self.reflow.step(dt);
+        let e = self.step_field(instant, dt);
         if self.closing && !opening {
             self.release(window, cx);
             window.remove_window();
-        } else if opening || a || b || c || d {
+        } else if opening || a || b || c || d || e {
             window.request_animation_frame();
         } else {
             self.clock.idle();
@@ -1000,8 +1000,8 @@ impl LauncherView {
         // A mode names what it searches; otherwise the prefix help every
         // look shares.
         let placeholder = match self.mode {
-            Some(mode) => SharedString::new_static(t(mode.placeholder())),
-            None => self.prefix_help(BAR_TEXT),
+            Some(mode) => super::launcher_hint::Placeholder::Text(mode.placeholder()),
+            None => super::launcher_hint::Placeholder::Starts(self.hint.starts(&self.ctx.providers, self.agent_enabled)),
         };
         let token = self.mode.map(|m| {
             div()

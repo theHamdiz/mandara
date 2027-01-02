@@ -159,7 +159,7 @@ mandara msg theme apps import ~/Themes/apps.toml # import new entries switched o
 mandara msg theme apps status               # last export and setup errors
 mandara msg plugins vet ./my-plugin          # the marketplace's compliance check: {"ok":true} or {"ok":false,"class":"broken|malicious|placeholder","reason":…}
 mandara msg plugins commands                 # the commands third-party plugins offer (their [[commands]])
-mandara msg plugins run moon-phase remind    # run one: bind it to a shortcut, a hook or a skill
+mandara msg plugins run moon-phase remind    # run one: bind it to a shortcut, a hook or a workflow
 mandara msg plugins launch moon-phase moon full   # what Enter on a plugin's launcher result does
 mandara msg config get /bar/height         # config set /bar/height 30, show, reload, export, import, reset
 mandara msg studio displays                 # open Studio on a page (docs/studio.md)
@@ -245,6 +245,8 @@ JSON save; a failed write can be retried without dropping the in-memory edits.
 
 ```bash
 mandara msg launcher pin firefox     # unpin|hide|unhide|rename|icon <app>; launcher usage list|reset; launcher emoji <words>
+mandara msg launcher workflow list   # your workflows with their keywords and steps (JSON)
+mandara msg launcher workflow run movie   # start one by its name or keyword; words after it fill {query}
 mandara msg launcher synonyms off    # on|off|toggle: Files, File manager and Folders find skwir; Music, Music player and Songs find Playhead ([launcher] app_synonyms)
 mandara msg universe search git      # GPUI Universe matches, each with the link that opens it
 mandara msg universe open GitComet   # open a project by name or by its https link

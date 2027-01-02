@@ -20,6 +20,8 @@ mod app_menu;
 mod beacon_keyboard;
 mod launcher_agent;
 mod launcher_answer;
+mod launcher_rank;
+pub mod launcher_flow;
 mod launcher_data;
 mod launcher_hint;
 mod launcher_looks;
@@ -265,7 +267,10 @@ enum Run {
         command: mandara_config::SlashCommand,
         query: String,
     },
-    Skill(mandara_config::Skill),
+    Skill {
+        skill: mandara_config::Skill,
+        query: String,
+    },
 }
 
 /// What activating a result does (see [`plan`]).
@@ -285,6 +290,8 @@ enum Effect {
     Commands(Vec<Vec<String>>),
     Url(String),
     Shell(String),
+    /// A workflow's steps, with the words typed for it.
+    Workflow(Box<mandara_config::Skill>, String),
     Fail(String),
 }
 
@@ -1116,9 +1123,9 @@ fn build_index_with(
                 tr(&sk.description)
             },
             bundled_icon(&sk.icon),
-            tk("Skill"),
-            &format!("skill routine {} {}", sk.name, sk.description),
-            Run::Skill(sk.clone()),
+            tk("Workflow"),
+            &format!("skill workflow routine {} {} {}", sk.keyword, sk.name, sk.description),
+            Run::Skill { skill: sk.clone(), query: String::new() },
         ));
     }
     out
@@ -1141,7 +1148,7 @@ fn usage_key(item: &Item) -> String {
         Item::Entry(e) => match &e.run {
             Run::Command { words, .. } => format!("cmd:{}", words.join(" ")),
             Run::Slash { command, .. } => format!("slash:{}", command.trigger),
-            Run::Skill(skill) => format!("skill:{}", skill.name),
+            Run::Skill { skill, .. } => format!("skill:{}", skill.name),
         },
         Item::Answer(_) | Item::System(_) => String::new(),
     }
@@ -1193,6 +1200,8 @@ struct SearchCtx {
     plugin_sources: Vec<String>,
     /// The machine, once it was asked for (`fetch`).
     system: Option<Arc<crate::desktop_info::Facts>>,
+    /// The clock's format and the day's exchange rates, for answers.
+    world: crate::answers::World,
     /// GPUI Universe catalog used by launcher search.
     universe: Arc<Vec<mandara_services::studio_feed::UniverseProject>>,
 }
@@ -1215,6 +1224,7 @@ impl SearchCtx {
             pinned: l.pinned.clone(),
             recent_count: l.usage.recent_count as usize,
             providers: l.providers.clone(),
+            world: crate::answers::World { h24: cfg.general.clock_24h, rates: None },
             ..Self::default()
         };
         if !crate::plugins::gpui_universe::on(&cfg.plugins) {
@@ -1470,11 +1480,6 @@ fn url_encode(s: &str) -> String {
     out
 }
 
-/// Single-quotes a word for `sh`.
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 /// Read-only commands whose reply is the point: run from the launcher, the
 /// reply is shown as a notification (so `prayer today` isn't a silent no-op).
 const OUTPUT_COMMANDS: &[&str] = &[
@@ -1717,19 +1722,7 @@ fn run_command(words: Vec<String>, gesture: bool, cx: &mut App) {
     let show = registry.resolve(&words).is_ok_and(|r| {
         OUTPUT_COMMANDS.contains(&r.spec.path) || words.last().is_some_and(|w| w == "status")
     });
-    // Run as from inside the shell even when `launcher run` came over IPC:
-    // nothing typed into the launcher is a held-modifier gesture.
-    let run = |cx: &mut App| {
-        crate::dismiss::with_origin(crate::dismiss::Origin::InProcess, cx, |cx| {
-            registry.execute(&words, cx)
-        })
-    };
-    let output = if gesture {
-        crate::plugins::external::as_gesture(|| run(cx))
-    } else {
-        run(cx)
-    };
-    match output {
+    match run_line(&words, gesture, cx) {
         Ok(mandara_plugins::Output::Pending(rx)) => {
             cx.spawn(async move |cx| {
                 let result = rx.recv().await;
@@ -1750,8 +1743,28 @@ fn run_command(words: Vec<String>, gesture: bool, cx: &mut App) {
     }
 }
 
+/// Runs a command line through the registry.
+fn run_line(words: &[String], gesture: bool, cx: &mut App) -> Result<mandara_plugins::Output, String> {
+    let registry = cx
+        .global::<mandara_plugins::PluginRegistry>()
+        .commands
+        .clone();
+    // Run as from inside the shell even when `launcher run` came over IPC:
+    // nothing typed into the launcher is a held-modifier gesture.
+    let run = |cx: &mut App| {
+        crate::dismiss::with_origin(crate::dismiss::Origin::InProcess, cx, |cx| {
+            registry.execute(words, cx)
+        })
+    };
+    if gesture {
+        crate::plugins::external::as_gesture(|| run(cx))
+    } else {
+        run(cx)
+    }
+}
+
 /// What a slash command does with `query` substituted for `{query}`
-/// (percent-encoded in URLs, one shell word in `exec:` lines).
+/// (percent-encoded in URLs, a variable in `exec:` lines).
 fn slash_effect(command: &mandara_config::SlashCommand, query: &str) -> Effect {
     let action = command.action.trim();
     if let Some(url) = action.strip_prefix("url:") {
@@ -1759,13 +1772,7 @@ fn slash_effect(command: &mandara_config::SlashCommand, query: &str) -> Effect {
     } else if let Some(cmd) = action.strip_prefix("mandara:") {
         Effect::Commands(vec![words(&cmd.replace("{query}", query))])
     } else if let Some(sh) = action.strip_prefix("exec:") {
-        // A template that already quotes the placeholder gets one quoting.
-        let line = sh
-            .trim()
-            .replace("'{query}'", "{query}")
-            .replace("\"{query}\"", "{query}")
-            .replace("{query}", &shell_quote(query));
-        Effect::Shell(line)
+        Effect::Shell(mandara_services::shell_line::filled(sh, &[("{query}", query)]))
     } else {
         Effect::Fail(tf(
             "slash command /{trigger}: unknown action {action} (use url:, mandara: or exec:)",
@@ -1801,6 +1808,7 @@ fn typed_args(query: &str, line: &[String]) -> Vec<String> {
 fn plan(item: &Item, query: &str) -> Effect {
     match item {
         Item::App(app) => Effect::App(app.clone()),
+        Item::Answer(a) if !a.ready => Effect::Prompt(query.to_string()),
         Item::Answer(a) => Effect::Copy(a.value.replace('\u{a0}', " ")),
         Item::System(Some(facts)) => Effect::Copy(launcher_answer::written(facts)),
         Item::System(None) => Effect::Prompt(query.to_string()),
@@ -1837,14 +1845,7 @@ fn plan(item: &Item, query: &str) -> Effect {
                     slash_effect(command, query.trim())
                 }
             }
-            Run::Skill(skill) => Effect::Commands(
-                skill
-                    .steps
-                    .iter()
-                    .map(|s| words(s))
-                    .filter(|w| !w.is_empty())
-                    .collect(),
-            ),
+            Run::Skill { skill, query } => launcher_flow::planned(skill, query),
         },
     }
 }
@@ -1908,6 +1909,7 @@ fn describe(effect: &Effect) -> String {
         ),
         Effect::Url(url) => format!("url: {url}"),
         Effect::Shell(line) => format!("exec: {line}"),
+        Effect::Workflow(skill, query) => launcher_flow::told(skill, query),
         Effect::Fail(err) => format!("error: {err}"),
     }
 }
@@ -2064,6 +2066,7 @@ fn execute(effect: Effect, force_launch: bool, gesture: bool, cx: &mut App) {
                 notify_failure(&line, err.to_string(), cx);
             }
         }
+        Effect::Workflow(skill, query) => launcher_flow::run(*skill, query, gesture, cx),
         Effect::Fail(err) => notify(t("Launcher").into(), err, cx),
     }
 }
@@ -2087,7 +2090,7 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
     if ctx.plugin_routed {
         ctx.plugin_hits.iter().cloned().map(Item::Hit).collect()
     } else if let Some(expr) = q.strip_prefix('=') {
-        crate::answers::answer(expr, true).map(Item::Answer).into_iter().collect()
+        crate::answers::answer_now(expr, true, &ctx.world).map(Item::Answer).into_iter().collect()
     } else if let Some((id, rest)) =
         routed.filter(|(id, _)| *id != "actions" && !q.starts_with('/'))
     {
@@ -2148,10 +2151,23 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
             Vec::new()
         };
         let names: Vec<String> = lines.iter().map(|i| item_names(i).0).collect();
+        let answer = crate::answers::answer_now(q, false, &ctx.world);
+        let system = answer.is_none() && crate::answers::wants_system(q);
+        // Beneath an answer, what merely shares some letters would distract.
+        let worst = if answer.is_some() || system { LOOSE - 1 } else { LOOSE };
+        let low = q.to_lowercase();
         let fuzzy = rank_with(fuzzy(pool, q), q, &ctx.usage)
             .into_iter()
-            .filter(|i| !names.contains(&item_names(i).0));
-        let mut found: Vec<Item> = lines.into_iter().chain(fuzzy).collect();
+            .filter(|i| !names.contains(&item_names(i).0) && tier(i, &low) <= worst);
+        let called = called_skills(q, index);
+        let called_names: Vec<String> = called.iter().map(usage_key).collect();
+        let mut found: Vec<Item> = called
+            .into_iter()
+            .chain(lines.into_iter().chain(fuzzy).filter(|i| called_names.is_empty() || !called_names.contains(&usage_key(i))))
+            .collect();
+        if worst == LOOSE {
+            launcher_rank::forgive(&mut found, apps, q, &ctx.usage);
+        }
         if let Some(open) = reddit_entry(q, index) {
             found.insert(0, open);
         }
@@ -2177,9 +2193,9 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
             );
         }
         // A question the launcher can answer itself is answered first.
-        if let Some(answer) = crate::answers::answer(q, false) {
+        if let Some(answer) = answer {
             found.insert(0, Item::Answer(answer));
-        } else if crate::answers::wants_system(q) {
+        } else if system {
             found.insert(0, Item::System(ctx.system.clone()));
         }
         // Last: search the web for it (the first `url:` slash command).
@@ -2256,37 +2272,45 @@ fn rank(found: Vec<Item>, q: &str) -> Vec<Item> {
 /// [`rank`], with frecency deciding within a tier (before fuzzy order).
 fn rank_with(mut found: Vec<Item>, q: &str, usage: &UsageSnapshot) -> Vec<Item> {
     let q = q.trim().to_lowercase();
+    let typed = launcher_rank::typed(&q);
     found.sort_by_cached_key(|i| {
-        let (name, line) = item_names(i);
-        let line = (!line.is_empty()).then_some(line);
-        let tier = if name == q
-            || line.as_deref() == Some(q.as_str())
-            || matches!(i, Item::App(a) if a.synonym_is(&q))
-        {
-            0
-        } else if name.starts_with(&q) || line.as_deref().is_some_and(|l| l.starts_with(&q)) {
-            1
-        } else if word_prefix(&name, &q)
-            || matches!(i, Item::Entry(e) if word_prefix(&e.keywords, &q))
-            || matches!(i, Item::App(a) if !a.synonyms.is_empty() && word_prefix(&a.synonyms, &q))
-        {
-            2
-        } else if all_words_prefix(i, &q) {
-            3
-        } else {
-            4
-        };
+        let key = usage_key(i);
         let kind = match i {
             Item::Entry(e) if e.badge == tk("Command") => 2,
             Item::Entry(e) if e.badge == tk("Studio") => 1,
             _ => 0,
         };
-        (tier, kind, std::cmp::Reverse(usage.frecency(&usage_key(i))))
+        let learned = if typed.is_empty() { 0 } else { usage.frecency(&launcher_rank::learned_key(&typed, &key)) };
+        (std::cmp::Reverse(learned), tier(i, &q), kind, std::cmp::Reverse(usage.frecency(&key)))
     });
     found
 }
 
-/// `/trigger words…`: slash commands and skills by trigger, then any
+/// How well `q` (lowercase) fits what an item is called; the lower the
+/// better. From [`LOOSE`] on, its letters are merely somewhere in it.
+fn tier(item: &Item, q: &str) -> u8 {
+    let (name, line) = item_names(item);
+    let line = (!line.is_empty()).then_some(line);
+    if name == q || line.as_deref() == Some(q) || matches!(item, Item::App(a) if a.synonym_is(q)) {
+        0
+    } else if name.starts_with(q) || line.as_deref().is_some_and(|l| l.starts_with(q)) {
+        1
+    } else if word_prefix(&name, q)
+        || matches!(item, Item::Entry(e) if word_prefix(&e.keywords, q))
+        || matches!(item, Item::App(a) if !a.synonyms.is_empty() && word_prefix(&a.synonyms, q))
+        || (line.is_none() && launcher_rank::initials(&name, q))
+    {
+        2
+    } else if all_words_prefix(item, q) {
+        3
+    } else {
+        LOOSE
+    }
+}
+
+const LOOSE: u8 = 4;
+
+/// `/trigger words…`: slash commands and workflows by trigger, then any
 /// documented command whose path the typed words start with (the rest
 /// become its arguments).
 fn slash_results(rest: &str, index: &[Item]) -> Vec<Item> {
@@ -2309,14 +2333,8 @@ fn slash_results(rest: &str, index: &[Item]) -> Vec<Item> {
                 };
                 out.push(Item::Entry(e));
             }
-            Run::Skill(skill)
-                if skill
-                    .name
-                    .to_lowercase()
-                    .replace(' ', "-")
-                    .starts_with(&first) =>
-            {
-                out.push(item.clone())
+            Run::Skill { skill, .. } if skill.called().starts_with(&first) => {
+                out.push(skill_entry(e, skill, if skill.called() == first { &tail } else { "" }))
             }
             _ => {}
         }
@@ -2332,6 +2350,38 @@ fn slash_results(rest: &str, index: &[Item]) -> Vec<Item> {
             }),
     );
     out
+}
+
+/// A workflow's entry with the words typed for it.
+fn skill_entry(entry: &Entry, skill: &mandara_config::Skill, words: &str) -> Item {
+    let mut entry = entry.clone();
+    if !words.is_empty() {
+        entry.label = format!("{} — “{words}”", tr(&skill.name));
+    }
+    entry.run = Run::Skill { skill: skill.clone(), query: words.to_string() };
+    Item::Entry(entry)
+}
+
+/// The workflows whose keyword `q` begins with, whole.
+fn called_skills(q: &str, index: &[Item]) -> Vec<Item> {
+    index
+        .iter()
+        .filter_map(|item| match item {
+            Item::Entry(e) => match &e.run {
+                Run::Skill { skill, .. } => skill.called_by(q).map(|words| skill_entry(e, skill, words)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// The keyword of the workflow `item` is a call of.
+fn called_keyword(item: &Item) -> Option<&str> {
+    match item {
+        Item::Entry(Entry { run: Run::Skill { skill, .. }, .. }) => Some(skill.keyword.as_str()).filter(|k| !k.is_empty()),
+        _ => None,
+    }
 }
 
 /// Whether a typed word is a valid value for an argument.
@@ -2533,6 +2583,11 @@ fn with_results(
         let deadline = cx.background_executor().timer(LAUNCHER_DATA_TIMEOUT);
         cx.background_executor().spawn(within(facts, deadline))
     });
+    let rates = crate::answers::wants_rates(query.trim_start_matches('=')).then(|| {
+        let rates = crate::desktop_feeds::day_rates(crate::answers::RATES_BASE, cx);
+        let deadline = cx.background_executor().timer(LAUNCHER_DATA_TIMEOUT);
+        cx.background_executor().spawn(within(rates, deadline))
+    });
     let mut requests = [
         usage,
         apps.as_ref().map(|request| request.ready()),
@@ -2560,7 +2615,7 @@ fn with_results(
     if let Some(universe) = universe {
         requests.push(universe);
     }
-    if requests.is_empty() && file_search.is_none() && system.is_none() {
+    if requests.is_empty() && file_search.is_none() && system.is_none() && rates.is_none() {
         ctx.universe = crate::universe_search::snapshot(cx);
         if universe_lease {
             crate::universe_search::release_command(cx);
@@ -2585,13 +2640,15 @@ fn with_results(
             {
                 ctx.more_files = Some(launcher_ext::MoreFiles::new(words, found, Vec::new()));
             }
-            let in_time = match system {
-                Some(system) => {
-                    ctx.system = system.await.map(Arc::new);
-                    ctx.system.is_some()
-                }
-                None => true,
-            };
+            let mut in_time = true;
+            if let Some(system) = system {
+                ctx.system = system.await.map(Arc::new);
+                in_time &= ctx.system.is_some();
+            }
+            if let Some(rates) = rates {
+                ctx.world.rates = rates.await;
+                in_time &= ctx.world.rates.is_some();
+            }
             let output = cx.update(|cx| {
                 let cancelled = || t("Cancelled").to_string();
                 if !in_time {
@@ -2778,6 +2835,8 @@ pub struct LauncherView {
     /// The search field's prefix help, shared by every look
     /// ([`launcher_hint`]).
     hint: launcher_hint::PrefixHelp,
+    /// The chip and the key caps in the search field, coming and going.
+    field: launcher_hint::FieldMotion,
     /// The chips under the search bar.
     chip_strip: crate::hstrip::HStrip,
     shell: Entity<ShellState>,
@@ -2804,7 +2863,7 @@ pub struct LauncherView {
     blink_task: Option<gpui::Task<()>>,
     catalog_key: CatalogRequest,
     wallpapers_key: String,
-    /// Actions, plugins, commands, settings, slash commands and skills.
+    /// Actions, plugins, commands, settings, slash commands and workflows.
     /// Actions, plugins, commands and the rest: made once the drawer is out,
     /// or for the first letter typed before that.
     index: Option<Vec<Item>>,
@@ -2826,6 +2885,8 @@ pub struct LauncherView {
     answers: bool,
     /// Reading the machine for `fetch`.
     system_task: Option<gpui::Task<()>>,
+    /// Getting the day's exchange rates.
+    rates_task: Option<gpui::Task<()>>,
     /// Waits for the engine the launcher was allowed to start.
     file_engine_start: Option<gpui::Task<()>>,
     /// Whether the search was already asked again after that engine started.
@@ -3206,6 +3267,7 @@ impl LauncherView {
             app_menu: None,
             app_menu_hold: false,
             hint: Default::default(),
+            field: Default::default(),
             chip_strip: Default::default(),
             shell,
             focus,
@@ -3230,6 +3292,7 @@ impl LauncherView {
             file_search: None,
             answers: false,
             system_task: None,
+            rates_task: None,
             file_engine_start: None,
             file_engine_retried: false,
             file_engine_started: false,
@@ -3330,18 +3393,20 @@ impl LauncherView {
         self.preedit_anchor = None;
         self.ime_bounds_dirty.set(true);
         self.blink_from = Instant::now();
+        let from = self.query_lead().map_or(0, |lead| lead.len);
         if crate::bidi::rtl() {
-            let mark = crate::bidi::typed_mark(&self.query).len();
-            let byte = self.query_layout.caret_index_at(at).unwrap_or_default().saturating_sub(mark);
+            let mark = crate::bidi::typed_mark(&self.query[from..]).len();
+            let byte = from + self.query_layout.caret_index_at(at).unwrap_or_default().saturating_sub(mark);
             self.caret = self.query[..crate::text_field::floor_boundary(&self.query, byte)].chars().count();
             return;
         }
         let Some(bounds) = self.text_bounds.get() else {
             return;
         };
+        let shown = gpui::SharedString::from(self.query[from..].to_owned());
         let font = gpui::font(fonts(cx).ui.clone());
         let run = gpui::TextRun {
-            len: self.query.len(),
+            len: shown.len(),
             font,
             color: gpui::black(),
             background_color: None,
@@ -3349,14 +3414,14 @@ impl LauncherView {
             strikethrough: None,
         };
         let line = window.text_system().shape_line(
-            self.query.clone().into(),
+            shown,
             px(self.field_px),
             &[run],
             None,
         );
-        let head = line.x_for_index(self.caret_byte());
+        let head = line.x_for_index(self.caret_byte().saturating_sub(from));
         let x = query_x((at.x - bounds.origin.x).into(), head.into(), line.width.into(), bounds.size.width.into());
-        let byte = line.closest_index_for_x(px(x));
+        let byte = from + line.closest_index_for_x(px(x));
         self.caret = self.query[..byte.min(self.query.len())].chars().count();
     }
 
@@ -3620,10 +3685,11 @@ impl LauncherView {
             Default::default()
         };
         let query = self.effective_query();
-        self.answers = crate::answers::wants_system(&query) || crate::answers::answer(&query, false).is_some();
+        self.answers = crate::answers::wants_system(&query) || crate::answers::answer_now(&query, false, &self.ctx.world).is_some();
         self.ready_index(&query, cx);
         self.ctx.ask_plugins(&query, cx);
         self.ask_system(&query, cx);
+        self.ask_rates(&query, cx);
         self.schedule_spilled_clipboard(&query, cx);
         self.schedule_file_search(&query, cx);
         let grid = self.grid_active();
@@ -3643,6 +3709,29 @@ impl LauncherView {
             self.reflow.snap_to(1.0);
         }
         self.keep_app_menu();
+    }
+
+    /// Gets the day's exchange rates the first time money is asked about.
+    fn ask_rates(&mut self, query: &str, cx: &mut Context<Self>) {
+        if self.ctx.world.rates.is_some() || self.rates_task.is_some() || !crate::answers::wants_rates(query.trim_start_matches('=')) {
+            return;
+        }
+        let rates = crate::desktop_feeds::day_rates(crate::answers::RATES_BASE, cx);
+        self.rates_task = Some(cx.spawn(async move |this, cx| {
+            let rates = rates.await;
+            this.update(cx, |this, cx| {
+                // Without an answer, the next question asks again.
+                if rates.is_err() {
+                    this.rates_task = None;
+                }
+                this.ctx.world.rates = Some(rates);
+                this.refilter_preserving_selection(cx);
+                if this.rates_task.is_none() {
+                    this.ctx.world.rates = None;
+                }
+            })
+            .ok();
+        }));
     }
 
     /// Reads the machine for `fetch`, each time it is asked for anew; the
@@ -3871,7 +3960,13 @@ impl LauncherView {
                 self.set_query(query, cx);
                 cx.notify();
             }
-            effect => self.launch(&usage_key(item), effect, force_launch, cx),
+            effect => {
+                let key = usage_key(item);
+                if launcher_looks::is_plain(&self.query, &self.ctx.providers) {
+                    launcher_rank::learn(&self.query, &key, &config(cx).read(cx).snapshot());
+                }
+                self.launch(&key, effect, force_launch, cx)
+            }
         }
     }
 
@@ -4294,9 +4389,12 @@ impl gpui::EntityInputHandler for LauncherView {
     ) -> Option<gpui::Bounds<gpui::Pixels>> {
         let range = crate::ime::range_utf16_to_utf8(&self.query, range_utf16);
         let bounds = self.text_bounds.get().unwrap_or(element_bounds);
+        let from = self.query_lead().map_or(0, |lead| lead.len);
+        let range = range.start.saturating_sub(from)..range.end.saturating_sub(from);
+        let shown = gpui::SharedString::from(self.query[from..].to_owned());
         if crate::bidi::rtl() {
             if !self.query.is_empty() && !self.select_all {
-                let mark = crate::bidi::typed_mark(&self.query).len();
+                let mark = crate::bidi::typed_mark(&shown).len();
                 let shifted = (mark + range.start)..(mark + range.end);
                 if let Some(rect) = self
                     .query_layout
@@ -4324,7 +4422,7 @@ impl gpui::EntityInputHandler for LauncherView {
         }
         let font = gpui::font(fonts(cx).ui.clone());
         let run = gpui::TextRun {
-            len: self.query.len(),
+            len: shown.len(),
             font,
             color: gpui::black(),
             background_color: None,
@@ -4332,12 +4430,12 @@ impl gpui::EntityInputHandler for LauncherView {
             strikethrough: None,
         };
         let line = window.text_system().shape_line(
-            self.query.clone().into(),
+            shown,
             px(self.field_px),
             &[run],
             None,
         );
-        let head = f32::from(line.x_for_index(self.caret_byte()));
+        let head = f32::from(line.x_for_index(self.caret_byte().saturating_sub(from)));
         let width = f32::from(line.width);
         let field = f32::from(bounds.size.width);
         let start_x = query_screen_x(f32::from(line.x_for_index(range.start)), head, width, field);
@@ -4358,8 +4456,9 @@ impl gpui::EntityInputHandler for LauncherView {
         if !crate::bidi::rtl() || self.query.is_empty() || self.select_all {
             return None;
         }
-        let mark = crate::bidi::typed_mark(&self.query).len();
-        let byte = self.query_layout.caret_index_at(point)?.saturating_sub(mark);
+        let from = self.query_lead().map_or(0, |lead| lead.len);
+        let mark = crate::bidi::typed_mark(&self.query[from..]).len();
+        let byte = from + self.query_layout.caret_index_at(point)?.saturating_sub(mark);
         Some(crate::ime::utf8_to_utf16(&self.query, byte))
     }
 
@@ -4651,15 +4750,6 @@ impl LauncherView {
         self.with_pin_drag(el, item, lead_px, palette, cx).into_any_element()
     }
 
-    /// The prefix help every look's search field shows while empty, for
-    /// the field's width last frame at `font_px` ([`launcher_hint`],
-    /// composed only when its settings or the language change).
-    fn prefix_help(&mut self, font_px: f32) -> gpui::SharedString {
-        let width = self.text_bounds.get().map(|b| f32::from(b.size.width));
-        self.hint
-            .get(&self.ctx.providers, self.agent_enabled, width, font_px)
-    }
-
     /// The query text with its blinking caret (solid for half a second
     /// after each edit), the selection, or `placeholder` while empty;
     /// `size` px type. Records where the text lies (click-to-place-caret) and
@@ -4667,7 +4757,7 @@ impl LauncherView {
     fn query_field(
         &self,
         size: f32,
-        placeholder: gpui::SharedString,
+        placeholder: launcher_hint::Placeholder,
         palette: &MandaraPalette,
         focused: bool,
         cx: &Context<Self>,
@@ -4717,14 +4807,32 @@ impl LauncherView {
         let marked = focused
             .then(|| crate::ime::clamp_marked_range(&self.query, self.marked_range.clone()))
             .flatten();
-        if self.query.is_empty() {
+        // A prefix stands in front as a chip, the field shows what follows it.
+        // (The caret goes before the chip when it stands before the prefix.)
+        let from = self.field.from();
+        let before = self.caret_byte() < from;
+        let shown = &self.query[from..];
+        let at = self.caret_byte().saturating_sub(from);
+        let caret_on = caret_on && !before;
+        let (caret, before) = match before {
+            true => (div(), Some(caret)),
+            false => (caret, None),
+        };
+        let leaving = (!self.query.is_empty()).then(|| self.leaving_caps(&placeholder, size, palette, cx)).flatten();
+        let field = field.children(leaving);
+        let field = if self.query.is_empty() {
             field.child(caret).child(
-                div()
-                    .pad_start(px(CARET_W_PX))
-                    .truncate()
-                    .text_color(crate::glass::hint(palette, 0.7).hsla())
-                    .child(result_line(placeholder.to_string())),
+                match placeholder {
+                    launcher_hint::Placeholder::Starts(starts) => self.starts_placeholder(&starts, size, palette, cx),
+                    launcher_hint::Placeholder::Text(text) => div()
+                        .pad_start(px(CARET_W_PX))
+                        .truncate()
+                        .text_color(crate::glass::hint(palette, 0.7).hsla())
+                        .child(result_line(t(text).to_string())),
+                },
             )
+        } else if shown.is_empty() {
+            field.child(caret)
         } else if self.select_all {
             field.child(
                 div()
@@ -4733,21 +4841,22 @@ impl LauncherView {
                     .bg(palette.primary.with_alpha(0.28).hsla())
                     .text_color(palette.on_surface.hsla())
                     .child(if crate::bidi::rtl() {
-                        crate::bidi::paragraph(format!("{}{}", crate::bidi::typed_mark(&self.query), self.query))
+                        crate::bidi::paragraph(format!("{}{shown}", crate::bidi::typed_mark(shown)))
                     } else {
-                        self.query.clone().into_any_element()
+                        shown.to_owned().into_any_element()
                     }),
             )
         } else if crate::bidi::rtl() {
             // One line, so Arabic letters stay joined around the caret,
             // which is drawn over it.
-            let mark = crate::bidi::typed_mark(&self.query);
-            let (layout, at) = (self.query_layout.clone(), mark.len() + self.caret_byte());
-            let marked_d = marked.map(|r| (mark.len() + r.start)..(mark.len() + r.end));
+            let mark = crate::bidi::typed_mark(shown);
+            let (layout, at) = (self.query_layout.clone(), mark.len() + at);
+            let inside = |r: std::ops::Range<usize>| (mark.len() + r.start.saturating_sub(from))..(mark.len() + r.end.saturating_sub(from));
+            let marked_d = marked.map(inside);
             let preedit_sel_d = focused
                 .then(|| self.preedit_selection())
                 .flatten()
-                .map(|r| (mark.len() + r.start)..(mark.len() + r.end));
+                .map(inside);
             let (color, height) = (palette.primary.hsla(), px(size + CARET_GROW_PX));
             let (preedit_bg, preedit_sel_bg, preedit_underline) = (
                 palette.primary.with_alpha(crate::ime::PREEDIT_BG_ALPHA).hsla(),
@@ -4766,15 +4875,15 @@ impl LauncherView {
                 .pad_start(px(CARET_W_PX))
                 .text_color(palette.on_surface.hsla())
                 // Longer than the field: the half with the caret shows.
-                .when(self.caret_byte() * 2 > self.query.len(), |el| el.justify_end())
-                .child(
+                .when(self.caret_byte().saturating_sub(from) * 2 > shown.len(), |el| el.justify_end())
+                // Shorter: it starts where the interface does, in any script.
+                .child(div().flex_none().min_w_full().row().child(
                     div()
                         .relative()
                         .flex_none()
-                        .min_w_full()
                         .whitespace_nowrap()
                         .child(crate::bidi::editable_paragraph(
-                            format!("{mark}{}", self.query),
+                            format!("{mark}{shown}"),
                             &self.query_layout,
                         ))
                         .child(
@@ -4816,7 +4925,7 @@ impl LauncherView {
                             .absolute()
                             .inset_0(),
                         ),
-                )
+                ))
         } else {
             // Longer than the field: each side of the caret gives way at
             // its far end, so the caret stays in view even during long preedit.
@@ -4829,7 +4938,7 @@ impl LauncherView {
                     .child(div().flex_none().child(text.to_string()))
             };
             if let Some(marked) = marked {
-                let caret_byte = self.caret_byte();
+                let caret_byte = self.caret_byte().max(from);
                 let preedit_sel = self.preedit_selection();
                 let preedit_bg = palette
                     .primary
@@ -4877,22 +4986,23 @@ impl LauncherView {
                 };
                 field
                     .text_color(palette.on_surface.hsla())
-                    .when(caret_byte > 0, |el| {
-                        el.child(span_side(0..caret_byte).justify_end())
+                    .when(caret_byte > from, |el| {
+                        el.child(span_side(from..caret_byte).justify_end())
                     })
                     .child(caret)
                     .when(caret_byte < self.query.len(), |el| {
                         el.child(span_side(caret_byte..self.query.len()))
                     })
             } else {
-                let (head, tail) = self.query.split_at(self.caret_byte());
+                let (head, tail) = shown.split_at(at);
                 field
                     .text_color(palette.on_surface.hsla())
                     .when(!head.is_empty(), |el| el.child(side(head).justify_end()))
                     .child(caret)
                     .when(!tail.is_empty(), |el| el.child(side(tail)))
             }
-        }
+        };
+        self.with_lead(field, before, size, palette)
     }
 
     /// A colour icon file decoded at the size it is drawn and recorded in
@@ -5304,10 +5414,11 @@ impl Render for LauncherView {
         let b = self.highlight.step(dt);
         let c = self.list_scroll.step(dt);
         let d = self.reflow.step(dt);
+        let e = self.step_field(instant, dt);
         if self.closing && !opening {
             self.release(window, cx);
             window.remove_window();
-        } else if a || opening || b || c || d {
+        } else if a || opening || b || c || d || e {
             window.request_animation_frame();
         } else {
             self.clock.idle();
@@ -5429,8 +5540,8 @@ impl Render for LauncherView {
             .then(|| self.classic_hints(grid, chips, &palette));
         self.field_px = text::body() + 1.0;
         let hint = match starts {
-            true => gpui::SharedString::new_static(t(launcher_material::PLACEHOLDER)),
-            false => self.prefix_help(text::body() + 1.0),
+            true => launcher_hint::Placeholder::Text(launcher_hint::PLACEHOLDER),
+            false => launcher_hint::Placeholder::Starts(self.hint.starts(&self.ctx.providers, self.agent_enabled)),
         };
         // The search field in the input design picked under Themes →
         // Components (always focused while the launcher is open).
@@ -6851,15 +6962,7 @@ mod tests {
         };
         assert_eq!(
             exec("exec:notify-send {query}", "it's $HOME"),
-            r"exec: notify-send 'it'\''s $HOME'"
-        );
-        assert_eq!(
-            exec("exec:notify-send '{query}'", "a b"),
-            "exec: notify-send 'a b'"
-        );
-        assert_eq!(
-            exec("exec:notify-send \"{query}\"", "a b"),
-            "exec: notify-send 'a b'"
+            r#"exec: mandara_query='it'\''s $HOME'; notify-send "${mandara_query}""#
         );
         assert!(exec("ftp:x", "q").starts_with("error:"));
         // Skills run their steps in order.
@@ -7049,18 +7152,11 @@ mod tests {
             ..SearchCtx::default()
         };
         let (mut hint, mut agent) = (launcher_hint::PrefixHelp::default(), launcher.agent.enabled);
-        // A narrow and a roomy field.
-        let shown = |hint: &mut launcher_hint::PrefixHelp, ctx: &SearchCtx, agent: bool| {
-            [Some(400.0), Some(4000.0)]
-                .map(|w| hint.get(&ctx.providers, agent, w, 14.0).to_string())
-        };
-        let before = shown(&mut hint, &ctx, agent);
-        assert!(
-            before.iter().all(|h| !h.contains("“!”")),
-            "the agent is off by default: {before:?}"
-        );
+        let on = |hint: &mut launcher_hint::PrefixHelp, ctx: &SearchCtx, agent: bool| hint.starts(&ctx.providers, agent).iter().any(|s| s.prefix == "!");
+        assert!(!on(&mut hint, &ctx, agent), "the agent is off by default");
 
-        // An unrelated edit: the cached text stays.
+        let kept = hint.starts(&ctx.providers, agent);
+        // An unrelated edit: nothing is gathered again.
         launcher.max_results += 1;
         assert!(!follow_prefix_settings(
             &mut ctx,
@@ -7069,13 +7165,9 @@ mod tests {
             &launcher,
             |_, id| panic!("gathered {id}")
         ));
-        let cached = hint.get(&ctx.providers, agent, Some(400.0), 14.0);
-        assert!(std::ptr::eq(
-            cached.as_ref(),
-            hint.get(&ctx.providers, agent, Some(400.0), 14.0).as_ref()
-        ));
+        assert!(std::rc::Rc::ptr_eq(&kept, &hint.starts(&ctx.providers, agent)));
 
-        // The agent switched on: every form gains its `!`.
+        // The agent switched on: its `!` joins them.
         launcher.agent.enabled = true;
         assert!(
             !follow_prefix_settings(&mut ctx, &mut hint, &mut agent, &launcher, |_, id| panic!(
@@ -7083,12 +7175,7 @@ mod tests {
             )),
             "not a provider change"
         );
-        assert!(
-            shown(&mut hint, &ctx, agent)
-                .iter()
-                .all(|h| h.contains("“!”"))
-        );
-
+        assert!(on(&mut hint, &ctx, agent));
         // A provider switched off and another's prefix changed.
         launcher.providers.emoji.enabled = false;
         launcher.providers.windows.prefix = "w:".into();
@@ -7099,21 +7186,14 @@ mod tests {
             &launcher,
             |_, _| {}
         ));
-        for h in shown(&mut hint, &ctx, agent) {
-            assert!(
-                !h.contains("“:”") && h.contains("“w:”") && h.contains("“!”"),
-                "{h:?}"
-            );
-        }
+        let listed: Vec<_> = hint.starts(&ctx.providers, agent).iter().map(|s| s.prefix.to_string()).collect();
+        let has = |prefix: &str| listed.iter().any(|p| p == prefix);
+        assert!(!has(":") && has("w:") && has("!"), "{listed:?}");
 
         // And the agent off again.
         launcher.agent.enabled = false;
         follow_prefix_settings(&mut ctx, &mut hint, &mut agent, &launcher, |_, _| {});
-        assert!(
-            shown(&mut hint, &ctx, agent)
-                .iter()
-                .all(|h| !h.contains("“!”"))
-        );
+        assert!(!on(&mut hint, &ctx, agent));
     }
 
     #[test]
@@ -7385,6 +7465,7 @@ mod tests {
                 app_menu: None,
                 app_menu_hold: false,
                 hint: Default::default(),
+            field: Default::default(),
                 chip_strip: Default::default(),
                 shell,
                 focus: cx.focus_handle(),
@@ -7410,6 +7491,7 @@ mod tests {
                 file_search: None,
             answers: false,
             system_task: None,
+            rates_task: None,
                 file_engine_start: None,
                 file_engine_retried: false,
                 file_engine_started: false,

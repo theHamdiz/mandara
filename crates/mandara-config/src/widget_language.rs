@@ -9,6 +9,8 @@ use crate::desktop_widgets::{Chrome, ClockFace, DesktopWidget, Effect, HandStyle
 /// The plate of a widget that had none: its corners and padding, reference px.
 const RADIUS: f32 = 28.0;
 const PADDING: f32 = 20.0;
+/// Of a small widget's shorter side, its padding takes no more than this.
+const PADDING_SHARE: f32 = 0.14;
 
 /// Which of a design language's containers a widget stands on.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -76,8 +78,10 @@ impl Look {
     /// On the language's own plate: no second shadow, glow or line, and words
     /// in colours that read on it.
     fn on_plate(&mut self, plate: Plate) {
-        if self.plate == Plate::None {
-            (self.plate_radius, self.plate_padding) = (RADIUS, PADDING);
+        // (An outline is a frame already, with room of its own.)
+        if self.plate == Plate::None && self.outline_width <= 0.0 {
+            (self.plate_radius, self.plate_padding, self.plate_shape) = (RADIUS, PADDING, PlateShape::Rect);
+            self.lent = true;
         }
         if plate == Plate::Solid && self.plate_shape == PlateShape::Rect {
             self.plate_radius = RADIUS;
@@ -89,6 +93,20 @@ impl Look {
                 *tone = Tone::Auto;
             }
         }
+    }
+}
+
+impl Look {
+    /// How a widget wears a lent plate without growing: the size of what it
+    /// shows, of its own, and the look its plate has around that. `content`
+    /// is what it shows at full size, reference px. `None`: nothing to fit.
+    pub fn worn(&self, content: (f32, f32)) -> Option<(f32, Self)> {
+        let side = content.0.min(content.1);
+        if !self.lent || side <= 0.0 {
+            return None;
+        }
+        let padding = PADDING.min(side * PADDING_SHARE);
+        Some((side / (side + 2.0 * padding), Self { plate_padding: padding, plate_radius: RADIUS * padding / PADDING, ..self.clone() }))
     }
 }
 
@@ -141,6 +159,21 @@ mod tests {
         assert_eq!(free.clone().in_language(DesignLanguage::LiquidGlass), free);
         let clock = |face| widget(WidgetKind::Clock(ClockWidget { face, ..ClockWidget::default() })).in_language(DesignLanguage::LiquidGlass);
         assert_eq!((look(&clock(ClockFace::Minimal)).plate, look(&clock(ClockFace::Shape)).plate), (Plate::Glass, Plate::None));
+    }
+
+    #[test]
+    fn a_lent_plate_takes_no_more_room_than_the_widget() {
+        let weather = widget(WidgetKind::Weather(WeatherWidget::default())).in_language(DesignLanguage::Material);
+        for (w, h) in [(300.0, 40.0), (240.0, 250.0), (900.0, 500.0), (60.0, 400.0)] {
+            let (scale, worn) = look(&weather).worn((w, h)).unwrap();
+            let around = 2.0 * worn.plate_padding;
+            assert!((w + around) * scale <= w + 0.01 && (h + around) * scale <= h + 0.01 && scale > 0.75, "{w}×{h}: {scale}");
+        }
+        // One of its own is as large as it was made.
+        let own = widget(WidgetKind::Weather(WeatherWidget { look: Look { plate: Plate::Glass, ..Look::default() }, ..WeatherWidget::default() }));
+        for drawn in [own.clone().in_language(DesignLanguage::Material), own, widget(WidgetKind::Weather(WeatherWidget::default()))] {
+            assert_eq!(look(&drawn).worn((300.0, 200.0)), None);
+        }
     }
 
     #[test]

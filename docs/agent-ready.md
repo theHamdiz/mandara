@@ -16,7 +16,8 @@ mandara msg --json plugins list              # every plugin, enabled or not, and
 mandara studio plugins --plugin weather --settings   # open Studio exactly where a setting lives
 ```
 
-Launcher skills chain commands into named routines, hooks run commands on
+Launcher workflows chain commands, programs and web addresses behind one
+keyword (`mandara msg launcher workflow run <name> [words…]`), hooks run commands on
 desktop events, and installs and setup have dry runs
 (`mandara install --dry-run`, `mandara setup --check`). See the
 [command tour](commands.md) and, for contributors and coding agents,
@@ -35,8 +36,9 @@ Mandara is a platform as much as a shell:
 - **Show progress.** A long build, a backup or an AI agent can put a live
   progress ring in the bar (`mandara msg progress set build 40%`) and
   finish with a notification (`progress done build`).
-- **Name routines.** Launcher *skills* chain commands into one named step,
-  and slash commands (`/g`, `/yt`, `/todo`, your own) turn the launcher into
+- **Build workflows.** Launcher [workflows](dock-and-launcher.md#launcher-workflows)
+  chain commands, programs and addresses, and hand each step what the one
+  before it answered. Slash commands (`/g`, `/yt`, `/todo`, your own) turn the launcher into
   a command line.
 - **Theme everything, if you want.** One palette drives the shell and, for each app you switch on, your terminal,
   editors, GTK and Qt apps, browsers and compositor borders.

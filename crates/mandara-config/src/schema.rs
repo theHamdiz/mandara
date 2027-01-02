@@ -2471,12 +2471,14 @@ impl Default for LauncherConfig {
             skills: vec![
                 Skill {
                     name: mandara_i18n::tk("Focus").into(),
+                    keyword: String::new(),
                     description: mandara_i18n::tk("Do not disturb on and a Pomodoro started").into(),
                     steps: vec!["notifications dnd on".into(), "pomodoro start".into()],
                     icon: "timer".into(),
                 },
                 Skill {
                     name: mandara_i18n::tk("Wind down").into(),
+                    keyword: String::new(),
                     description: mandara_i18n::tk("Do not disturb off, timer reset, dark appearance").into(),
                     steps: vec![
                         "notifications dnd off".into(),
@@ -2515,13 +2517,18 @@ pub struct SlashCommand {
     pub icon: String,
 }
 
-/// A launcher skill: a named routine of Mandara commands run in order.
+/// A launcher skill, or workflow: steps run in order, called by name or by
+/// keyword.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Skill {
     pub name: String,
+    /// Typed first in the launcher, it calls the workflow with the words
+    /// after it (`{query}`). Empty: found by name only.
+    pub keyword: String,
     pub description: String,
-    /// Each a `mandara msg` command line, e.g. `theme mode dark`.
+    /// Each a `mandara msg` command line (`theme mode dark`), or another
+    /// kind of step by its prefix ([`crate::routine::StepKind`]).
     pub steps: Vec<String>,
     pub icon: String,
 }

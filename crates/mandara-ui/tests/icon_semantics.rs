@@ -42,7 +42,7 @@ fn sparkle_icons_only_represent_ai() {
                 | "crates/mandara-ui/src/plugins/local_ai/chat.rs"
                 | "crates/mandara-ui/src/plugins/local_ai/chat/view.rs" => true,
                 "crates/mandara-ui/src/desktop_plugins.rs" => line.contains("WidgetKind::AiUsage"),
-                "crates/mandara-ui/src/overlays/launcher_material.rs" => line.contains("tk(\"AI Shell Agent\")"),
+                "crates/mandara-ui/src/overlays/launcher_material.rs" | "crates/mandara-ui/src/overlays/launcher_hint.rs" => line.contains("tk(\"AI Shell Agent\")"),
                 // The AI usage widget's empty state.
                 "crates/mandara-ui/src/backdrop/widgets/feeds.rs" => line.contains("tk(\"AI usage\")"),
                 "crates/mandara-studio/src/app/store_page.rs" => {
