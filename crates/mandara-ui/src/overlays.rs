@@ -2003,6 +2003,12 @@ fn open_app(app: &DesktopApp, force_launch: bool, cx: &mut App) -> Result<(), St
     apps::launch_with(app, None, &options)
 }
 
+/// Starts a shell line and leaves it running.
+fn start_shell(line: &str) -> Result<(), String> {
+    use std::os::unix::process::CommandExt as _;
+    mandara_services::reaper::spawn(std::process::Command::new("sh").arg("-c").arg(line).stdin(std::process::Stdio::null()).process_group(0)).map(drop).map_err(|e| e.to_string())
+}
+
 /// Carries out an effect (after the launcher started closing).
 /// `force_launch`: Shift/Ctrl+Enter — always start another instance even when
 /// `running_apps = "focus"`. Desktop actions always launch. `gesture`: the
@@ -2064,15 +2070,8 @@ fn execute(effect: Effect, force_launch: bool, gesture: bool, cx: &mut App) {
             });
         }
         Effect::Shell(line) => {
-            use std::os::unix::process::CommandExt as _;
-            if let Err(err) = mandara_services::reaper::spawn(
-                std::process::Command::new("sh")
-                    .arg("-c")
-                    .arg(&line)
-                    .stdin(std::process::Stdio::null())
-                    .process_group(0),
-            ) {
-                notify_failure(&line, err.to_string(), cx);
+            if let Err(err) = start_shell(&line) {
+                notify_failure(&line, err, cx);
             }
         }
         Effect::Workflow(skill, query) => launcher_flow::run(*skill, query, gesture, cx),
