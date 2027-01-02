@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.90.0 — 2027-01-02
+
 Material 3 is calmer and more compact, its main menu has a proper rail, and
 Liquid glass is easier to read.
 
