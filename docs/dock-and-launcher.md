@@ -235,7 +235,7 @@ good start: add one there and it is yours. Each step is one of these:
 
 | Step | What it does | Example |
 | --- | --- | --- |
-| Mandara command | what `mandara msg` can do, except starting another workflow | `theme mode dark` |
+| Mandara command | what `mandara msg` can do, except `launcher workflow run`, and except `launcher run` and `hooks run` next to steps of another kind (they could start it again) | `theme mode dark` |
 | Open | an app by its name or id, a file or a folder | `~/Documents` |
 | Web address | opens it in your browser | `https://en.wikipedia.org/w/index.php?search={query}` |
 | Read output | runs a shell line, waits for it (a minute at most) and keeps what it prints | `date +%A` |

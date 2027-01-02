@@ -163,9 +163,10 @@ mod tests {
         assert!(wants_rates(" = 25 usd to egp") && wants_rates("=€5"));
         let long = format!("{}1 usd to eur", "1+".repeat(200));
         assert!(!wants_rates(&long) && answer("1", None).is_none());
-        let most = format!("{} usd to jpy", "9".repeat(130));
-        assert!(value(&most).is_none_or(|v| !v.contains("inf")));
-        assert!(value(&format!("{}*{} usd to jpy", "9".repeat(70), "9".repeat(70))).is_none_or(|v| !v.contains("inf")));
+        let much = "1e308";
+        assert!(value(&format!("{much} usd to egp")).is_none(), "more than a number can hold");
+        let less = answer(&format!("{much} usd to eur"), Some(&rates())).unwrap();
+        assert!(!less.value.contains("inf") && !less.also.iter().any(|also| also.contains("inf")));
     }
 
     #[test]

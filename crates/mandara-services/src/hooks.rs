@@ -41,7 +41,9 @@ const LOG_MAX_BYTES: u64 = 512 * 1024;
 const MANDARA_PREFIX: &str = "mandara:";
 const SKILL_PREFIX: &str = "skill:";
 /// Environment variable prefix of event data.
-const ENV_PREFIX: &str = "MANDARA_";
+pub const ENV_PREFIX: &str = "MANDARA_";
+/// What happened, in the environment of a hook.
+pub const EVENT_VAR: &str = "MANDARA_EVENT";
 
 /// What a hook command does.
 #[derive(Clone, Debug, PartialEq, Eq)]

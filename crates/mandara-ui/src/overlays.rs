@@ -5437,11 +5437,11 @@ impl Render for LauncherView {
                 ));
                 self.highlight.set_target(top);
             }
-            self.lead_end = lay.lead_end(list_h);
         } else if !grid {
             self.highlight
                 .set_target(self.selected.saturating_sub(first_visible) as f32 * cell_h);
         }
+        self.lead_end = if grouped { lay.lead_end(list_h) } else { 0.0 };
         let dt = self.clock.tick(Instant::now());
         let a = crate::shell::step_spring(&mut self.rest, custom, dt);
         let opening = crate::shell::step_spring(&mut self.open, custom, dt);

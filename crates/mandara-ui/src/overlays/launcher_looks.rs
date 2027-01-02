@@ -978,8 +978,8 @@ impl LauncherView {
             let target = follow(self.list_scroll.target(), top, lay.item_h(self.selected, row_h), above, list_h, lay.total);
             self.list_scroll.set_target(target);
             self.highlight.set_target(top);
-            self.lead_end = lay.lead_end(list_h);
         }
+        self.lead_end = if grid { 0.0 } else { lay.lead_end(list_h) };
         let dt = self.clock.tick(std::time::Instant::now());
         let opening = crate::shell::step_spring(&mut self.open, custom, dt);
         let a = self.card_h.step(dt);
