@@ -284,6 +284,7 @@ pub fn register(r: &mut PluginRegistry) {
         let p = panel_cx.clone();
         let size_cell = Rc::new(Cell::new(size(px(panel_w_px()), px(panel_base_h_px()))));
         let cell = size_cell.clone();
+        let displays = crate::hstrip::HStrip::new();
         let panel = domain_view_observing(
             Domains::NONE,
             None,
@@ -333,7 +334,7 @@ pub fn register(r: &mut PluginRegistry) {
                     ) }))
                     .child(reveal(&p, 1, modes))
                     .child(reveal(&p, 2, opts));
-                let (blocks, h) = record::section(&p, 3, palette, cx);
+                let (blocks, h) = record::section(&p, 3, &displays, palette, cx);
                 height += h;
                 col = col.children(blocks);
                 if let Some((recent, h)) = record::recent(&p, 6, palette, cx) {

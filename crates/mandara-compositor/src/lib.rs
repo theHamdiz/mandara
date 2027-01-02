@@ -325,6 +325,35 @@ pub fn begin_interactive_move() -> bool {
     }
 }
 
+/// What a window of ours can have done to itself from its title bar.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum OwnWindow {
+    ToggleMaximized,
+    Minimize,
+}
+
+impl OwnWindow {
+    /// Whether the compositor is asked over IPC: MangoWM ignores the standard
+    /// requests, and says so, but does both when it is told to itself.
+    pub fn over_ipc() -> bool {
+        detected() == Some(CompositorKind::MangoWM)
+    }
+
+    /// Has it done to the window of `app_id`, which has the focus when its
+    /// title bar was just clicked; to no other. Returns whether it was.
+    pub fn request(self, app_id: &str) -> bool {
+        Self::over_ipc() && mango::MangoDriver::from_env().is_some_and(|mango| self.ask(&mango, app_id))
+    }
+
+    fn ask(self, mango: &mango::MangoDriver, app_id: &str) -> bool {
+        let func = match self {
+            Self::ToggleMaximized => "togglemaximizescreen",
+            Self::Minimize => "minimized",
+        };
+        matches!(mango.get_active_client(), Ok(Some(client)) if client.app_id == app_id) && mango.dispatch(func, &[]).is_ok()
+    }
+}
+
 /// Connects to the running compositor's native IPC.
 pub fn connect() -> Option<Arc<dyn CompositorBackend>> {
     match detected()? {

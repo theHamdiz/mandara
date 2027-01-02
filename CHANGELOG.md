@@ -34,6 +34,9 @@ Liquid glass is easier to read.
 - **Text on Liquid glass stays readable** in the launcher, its search field, the
   menus, the dock, the window switcher, the power menu and the shelf, over any
   wallpaper and above all in the light theme.
+- **Studio's window buttons match in Material 3**, with crisp outlines instead of
+  a solid block, and a maximized Studio shows a restore button in every style. On
+  MangoWM, minimize and maximize now work instead of being grayed out.
 - **Rows in the shelf's list are as wide as the list** again.
 
 ## 0.89.0 — 2027-01-01

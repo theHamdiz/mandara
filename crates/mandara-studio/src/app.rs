@@ -3150,7 +3150,8 @@ impl Render for StudioView {
                 studio_frame.as_ref(),
                 &p,
                 fonts.studio.clone(),
-                window.window_controls(),
+                studio_frame::capabilities(window),
+                window.is_maximized(),
             )
         });
         // `MANDARA_STUDIO_SCROLL=<px>` opens the page scrolled down, once

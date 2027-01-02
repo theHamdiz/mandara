@@ -4,7 +4,7 @@ mod glass;
 mod titlebar;
 use glass::{Fills, Glass};
 use titlebar::header_fill;
-pub(super) use titlebar::{title_surface, titlebar};
+pub(super) use titlebar::{capabilities, title_surface, titlebar};
 
 use gpui::{AnyElement, Div, IntoElement as _, ParentElement, Styled, canvas, div, prelude::FluentBuilder as _, px};
 use mandara_config::{

@@ -186,7 +186,7 @@ pub fn rows(item: &Item, options: bool, facts: &Facts) -> Vec<Row> {
             return out;
         }
         Kind::Minimized(id) => {
-            out.push(row(t("Restore"), "maximize", MenuAction::Restore(id)));
+            out.push(row(t("Restore"), "window-restore", MenuAction::Restore(id)));
             out.push(row(t("Close"), "close", MenuAction::Quit).danger());
             return out;
         }

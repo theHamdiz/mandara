@@ -682,6 +682,37 @@ mod tests {
     }
 
     #[test]
+    fn a_title_bar_acts_on_its_own_window_alone() {
+        use std::os::unix::net::UnixListener;
+        let dir = std::env::temp_dir().join(format!("mandara-mango-own-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let sock = dir.join("mango.sock");
+        let _ = std::fs::remove_file(&sock);
+        let listener = UnixListener::bind(&sock).unwrap();
+        let (tell, asked) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let mut line = String::new();
+                BufReader::new(conn.try_clone().unwrap()).read_line(&mut line).unwrap();
+                let reply = match line.trim().strip_prefix("dispatch ") {
+                    Some(func) => {
+                        tell.send(func.to_string()).unwrap();
+                        "{\"success\":true}\n"
+                    }
+                    None => "{\"id\":1,\"appid\":\"ours\",\"is_focused\":true}\n",
+                };
+                let _ = conn.write_all(reply.as_bytes());
+            }
+        });
+        let mango = MangoDriver::with_socket(&sock);
+        use crate::OwnWindow::{Minimize, ToggleMaximized};
+        assert!(!Minimize.ask(&mango, "another's"));
+        assert!(ToggleMaximized.ask(&mango, "ours") && Minimize.ask(&mango, "ours"));
+        assert_eq!(asked.try_iter().collect::<Vec<_>>(), ["togglemaximizescreen", "minimized"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn live_socket_if_available() {
         // Exercised only inside a running MangoWM session.
         if let Some(driver) = MangoDriver::from_env() {
