@@ -97,11 +97,17 @@ fn put(list: &mut DesktopWidgetsConfig, look: &str, widgets: Vec<DesktopWidget>)
 /// the same id starts in the gallery. What was set aside for it goes to your
 /// ordinary desktop, and what it had set aside is back.
 pub fn forget(c: &mut ShellConfig, id: &str) {
-    let list = &mut c.desktop.widgets;
-    let theirs = take(list, id);
-    put(list, SHARED, theirs);
-    if c.looks.kept_from == id {
-        c.looks.kept_from.clear();
+    let hand_over = |list: &mut DesktopWidgetsConfig, whose: &mut String| {
+        let theirs = take(list, id);
+        put(list, SHARED, theirs);
+        if whose == id {
+            whose.clear();
+        }
+    };
+    hand_over(&mut c.desktop.widgets, &mut c.looks.kept_from);
+    // What going back from a trial brings is none of its either.
+    if let Some(under) = c.looks.trial.as_mut().and_then(|trial| trial.under.as_mut()) {
+        hand_over(&mut under.widgets, &mut under.whose);
     }
     if c.looks.active == id {
         no_look(c);
@@ -138,5 +144,6 @@ fn bring_back(list: &mut DesktopWidgetsConfig) {
 /// Whether anything of `c` names your Look `id`: it is on, put away, or has
 /// widgets set aside.
 pub fn names(c: &ShellConfig, id: &str) -> bool {
-    c.looks.active == id || c.looks.kept_from == id || c.looks.hidden.iter().any(|x| x == id) || c.desktop.widgets.aside.iter().any(|a| a.look == id)
+    let under = c.looks.trial.as_ref().and_then(|trial| trial.under.as_ref());
+    c.looks.active == id || c.looks.kept_from == id || under.is_some_and(|u| u.whose == id || u.widgets.aside.iter().any(|a| a.look == id)) || c.looks.hidden.iter().any(|x| x == id) || c.desktop.widgets.aside.iter().any(|a| a.look == id)
 }

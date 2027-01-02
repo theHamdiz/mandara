@@ -756,6 +756,14 @@ fn bars(c: &ShellConfig) -> (crate::bars::BarsConfig, crate::side_bars::SideBars
     (c.bars.clone(), c.side_bars.clone(), c.dock.share_bar_edge)
 }
 
+/// The bars of `c` as they are in the language of `on`.
+fn bars_in(c: &ShellConfig, on: &ShellConfig) -> (crate::bars::BarsConfig, crate::side_bars::SideBarsConfig, bool) {
+    let mut there = c.clone();
+    there.style.language = on.style.language;
+    there.language_changed(c);
+    bars(&there)
+}
+
 #[test]
 fn a_look_without_a_bar_leaves_yours() {
     let mine = lived_in();
@@ -768,14 +776,14 @@ fn a_look_without_a_bar_leaves_yours() {
         assert_eq!(look.format, ul::FORMAT);
         assert!(!["bar", "side_bars", "grain.bars"].iter().any(|p| look.sets(p)), "{look:?}");
         let on = look.apply(&mine, LookOptions::default()).unwrap();
-        assert_eq!(bars(&on), bars(&mine));
+        assert_eq!(bars(&on), bars_in(&mine, &on));
         assert_ne!(on.theme.source, mine.theme.source);
         // What you change on it is yours, not a change to the Look.
         let mut changed = on.clone();
         changed.bar_mut().opacity = 0.5;
         assert_eq!(ul::customized(&changed, Some(&look)), ul::Customized::No);
         let back = looks::restore(&changed, &before).unwrap();
-        assert_eq!(bars(&back), bars(&changed));
+        assert_eq!(bars(&back), bars_in(&changed, &back));
         // While anything else is.
         changed.style.radius_scale = 1.95;
         let ul::Customized::Changed { delta, .. } = ul::customized(&changed, Some(&look)) else { panic!("that is its own") };
@@ -853,7 +861,7 @@ fn trying_on_without_parts_goes_back_too() {
             // (A Look of yours that isn't installed counts as deleted.)
             let was = if looks::find(&before.looks.active).is_some() { before.looks.clone() } else { Default::default() };
             assert_eq!((back.looks.kept, back.looks.kept_own, &back.looks.active), (was.kept, was.kept_own, &was.active));
-            assert_eq!(ul::customized(&back, None), ul::Customized::No);
+            assert!(!matches!(ul::customized(&back, None), ul::Customized::Changed { .. }));
         }
     }
 }
@@ -872,8 +880,20 @@ fn what_you_change_on_your_own_bar_stays_while_trying() {
     assert_eq!(next.desktop.widgets.items, on.desktop.widgets.items);
     let back = put_back(&next).unwrap();
     assert_eq!((bars(&back), &back.desktop.widgets.items), (bars(&on), &on.desktop.widgets.items));
-    // One that brings a bar, then not again: the one before all of them.
+    // It is a change to the Look before, kept like any other.
+    let changed = |c: &ShellConfig| matches!(ul::customized(c, None), ul::Customized::Changed { .. });
+    assert!(changed(&back) && !changed(&put_back(&try_on(&round(9), &mine).unwrap()).unwrap()));
+    // One in between that brings all of its own changes nothing about it.
     let whole = make(2, &Wishes::default()).look("Whole", false, "");
+    let between = try_on(&whole, &next).unwrap();
+    assert_ne!(bars(&between), bars(&on));
+    for after in [put_back(&between).unwrap(), try_on(&round(9), &between).unwrap(), put_back(&try_on(&round(9), &between).unwrap()).unwrap()] {
+        assert_eq!(bars(&after), bars(&on));
+        let kinds = |c: &ShellConfig| c.desktop.widgets.items.iter().map(|w| w.kind.id()).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!((after.desktop.widgets.items.len(), kinds(&after)), (on.desktop.widgets.items.len(), kinds(&on)));
+    }
+    assert!(changed(&put_back(&between).unwrap()));
+    // One that brings a bar, then not again: the one before all of them.
     let again = try_on(&round(10), &try_on(&whole, &mine).unwrap()).unwrap();
     assert_eq!(bars(&again), bars(&mine));
 }
@@ -937,4 +957,51 @@ fn a_bar_left_alone_comes_back_whole() {
         let on = try_on(&make(seed, &Wishes::default()).look("Whole", false, ""), &worn).unwrap();
         assert_eq!(parts(&put_back(&on).unwrap()), parts(&mine), "{seed}");
     }
+}
+
+/// A bar that stays is drawn in the language it stays in, there and back.
+#[test]
+fn a_bar_left_alone_follows_the_language_both_ways() {
+    use crate::desktop::DesignLanguage::{LiquidGlass, Mandara, Material};
+    let step = |was: &ShellConfig, mut next: ShellConfig| {
+        next.language_changed(was);
+        next
+    };
+    for (own, tried) in [(Mandara, Material), (LiquidGlass, Material), (Material, LiquidGlass), (Material, Material)] {
+        let mut mine = lived_in();
+        mine.bar_mut().style = None;
+        let plain = mine.clone();
+        mine.style.language = own;
+        let mine = step(&plain, mine);
+        let snapshot = looks::before_snapshot(&mine, "").unwrap();
+        let dressed = step(&mine, looks::find("night-frame").unwrap().apply(&mine, LookOptions::default()));
+        let round = |seed, from: &ShellConfig| make(seed, &Wishes { your_bar: Some(YourBar::of(from)), language: Some(tried), ..Wishes::default() }).look("Round", false, "");
+        // Over your own setup, back to it.
+        let on = step(&mine, round(9, &mine).apply(&mine, LookOptions::default()).unwrap());
+        let mut there = mine.clone();
+        there.style.language = tried;
+        assert_eq!(bars(&on).0, bars(&step(&mine, there)).0, "{own:?} {tried:?}");
+        let back = step(&on, looks::restore(&on, &snapshot).unwrap());
+        assert_eq!(bars(&back), bars(&mine), "{own:?} {tried:?}");
+        // Over a Look, one after another, and back to that.
+        let first = step(&dressed, try_on(&round(9, &dressed), &dressed).unwrap());
+        let second = step(&first, try_on(&round(10, &dressed), &first).unwrap());
+        assert_eq!(bars(&second), bars(&first), "{own:?} {tried:?}");
+        for on in [first, second] {
+            let back = step(&on, put_back(&on).unwrap());
+            assert_eq!(bars(&back), bars(&dressed), "{own:?} {tried:?}");
+            assert!(!matches!(ul::customized(&back, None), ul::Customized::Changed { .. }), "the language alone is no change");
+        }
+    }
+}
+
+/// A Look deleted while another one is tried on owns nothing once you go back.
+#[test]
+fn a_deleted_look_owns_nothing_after_a_trial() {
+    let mut c = lived_in();
+    let under = looks::kept::Under { whose: "gone".into(), ..Default::default() };
+    c.looks.trial = Some(Trial { under: Some(under), ..Trial::default() });
+    assert!(looks::aside::names(&c, "gone"));
+    looks::aside::forget(&mut c, "gone");
+    assert!(!looks::aside::names(&c, "gone"));
 }

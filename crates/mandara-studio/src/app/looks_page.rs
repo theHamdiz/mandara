@@ -556,9 +556,9 @@ fn mock_item(id: &str, side: bool, lp: &MandaraPalette, k: f32) -> AnyElement {
 }
 
 /// The items [`mock_item`] has a picture of.
-const MOCK_ITEMS: [&str; 26] = [
+const MOCK_ITEMS: [&str; 27] = [
     "clock", "workspaces", "active-window", "media", mandara_config::bar_styles::TASKBAR, "launcher", "tray", "network", "bluetooth", "audio", "power", "notifications", "session", "weather",
-    "clipboard", "screenshot", "color-picker", "wallpaper", "keybinds", "todo", "notes", "pomodoro", "resources", "mini-stats", "net-speed", "drives",
+    "clipboard", "screenshot", "color-picker", "wallpaper", "keybinds", "todo", "notes", "pomodoro", "resources", "mini-stats", "net-speed", "drives", "processes",
 ];
 
 /// What is on your `bar`, for [`mock`]; one it has no picture of is a dot.

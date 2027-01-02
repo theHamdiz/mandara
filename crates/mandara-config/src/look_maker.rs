@@ -33,7 +33,7 @@ use crate::bar_styles::BarStyle;
 use crate::components::ComponentPreset;
 use crate::desktop::DesignLanguage;
 use crate::desktop_widgets::{Anchor, ClockFace, DesktopWidget};
-use crate::looks::kept::{Kept, Under};
+use crate::looks::kept::{Changed, Kept, Under};
 use crate::looks::{self, LookBar, LookDef, LookDock, LookOptions, LookVisualizer};
 use crate::motion::Preset as Motion;
 use crate::user_looks::{self, UserLook};
@@ -966,12 +966,15 @@ pub struct Trial {
     /// Where that Look left your bars or widgets alone: those.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub under: Option<Under>,
+    /// What you changed meanwhile on what a Look on trial left alone.
+    #[serde(skip_serializing_if = "Changed::nothing")]
+    pub changed: Changed,
 }
 
 /// What [`put_back`] needs of `cfg`, for the Look `look` tried on over it.
 fn trial_over(cfg: &ShellConfig, look: &UserLook) -> Trial {
     let back = cfg.looks.active.clone();
-    let mut trial = Trial { parent: look.parent.clone(), name: look.name.clone(), back, displays: Vec::new(), setup: None, colors: None, under: None };
+    let mut trial = Trial { parent: look.parent.clone(), name: look.name.clone(), back, displays: Vec::new(), setup: None, colors: None, under: None, changed: Changed::default() };
     if !trial.back.is_empty() {
         let own = user_looks::find(&trial.back);
         let parent = looks::find(&trial.back).or_else(|| own.as_ref()?.parent()).unwrap_or(&looks::LOOKS[0]);
@@ -1005,7 +1008,13 @@ pub fn try_on(look: &UserLook, cfg: &ShellConfig) -> Result<ShellConfig> {
     next.looks.active = TRIAL_ID.into();
     next.looks.trial = Some(match &cfg.looks.trial {
         // Another one after the last: you still go back to what you had.
-        Some(trial) => Trial { parent: look.parent.clone(), name: look.name.clone(), ..trial.clone() },
+        Some(trial) => {
+            let mut trial = Trial { parent: look.parent.clone(), name: look.name.clone(), ..trial.clone() };
+            if cfg.looks.active == TRIAL_ID {
+                trial.changed.note(cfg, on, look.kept);
+            }
+            trial
+        }
         None => trial_over(cfg, look),
     });
     Ok(next)
@@ -1038,13 +1047,16 @@ pub fn put_back(cfg: &ShellConfig) -> Result<ShellConfig> {
         for (w, displays) in user_looks::portable_widgets(&mut next).zip(&trial.displays) {
             w.place.displays.clone_from(displays);
         }
+        // (Seen from the Look as it was: what you changed since is a change
+        // to it.)
+        next.looks.print = user_looks::owned_print(&next);
         // What it left alone is as you have it now.
         let left = cfg.looks.kept;
         left.stay(&mut next, cfg);
         if left.widgets {
             (next.looks.widgets, next.looks.mirrored) = (cfg.looks.widgets.clone(), cfg.looks.mirrored);
         }
-        next.looks.print = user_looks::owned_print(&next);
+        trial.changed.put(&mut next);
         // Deleted meanwhile: the desktop stays, as when a Look that is on is
         // deleted.
         if looks::find(&trial.back).is_none() && user_looks::find(&trial.back).is_none() {
@@ -1053,7 +1065,9 @@ pub fn put_back(cfg: &ShellConfig) -> Result<ShellConfig> {
         return Ok(next);
     }
     let before = crate::profiles::find(looks::BEFORE_PROFILE).context("your setup from before isn't saved")?;
-    looks::restore(cfg, &before)
+    let mut mine = looks::restore(cfg, &before)?;
+    trial.changed.put(&mut mine);
+    Ok(mine)
 }
 
 #[cfg(test)]
