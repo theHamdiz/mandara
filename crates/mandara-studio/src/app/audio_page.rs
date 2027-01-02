@@ -12,6 +12,7 @@
 //! the shared spectrum capture only while sound is playing and the tab is
 //! visible.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::bidi::Bidi as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -366,6 +367,7 @@ impl StudioView {
                 .justify_center()
                 .cursor_pointer()
                 .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+                .lit_button(DIM_28_PX)
                 .child(icon(glyph, ICON_14_PX, p.on_surface_variant))
                 .tooltip(super::compositor_page::tip(t(tip), p))
         };
@@ -432,6 +434,7 @@ impl StudioView {
                 .justify_center()
                 .cursor_pointer()
                 .hover(|s| s.bg(p.urgent_coral.with_alpha(ALPHA_14).hsla()))
+                .lit_button(DIM_32_PX)
                 .child(icon("trash", ICON_15_PX, p.on_surface_variant))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.list_fields.clear();
@@ -602,6 +605,7 @@ impl StudioView {
                             .cursor_pointer()
                             .bg(if muted { p.urgent_coral.with_alpha(ALPHA_16).hsla() } else { p.surface_container_high.hsla() })
                             .hover(|st| st.opacity(ALPHA_85))
+                            .lit_button(DIM_32_PX)
                             .child(icon(if muted { "volume-mute" } else { "volume-high" }, ICON_15_PX, if muted { p.urgent_coral } else { p.on_surface_variant }))
                             .tooltip(super::compositor_page::tip(if muted { t("Unmute") } else { t("Mute") }, p))
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {

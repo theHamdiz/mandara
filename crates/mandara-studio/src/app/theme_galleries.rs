@@ -10,6 +10,7 @@
 //! cover art of the plugin gates and the search fields all go; installs
 //! and imports that are running keep going.
 
+use mandara_ui::components::glass::Lit as _;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -222,6 +223,7 @@ pub(super) fn homepage_button(id: SharedString, url: &'static str, p: &MandaraPa
         .justify_center()
         .cursor_pointer()
         .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+        .lit_button(DIM_34_PX)
         .tooltip(tip(url, p))
         .child(icon("external", ICON_14_PX, p.on_surface_variant))
         .on_click(move |_: &ClickEvent, _, _| super::open_link(url))

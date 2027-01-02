@@ -21,6 +21,7 @@
 //! * **Launching** — launch prefix, systemd scopes, the terminal for
 //!   terminal apps, and window → app matches for icons.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use std::collections::BTreeSet;
@@ -1212,6 +1213,7 @@ impl StudioView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .bg(p.urgent_coral.hsla())
                     .text_color(gpui::white())
+                    .lit_button(DIM_34_PX)
                     .child(icon("trash", ICON_14_PX, white))
                     .child(label)
                     .when(!enabled, |el| el.opacity(ALPHA_45))
@@ -1455,6 +1457,7 @@ impl StudioView {
                             .justify_center()
                             .cursor_pointer()
                             .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+                            .lit_button(DIM_30_PX)
                             .child(icon("close", ICON_13_PX, p.on_surface_variant))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 mandara_ui::state::update_config(cx, move |c| {
@@ -1507,6 +1510,7 @@ impl StudioView {
                     .justify_center()
                     .cursor_pointer()
                     .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+                    .lit_button(DIM_30_PX)
                     .child(icon("trash", ICON_14_PX, p.on_surface_variant))
                     .tooltip(tip(t("Remove this entry"), p))
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {

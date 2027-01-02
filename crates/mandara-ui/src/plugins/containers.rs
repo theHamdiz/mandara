@@ -53,6 +53,7 @@ use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, header_h, History, pill_h_px, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, rows_list,
     glow, header, meter, partner, readable, redraw_in, sparkline,
 };
+use crate::components::glass::Lit as _;
 use crate::components::glass;
 use crate::bidi::Bidi as _;
 use crate::components::buttons::{Ink, designed};
@@ -1185,6 +1186,7 @@ fn project_rows(g: &Group, snap: &Snapshot, ui: &UiRc, sh: &Rc<Shared>, palette:
             .cursor_pointer()
             .bg(tint.with_alpha(alpha(MINI_FILL, palette)).hsla())
             .hover(move |s| s.bg(hover.hsla()))
+            .lit_button(button_px())
             .invisible()
             .group_hover("ctr-row", |s| s.visible())
             .text_size(px(button_text_px()))
@@ -1647,6 +1649,7 @@ impl View {
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(on, |el| el.bg(accent.with_alpha(alpha(SEG_ACTIVE, palette)).hsla()).text_color(accent.hsla()))
                     .when(!on, |el| el.bg(palette.on_surface.with_alpha(BUSY_FILL_ALPHA).hsla()).text_color(palette.on_surface_variant.hsla()).hover(move |s| s.bg(hover.hsla())))
+                    .lit_button(button_px())
                     .child(icon("grid", SMALL_ICON_PX, if on { accent } else { palette.on_surface_variant }))
                     .child(t("Projects"))
                     .on_click(move |_, _, cx| {

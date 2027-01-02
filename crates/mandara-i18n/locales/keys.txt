@@ -1964,6 +1964,7 @@ Control external monitors
 Control the focus timer
 Controller
 Conversations with Maya Angelou
+Conversion
 Converting this video to AV1 for your wallpaper. It plays once it's ready; your current wallpaper stays until then.
 Converting {name} for your wallpaper
 Converting {name}…
@@ -6514,6 +6515,7 @@ PROCESS
 Package
 Package: installed system-wide by your package manager, for every user.
 Package: {package}
+Packages
 Packages for the next boot
 Packaging badges
 Padding
@@ -12016,7 +12018,6 @@ your default
 {engine} · {running} running of {total}
 {event} in {minutes} min
 {event} now
-{expression} · Enter copies
 {failed} of {count} could not be ended: {error}
 {failed} of {count} failed: {error}
 {feed} and {more} more feeds

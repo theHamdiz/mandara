@@ -2,6 +2,7 @@
 //! settings pages, a theme gallery and plugin management. Every change goes
 //! straight into the shared config entity, so the live shell updates at once.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use std::collections::HashMap;
@@ -1127,6 +1128,7 @@ impl StudioView {
                                     .text_size(px(TEXT_12_PX))
                                     .text_color(p.on_surface_variant.hsla())
                                     .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla()))
+                                    .lit_button(DIM_26_PX)
                                     .child(t("Reset"))
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         this.apply(&setting2, Value::Null, cx)
@@ -1149,6 +1151,7 @@ impl StudioView {
                 .text_size(px(TEXT_12_5_PX))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .hover(|s| s.bg(p.primary.with_alpha(ALPHA_22).hsla()))
+                .lit_button(DIM_32_PX)
                 .child(mandara_ui::bidi::paragraph(tr(button)))
                 .on_click(move |_: &ClickEvent, _, cx| {
                     if let Some(ipc) = cx.try_global::<perf::ShellIpc>().cloned() {
@@ -1798,6 +1801,7 @@ impl StudioView {
                             .justify_center()
                             .cursor_pointer()
                             .hover(|s| s.bg(p.urgent_coral.with_alpha(ALPHA_14).hsla()))
+                            .lit_button(DIM_32_PX)
                             .child(icon("trash", ICON_15_PX, p.on_surface_variant))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.list_fields.clear();
@@ -1846,6 +1850,7 @@ impl StudioView {
                     .cursor_pointer()
                     .bg(p.surface_container_high.hsla())
                     .hover(|s| s.bg(p.primary.with_alpha(ALPHA_14).hsla()))
+                    .lit_button(DIM_30_PX)
                     .text_size(px(TEXT_12_5_PX))
                     .child(icon("plus", ICON_12_PX, p.primary))
                     .child(mandara_ui::bidi::paragraph(tr(label)))
@@ -1972,6 +1977,7 @@ impl StudioView {
                 .justify_center()
                 .cursor_pointer()
                 .hover(|s| s.bg(p.urgent_coral.with_alpha(ALPHA_14).hsla()))
+                .lit_button(DIM_32_PX)
                 .child(icon("trash", ICON_15_PX, p.on_surface_variant))
         };
         let add_btn = |id: &'static str, label: &'static str, p: &MandaraPalette| {
@@ -2752,6 +2758,7 @@ impl StudioView {
                 .text_size(px(TEXT_12_5_PX))
                 .font_weight(FontWeight::MEDIUM)
                 .hover(|s| s.opacity(ALPHA_85))
+                .lit_button(DIM_30_PX)
                 .child(icon(icon_name, ICON_13_PX, if danger { p.urgent_coral } else { p.on_surface_variant }))
                 .child(label)
                 .on_click(move |_, _, cx| {

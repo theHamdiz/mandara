@@ -24,6 +24,7 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::panel_fx::{pill_h_px, pill_button, readable};
+use crate::components::glass::Lit as _;
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{text, tokens};
@@ -153,6 +154,7 @@ pub fn peek_bar(id: &'static str, offset: i64, here: SharedString, away: Option<
             .gap(px(tokens::XS))
             .cursor_pointer()
             .hover(move |s| s.bg(ink.with_alpha(crate::kit::alpha::HOVER).hsla()))
+            .lit_button(pill_h_px())
             .text_size(px(text::label()))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(ink.hsla())

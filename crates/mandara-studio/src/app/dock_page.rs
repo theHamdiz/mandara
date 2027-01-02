@@ -4,6 +4,7 @@
 //! the stacks and the Trash) and Appearance. A live preview heads the tabs
 //! that change how the dock looks.
 
+use mandara_ui::components::glass::Lit as _;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -422,6 +423,7 @@ impl StudioView {
                             .justify_center()
                             .cursor_pointer()
                             .hover(|s| s.bg(p.urgent_coral.with_alpha(ALPHA_15).hsla()))
+                            .lit_button(DIM_30_PX)
                             .child(icon("close", ICON_14_PX, p.on_surface_variant))
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                 let id = remove_id.clone();

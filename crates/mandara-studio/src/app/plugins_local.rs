@@ -17,6 +17,7 @@
 //! Live: a folder watcher hot-reloads Studio's plugin registry, and the
 //! page rescans whenever the registry's generation moves.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::components::notice::{ERROR_LINES, Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::style::ClipRounded as _;
@@ -616,6 +617,7 @@ impl StudioView {
                 .text_size(px(BODY_TEXT_PX))
                 .font_weight(FontWeight::MEDIUM)
                 .hover(|st| st.bg(p.surface_base.with_alpha(0.85).hsla()))
+                .lit_button(BUTTON_H_PX)
                 .child(div().text_color(p.primary.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(format!("{}", i + 1)))
                 .child(s.title())
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1020,6 +1022,7 @@ impl StudioView {
             .cursor_pointer()
             .bg(p.surface_container_high.hsla())
             .hover(|s| s.opacity(HOVER_OPACITY))
+            .lit_button(BUTTON_H_PX + 4.0)
             .child(icon(if open { "chevron-down" } else { mandara_ui::bidi::dir_icon("chevron-right") }, SMALL_ICON_PX, p.on_surface_variant))
             .child(div().text_size(px(BODY_TEXT_PX)).font_weight(FontWeight::SEMIBOLD).child(t("Full WIT")))
             .child(div().font_family(mono.clone()).text_size(px(LABEL_TEXT_PX + 0.5)).text_color(p.on_surface_variant.hsla()).child(format!("{} · {}", c.package, authoring::WIT_REPO_PATH)))

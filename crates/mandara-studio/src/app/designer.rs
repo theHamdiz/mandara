@@ -7,6 +7,7 @@
 //! preset. Every edit writes the config, so the live shell follows
 //! instantly.
 
+use mandara_ui::components::glass::Lit as _;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, FontWeight, InteractiveElement,
     IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
@@ -811,6 +812,7 @@ impl StudioView {
                 .opacity(ALPHA_45)
                 .group_hover("zone-item", |s| s.opacity(1.0))
                 .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_10).hsla()))
+                .lit_button(DIM_22_PX)
                 .role(gpui::Role::Button)
                 .aria_label(label.clone())
                 .tooltip(super::compositor_page::tip(label, p))
@@ -837,6 +839,7 @@ impl StudioView {
                 .cursor_pointer()
                 .when(!hidden, |el| el.opacity(ALPHA_45).group_hover("zone-item", |s| s.opacity(1.0)))
                 .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_10).hsla()))
+                .lit_button(DIM_22_PX)
                 .role(gpui::Role::Button)
                 .aria_label(named)
                 .tooltip(super::compositor_page::tip(label, p))
@@ -917,6 +920,7 @@ impl StudioView {
                     .opacity(ALPHA_45)
                     .group_hover("zone-item", |s| s.opacity(1.0))
                     .hover(|s| s.bg(p.urgent_coral.with_alpha(ALPHA_16).hsla()))
+                    .lit_button(DIM_22_PX)
                     .child(icon("close", ICON_10_PX, p.on_surface_variant))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();

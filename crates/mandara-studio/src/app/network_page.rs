@@ -18,6 +18,7 @@
 //! which owns the BlueZ actor and the pairing agent. Every action here is
 //! also a documented command.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::bidi::Bidi as _;
 use std::time::{Duration, Instant};
 
@@ -391,6 +392,7 @@ impl StudioView {
                                     .cursor_pointer()
                                     .when(armed, |el| el.bg(p.urgent_coral.with_alpha(ALPHA_16).hsla()))
                                     .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+                                    .lit_button(DIM_30_PX)
                                     .child(icon("trash", ICON_14_PX, if armed { p.urgent_coral } else { p.on_surface_variant }))
                                     .tooltip(tip(if armed { t("Click again to delete this VPN") } else { t("Delete this VPN") }, p))
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -593,6 +595,7 @@ impl StudioView {
                             .cursor_pointer()
                             .bg(p.surface_container_high.hsla())
                             .hover(|s| s.opacity(ALPHA_80))
+                            .lit_button(DIM_24_PX)
                             .child(icon(glyph, ICON_11_PX, p.on_surface_variant))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 let (u, next) = (uuid.clone(), prio + delta);
@@ -685,6 +688,7 @@ impl StudioView {
                                 .text_color(if armed { p.urgent_coral.hsla() } else { p.on_surface_variant.hsla() })
                                 .when(armed, |el| el.bg(p.urgent_coral.with_alpha(ALPHA_16).hsla()))
                                 .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+                                .lit_button(DIM_30_PX)
                                 .child(icon("trash", ICON_13_PX, if armed { p.urgent_coral } else { p.on_surface_variant }))
                                 .child(if armed { t("Forget?") } else { t("Forget") })
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {

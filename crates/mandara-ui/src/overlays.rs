@@ -2089,6 +2089,9 @@ fn search(query: &str, apps: &[DesktopApp], index: &[Item]) -> Vec<Item> {
 }
 
 /// What the launcher shows for `query` (shared with `launcher search`).
+/// `#rgba`, the longest color that can be a word.
+const SHORT_HEX: usize = 5;
+
 fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx) -> Vec<Item> {
     let q = query.trim();
     let routed = launcher_ext::route(q, &ctx.providers);
@@ -2102,9 +2105,13 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
     } else if let Some((id, rest)) =
         routed.filter(|(id, _)| *id != "actions" && !q.starts_with('/'))
     {
-        ctx.provider_hits(id, rest, launcher_ext::PROVIDER_LIMIT)
+        // `#` opens the clipboard, and colors too: a whole one leads what was
+        // copied. (Three or four digits may well be a word.)
+        let color = (q.len() > SHORT_HEX).then(|| crate::answers::answer(q, false)).flatten().filter(|a| a.kind == crate::answers::Kind::Color);
+        color
+            .map(Item::Answer)
             .into_iter()
-            .map(Item::Hit)
+            .chain(ctx.provider_hits(id, rest, launcher_ext::PROVIDER_LIMIT).into_iter().map(Item::Hit))
             .collect()
     } else if let Some(rest) = actions_prefix {
         // `>`: actions, plugins, commands, Studio and skills (no apps).
@@ -2188,8 +2195,11 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
         }
         // A question the launcher can answer itself is answered first.
         if let Some(answer) = crate::answers::answer_now(q, false, &ctx.world) {
+            // Answered: what merely shares some letters would only distract.
+            found.retain(|i| tier(i, q) < LOOSE);
             found.insert(0, Item::Answer(answer));
         } else if crate::answers::wants_system(q) {
+            found.retain(|i| tier(i, q) < LOOSE);
             found.insert(0, Item::System(ctx.system.clone()));
         }
         // Last: search the web for it (the first `url:` slash command).
@@ -2200,7 +2210,7 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
         {
             let Run::Slash { command, .. } = &web.run else { unreachable!() };
             let mut web = web.clone();
-            web.label = format!("{} — “{q}”", tr(&command.title));
+            web.label = format!("{} — “{}”", tr(&command.title), crate::bidi::typed(q));
             web.run = Run::Slash { command: command.clone(), query: q.to_string() };
             found.push(Item::Entry(web));
         }
@@ -2319,7 +2329,7 @@ fn slash_results(rest: &str, index: &[Item]) -> Vec<Item> {
                 let mut e = e.clone();
                 let exact = command.trigger.eq_ignore_ascii_case(&first);
                 if exact && !tail.is_empty() {
-                    e.label = format!("{} — “{tail}”", tr(&command.title));
+                    e.label = format!("{} — “{}”", tr(&command.title), crate::bidi::typed(&tail));
                 }
                 e.run = Run::Slash {
                     command: command.clone(),

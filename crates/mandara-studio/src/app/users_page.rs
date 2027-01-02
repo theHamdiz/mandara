@@ -18,6 +18,7 @@
 //! running agent) asks for a password when needed. `mandara studio users
 //! --demo` swaps in an in-memory backend with fictional accounts.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use std::collections::HashMap;
@@ -1125,6 +1126,7 @@ impl UsersPage {
                                             .justify_center()
                                             .cursor_pointer()
                                             .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+                                            .lit_button(DIM_30_PX)
                                             .child(icon("close", ICON_13_PX, p.on_surface_variant))
                                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                                 on_close(this);
@@ -1535,6 +1537,7 @@ impl UsersPage {
                     .font_weight(FontWeight::SEMIBOLD)
                     .bg(p.urgent_coral.hsla())
                     .text_color(gpui::white())
+                    .lit_button(DIM_34_PX)
                     .child(icon("trash", ICON_14_PX, Color::from_rgba8(u8::MAX, u8::MAX, u8::MAX, u8::MAX)))
                     .child(t("Delete user"))
                     .when(!ok, |el| el.opacity(ALPHA_45))

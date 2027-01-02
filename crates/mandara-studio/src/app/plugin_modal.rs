@@ -17,6 +17,7 @@
 //! close button, and keep keyboard focus inside while open. Scrolled, the
 //! close button sits in a strip with the sheet's name ([`super::sheet_header`]).
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use std::cell::RefCell;
@@ -1457,6 +1458,7 @@ impl StudioView {
                 p.specular_rim_shadow,
             ))
             .hover(|s| s.bg(p.surface_container_high.hsla()))
+            .lit_button(CLOSE_SIZE)
             .child(icon("close", ICON_15_PX, p.on_surface))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_plugin(cx)));
         let scrim_alpha = if p.is_dark { SCRIM_DARK } else { SCRIM_LIGHT } * fade;

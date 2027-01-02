@@ -13,6 +13,7 @@
 //! Backing up and factory reset aren't the plugin's (they work while it is
 //! off), and neither is restoring a backup, so those always finish.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::bidi::Bidi as _;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -531,6 +532,7 @@ impl StudioView {
                 .text_size(px(TEXT_12_5_PX))
                 .font_weight(FontWeight::MEDIUM)
                 .when(running.is_none(), |el| el.cursor_pointer().hover(|s| s.opacity(ALPHA_85)))
+                .lit_button(DIM_30_PX)
                 .when(running.is_some(), |el| el.opacity(ALPHA_75))
                 .child(text)
         };
