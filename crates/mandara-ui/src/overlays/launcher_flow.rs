@@ -8,7 +8,7 @@ use mandara_config::Skill;
 use mandara_config::routine::{StepKind, Values, pause};
 use mandara_i18n::{t, tf};
 
-use super::{after_launcher_closed, execute, notify, reply_text, shell_quote, starts_with_line, summarize, url_encode, words};
+use super::{after_launcher_closed, execute, notify, reply_text, starts_with_line, summarize, url_encode, words};
 use crate::state::config;
 
 /// How long a `run:` step is waited for.
@@ -22,14 +22,10 @@ fn command_words(text: &str, values: &Values) -> Vec<String> {
     words(text).iter().map(|w| values.fill(w, str::to_string)).filter(|w| !w.is_empty()).collect()
 }
 
-/// A shell line with its values quoted; a template that already quotes a
-/// placeholder gets one quoting.
+/// A step's shell line, its values as variables.
 fn shell_text(text: &str, values: &Values) -> String {
-    let mut line = text.to_string();
-    for name in mandara_config::routine::PLACEHOLDERS {
-        line = line.replace(&format!("'{name}'"), name).replace(&format!("\"{name}\""), name);
-    }
-    values.fill(&line, shell_quote)
+    let [query, clipboard, result] = mandara_config::routine::PLACEHOLDERS;
+    mandara_services::shell_line::filled(text, &[(query, &values.query), (clipboard, &values.clipboard), (result, &values.result)])
 }
 
 /// What `skill` would do, a step to a part (`--dry-run`).
@@ -222,7 +218,7 @@ mod tests {
     #[test]
     fn values_reach_a_shell_quoted_and_a_command_as_one_word() {
         let v = Values { query: "it's; rm -rf ~".into(), ..Default::default() };
-        assert_eq!(shell_text("echo '{query}' | wc", &v), "echo 'it'\\''s; rm -rf ~' | wc");
+        assert_eq!(shell_text("echo {query} | wc", &v), "mandara_query='it'\\''s; rm -rf ~'; echo \"${mandara_query}\" | wc");
         assert_eq!(command_words("notes add {query}", &v), ["notes", "add", "it's; rm -rf ~"]);
         assert_eq!(command_words("notes add {result}", &v), ["notes", "add"]);
     }

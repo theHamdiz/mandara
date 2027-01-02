@@ -1480,11 +1480,6 @@ fn url_encode(s: &str) -> String {
     out
 }
 
-/// Single-quotes a word for `sh`.
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 /// Read-only commands whose reply is the point: run from the launcher, the
 /// reply is shown as a notification (so `prayer today` isn't a silent no-op).
 const OUTPUT_COMMANDS: &[&str] = &[
@@ -1769,7 +1764,7 @@ fn run_line(words: &[String], gesture: bool, cx: &mut App) -> Result<mandara_plu
 }
 
 /// What a slash command does with `query` substituted for `{query}`
-/// (percent-encoded in URLs, one shell word in `exec:` lines).
+/// (percent-encoded in URLs, a variable in `exec:` lines).
 fn slash_effect(command: &mandara_config::SlashCommand, query: &str) -> Effect {
     let action = command.action.trim();
     if let Some(url) = action.strip_prefix("url:") {
@@ -1777,13 +1772,7 @@ fn slash_effect(command: &mandara_config::SlashCommand, query: &str) -> Effect {
     } else if let Some(cmd) = action.strip_prefix("mandara:") {
         Effect::Commands(vec![words(&cmd.replace("{query}", query))])
     } else if let Some(sh) = action.strip_prefix("exec:") {
-        // A template that already quotes the placeholder gets one quoting.
-        let line = sh
-            .trim()
-            .replace("'{query}'", "{query}")
-            .replace("\"{query}\"", "{query}")
-            .replace("{query}", &shell_quote(query));
-        Effect::Shell(line)
+        Effect::Shell(mandara_services::shell_line::filled(sh, &[("{query}", query)]))
     } else {
         Effect::Fail(tf(
             "slash command /{trigger}: unknown action {action} (use url:, mandara: or exec:)",
@@ -6927,15 +6916,7 @@ mod tests {
         };
         assert_eq!(
             exec("exec:notify-send {query}", "it's $HOME"),
-            r"exec: notify-send 'it'\''s $HOME'"
-        );
-        assert_eq!(
-            exec("exec:notify-send '{query}'", "a b"),
-            "exec: notify-send 'a b'"
-        );
-        assert_eq!(
-            exec("exec:notify-send \"{query}\"", "a b"),
-            "exec: notify-send 'a b'"
+            r#"exec: mandara_query='it'\''s $HOME'; notify-send "${mandara_query}""#
         );
         assert!(exec("ftp:x", "q").starts_with("error:"));
         // Skills run their steps in order.

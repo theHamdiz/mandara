@@ -13,6 +13,53 @@ const POLL: Duration = Duration::from_millis(15);
 /// it left running can hold the pipe open for good).
 const DRAIN: Duration = Duration::from_millis(250);
 
+/// A value for a shell line: how the line names it (`{query}`), and what it
+/// is.
+pub type Given<'a> = (&'a str, &'a str);
+
+/// `template` as a line for `sh`, each `{name}` given standing for its value.
+/// The values are set as variables in front of the line, never written into
+/// it: whatever they hold is text, in quotes of either kind or in none.
+pub fn filled(template: &str, given: &[Given]) -> String {
+    #[derive(PartialEq)]
+    enum In {
+        Open,
+        Single,
+        Double,
+    }
+    let variable = |name: &str| format!("mandara_{}", name.trim_matches(['{', '}']));
+    let mut line = String::with_capacity(template.len());
+    let mut quotes = In::Open;
+    let mut rest = template.trim();
+    while let Some(c) = rest.chars().next() {
+        if let Some((name, _)) = given.iter().find(|(name, _)| rest.starts_with(name)) {
+            let v = variable(name);
+            line.push_str(&match quotes {
+                In::Open => format!("\"${{{v}}}\""),
+                In::Double => format!("${{{v}}}"),
+                In::Single => format!("'\"${{{v}}}\"'"),
+            });
+            rest = &rest[name.len()..];
+            continue;
+        }
+        let mut taken = c.len_utf8();
+        quotes = match (c, quotes) {
+            ('\'', In::Open) => In::Single,
+            ('\'', In::Single) | ('"', In::Double) => In::Open,
+            ('"', In::Open) => In::Double,
+            ('\\', as_it_is) if as_it_is != In::Single => {
+                taken += rest[taken..].chars().next().map_or(0, char::len_utf8);
+                as_it_is
+            }
+            (_, as_it_is) => as_it_is,
+        };
+        line.push_str(&rest[..taken]);
+        rest = &rest[taken..];
+    }
+    let set: String = given.iter().filter(|(name, _)| template.contains(name)).map(|(name, value)| format!("{}='{}'; ", variable(name), value.replace('\'', "'\\''"))).collect();
+    set + &line
+}
+
 /// Runs `line` with `sh`, in a process group of its own, and returns what it
 /// printed without the last line break. Blocks for at most `limit`.
 pub fn output(line: &str, limit: Duration) -> Result<String, String> {
@@ -58,6 +105,22 @@ fn collect(pipe: Option<impl std::io::Read + Send + 'static>) -> std::sync::mpsc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_value_is_text_wherever_it_stands() {
+        let evil = r#"it's "$(echo run)" `echo run` $HOME \ ; echo run"#;
+        let says = |template: &str| output(&filled(template, &[("{query}", evil), ("{result}", "unused")]), Duration::from_secs(5)).unwrap();
+        for template in ["printf %s {query}", "printf %s '{query}'", "printf %s \"{query}\"", "printf '%s' \"$(printf %s \"{query}\")\""] {
+            // (Quotes within `"$(…)"` may cost it its spaces; it is still not run.)
+            let letters = |text: &str| text.split_whitespace().collect::<String>();
+            assert_eq!(letters(&says(template)), letters(evil), "{template}");
+        }
+        assert_eq!(says("printf %s \"got {query}!\""), format!("got {evil}!"));
+        assert_eq!(says("printf %s 'got {query}!'"), format!("got {evil}!"));
+        assert_eq!(says("printf %s \\'{query}\\'"), format!("'{evil}'"));
+        assert!(!filled("echo {query}", &[("{query}", "a"), ("{result}", "b")]).contains("result"));
+        assert_eq!(filled(" echo a | wc ", &[("{query}", "x")]), "echo a | wc");
+    }
 
     const LIMIT: Duration = Duration::from_secs(20);
 
