@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::color::{Color, lerp};
+use crate::color::{Color, lerp, shortest_hue_delta};
 
 /// A palette name that is safe to print into a generated file's comment
 /// header or attribute: control characters (a newline would end a `#` or `//`
@@ -229,6 +229,13 @@ const MC_OUTLINE_CONTRAST: f32 = 3.0;
 /// a neutral of tone `t` has `(t + 16) / 116`.
 const M3_STEPS_DARK: [f32; 3] = [4.0 / 116.0, 6.0 / 116.0, 11.0 / 116.0];
 const M3_STEPS_LIGHT: [f32; 3] = [-2.0 / 116.0, -4.0 / 116.0, -6.0 / 116.0];
+/// The chroma a container may have on a gray surface.
+const M3_SURFACE_CHROMA: f32 = 0.02;
+/// Degrees between a theme's first two accents from which the second is
+/// another colour; the share of the first's chroma Material's keeps, and its
+/// most.
+const M3_SECOND_HUE: f32 = 45.0;
+const M3_SECOND_CHROMA: (f32, f32) = (0.6, 0.065);
 /// Container lightness on dark and light themes (Material's tones 30 / 90).
 const CONTAINER_L: (f32, f32) = (0.34, 0.92);
 /// Content on a container (tones 90 / 10).
@@ -367,16 +374,25 @@ impl MandaraPalette {
     /// from it as Material's tones do. `solid`: they are opaque too.
     fn apply_material(&mut self, solid: bool) {
         let (base, steps) = (self.surface_base, if self.is_dark { M3_STEPS_DARK } else { M3_STEPS_LIGHT });
-        // A theme that already steps further keeps its own step.
+        // A dark theme that already steps further keeps its own step (from
+        // black, Material's is hardly seen); a light one's cards turn heavy.
+        // No container is more colourful than the surface under it.
+        let most = base.chroma().max(M3_SURFACE_CHROMA);
         let step = |own: Color, by: f32| {
             let l = base.lightness() + by;
-            let l = if by >= 0.0 { l.max(own.lightness()) } else { l.min(own.lightness()) };
-            Color::oklcha(l.clamp(0.0, 1.0), own.chroma(), own.hue(), own.alpha()).gamut_mapped()
+            let l = if by >= 0.0 { l.max(own.lightness()) } else { l };
+            Color::oklcha(l.clamp(0.0, 1.0), own.chroma().min(most), own.hue(), own.alpha()).gamut_mapped()
         };
         self.surface_container_low = step(self.surface_container_low, steps[0]);
         self.surface_container = step(self.surface_container, steps[1]);
         self.surface_container_high = step(self.surface_container_high, steps[2]);
         self.primary_container = container(self.primary, self.is_dark).0;
+        // Material's second colour is the first, quieter: it fills what there
+        // is most of. The theme's own second accent is the third, for a touch.
+        if shortest_hue_delta(self.primary.hue(), self.secondary.hue()).abs() > M3_SECOND_HUE {
+            self.tertiary = self.secondary;
+            self.secondary = Color::oklch(self.primary.lightness(), (self.primary.chroma() * M3_SECOND_CHROMA.0).min(M3_SECOND_CHROMA.1), self.primary.hue()).gamut_mapped();
+        }
         if solid {
             self.surface_glass_tint = self.surface_glass_tint.with_alpha(1.0);
         }

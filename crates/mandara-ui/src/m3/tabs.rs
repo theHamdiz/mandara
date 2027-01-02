@@ -13,15 +13,15 @@ use crate::components::glass;
 use crate::icons::icon;
 
 /// Tabs with their icon beside the label, and with it above.
-const ROW_H: f32 = 48.0;
-const STACKED_H: f32 = 64.0;
+const ROW_H: f32 = 42.0;
+const STACKED_H: f32 = 56.0;
 /// So many fit a panel side by side with their icons beside the labels.
 const IN_A_ROW: usize = 3;
 /// The bar under the chosen tab.
 pub const BAR: f32 = 3.0;
 const MIN_BAR_W: f32 = 24.0;
 const PAD_X: f32 = 8.0;
-const ICON: (f32, f32) = (20.0, 24.0);
+const ICON: (f32, f32) = (18.0, 20.0);
 const ICON_GAP: (f32, f32) = (8.0, 2.0);
 
 /// The height of `count` tabs.

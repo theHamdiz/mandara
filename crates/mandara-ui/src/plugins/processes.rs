@@ -72,7 +72,7 @@ const PAD: f32 = 14.0;
 const GAP: f32 = tokens::MD;
 const TILE_H: f32 = 80.0;
 fn search_h() -> f32 {
-    crate::m3::or(36.0, 40.0)
+    36.0
 }
 const COLS_H: f32 = 18.0;
 const ROW_H: f32 = 52.0;

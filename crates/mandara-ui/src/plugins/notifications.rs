@@ -110,7 +110,7 @@ const THUMB_IDLE: Duration = Duration::from_secs(300);
 
 // Notification card.
 fn card_radius_px() -> f32 {
-    crate::m3::or(16.0, 24.0)
+    crate::m3::or(16.0, 20.0)
 }
 const CARD_PAD_PX: f32 = 12.0;
 const CARD_GAP_PX: f32 = 12.0;
@@ -128,11 +128,11 @@ const TITLE_GAP_PX: f32 = 8.0;
 const DISMISS_CLEARANCE_PX: f32 = 22.0;
 const UNREAD_DOT_PX: f32 = 7.0;
 fn plain_line_px() -> f32 {
-    crate::m3::or(17.0, 20.0)
+    crate::m3::or(17.0, 18.0)
 }
 /// The same with Arabic vowel marks, which stand above and below the letters.
 fn body_marked_line_px() -> f32 {
-    crate::m3::or(21.0, 24.0)
+    crate::m3::or(21.0, 22.0)
 }
 const BODY_LINES_COMPACT: usize = 2;
 const BODY_LINES_FULL: usize = 5;
@@ -192,11 +192,11 @@ const NARROW_PX: f32 = 360.0;
 const DND_FILL_ALPHA: f32 = 0.16;
 // Group header.
 fn group_head_h() -> f32 {
-    crate::m3::or(22.0, 32.0)
+    crate::m3::or(22.0, 28.0)
 }
 const GROUP_HEAD_GAP_PX: f32 = 8.0;
 fn group_head_pad_x_px() -> f32 {
-    crate::m3::or(4.0, 4.0)
+    4.0
 }
 const GROUP_ICON_PX: f32 = 16.0;
 const GROUP_ICON_RADIUS_PX: f32 = 4.0;
@@ -212,7 +212,7 @@ const CLEAR_PAD_X_PX: f32 = 8.0;
 // Header controls and the "another daemon" banner.
 const CONTROLS_GAP_PX: f32 = 6.0;
 fn clear_all_px() -> f32 {
-    crate::m3::or(30.0, 40.0)
+    crate::m3::or(30.0, 36.0)
 }
 const BANNER_H: f32 = 56.0;
 const BANNER_PAD_X_PX: f32 = 12.0;

@@ -47,6 +47,9 @@ const DISPERSION: f32 = 0.3;
 /// The softest frost of a control.
 const BLUR_PX: f32 = 5.0;
 const SHADE: f32 = 0.75;
+/// The share of its light and shade that glass at rest shows: an edge you
+/// feel more than see. Lifted glass catches all of it.
+const REST: f32 = 0.45;
 /// A little more colour than what is under it has, as real glass shows.
 const VIBRANCY: f32 = 0.12;
 /// The whitest milk.
@@ -57,7 +60,9 @@ const MAGNIFY: f32 = 0.16;
 /// its width, and how far it bends, in rim widths.
 const PANE_EDGE: (f32, f32) = (0.4, 14.0);
 const PANE_BEND: f32 = 3.5;
-const PANE_SHADE: f32 = 0.7;
+const PANE_SHADE: f32 = 0.5;
+/// The share of the material's light on a pane's rim.
+const PANE_LIGHT: f32 = 0.6;
 /// A pane's frost: how soon it covers the clear picture, and how soft the two
 /// are, logical px, clear and as frosted as it gets.
 const HAZE: f32 = 1.5;
@@ -86,7 +91,7 @@ impl Optics {
         let plain = LensOptics { edge: px(edge), bend: px(0.0), merge: px(side * JOIN), blur: px(0.0), dispersion: 0.0, light: m.light, shade: SHADE, band: GlassBand::CLEAR, magnify: 1.0 };
         let bend = m.bend * edge * BEND;
         match self {
-            Optics::Light(share) => LensOptics { light: m.light * share, shade: SHADE * share, ..plain },
+            Optics::Light(share) => LensOptics { light: m.light * REST * share, shade: SHADE * REST * share, ..plain },
             Optics::Bends => LensOptics { bend: px(bend), blur: px(m.blur * BLUR_PX), dispersion: m.dispersion * DISPERSION, band: GlassBand { colour: 1.0 + VIBRANCY, ..GlassBand::CLEAR }, ..plain },
             Optics::Lifted(lift) => LensOptics {
                 bend: px(bend * lift),
@@ -120,7 +125,7 @@ pub(crate) fn pane_style_of(m: &Material, thickness: f32, merge: f32, band: Glas
         bend: px(edge * PANE_BEND * m.bend),
         merge: px(merge),
         dispersion: m.dispersion * DISPERSION,
-        light: m.light,
+        light: m.light * PANE_LIGHT,
         shade: PANE_SHADE,
         haze: (m.blur * HAZE).min(1.0),
         // (A whole size for the haze: between two it takes twice the samples.)

@@ -36,6 +36,7 @@ use mandara_services::{SessionAction, hooks, sleep};
 use mandara_theme::Color;
 use serde_json::json;
 
+use crate::glass::ReadOn as _;
 use crate::bar::gaps::Live;
 use crate::bar::layout::Metrics;
 use crate::bidi::Bidi as _;
@@ -1274,7 +1275,7 @@ impl Render for SessionView {
                                 .child(hint),
                         ),
                 )
-                .into_any_element();
+                .read_on(behind.as_ref());
         }
 
         if grid {
@@ -1332,7 +1333,7 @@ impl Render for SessionView {
                                 .child(hint),
                         ),
                 )
-                .into_any_element();
+                .read_on(behind.as_ref());
         }
 
         // Dock: on a screen side (by default the one opposite the sidebar),
@@ -1616,7 +1617,7 @@ impl Render for SessionView {
                         .child(hint),
                 ),
         )
-        .into_any_element()
+        .read_on(behind.as_ref())
     }
 }
 

@@ -75,7 +75,7 @@ const PAD: f32 = 14.0;
 const GAP: f32 = 12.0;
 const TILE_H: f32 = 80.0;
 fn search_h() -> f32 {
-    crate::m3::or(36.0, 40.0)
+    36.0
 }
 const CONTROLS_GAP: f32 = 10.0;
 const ROW_H: f32 = 52.0;

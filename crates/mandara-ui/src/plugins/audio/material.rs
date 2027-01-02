@@ -8,13 +8,13 @@ use crate::components::shapes::Shape;
 use crate::components::surfaces::Surface as _;
 use crate::m3::{self, Tone};
 
-const BADGE_PX: f32 = 56.0;
-const SMALL_BADGE_PX: f32 = 40.0;
-const MUTE_PX: f32 = 48.0;
-const SMALL_MUTE_PX: f32 = 40.0;
-const ROW_GAP: f32 = 16.0;
-const APP_PAD_X: f32 = 16.0;
-const APP_PAD_Y: f32 = 12.0;
+const BADGE_PX: f32 = 48.0;
+const SMALL_BADGE_PX: f32 = 36.0;
+const MUTE_PX: f32 = 40.0;
+const SMALL_MUTE_PX: f32 = 36.0;
+const ROW_GAP: f32 = 12.0;
+const APP_PAD_X: f32 = 14.0;
+const APP_PAD_Y: f32 = 10.0;
 
 /// What one frame draws.
 pub(super) struct Frame<'a> {

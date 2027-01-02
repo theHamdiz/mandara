@@ -19,6 +19,7 @@ use mandara_theme::MandaraPalette;
 
 use crate::components::notice::{Level, height as notice_height, notice};
 use crate::bidi::Bidi as _;
+use crate::hstrip::HStrip;
 use crate::icons::icon;
 use crate::kit::{alpha, icon_button, list_row, metrics, reveal, text, toggle_tile, tokens};
 use crate::recorder::{self, Source};
@@ -37,7 +38,7 @@ pub(super) const RECENT_SHOWN: usize = 3;
 const PROBLEM_LINES: usize = 2;
 /// Height of a section title line in the panel.
 pub(super) fn section_h_px() -> f32 {
-    crate::m3::or(18.0, 28.0)
+    crate::m3::or(18.0, 24.0)
 }
 /// Display chips: height and the icon buttons on recent rows.
 pub(super) const CHIP_H_PX: f32 = 26.0;
@@ -125,7 +126,7 @@ fn display_label(cx: &App) -> String {
 /// The recording section: a title with what records, the action tiles and
 /// (several displays, idle) the display chips. Returns the blocks and
 /// their height.
-pub(super) fn section(p: &PanelCx, first: usize, palette: &MandaraPalette, cx: &mut App) -> (Vec<AnyElement>, f32) {
+pub(super) fn section(p: &PanelCx, first: usize, displays: &HStrip, palette: &MandaraPalette, cx: &mut App) -> (Vec<AnyElement>, f32) {
     let mut blocks = Vec::new();
     let mut height = 0.0;
     let gap = tokens::MD;
@@ -223,8 +224,10 @@ pub(super) fn section(p: &PanelCx, first: usize, palette: &MandaraPalette, cx: &
         let chosen = recorder::settings(cx).monitor;
         let chip = |id: String, label: String, value: String, on: bool| {
             let fg = if on { palette.on_primary } else { palette.on_surface };
+            let strip = displays.clone();
             div()
                 .id(gpui::SharedString::from(id))
+                .flex_none()
                 .h(px(CHIP_H_PX))
                 .px(px(tokens::MD))
                 .rounded_full()
@@ -237,17 +240,21 @@ pub(super) fn section(p: &PanelCx, first: usize, palette: &MandaraPalette, cx: &
                 .hover(move |s| if on { s } else { s.bg(palette_hover(fg)) })
                 .child(label)
                 .on_click(move |_, _, cx| {
+                    if strip.dragged() {
+                        return;
+                    }
                     let value = value.clone();
                     update_config(cx, move |c| {
                         c.plugins.settings.entry(super::ID.to_string()).or_default().insert("record_monitor".into(), toml::Value::String(value));
                     });
                 })
         };
-        let mut chips = div().row().flex_wrap().gap(px(tokens::XS)).child(chip("rec-out-focused".into(), t("Focused display").into(), String::new(), chosen.trim().is_empty()));
+        // One row, which scrolls with more displays than fit.
+        let mut chips = displays.row("rec-outputs").gap(px(tokens::XS)).child(chip("rec-out-focused".into(), t("Focused display").into(), String::new(), chosen.trim().is_empty()));
         for o in &outputs {
             chips = chips.child(chip(format!("rec-out-{}", o.name), o.name.clone(), o.name.clone(), chosen == o.name));
         }
-        blocks.push(reveal(p, first + 2, chips));
+        blocks.push(reveal(p, first + 2, displays.with_chevrons("rec-outputs-more", chips, CHIP_H_PX, palette)));
         height += CHIP_H_PX + gap;
     }
     (blocks, height)

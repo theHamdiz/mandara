@@ -6,6 +6,39 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Material 3 is calmer and more compact, its main menu has a proper rail, and
+Liquid glass is easier to read.
+
+### Improved
+
+- **A slimmer Material 3 bar.** It is 36 px high instead of 44, with smaller
+  buttons and icons in one style, and the workspaces sit in one quiet strip with
+  only the open one filled. If you already use Material 3, your bar follows;
+  sizes you set yourself stay.
+- **Material 3's main menu is redrawn.** Its rail has a surface of its own, lines
+  up with the page, and can again be as tall as the panel (Studio → Bars → Rail
+  height). Cards, switches and sliders line up with each other, in right-to-left
+  languages too.
+- **Smaller Material 3 controls everywhere.** Buttons, lists, switches, tiles,
+  tabs, menus, fields and headings take less room in every panel, so more labels
+  fit without being cut off.
+- **Calmer Material 3 colors.** What there is most of wears a quiet shade of your
+  theme's main color, and its second accent is kept for small touches. Light
+  cards are lighter.
+- **Softer edges on Liquid glass.** Cards, tiles and panels catch less light on
+  their rim, and the chosen app in the launcher lies under a soft veil instead of
+  a gray box.
+
+### Fixed
+
+- **Text on Liquid glass stays readable** in the launcher, its search field, the
+  menus, the dock, the window switcher, the power menu and the shelf, over any
+  wallpaper and above all in the light theme.
+- **Studio's window buttons match in Material 3**, with crisp outlines instead of
+  a solid block, and a maximized Studio shows a restore button in every style. On
+  MangoWM, minimize and maximize now work instead of being grayed out.
+- **Rows in the shelf's list are as wide as the list** again.
+
 ## 0.89.0 — 2027-01-01
 
 Plugins can now ask you for a file, a part of the screen, your camera or what

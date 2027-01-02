@@ -62,18 +62,18 @@ pub const ID: &str = "tray";
 const ICON: f32 = 16.0;
 const CELL: f32 = 22.0;
 fn panel_w() -> f32 {
-    crate::m3::or(312.0, 340.0)
+    crate::m3::or(312.0, 324.0)
 }
 const PAD: f32 = 12.0;
 const GAP: f32 = 10.0;
 fn row_h() -> f32 {
-    crate::m3::or(34.0, 44.0)
+    crate::m3::or(34.0, 38.0)
 }
 fn sep_h() -> f32 {
-    crate::m3::or(11.0, 17.0)
+    crate::m3::or(11.0, 13.0)
 }
 fn item_row_h() -> f32 {
-    crate::m3::or(46.0, 56.0)
+    crate::m3::or(46.0, 50.0)
 }
 const MAX_LIST_H: f32 = 600.0;
 /// Panel height before the first render sizes it.
@@ -108,10 +108,10 @@ fn row_gap_px() -> f32 {
 const ROW_HOVER_ALPHA: (f32, f32) = (0.07, 0.06);
 const ROW_DISABLED_OPACITY: f32 = 0.42;
 fn lead_px() -> f32 {
-    crate::m3::or(16.0, 20.0)
+    crate::m3::or(16.0, 18.0)
 }
 fn chevron_px() -> f32 {
-    crate::m3::or(14.0, 20.0)
+    crate::m3::or(14.0, 18.0)
 }
 /// Toggle marks: ring alpha, check box radius, indeterminate fill (the
 /// radio is [`crate::components::toggles::classic_radio`]).

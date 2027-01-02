@@ -136,7 +136,7 @@ fn block_gap_px() -> f32 {
 }
 // List switcher chips.
 fn chip_h_px() -> f32 {
-    crate::m3::or(26.0, 32.0)
+    crate::m3::or(26.0, 30.0)
 }
 /// Room above and below the chips in their strip (the chevrons sit centred).
 const CHIP_STRIP_PAD_PX: f32 = 4.0;
@@ -148,7 +148,7 @@ fn chip_gap_px() -> f32 {
 }
 const CHIP_DOT_PX: f32 = 8.0;
 fn chip_icon_px() -> f32 {
-    crate::m3::or(13.0, 18.0)
+    crate::m3::or(13.0, 16.0)
 }
 const CHIP_IDLE_ALPHA: f32 = 0.06;
 const CHIP_ACTIVE_ALPHA: f32 = 0.2;
@@ -163,7 +163,7 @@ const MENU_PAD_PX: f32 = 10.0;
 const MENU_RADIUS_PX: f32 = 12.0;
 const MENU_BG_ALPHA: f32 = 0.05;
 fn menu_button_h_px() -> f32 {
-    crate::m3::or(26.0, 32.0)
+    crate::m3::or(26.0, 30.0)
 }
 const MENU_BUTTON_PAD_X_PX: f32 = 10.0;
 const SWATCH_PX: f32 = 20.0;
@@ -177,10 +177,10 @@ pub const DEFAULT_PANEL_ROWS: i64 = 14;
 pub const DEFAULT_CARD_ROWS: i64 = 8;
 pub const ROWS_RANGE: (i64, i64) = (3, 30);
 fn panel_w_px() -> f32 {
-    crate::m3::or(380.0, 412.0)
+    crate::m3::or(380.0, 392.0)
 }
 fn panel_h_px() -> f32 {
-    crate::m3::or(520.0, 560.0)
+    crate::m3::or(520.0, 540.0)
 }
 /// Bar chip.
 const BAR_GAP_PX: f32 = 5.0;

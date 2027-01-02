@@ -30,6 +30,7 @@ use mandara_core::{SurfaceRole, ToGpui as _};
 use mandara_i18n::{t, tf};
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::glass::ReadOn as _;
 use crate::glass::Bodied as _;
 use super::drop_zone;
 use super::model::{Item, ItemKind};
@@ -117,7 +118,7 @@ const GRIP_DOT: f32 = 3.0;
 const GRIP_DOT_HALF: f32 = 2.0;
 /// Menus: width, padding, corners, row height and corners, edge inset.
 fn menu_w() -> f32 {
-    crate::m3::or(196.0, 220.0)
+    crate::m3::or(196.0, 212.0)
 }
 /// A menu's width in a card `w` wide.
 fn menu_in(w: f32) -> f32 {
@@ -127,10 +128,10 @@ fn menu_pad() -> f32 {
     crate::m3::or(4.0, 8.0)
 }
 fn menu_radius() -> f32 {
-    crate::m3::or(12.0, 20.0)
+    crate::m3::or(12.0, 18.0)
 }
 fn menu_row_h() -> f32 {
-    crate::m3::or(30.0, 44.0)
+    crate::m3::or(30.0, 38.0)
 }
 fn menu_row_radius() -> f32 {
     crate::m3::or(8.0, 12.0)
@@ -830,7 +831,7 @@ impl Render for ShelfWindow {
                 super::drop_data(id, data, Some(window.mouse_position()), cx);
             });
         let shake = self.output.as_deref().and_then(|o| super::shake_hook(o, self.origin));
-        div().font_family(cx.global::<crate::fonts::Fonts>().panels.clone()).text_start().size_full().relative().child(card_el).child(listeners).children(shake).into_any_element()
+        div().font_family(cx.global::<crate::fonts::Fonts>().panels.clone()).text_start().size_full().relative().child(card_el).child(listeners).children(shake).read_on(behind.as_ref().filter(|_| !frameless))
     }
 }
 
@@ -1257,6 +1258,7 @@ fn list_row(shelf: u64, t: TileData, p: &MandaraPalette, this: gpui::WeakEntity<
     let title = t.title.clone();
     div()
         .id(("stash-row", id as usize))
+        .w_full()
         .h(px(LIST_ROW_H))
         .relative()
         .left(px(dx))
@@ -1620,5 +1622,32 @@ mod tests {
         assert_eq!(human_bytes(1536), "1.5 KiB");
         assert_eq!(short_type("application/vnd.oasis.opendocument.text"), "TEXT");
         assert_eq!(short_type("image/svg+xml"), "SVG");
+    }
+
+    /// A row fills the list: its highlight, and where it takes a click, don't
+    /// end with its words.
+    #[gpui::test]
+    fn a_row_is_as_wide_as_the_list(cx: &mut gpui::TestAppContext) {
+        let list = size(px(320.0), px(LIST_ROW_H));
+        let palette = mandara_theme::engine::default_palette(true);
+        let window = cx.add_empty_window();
+        for title in ["a", "A name far too long to be shown whole in a list this narrow, so it ends early"] {
+            let space = list.map(gpui::AvailableSpace::Definite);
+            window.draw(gpui::Point::default(), space, |window, cx| {
+                let tile = TileData {
+                    id: 1,
+                    index: 0,
+                    title: title.into(),
+                    subtitle: "1 KiB".into(),
+                    look: Look::Icon(None, "file"),
+                    selected: true,
+                    landing: None,
+                    missing: false,
+                };
+                let mut row = list_row(1, tile, &palette, gpui::WeakEntity::new_invalid(), window);
+                assert_eq!(row.layout_as_root(space, window, cx), list, "{title}");
+                div()
+            });
+        }
     }
 }

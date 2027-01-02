@@ -60,6 +60,7 @@ use serde_json::json;
 use super::extras::{control_h, caption, search_box};
 use super::model_view;
 use super::panel_fx::{CARD_RADIUS_PX, header_h, chip, elevation, empty_state, header, readable, rim};
+use crate::glass::ReadOn as _;
 use crate::bidi::{Bidi as _, paragraph};
 use crate::fonts::{fonts, tabular_nums};
 use crate::glass::Bodied as _;
@@ -565,6 +566,7 @@ impl Render for SheetView {
                 window.remove_window();
             })
             .child(card)
+            .read_on(behind.as_ref())
     }
 }
 

@@ -339,6 +339,20 @@ pub fn legible_on(behind: Option<&Behind>, fill: gpui::Hsla, child: impl gpui::I
     legible_over(behind.map(|behind| Ground::of(&behind.backdrop, &behind.coat)), fill, None, child)
 }
 
+/// Keeps what is written on a surface of glass readable, whatever its
+/// wallpaper: every view that draws on [`Behind`] ends with it.
+pub trait ReadOn: gpui::IntoElement + Sized {
+    /// Without glass it is as it was.
+    fn read_on(self, behind: Option<&Behind>) -> gpui::AnyElement {
+        match behind {
+            Some(_) => legible_on(behind, gpui::transparent_black(), self),
+            None => self.into_any_element(),
+        }
+    }
+}
+
+impl<E: gpui::IntoElement> ReadOn for E {}
+
 /// What a surface of glass is made of: see [`behind`].
 #[derive(Clone)]
 pub struct Behind {
@@ -534,9 +548,26 @@ pub fn on_glass(mut palette: MandaraPalette) -> MandaraPalette {
     palette
 }
 
+/// The alpha of a focused field's edge on glass.
+const FOCUS_EDGE_ALPHA: f32 = 0.55;
+
 /// Whether `palette` is for what lies on panels of glass.
 pub(crate) fn lies_on_glass(palette: &MandaraPalette) -> bool {
     crate::style::glass_panels() && palette.surface_container.alpha() < 1.0
+}
+
+/// How strong faint writing, hints above all, stays on glass.
+const HINT_ALPHA: f32 = 0.9;
+
+/// The ink of a hint drawn at `alpha`: on glass, whose colours show through
+/// it, it fades less.
+pub(crate) fn hint(palette: &MandaraPalette, alpha: f32) -> Color {
+    palette.on_surface_variant.with_alpha(if lies_on_glass(palette) { alpha.max(HINT_ALPHA) } else { alpha })
+}
+
+/// The edge of a focused field: a ring of the accent, a softer one on glass.
+pub(crate) fn focus_edge(palette: &MandaraPalette) -> Color {
+    if lies_on_glass(palette) { palette.primary.with_alpha(FOCUS_EDGE_ALPHA) } else { palette.primary }
 }
 
 /// What `fill`, a recess in a card, is on this palette: on glass the recess
@@ -549,7 +580,7 @@ pub fn recess(fill: Color, palette: &MandaraPalette) -> Color {
 const RECESS: f32 = 0.3;
 
 /// Faint text keeps this contrast at worst, and is brought there in steps.
-const FAINT_READABLE: f32 = 3.0;
+const FAINT_READABLE: f32 = 4.5;
 const INK_STEPS: u32 = 8;
 
 /// [`on_glass`] undone, for what covers other content: menus, dialogs.

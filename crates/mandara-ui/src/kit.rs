@@ -45,12 +45,12 @@ pub mod alpha {
 /// Control metrics, in px.
 pub mod metrics {
     /// Quick-toggle tile height.
-    pub fn tile_h() -> f32 {
-        if crate::m3::on() { 64.0 } else { 56.0 }
+    pub const fn tile_h() -> f32 {
+        56.0
     }
     /// Side of the plate behind a tile's icon, where it has one.
     pub fn tile_badge() -> f32 {
-        if crate::m3::on() { 40.0 } else { 34.0 }
+        if crate::m3::on() { 32.0 } else { 34.0 }
     }
     /// Quick-toggle tile icon size.
     pub const TILE_ICON: f32 = 18.0;

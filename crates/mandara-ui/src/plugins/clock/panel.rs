@@ -72,7 +72,7 @@ pub(super) fn card_pad_px() -> f32 {
 /// light theme: lightness, share of the accent's chroma, chroma cap for the
 /// primary and the tertiary colour).
 fn hero_h_px() -> f32 {
-    crate::m3::or(112.0, 136.0)
+    crate::m3::or(112.0, 124.0)
 }
 const HERO_PAD_PX: f32 = 18.0;
 const HERO_ANGLE_DEG: f32 = 125.0;
@@ -105,31 +105,31 @@ const TILE_SHADOW: (f32, f32, f32) = (0.32, 10.0, 3.0);
 /// Month card: the title row, the Hijri month line under it, the
 /// navigation buttons, the weekday header and the gap above it.
 fn title_row_px() -> f32 {
-    crate::m3::or(34.0, 48.0)
+    crate::m3::or(34.0, 42.0)
 }
 fn hijri_line_px() -> f32 {
     crate::m3::or(16.0, 20.0)
 }
 fn nav_btn_px() -> f32 {
-    crate::m3::or(28.0, 40.0)
+    crate::m3::or(28.0, 36.0)
 }
 fn nav_icon_px() -> f32 {
-    crate::m3::or(14.0, 24.0)
+    crate::m3::or(14.0, 20.0)
 }
 fn nav_gap_px() -> f32 {
     crate::m3::or(4.0, 0.0)
 }
 fn weekday_row_px() -> f32 {
-    crate::m3::or(26.0, 32.0)
+    crate::m3::or(26.0, 30.0)
 }
 const HEAD_GAP_PX: f32 = 2.0;
 /// Day discs: width, height (taller with a Hijri number under the day),
 /// the gap between weeks and the Hijri number's size.
 fn disc_w_px() -> f32 {
-    crate::m3::or(36.0, 40.0)
+    36.0
 }
 fn disc_h_px() -> f32 {
-    crate::m3::or(34.0, 40.0)
+    crate::m3::or(34.0, 36.0)
 }
 fn disc_h_hijri_px() -> f32 {
     crate::m3::or(42.0, 44.0)
@@ -177,11 +177,11 @@ fn agenda_head_px() -> f32 {
     crate::m3::or(28.0, 32.0)
 }
 fn agenda_row_px() -> f32 {
-    crate::m3::or(44.0, 60.0)
+    crate::m3::or(44.0, 52.0)
 }
 const AGENDA_ROW_GAP_PX: f32 = 2.0;
 fn agenda_empty_px() -> f32 {
-    crate::m3::or(34.0, 40.0)
+    crate::m3::or(34.0, 36.0)
 }
 const AGENDA_TIME_W_PX: f32 = 84.0;
 const AGENDA_ROW_PAD_PX: f32 = 8.0;
@@ -191,7 +191,7 @@ fn stripe_w_px() -> f32 {
 const STRIPE_H_PX: f32 = 28.0;
 const NOW_FILL: (f32, f32) = (0.13, 0.10);
 fn badge_h_px() -> f32 {
-    crate::m3::or(18.0, 24.0)
+    crate::m3::or(18.0, 22.0)
 }
 const BADGE_PAD_PX: f32 = 7.0;
 fn badge_text_px() -> f32 {

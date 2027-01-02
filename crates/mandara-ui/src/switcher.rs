@@ -36,6 +36,7 @@ use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginRegistry};
 use mandara_services::toplevels::Toplevel;
 use serde_json::json;
 
+use crate::glass::ReadOn as _;
 use crate::glass::Bodied as _;
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
@@ -1477,6 +1478,7 @@ impl Render for SwitcherView {
                     .on_mouse_down(MouseButton::Middle, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.pressed_outside(cx))),
             )
             .child(panel)
+            .read_on(behind.as_ref())
     }
 }
 
