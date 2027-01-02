@@ -33,7 +33,13 @@ pub const SHARED: &str = "";
 
 /// Whose widgets are on the desktop.
 pub(super) fn owner(looks: &LooksState) -> &str {
-    if looks.whole_desktop && !looks.kept.widgets { &looks.active } else { SHARED }
+    if looks.kept.widgets {
+        &looks.kept_from
+    } else if looks.whole_desktop {
+        &looks.active
+    } else {
+        SHARED
+    }
 }
 
 /// Sets the widgets of `from` aside and brings those of `to` back.
@@ -59,16 +65,16 @@ pub(super) fn change(list: &mut DesktopWidgetsConfig, from: &str, to: &str, inco
     }
 }
 
-/// Adds to `list`, the desktop of a snapshot, what `now` has of yours since
-/// then; what finds no room stays aside.
-pub(super) fn add_to_snapshot(list: &mut DesktopWidgetsConfig, mut now: DesktopWidgetsConfig) {
-    let waiting = take(&mut now, SHARED);
+/// Adds to `list`, the desktop of a snapshot with the widgets of `whose`,
+/// what `now` has of yours since then; what finds no room stays aside.
+pub(super) fn add_to_snapshot(list: &mut DesktopWidgetsConfig, mut now: DesktopWidgetsConfig, whose: &str) {
+    let waiting = take(&mut now, whose);
     let live = std::mem::take(&mut now.items).into_iter().filter(|w| !portable_kind(&w.kind));
     list.aside = now.aside;
     let mut added: Vec<_> = live.chain(waiting).filter(|w| !list.items.iter().any(|x| x.id == w.id)).collect();
     let rest = added.split_off(MAX_WIDGETS.saturating_sub(list.items.len()).min(added.len()));
     list.items.extend(added);
-    put(list, SHARED, rest);
+    put(list, whose, rest);
 }
 
 fn take(list: &mut DesktopWidgetsConfig, look: &str) -> Vec<DesktopWidget> {
@@ -94,6 +100,9 @@ pub fn forget(c: &mut ShellConfig, id: &str) {
     let list = &mut c.desktop.widgets;
     let theirs = take(list, id);
     put(list, SHARED, theirs);
+    if c.looks.kept_from == id {
+        c.looks.kept_from.clear();
+    }
     if c.looks.active == id {
         no_look(c);
     } else if owner(&c.looks) == SHARED {
@@ -108,7 +117,7 @@ pub(crate) fn no_look(c: &mut ShellConfig) {
     bring_back(&mut c.desktop.widgets);
     c.looks.active.clear();
     c.looks.whole_desktop = false;
-    (c.looks.kept, c.looks.kept_own) = Default::default();
+    (c.looks.kept, c.looks.kept_own, c.looks.kept_from) = Default::default();
 }
 
 /// Adds what waits aside for your ordinary desktop to the widgets in sight,
@@ -129,5 +138,5 @@ fn bring_back(list: &mut DesktopWidgetsConfig) {
 /// Whether anything of `c` names your Look `id`: it is on, put away, or has
 /// widgets set aside.
 pub fn names(c: &ShellConfig, id: &str) -> bool {
-    c.looks.active == id || c.looks.hidden.iter().any(|x| x == id) || c.desktop.widgets.aside.iter().any(|a| a.look == id)
+    c.looks.active == id || c.looks.kept_from == id || c.looks.hidden.iter().any(|x| x == id) || c.desktop.widgets.aside.iter().any(|a| a.look == id)
 }

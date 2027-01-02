@@ -563,7 +563,7 @@ const MOCK_ITEMS: [&str; 26] = [
 
 /// What is on your `bar`, for [`mock`]; one it has no picture of is a dot.
 pub(super) fn your_zones(bar: &mandara_config::BarConfig) -> Zones {
-    [&bar.left, &bar.center, &bar.right].map(|ids| ids.iter().map(|id| MOCK_ITEMS.into_iter().find(|known| known == id).unwrap_or("")).collect())
+    [&bar.left, &bar.center, &bar.right].map(|ids| bar.shown(ids).map(|id| MOCK_ITEMS.into_iter().find(|known| known == id).unwrap_or("")).collect())
 }
 
 /// `zones` down a side bar's `strip`: at its top, middle and bottom.

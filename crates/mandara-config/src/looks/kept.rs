@@ -55,9 +55,9 @@ impl Kept {
     }
 
     /// These parts of `c` stay as `now` has them.
-    pub(super) fn stay(self, c: &mut ShellConfig, now: &ShellConfig) {
+    pub(crate) fn stay(self, c: &mut ShellConfig, now: &ShellConfig) {
         if self.bars {
-            self.bars(c, now, &LooksState::default(), &mut Vec::new());
+            Bars::of(now).put(c);
         }
         if self.widgets {
             c.desktop.widgets.clone_from(&now.desktop.widgets);
@@ -71,16 +71,35 @@ impl Kept {
         if !self.bars {
             return Vec::new();
         }
-        c.bars.clone_from(&from.bars);
-        c.side_bars.clone_from(&from.side_bars);
+        Bars::of(from).put(c);
         c.plugins.clone_from(&from.plugins);
-        c.dock.share_bar_edge = from.dock.share_bar_edge;
-        c.grain.bars = from.grain.bars;
-        c.appearance.bar_icons = from.appearance.bar_icons;
         // The next Look still gives back what the one before set there.
         settings.retain(|u| !self.holds(&u.path));
         settings.extend(prev.settings.iter().filter(|u| self.holds(&u.path)).cloned());
         prev.plugins_enabled.iter().chain(&prev.plugins_undisabled).filter(|id| *id != super::DOCK_ID && crate::bar_styles::placed_by_you(from, id)).cloned().collect()
+    }
+}
+
+/// Every bar of a setup, with what belongs to them elsewhere.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Bars {
+    pub bars: crate::bars::BarsConfig,
+    pub side_bars: crate::side_bars::SideBarsConfig,
+    pub share_dock_edge: bool,
+    pub grain: crate::grain::Grain,
+    pub icons: crate::IconStyle,
+}
+
+impl Bars {
+    fn of(c: &ShellConfig) -> Self {
+        Self { bars: c.bars.clone(), side_bars: c.side_bars.clone(), share_dock_edge: c.dock.share_bar_edge, grain: c.grain.bars, icons: c.appearance.bar_icons }
+    }
+
+    fn put(&self, c: &mut ShellConfig) {
+        c.bars.clone_from(&self.bars);
+        c.side_bars.clone_from(&self.side_bars);
+        (c.dock.share_bar_edge, c.grain.bars, c.appearance.bar_icons) = (self.share_dock_edge, self.grain, self.icons);
     }
 }
 
@@ -89,9 +108,10 @@ impl Kept {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Under {
-    pub bars: crate::bars::BarsConfig,
-    pub side_bars: crate::side_bars::SideBarsConfig,
+    pub bars: Bars,
     pub widgets: DesktopWidgetsConfig,
+    /// Whose widgets those are ([`LooksState::kept_from`]).
+    pub whose: String,
     /// What of it was your own setup's, and what an earlier Look had set on
     /// the bars.
     pub own: Kept,
@@ -105,12 +125,15 @@ impl Under {
     pub(crate) fn of(c: &ShellConfig) -> Self {
         let shipped_off = |list: &[String]| list.iter().filter(|id| super::OPT_IN_ITEMS.contains(&id.as_str())).cloned().collect();
         let settings = c.looks.settings.iter().filter(|u| c.looks.kept.holds(&u.path)).cloned().collect();
-        Self { bars: c.bars.clone(), side_bars: c.side_bars.clone(), widgets: c.desktop.widgets.clone(), own: c.looks.kept_own, settings, enabled: shipped_off(&c.plugins.enabled), disabled: shipped_off(&c.plugins.disabled) }
+        Self { bars: Bars::of(c), widgets: c.desktop.widgets.clone(), whose: super::aside::owner(&c.looks).to_owned(), own: c.looks.kept_own, settings, enabled: shipped_off(&c.plugins.enabled), disabled: shipped_off(&c.plugins.disabled) }
     }
 
     /// The record of them on `looks`, as it was.
     pub(crate) fn recorded(&self, looks: &mut LooksState) {
         looks.kept_own = self.own;
+        if looks.kept.widgets {
+            looks.kept_from.clone_from(&self.whose);
+        }
         looks.settings.retain(|u| !looks.kept.holds(&u.path));
         looks.settings.extend(self.settings.iter().cloned());
     }
@@ -119,8 +142,7 @@ impl Under {
     /// came since stay.
     pub(crate) fn put_back(&self, kept: Kept, c: &mut ShellConfig) {
         if kept.bars {
-            c.bars.clone_from(&self.bars);
-            c.side_bars.clone_from(&self.side_bars);
+            self.bars.put(c);
             for (list, was) in [(&mut c.plugins.enabled, &self.enabled), (&mut c.plugins.disabled, &self.disabled)] {
                 list.retain(|id| !super::OPT_IN_ITEMS.contains(&id.as_str()));
                 list.extend(was.iter().cloned());
@@ -128,7 +150,7 @@ impl Under {
         }
         if kept.widgets {
             let now = std::mem::replace(&mut c.desktop.widgets, self.widgets.clone());
-            super::aside::add_to_snapshot(&mut c.desktop.widgets, now);
+            super::aside::add_to_snapshot(&mut c.desktop.widgets, now, &self.whose);
         }
     }
 }

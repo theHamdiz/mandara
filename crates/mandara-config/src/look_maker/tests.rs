@@ -857,3 +857,84 @@ fn trying_on_without_parts_goes_back_too() {
         }
     }
 }
+
+/// What you change on a bar the Look on trial leaves alone is yours: the next
+/// one leaves it as well, and it stays when you put the last Look back.
+#[test]
+fn what_you_change_on_your_own_bar_stays_while_trying() {
+    let mine = looks::find("night-frame").unwrap().apply(&lived_in(), LookOptions::default());
+    let round = |seed| make(seed, &Wishes { your_bar: Some(YourBar::of(&mine)), your_widgets: true, ..Wishes::default() }).look("Round", false, "");
+    let mut on = try_on(&round(9), &mine).unwrap();
+    on.bar_mut().opacity = 0.37;
+    on.desktop.widgets.items.pop();
+    let next = try_on(&round(10), &on).unwrap();
+    assert_eq!(bars(&next), bars(&on));
+    assert_eq!(next.desktop.widgets.items, on.desktop.widgets.items);
+    let back = put_back(&next).unwrap();
+    assert_eq!((bars(&back), &back.desktop.widgets.items), (bars(&on), &on.desktop.widgets.items));
+    // One that brings a bar, then not again: the one before all of them.
+    let whole = make(2, &Wishes::default()).look("Whole", false, "");
+    let again = try_on(&round(10), &try_on(&whole, &mine).unwrap()).unwrap();
+    assert_eq!(bars(&again), bars(&mine));
+}
+
+/// Your notes stay in sight on a Look that leaves the widgets alone, also
+/// over one that had others set aside; they are that one's again after it.
+#[test]
+fn widgets_it_leaves_alone_are_still_those_of_the_look_before() {
+    use crate::desktop_widgets::{NoteWidget, WidgetKind};
+    let note = || DesktopWidget { kind: WidgetKind::Note(NoteWidget::default()), ..DesktopWidget::default() };
+    let notes = |c: &ShellConfig| c.desktop.widgets.items.iter().filter(|w| matches!(w.kind, WidgetKind::Note(_))).count();
+    let whole = UserLook { id: "whole".into(), ..make(2, &Wishes::default()).look("Whole", false, "") };
+    let mut before = whole.apply(&lived_in(), LookOptions::default()).unwrap();
+    assert_eq!(notes(&before), 0, "the one you had waits");
+    before.desktop.widgets.add(note());
+    before.desktop.widgets.add(note());
+    let bare = UserLook { id: "bare".into(), ..make(3, &Wishes { your_widgets: true, ..Wishes::default() }).look("Bare", false, "") };
+    let on = bare.apply(&before, LookOptions::default()).unwrap();
+    assert_eq!(on.desktop.widgets.items, before.desktop.widgets.items);
+    assert_eq!(on.looks.kept_from, "whole");
+    // An ordinary one has your own again, and whole its two.
+    let plain = looks::LOOKS[0].apply(&on, LookOptions::default());
+    assert_eq!(notes(&plain), 1);
+    assert_eq!(notes(&whole.apply(&plain, LookOptions::default()).unwrap()), 2);
+    assert!(looks::aside::names(&on, "whole"));
+}
+
+/// Going back turns the plugins back too, all but those on a bar that stays.
+#[test]
+fn a_look_without_a_bar_gives_the_switches_back() {
+    for (dock, parent) in [true, false].into_iter().flat_map(|dock| looks::LOOKS.iter().map(move |l| (dock, l))) {
+        let mut mine = lived_in();
+        for list in [&mut mine.plugins.enabled, &mut mine.plugins.disabled] {
+            list.retain(|id| id != crate::dock::DOCK_PLUGIN_ID);
+        }
+        let list = if dock { &mut mine.plugins.enabled } else { &mut mine.plugins.disabled };
+        list.push(crate::dock::DOCK_PLUGIN_ID.into());
+        let before = looks::before_snapshot(&mine, "").unwrap();
+        let look = UserLook { parent: parent.id.into(), ..make(4, &Wishes { your_bar: Some(YourBar::of(&mine)), ..Wishes::default() }).look("Round", false, "") };
+        let on = look.apply(&mine, LookOptions::default()).unwrap();
+        let (mut was, mut now) = (mine.plugins.clone(), looks::restore(&on, &before).unwrap().plugins);
+        for list in [&mut was.enabled, &mut was.disabled, &mut now.enabled, &mut now.disabled] {
+            list.sort_unstable();
+        }
+        assert_eq!(now, was, "dock {dock} under {}", parent.id);
+    }
+}
+
+/// The grain and the icons of a bar are part of it.
+#[test]
+fn a_bar_left_alone_comes_back_whole() {
+    let mut mine = lived_in();
+    mine.dock.share_bar_edge = !mine.dock.share_bar_edge;
+    mine.grain.bars.amount = 0.05;
+    mine.appearance.bar_icons = crate::IconStyle::Color;
+    let round = UserLook { id: "round".into(), ..make(9, &Wishes { your_bar: Some(YourBar::of(&mine)), ..Wishes::default() }).look("Round", false, "") };
+    let worn = round.apply(&mine, LookOptions::default()).unwrap();
+    let parts = |c: &ShellConfig| (c.dock.share_bar_edge, c.grain.bars, c.appearance.bar_icons);
+    assert_eq!(parts(&worn), parts(&mine));
+    for seed in seeds(20) {
+        let on = try_on(&make(seed, &Wishes::default()).look("Whole", false, ""), &worn).unwrap();
+        assert_eq!(parts(&put_back(&on).unwrap()), parts(&mine), "{seed}");
+    }
+}

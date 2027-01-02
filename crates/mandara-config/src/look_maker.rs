@@ -898,9 +898,15 @@ fn accent_of(def: &LookDef) -> Color {
 }
 
 impl Made {
-    /// What it is made of.
+    /// What it is drawn for.
     pub fn language(&self) -> DesignLanguage {
         self.voice.language
+    }
+
+    /// What the desktop is made of with it on, where your own component
+    /// designs stay (`keep_components`) or not.
+    pub fn worn(&self, keep_components: bool) -> DesignLanguage {
+        if self.voice.worn(keep_components) { self.voice.language } else { DesignLanguage::default() }
     }
 
     fn shares_edge(&self) -> bool {
@@ -985,7 +991,16 @@ fn trial_over(cfg: &ShellConfig, look: &UserLook) -> Trial {
 /// `cfg` with `look` tried on. Nothing is saved; [`put_back`] undoes it.
 pub fn try_on(look: &UserLook, cfg: &ShellConfig) -> Result<ShellConfig> {
     // What it leaves alone is yours, not that of the one you tried before it.
-    let yours = (look.kept.any() && trying(cfg).is_some()).then(|| put_back(cfg)).transpose()?;
+    // (What that one left alone too is yours as it is now.)
+    let on = cfg.looks.kept;
+    let both = Kept { bars: look.kept.bars && on.bars, widgets: look.kept.widgets && on.widgets };
+    let yours = (look.kept != both && trying(cfg).is_some())
+        .then(|| {
+            let mut yours = put_back(cfg)?;
+            both.stay(&mut yours, cfg);
+            anyhow::Ok(yours)
+        })
+        .transpose()?;
     let mut next = look.apply(yours.as_ref().unwrap_or(cfg), LookOptions::default())?;
     next.looks.active = TRIAL_ID.into();
     next.looks.trial = Some(match &cfg.looks.trial {
@@ -1022,6 +1037,12 @@ pub fn put_back(cfg: &ShellConfig) -> Result<ShellConfig> {
         }
         for (w, displays) in user_looks::portable_widgets(&mut next).zip(&trial.displays) {
             w.place.displays.clone_from(displays);
+        }
+        // What it left alone is as you have it now.
+        let left = cfg.looks.kept;
+        left.stay(&mut next, cfg);
+        if left.widgets {
+            (next.looks.widgets, next.looks.mirrored) = (cfg.looks.widgets.clone(), cfg.looks.mirrored);
         }
         next.looks.print = user_looks::owned_print(&next);
         // Deleted meanwhile: the desktop stays, as when a Look that is on is

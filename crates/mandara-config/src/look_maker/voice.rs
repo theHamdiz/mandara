@@ -173,6 +173,12 @@ impl Voice {
         }
     }
 
+    /// Whether the desktop takes the language on. (Component designs of your
+    /// own say what controls are like.)
+    pub(super) fn worn(&self, keep_components: bool) -> bool {
+        self.asked || !keep_components || !self.material()
+    }
+
     pub(super) fn material(&self) -> bool {
         self.language.is_material()
     }
