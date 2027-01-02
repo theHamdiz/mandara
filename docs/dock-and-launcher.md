@@ -102,7 +102,7 @@
     angles. A value on its own (`10 km`) turns into what it is usually
     compared with.
   - **Colors:** `#3a86ff`, `rgb(…)`, `hsl(…)`, `oklch(…)` and the others, each
-    written in every other notation beside a swatch.
+    written as hex, `rgb`, `hsl` and `oklch` beside a swatch.
   - **Time and dates:** `time in tokyo`, `3pm london to cairo`, `days until
     25 dec`, `in 3 weeks`, `2027-03-20 + 10 days`.
   - **Money:** `25 usd to egp`, `€40 in yen`. The day's rates are fetched only

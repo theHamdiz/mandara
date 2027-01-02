@@ -387,10 +387,13 @@ impl ListLayout {
 }
 
 /// The scroll offset keeping the row at `[top, top + row_h)` in a view of
-/// `view_h` (with its heading, `above` px, when scrolling up to it).
+/// `view_h` (with its heading, `above` px, when scrolling up to it). A row
+/// taller than the view shows from its top.
 pub(super) fn follow(scroll: f32, top: f32, row_h: f32, above: f32, view_h: f32, total: f32) -> f32 {
     let max = (total - view_h).max(0.0);
-    let s = if top - above < scroll {
+    let s = if row_h > view_h {
+        top
+    } else if top - above < scroll {
         top - above
     } else if top + row_h > scroll + view_h {
         top + row_h - view_h
@@ -928,11 +931,14 @@ impl LauncherView {
         let lead_px = if look.compact { super::row_lead_compact_px() } else { super::row_lead_px() };
         let hints_h = if look.hints { HINTS_H } else { 0.0 };
         let chips = grid && look.grid_categories && !self.categories.is_empty();
-        let room = (place.card.h - card_pad() * 2.0 - hints_h).max(row_h);
+        let lead = super::launcher_answer::lead_h(&self.results).filter(|_| !grid);
+        // An answer shows whole even when the card is set lower than that.
+        let below = (sh - place.card.y - crate::kit::tokens::LG).max(0.0);
+        let room = (place.card.h.max(lead.map_or(0.0, |h| h + card_pad() * 2.0 + hints_h).min(below)) - card_pad() * 2.0 - hints_h).max(row_h);
         let inner_w = place.card.w - card_pad() * 2.0;
         let g = grid_geom(inner_w, look.grid_icon(), look.grid_columns);
         self.grid_cols = g.cols;
-        let lay = list_layout(self.results.len(), &self.sections, row_h, header_h(), super::launcher_answer::lead_h(&self.results).filter(|_| !grid));
+        let lay = list_layout(self.results.len(), &self.sections, row_h, header_h(), lead);
         let content_h = if grid {
             let chips_h = if chips { chips_h() + card_pad() } else { 0.0 };
             let rows = self.results.len().div_ceil(g.cols).max(1);
@@ -1328,6 +1334,8 @@ mod tests {
         assert!((back - (lay.item_y[1] - header_h())).abs() < 0.01);
         assert_eq!(follow(s, lay.item_y[3], 48.0, header_h(), view, lay.total), s, "already in view: no scroll");
         assert_eq!(follow(40.0, lay.item_y[0], 48.0, header_h(), view, lay.total), 0.0);
+        assert_eq!(follow(0.0, 0.0, 300.0, 0.0, 180.0, 400.0), 0.0, "taller than the view: its top stays");
+        assert_eq!(follow(120.0, 0.0, 300.0, 0.0, 180.0, 400.0), 0.0);
     }
 
     #[test]

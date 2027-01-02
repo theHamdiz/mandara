@@ -141,11 +141,12 @@ fn said(kind: Kind, value: &str) -> String {
 }
 
 /// A value's text in the largest step that lets it stand on one line of
-/// `room` px (figures are about six tenths of their size wide).
-fn value_px(value: &str, room: f32) -> f32 {
+/// `room` px (figures are about six tenths of their size wide); none when it
+/// needs two.
+fn value_px(value: &str, room: f32) -> Option<f32> {
     const ADVANCE: f32 = 0.6;
     let fits = room / (value.chars().count().max(1) as f32 * ADVANCE);
-    crate::style::display_px(VALUE_PX).min(fits).max(text::body())
+    (fits >= text::body()).then(|| crate::style::display_px(VALUE_PX).min(fits))
 }
 
 impl LauncherView {
@@ -196,6 +197,8 @@ impl LauncherView {
             None => crate::bidi::ltr_isolate(&a.asked),
         };
         let room = (width - PAD * 2.0 - BADGE - tokens::MD - COPY_ROOM).max(VALUE_PX);
+        // A long one takes two lines, and the room of the hint beside it.
+        let one_line = value_px(&shown, room);
         let head = div()
             .row()
             .items_center()
@@ -213,15 +216,16 @@ impl LauncherView {
                             .h(px(VALUE_H))
                             .row()
                             .items_center()
-                            .text_size(px(value_px(&shown, room)))
+                            .text_size(px(one_line.unwrap_or(text::body())))
                             .font_weight(crate::style::display_weight(FontWeight::SEMIBOLD))
                             .font_features(crate::fonts::tabular_nums())
-                            .whitespace_nowrap()
+                            .line_height(px(if one_line.is_some() { VALUE_H } else { VALUE_H / 2.0 }))
+                            .when(one_line.is_some(), |el| el.whitespace_nowrap())
                             .text_color(ink.text.hsla())
-                            .child(said(a.kind, &shown)),
+                            .child(div().min_w(px(0.0)).flex_1().child(said(a.kind, &shown))),
                     ),
             )
-            .when(a.ready, |el| el.child(copies(ink, p)));
+            .when(a.ready && one_line.is_some(), |el| el.child(copies(ink, p)));
         let chips = a.also.iter().enumerate().map(|(i, other)| {
             let copied = other.clone();
             let chip = div().id(("launcher-answer-also", i)).h(px(CHIP_H)).px(px(tokens::MD)).row().items_center().min_w(px(0.0)).cursor_pointer().text_size(px(text::body_s())).text_color(ink.text.hsla());
