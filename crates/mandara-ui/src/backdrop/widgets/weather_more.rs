@@ -18,6 +18,15 @@ const SENTENCE: f32 = 34.0;
 const SENTENCE_W: f32 = 520.0;
 const SENTENCE_LINES: usize = 4;
 const GAP: f32 = 10.0;
+/// The pair of shapes: the small one's size and how far it is over the big
+/// one, what is on each of them and where, parts of their sizes.
+const SHAPES_SMALL: f32 = 0.5;
+const SHAPES_OVER: f32 = 0.55;
+const SHAPES_TINT: f32 = 0.3;
+const SHAPES_ICON: f32 = 0.22;
+const SHAPES_ICON_AT: f32 = 0.18;
+const SHAPES_TEMP: f32 = 0.27;
+const SHAPES_TEMP_AT: f32 = 0.58;
 const DISC_ICON: f32 = 0.24;
 const DISC_TEMP: f32 = 0.26;
 const DISC_SMALL: f32 = 0.065;
@@ -139,6 +148,49 @@ pub fn disc_layout(w: &WeatherWidget, s: &WeatherStrings, l: &Lingo, units: mand
     let k = (room / sw.max(1.0)).clamp(DISC_SHRINK, 1.0);
     let (ss, sw, sh) = (super::layout::TextStyle { size: ss.size * k, ..ss }, sw * k, sh * k);
     marks.push(Mark::new(MarkKind::Text { text, style: ss, x: c.0 - sw / 2.0, y, w: sw, h: sh }, InkRole::OnPlate).dim(face::DIM));
+    marks
+}
+
+/// The temperature on a big shape in the accent, today's low on a small one
+/// over its edge, the condition and the place under them.
+pub fn shapes_layout(w: &WeatherWidget, s: &WeatherStrings, l: &Lingo, units: mandara_config::Units, k: f32, align: f32, m: &mut dyn Measure) -> Vec<Mark> {
+    let d = within(w.disc, ranges::DISC_PX, ranges::DISC_DEFAULT_PX) * k;
+    let small = d * SHAPES_SMALL;
+    let over = small * SHAPES_OVER;
+    let width = d + small - over;
+    // The small one is at the line's end.
+    let big_x = if s.rtl { small - over } else { 0.0 };
+    let shape = super::layout::badge_shape();
+    let mut marks = vec![Mark::new(MarkKind::Shaped { x: big_x, y: 0.0, w: d, h: d, shape, width: 0.0 }, InkRole::Accent)];
+    let centred = |text: String, st: super::layout::TextStyle, c: (f32, f32), ink: InkRole, m: &mut dyn Measure| {
+        let (tw, th) = m.measure(&text, &st);
+        Mark::new(MarkKind::Text { text, style: st, x: c.0 - tw / 2.0, y: c.1 - th / 2.0, w: tw, h: th }, ink)
+    };
+    let mid = big_x + d / 2.0;
+    let icon = d * SHAPES_ICON;
+    marks.push(Mark::new(MarkKind::Icon { name: s.icon, x: mid - icon / 2.0, y: d * SHAPES_ICON_AT, size: icon }, InkRole::OnAccent));
+    marks.push(centred(s.temp.clone(), style(w.look.font, d * SHAPES_TEMP, face::BOLD), (mid, d * SHAPES_TEMP_AT), InkRole::OnAccent, m));
+    if let Some((low, _)) = s.today.filter(|(low, _)| low.is_finite()) {
+        let (x, y) = (if s.rtl { 0.0 } else { width - small }, d - small);
+        let c = (x + small / 2.0, y + small / 2.0);
+        // (The plate's colour, tinted: it shows on a plate and off one.)
+        let ground = Mark::new(MarkKind::Shaped { x, y, w: small, h: small, shape, width: 0.0 }, InkRole::Plate);
+        marks.push(ground.clone());
+        marks.push(Mark { ink: InkRole::Accent, ..ground }.dim(SHAPES_TINT));
+        let side = small * SHAPES_ICON;
+        marks.push(Mark::new(MarkKind::Icon { name: "moon", x: c.0 - side / 2.0, y: y + small * SHAPES_ICON_AT, size: side }, InkRole::OnPlate).dim(face::DIM));
+        marks.push(centred(l.digits(units.format_degrees(low)), style(w.look.font, small * SHAPES_TEMP, face::BOLD), (c.0, y + small * SHAPES_TEMP_AT), InkRole::OnPlate, m));
+    }
+    let mut lines = vec![line(vec![run(&s.condition, style(w.look.font, CONDITION * k, face::SEMIBOLD), InkRole::Fg)], 0.0, 0.0, s.rtl, m)];
+    if !s.place.is_empty() {
+        lines.push(line(vec![Run { opacity: face::DIM, ..run(&s.place, style(w.look.font, CONDITION * k * 0.8, face::MEDIUM), InkRole::Fg) }], 0.0, 0.0, s.rtl, m));
+    }
+    let align = if w.look.align == mandara_config::desktop_widgets::Align::Auto { 0.5 } else { align };
+    let text_w = lines.iter().map(|(_, size)| size.0).fold(0.0, f32::max);
+    for mut mark in stack(lines, 0.0, align) {
+        mark.shift((width - text_w) * align, d + GAP * k);
+        marks.push(mark);
+    }
     marks
 }
 

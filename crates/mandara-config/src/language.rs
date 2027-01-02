@@ -29,6 +29,9 @@ pub const M3_MEDIUM_WEIGHT: u16 = 500;
 /// Material's typeface: Google Sans Flex, which Mandara carries a small cut
 /// of (Latin; other scripts take their own faces).
 pub const M3_FONT: &str = "Google Sans Flex";
+/// The same typeface at its widest, heaviest and roundest: clocks, large
+/// numbers and headings.
+pub const M3_DISPLAY_FONT: &str = "Google Sans Flex Display";
 
 /// `to` wherever `value` is still what it ships as.
 fn unless_changed<T: PartialEq>(value: &mut T, shipped: &T, to: T) {
@@ -93,7 +96,7 @@ fn drawn_typography(typography: &TypographyConfig, language: DesignLanguage, lan
     let shipped = TypographyConfig::default();
     let mut t = typography.clone();
     unless_changed(&mut t.ui_font, &shipped.ui_font, M3_FONT.into());
-    unless_changed(&mut t.display_font, &shipped.display_font, M3_FONT.into());
+    unless_changed(&mut t.display_font, &shipped.display_font, M3_DISPLAY_FONT.into());
     Cow::Owned(t)
 }
 
@@ -414,10 +417,10 @@ mod tests {
     #[test]
     fn material_sets_its_typeface_where_none_was_picked() {
         let mut cfg = ShellConfig { style: material(), ..Default::default() };
-        assert_eq!((&*cfg.drawn_typography().ui_font, &*cfg.drawn_typography().display_font), (M3_FONT, M3_FONT));
+        assert_eq!((&*cfg.drawn_typography().ui_font, &*cfg.drawn_typography().display_font), (M3_FONT, M3_DISPLAY_FONT));
         assert_eq!(cfg.drawn_typography().arabic_font, cfg.typography.arabic_font);
         cfg.typography.ui_font = "Lato".into();
-        assert_eq!((&*cfg.drawn_typography().ui_font, &*cfg.drawn_typography().display_font), ("Lato", M3_FONT));
+        assert_eq!((&*cfg.drawn_typography().ui_font, &*cfg.drawn_typography().display_font), ("Lato", M3_DISPLAY_FONT));
         cfg.typography.ui_font = TypographyConfig::default().ui_font;
         cfg.style.language = DesignLanguage::default();
         assert!(matches!(cfg.drawn_typography(), Cow::Borrowed(_)));

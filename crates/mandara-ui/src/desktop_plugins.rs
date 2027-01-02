@@ -56,6 +56,8 @@ pub fn label(w: &DesktopWidget) -> (&'static str, &'static str) {
         WidgetKind::Monitor(m) if m.style == MonitorStyle::Meters => (tk("System meters"), "gauge"),
         WidgetKind::Monitor(m) if m.style == MonitorStyle::Bars => (tk("System bars"), "gauge"),
         WidgetKind::Monitor(m) if m.style == MonitorStyle::Thermals => (tk("Thermals"), "thermometer"),
+        WidgetKind::Monitor(m) if m.style == MonitorStyle::Pills => (tk("System pills"), "gauge"),
+        WidgetKind::Monitor(m) if m.style == MonitorStyle::Headline => (tk("Big reading"), "gauge"),
         WidgetKind::Monitor(_) => (tk("System monitor"), "gauge"),
         WidgetKind::Decoration(_) => (tk("Decoration"), "leaf"),
         WidgetKind::Visualizer(_) => (tk("Visualizer"), "waves"),
@@ -84,6 +86,7 @@ pub fn label(w: &DesktopWidget) -> (&'static str, &'static str) {
             MediaLayout::SidePill => (tk("Side pill"), "music"),
             MediaLayout::Halftone => (tk("Halftone cover"), "music"),
             MediaLayout::Lyrics => (tk("Lyrics"), "music"),
+            MediaLayout::Card => (tk("Cover and track"), "music"),
         },
         WidgetKind::Fetch(_) => (tk("Machine card"), "monitor"),
         WidgetKind::ScreenTime(_) => (tk("Screen time"), "timer"),
@@ -255,6 +258,8 @@ pub fn register(r: &mut PluginRegistry) {
         monitor("gauges", tk("Gauges"), style(MonitorStyle::Gauges)),
         monitor("meters", tk("Meters"), style(MonitorStyle::Meters)),
         monitor("bars", tk("System bars"), style(MonitorStyle::Bars)),
+        monitor("pills", tk("System pills"), style(MonitorStyle::Pills)),
+        monitor("headline", tk("Big reading"), MonitorWidget { style: MonitorStyle::Headline, rows: vec![MonitorRow::Cpu, MonitorRow::Memory, MonitorRow::CpuTemp, MonitorRow::Disk], ..MonitorWidget::default() }),
         monitor("wavy", tk("Wavy gauges"), MonitorWidget { style: MonitorStyle::Gauges, wavy: true, ring_width: WAVY_RING_PX, rows: vec![MonitorRow::Cpu, MonitorRow::Memory, MonitorRow::Disk], ..MonitorWidget::default() }),
     ];
     r.desktop_widget(DesktopWidgetType::family(ids::MONITOR, "column", tk("System monitor"), tk("Live CPU, GPU, memory, temperatures, disk and network on the desktop, as a column or ring gauges"), "gauge", monitors).in_menu());
@@ -289,13 +294,14 @@ pub fn register(r: &mut PluginRegistry) {
     plugin(r, ids::NOW_PLAYING, tk("Now playing card"), tk("Album art, a wavy progress line and synced lyrics on the desktop while music plays"));
     r.desktop_widget(DesktopWidgetType::new(ids::NOW_PLAYING, "card", tk("Now playing"), tk("Shown while a player is active"), "music", || vec![dc::new_card(NOW_PLAYING, Anchor::Center)]).in_menu());
 
-    let media: [(&str, &'static str, &'static str, MediaLayout, bool); 6] = [
+    let media: [(&str, &'static str, &'static str, MediaLayout, bool); 7] = [
         ("vinyl", tk("Record player"), tk("The cover on a turning record"), MediaLayout::Vinyl, true),
         ("device", tk("Pocket player"), tk("A little player with an LCD and buttons"), MediaLayout::Device, false),
         ("shaped", tk("Shaped cover"), tk("The cover cut to a new shape for every track"), MediaLayout::Shaped, false),
         ("side-pill", tk("Side pill"), tk("A tall pill with the track down its side"), MediaLayout::SidePill, false),
         ("halftone", tk("Halftone cover"), tk("The cover as a screen of dots"), MediaLayout::Halftone, false),
         ("lyrics", tk("Lyrics"), tk("Synced lyrics, the current line lit"), MediaLayout::Lyrics, false),
+        ("track", tk("Cover and track"), tk("The cover beside the track, its progress and its buttons"), MediaLayout::Card, false),
     ];
     for (id, name, description, layout, menu) in media {
         let kind = DesktopWidgetType::new(ids::NOW_PLAYING, id, name, description, "music", move || one(WidgetKind::Media(MediaWidget { layout, ..MediaWidget::default() })));
@@ -387,7 +393,7 @@ pub fn register(r: &mut PluginRegistry) {
     }
 
     plugin(r, ids::WEATHER, tk("Desktop weather"), tk("The weather on the desktop: the temperature, the sky, the place and the days ahead"));
-    for (id, layout, name) in [("hero", WeatherLayout::Hero, tk("Weather")), ("compact", WeatherLayout::Compact, tk("Weather line")), ("sentence", WeatherLayout::Sentence, tk("Weather sentence")), ("disc", WeatherLayout::Disc, tk("Weather disc")), ("hourly", WeatherLayout::Hourly, tk("Hourly curve")), ("ribbon", WeatherLayout::Ribbon, tk("Weather ribbon")), ("thermometer", WeatherLayout::Thermometer, tk("Thermometer")), ("humidity-rose", WeatherLayout::HumidityRose, tk("Humidity rose"))] {
+    for (id, layout, name) in [("hero", WeatherLayout::Hero, tk("Weather")), ("compact", WeatherLayout::Compact, tk("Weather line")), ("sentence", WeatherLayout::Sentence, tk("Weather sentence")), ("disc", WeatherLayout::Disc, tk("Weather disc")), ("hourly", WeatherLayout::Hourly, tk("Hourly curve")), ("ribbon", WeatherLayout::Ribbon, tk("Weather ribbon")), ("thermometer", WeatherLayout::Thermometer, tk("Thermometer")), ("humidity-rose", WeatherLayout::HumidityRose, tk("Humidity rose")), ("shapes", WeatherLayout::Shapes, tk("Weather shapes"))] {
         let kind = DesktopWidgetType::new(ids::WEATHER, id, name, tk("Needs the Weather plugin's location"), "cloud-sun", move || one(WidgetKind::Weather(WeatherWidget { layout, ..WeatherWidget::default() })));
         r.desktop_widget(if layout == WeatherLayout::Hero { kind.in_menu() } else { kind });
     }

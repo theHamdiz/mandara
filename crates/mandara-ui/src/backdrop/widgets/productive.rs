@@ -267,6 +267,14 @@ pub fn pomodoro(w: &PomodoroWidget, p: &PomodoroState, now: &DateTime<Local>, l:
             // The live plane covers the whole ring and the time.
             marks.push(Mark::new(MarkKind::Arc { c, r, width: ring_w, start: 0.0, sweep: TAU }, InkRole::Fg).dim(0.0).live());
         }
+        TimerStyle::Wave => {
+            let wave = super::monitor_more::RingStyle { wavy: true, dotted: false };
+            marks.push(Mark::new(MarkKind::Arc { c, r, width: ring_w / 2.0, start: -FRAC_PI_2, sweep: TAU }, InkRole::Fg).dim(TRACK_ALPHA));
+            if frac > 0.0 {
+                marks.extend(super::monitor_more::ring(c, r, ring_w, -FRAC_PI_2, TAU * frac, wave, InkRole::Accent).into_iter().map(Mark::live));
+            }
+            marks.push(Mark::new(MarkKind::Arc { c, r, width: ring_w * 2.0, start: 0.0, sweep: TAU }, InkRole::Fg).dim(0.0).live());
+        }
         TimerStyle::Dots => {}
     }
     marks.push(Mark::new(MarkKind::Text { text: time, style: ts, x: c.0 - tw / 2.0, y: c.1 - th / 2.0, w: tw, h: th }, InkRole::Fg).live());
@@ -278,7 +286,7 @@ pub fn pomodoro(w: &PomodoroWidget, p: &PomodoroState, now: &DateTime<Local>, l:
     let dot = d * TIMER_DOT;
     let gap = d * TIMER_DOT_GAP;
     let row_w = n as f32 * 2.0 * dot + (n as f32 - 1.0) * gap;
-    let dy = if w.style == TimerStyle::Ring { c.1 - th / 2.0 - dot * 3.0 } else { c.1 + th / 2.0 + lh + dot * 2.0 };
+    let dy = if w.style != TimerStyle::Dots { c.1 - th / 2.0 - dot * 3.0 } else { c.1 + th / 2.0 + lh + dot * 2.0 };
     for i in 0..n {
         let x = c.0 - row_w / 2.0 + dot + i as f32 * (2.0 * dot + gap);
         let filled = if l.rtl { n - 1 - i } else { i } < done;
@@ -497,7 +505,7 @@ mod tests {
         let now = Local.with_ymd_and_hms(2026, 3, 4, 15, 0, 0).unwrap();
         let p = PomodoroState { phase: tk("Focus"), ends_ms: Some(now.timestamp_millis() + 61_000), paused_ms: 0, length_ms: 1_500_000, running: true, completed: 5, long_every: 4 };
         assert_eq!(timer_left(&p, &now), 61_000);
-        for style in [TimerStyle::Ring, TimerStyle::Dots] {
+        for style in [TimerStyle::Ring, TimerStyle::Wave, TimerStyle::Dots] {
             let c = pomodoro(&PomodoroWidget { style, ..Default::default() }, &p, &now, &lingo(), 1.0, &mut Fixed);
             assert_eq!(c.hits.len(), 3);
             assert!(c.marks.iter().any(|m| matches!(&m.kind, MarkKind::Text { text, .. } if text == "01:01")));

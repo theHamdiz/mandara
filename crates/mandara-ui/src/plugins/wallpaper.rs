@@ -254,6 +254,7 @@ pub fn register(r: &mut PluginRegistry) {
                         .wallpaper
                         .show_date
                         .then(|| crate::desktop::date_line(&cfg, cfg.wallpaper.show_weather, cx)),
+                    two_tone: crate::backdrop::two_tone(&cfg),
                     fonts: crate::fonts::fonts(cx),
                     primary: mandara_core::theme_entity(cx)
                         .read(cx)

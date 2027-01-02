@@ -1515,6 +1515,7 @@ mod tests {
                 enabled: true,
                 kind: WidgetKind::Clock(ClockWidget { face: ClockFace::Stacked, ..Default::default() }),
                 place: Placement { anchor: Anchor::TopLeft, x: 0.25, y: 0.125, ..Default::default() },
+                plain: None,
             }];
         });
         let wallpaper = &store.get().wallpaper;

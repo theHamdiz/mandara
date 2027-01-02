@@ -42,7 +42,7 @@ fn main() {
             hijri_latin: String::new(),
             weather: Some(("cloud-sun", "23°".into(), "Partly cloudy".into())),
         };
-        let input = DecorInput { logical: (2560.0, 1440.0), scale120: 180, cfg: &cfg.wallpaper, lines: &lines, date: Some(&date), ink, fonts: &fonts, safe: Default::default(), pill: mandara_ui::backdrop::paint::Pill::Own };
+        let input = DecorInput { logical: (2560.0, 1440.0), scale120: 180, cfg: &cfg.wallpaper, lines: &lines, date: Some(&date), ink, fonts: &fonts, safe: Default::default(), pill: mandara_ui::backdrop::paint::Pill::Own, two_tone: false };
         let mut text = mandara_ui::lock::paint::TextPainter::new();
         let geo = DecorGeometry::new(&input, &mut text);
         let mut pm = tiny_skia::Pixmap::new(geo.ring.w, geo.ring.h).expect("ring plane");
@@ -120,6 +120,7 @@ fn main() {
                 hijri_latin: "5 Jumada al-Ula 1448".into(),
                 weather: Some(("cloud-sun", "23°".into(), "Partly cloudy".into())),
             }),
+            two_tone: mandara_ui::backdrop::two_tone(&cfg),
             // Fixed sample families for offscreen preview benchmarking (does not resolve `cfg.typography`).
             fonts: mandara_ui::Fonts { ui: "Inter".into(), display: "Alexandria".into(), arabic: "Alexandria".into(), mono: "JetBrains Mono".into(), fallbacks: Vec::new(), bar: "Inter".into(), panels: "Inter".into(), studio: "Inter".into(), widgets: "Inter".into(), scripture: "Alexandria".into(), hadith: "Alexandria".into(), emoji: None },
             primary: mandara_theme::Color::oklch(0.7, 0.12, 200.0),

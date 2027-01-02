@@ -504,6 +504,8 @@ pub const MATERIAL_BUTTON_ICON_PX: f32 = 18.0;
 // ── Page headers ──────────────────────────────────────────────────────
 /// A page's large title (smaller with the narrow gutter).
 pub const PAGE_TITLE_PX: f32 = 30.0;
+/// The shape behind a page's icon, in Material.
+pub const PAGE_BADGE_PX: f32 = 52.0;
 pub const PAGE_TITLE_SMALL_PX: f32 = 24.0;
 /// The line under the title.
 pub const PAGE_SUBTITLE_PX: f32 = 14.0;

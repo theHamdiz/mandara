@@ -37,6 +37,7 @@ pub mod layout;
 pub mod lingo;
 pub mod media_view;
 pub mod monitor_more;
+mod monitor_pills;
 mod glide;
 pub use glide::{ClockShown, Piece};
 mod ornaments;
@@ -1753,14 +1754,23 @@ fn lay_out_fit(
         known,
     };
     let (mut comp, own_turn) = content(w, o, scene, sampler, now, (k, align, fit.less), (rtl, plugin), &mut m)?;
+    // In a form its design language gives it, or around a plate it lends it,
+    // the widget is drawn smaller: it takes the room it has in every other.
+    let mut scale = 1.0;
+    if let Some(plain) = &w.plain
+        && comp.size.0 > 0.0
+        && comp.size.1 > 0.0
+    {
+        let (own, _) = content(plain, o, scene, sampler, now, (k, align, fit.less), (rtl, plugin), &mut m)?;
+        scale = (own.size.0 / comp.size.0).min(own.size.1 / comp.size.1).min(1.0);
+    }
+    let worn = look.and_then(|look| look.worn((comp.size.0 / k, comp.size.1 / k)));
+    scale *= worn.as_ref().map_or(1.0, |(scale, _)| *scale);
+    if scale > 0.0 && scale < 1.0 {
+        k *= scale;
+        (comp, _) = content(w, o, scene, sampler, now, (k, align, fit.less), (rtl, plugin), &mut m)?;
+    }
     if let Some(look) = look {
-        // Around a plate its design language lends it, the widget is drawn
-        // smaller: it takes the room it has in every other.
-        let worn = look.worn((comp.size.0 / k, comp.size.1 / k));
-        if let Some((scale, _)) = worn {
-            k *= scale;
-            (comp, _) = content(w, o, scene, sampler, now, (k, align, fit.less), (rtl, plugin), &mut m)?;
-        }
         comp = layout::with_plate(comp, worn.as_ref().map_or(look, |(_, worn)| worn), k, align, &mut m);
     }
     // A long text starts at its top.
@@ -1829,6 +1839,8 @@ fn content(
                 MonitorStyle::Meters => (monitor_more::meters(mw, &lines, k, rtl, m), 0.0),
                 MonitorStyle::Bars => (monitor_more::bars(mw, &lines, k, rtl, m), 0.0),
                 MonitorStyle::Thermals => (monitor_more::thermals(mw, &lines, k, rtl, m), 0.0),
+                MonitorStyle::Pills => (monitor_pills::pills(mw, &lines, k, rtl, m), 0.0),
+                MonitorStyle::Headline => (monitor_pills::headline(mw, &lines, k, rtl, m), 0.0),
             }
         }
         WidgetKind::Decoration(d) => {
@@ -1858,6 +1870,7 @@ fn content(
                         ww, &s, &text, k, align, m,
                     ))
                 }
+                WeatherLayout::Shapes => Composition::of(weather_more::shapes_layout(ww, &s, &l, scene.units, k, align, m)),
                 WeatherLayout::Disc => Composition::of(weather_more::disc_layout(
                     ww,
                     &s,
@@ -3276,7 +3289,7 @@ impl PreviewLayer {
 }
 
 /// `w` alone on a transparent `size` frame, cropped to what it draws (see
-/// [`PreviewLayer`]). Studio and gallery tiles use example scene data.
+/// [`PreviewLayer`]), with example readings, weather and music.
 /// `tone` is a small copy of the wallpaper it will lie on
 /// ([`crate::wallpaper::thumbnail_tone`]), so its automatic colours are the
 /// desktop's; `safe`, what it keeps clear of there (frame px).
@@ -3286,18 +3299,19 @@ pub fn preview_layer(
     size: (u32, u32),
     safe: Insets,
     fonts: &FontNames,
-    primary: Color,
+    palette: &mandara_theme::MandaraPalette,
     tone: Option<&image::RgbImage>,
     text: &mut TextPainter,
 ) -> Option<(image::RgbaImage, PreviewLayer)> {
-    let scene = WidgetScene::preview(vec![w.clone()]);
+    let scene = gallery::small_scene(w, palette, size.0.max(size.1));
+    let sampler = matches!(w.kind, WidgetKind::Monitor(_)).then(sysmon::Sampler::pictured);
     layer_over(
         w,
         size,
         fonts,
-        primary,
+        palette.primary,
         &scene,
-        None,
+        sampler.as_ref(),
         tone,
         safe,
         text,
@@ -3593,7 +3607,7 @@ pub(super) mod tests {
         let fonts = FontNames::default();
         let mut brightness = |level: u8| {
             let tone = image::RgbImage::from_pixel(16, 9, image::Rgb([level; 3]));
-            let (picture, geom) = preview_layer(&w, (640, 360), Insets::default(), &fonts, Color::oklch(0.6, 0.12, 220.0), Some(&tone), &mut text).expect("a clock paints");
+            let (picture, geom) = preview_layer(&w, (640, 360), Insets::default(), &fonts, &mandara_theme::engine::default_palette(true), Some(&tone), &mut text).expect("a clock paints");
             assert_eq!(geom.ground(&w.place, (640.0, 360.0), &tone).to_rgba8()[0], level);
             let solid: Vec<u32> = picture.pixels().filter(|p| p.0[3] > 200).map(|p| u32::from(p.0[1])).collect();
             assert!(!solid.is_empty());

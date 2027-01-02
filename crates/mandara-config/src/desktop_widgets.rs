@@ -43,7 +43,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub use crate::widget_kinds::*;
-pub use crate::widget_language::Container;
+pub use crate::widget_language::{Container, PILLS_MIN_W};
 use crate::widget_style::ranges as style;
 pub use crate::widget_style::{Chrome, PlateShape, ShadowKind};
 use crate::{ClockStyle, ShellConfig};
@@ -218,6 +218,11 @@ pub struct DesktopWidget {
     pub place: Placement,
     #[serde(flatten)]
     pub kind: WidgetKind,
+    /// The widget as it is without what its design language made of it,
+    /// where that is another form: it takes no more room than this one.
+    /// Never saved.
+    #[serde(skip)]
+    pub plain: Option<Box<DesktopWidget>>,
 }
 
 impl Default for DesktopWidget {
@@ -227,6 +232,7 @@ impl Default for DesktopWidget {
             enabled: true,
             place: Placement::default(),
             kind: WidgetKind::Clock(ClockWidget::default()),
+            plain: None,
         }
     }
 }
@@ -847,6 +853,8 @@ pub struct WeatherWidget {
     /// Disc layout: its diameter and a dotted ring round it.
     pub disc: f32,
     pub dotted_ring: bool,
+    /// Large and one-line layouts: the icon on a shape filled with the accent.
+    pub badge: bool,
     /// Hourly layout: hours shown and the area under the curve.
     pub hours: u32,
     pub fill: bool,
@@ -876,6 +884,8 @@ pub enum WeatherLayout {
     Thermometer,
     /// A petal dial showing measured relative humidity.
     HumidityRose,
+    /// The temperature on a big shape, today's low on a small one over it.
+    Shapes,
 }
 
 impl Default for WeatherWidget {
@@ -888,6 +898,7 @@ impl Default for WeatherWidget {
             sentences: Vec::new(),
             disc: crate::widget_kinds::ranges::DISC_DEFAULT_PX,
             dotted_ring: true,
+            badge: false,
             hours: crate::widget_kinds::ranges::HOURS_DEFAULT,
             fill: true,
             look: Look::default(),
@@ -1667,6 +1678,8 @@ pub struct FaceOptions {
     pub labels: bool,
     /// Template face: the first line beside the others, a rule between.
     pub divider: bool,
+    /// Hours over minutes: the digits in two colours by turns.
+    pub two_tone: bool,
 }
 
 impl Default for FaceOptions {
@@ -1684,6 +1697,7 @@ impl Default for FaceOptions {
             numerals: ranges::NUMERALS_DEFAULT,
             labels: true,
             divider: false,
+            two_tone: false,
         }
     }
 }
@@ -1972,6 +1986,10 @@ pub enum MonitorStyle {
     Bars,
     /// Arc gauges with ticks for the temperatures and the fan.
     Thermals,
+    /// A pill for each reading, filled as far as it goes.
+    Pills,
+    /// The first reading in huge numerals, the others under it.
+    Headline,
 }
 
 impl Default for MonitorWidget {
@@ -2584,6 +2602,7 @@ pub fn migrate_depth_clock(cfg: &mut ShellConfig) -> bool {
             },
             ..ClockWidget::with_face(ClockFace::from_depth_style(wp.clock_style))
         }),
+        plain: None,
     };
     if !w.items.iter().any(|i| i.id == DEPTH_CLOCK_ID) {
         w.items.insert(0, clock);

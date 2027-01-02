@@ -690,6 +690,8 @@ pub struct PreviewInput {
     pub cfg: WallpaperConfig,
     pub lines: Vec<String>,
     pub date: Option<DateLine>,
+    /// The clock's digits take turns in two colours ([`crate::backdrop::two_tone`]).
+    pub two_tone: bool,
     pub fonts: Fonts,
     pub primary: Color,
     /// Desktop widgets drawn with the clock.

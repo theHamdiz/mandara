@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::{App, FontFeatures, Global, SharedString};
 use mandara_config::TypographyConfig;
-pub(crate) use mandara_config::language::M3_FONT;
+use mandara_config::language::{M3_DISPLAY_FONT, M3_FONT};
 
 /// Resolved font families (configured family if installed, else a fallback).
 #[derive(Clone, Debug)]
@@ -312,11 +312,21 @@ fn system_fixed_pitch_family() -> Option<String> {
 
 /// Google Sans Flex (SIL Open Font License 1.1, `assets/fonts/OFL.txt`):
 /// Latin letters, rounded, weights 400 to 700.
-pub(crate) static BUNDLED_FACE: &[u8] = include_bytes!("../assets/fonts/GoogleSansFlex.ttf");
+static M3_FACE: &[u8] = include_bytes!("../assets/fonts/GoogleSansFlex.ttf");
+/// Its display cut: one wide, heavy weight, drawn a tenth smaller so that a
+/// line takes the room it takes in other faces.
+static M3_DISPLAY_FACE: &[u8] = include_bytes!("../assets/fonts/GoogleSansFlexDisplay.ttf");
+/// The typefaces that come with Mandara.
+const BUNDLED: [(&str, &[u8]); 2] = [(M3_FONT, M3_FACE), (M3_DISPLAY_FONT, M3_DISPLAY_FACE)];
 
-/// Whether `cfg` names the bundled typeface and the system hasn't got it.
-fn wants_bundled(cfg: &TypographyConfig, installed: &[String]) -> bool {
-    let is = |family: &str| family.trim().eq_ignore_ascii_case(M3_FONT);
+/// The bundled typeface called `family`.
+pub(crate) fn bundled(family: &str) -> Option<&'static [u8]> {
+    BUNDLED.into_iter().find(|(name, _)| *name == family).map(|(_, face)| face)
+}
+
+/// Whether `cfg` names `bundled` and the system hasn't got it.
+fn wants(bundled: &str, cfg: &TypographyConfig, installed: &[String]) -> bool {
+    let is = |family: &str| family.trim().eq_ignore_ascii_case(bundled);
     [&cfg.ui_font, &cfg.display_font, &cfg.bar_font, &cfg.panels_font, &cfg.studio_font, &cfg.widgets_font].into_iter().any(|f| is(f)) && !installed.iter().any(|f| is(f))
 }
 
@@ -326,10 +336,13 @@ impl Fonts {
     /// at any weight renders in an Arabic face.
     pub fn resolve(cfg: &TypographyConfig, cx: &App) -> Self {
         let mut installed = cx.text_system().all_font_names();
-        if wants_bundled(cfg, &installed) {
-            match cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(BUNDLED_FACE)]) {
-                Ok(()) => installed.push(M3_FONT.into()),
-                Err(e) => tracing::warn!("{M3_FONT}: {e:#}"),
+        for (name, face) in BUNDLED {
+            if !wants(name, cfg, &installed) {
+                continue;
+            }
+            match cx.text_system().add_fonts(vec![std::borrow::Cow::Borrowed(face)]) {
+                Ok(()) => installed.push(name.into()),
+                Err(e) => tracing::warn!("{name}: {e:#}"),
             }
         }
         Self::resolve_from_installed(cfg, &installed)

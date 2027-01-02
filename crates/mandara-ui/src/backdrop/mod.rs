@@ -199,6 +199,8 @@ pub struct Scene {
 pub struct DepthLook {
     /// Eastern Arabic digits.
     pub eastern: bool,
+    /// The digits in two colours by turns.
+    pub two_tone: bool,
     /// The family of the stacked and classic digits (`None`: the display
     /// face).
     pub family: Option<String>,
@@ -774,6 +776,7 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
         .depth_clock()
         .map(|(_, c)| DepthLook {
             eastern: desktop::depth_lingo(c, &cfg).eastern,
+            two_tone: depth_two_tone(c, &cfg),
             family: depth_family(c, &fonts),
         })
         .unwrap_or_default();
@@ -3172,7 +3175,7 @@ impl ClockFrame {
         let ink = desktop::ink_for(Some(tone), scene.primary);
         let lines = desktop::clock_lines(&chrono::Local::now().naive_local(), cfg.clock_style, scene.h24, scene.depth.eastern);
         let fonts = FontNames { display: scene.depth.family.clone().unwrap_or_else(|| scene.fonts.display.clone()), ..scene.fonts.clone() };
-        let input = DecorInput { logical: (lw, lh), scale120: geom.scale120, cfg, lines: &lines, date: scene.date.as_ref(), ink, fonts: &fonts, safe, pill: paint::Pill::Own };
+        let input = DecorInput { logical: (lw, lh), scale120: geom.scale120, cfg, lines: &lines, date: scene.date.as_ref(), ink, fonts: &fonts, safe, pill: paint::Pill::Own, two_tone: scene.depth.two_tone };
         let geo = DecorGeometry::new(&input, text);
         let names: Vec<&str> = aliases.iter().map(String::as_str).collect();
         let glass = geo.pill.and_then(|_| scene.widgets.plate(&names, geom.scale120));
@@ -3208,8 +3211,18 @@ impl ClockFrame {
 
     fn input<'a>(&'a self, scene: &'a Scene, geom: Geom) -> DecorInput<'a> {
         let logical = (geom.logical.0 as f32, geom.logical.1 as f32);
-        DecorInput { logical, scale120: geom.scale120, cfg: &scene.wallpaper, lines: &self.lines, date: scene.date.as_ref(), ink: self.ink, fonts: &self.fonts, safe: self.safe, pill: self.pill(scene) }
+        DecorInput { logical, scale120: geom.scale120, cfg: &scene.wallpaper, lines: &self.lines, date: scene.date.as_ref(), ink: self.ink, fonts: &self.fonts, safe: self.safe, pill: self.pill(scene), two_tone: scene.depth.two_tone }
     }
+}
+
+/// [`depth_two_tone`] of the desktop's own depth clock.
+pub fn two_tone(cfg: &mandara_config::ShellConfig) -> bool {
+    cfg.desktop.widgets.depth_clock().is_some_and(|(_, clock)| depth_two_tone(clock, cfg))
+}
+
+/// Whether the depth clock's digits take turns in two colours: Material's do.
+fn depth_two_tone(clock: &mandara_config::desktop_widgets::ClockWidget, cfg: &mandara_config::ShellConfig) -> bool {
+    clock.face_options.two_tone || cfg.style.language == mandara_config::desktop::DesignLanguage::Material
 }
 
 /// The family of the depth clock's digits, unless it is the display face's.
@@ -3251,7 +3264,7 @@ pub fn depth_preview(cfg: &mandara_config::ShellConfig, on: &DepthPreview<'_>, f
     let date = w.show_date.then(|| desktop::date_line(cfg, w.show_weather, cx));
     let fonts = FontNames { display: depth_family(clock, fonts).unwrap_or_else(|| fonts.display.clone()), ..fonts.clone() };
     let scale120 = (on.width as f32 / lw * mandara_core::shm_canvas::SCALE_DENOMINATOR as f32).round() as u32;
-    let input = DecorInput { logical: on.logical, scale120, cfg: w, lines: &lines, date: date.as_ref(), ink: desktop::ink_for(tone, on.primary), fonts: &fonts, safe: on.safe, pill: paint::Pill::Own };
+    let input = DecorInput { logical: on.logical, scale120, cfg: w, lines: &lines, date: date.as_ref(), ink: desktop::ink_for(tone, on.primary), fonts: &fonts, safe: on.safe, pill: paint::Pill::Own, two_tone: depth_two_tone(clock, cfg) };
     let geo = DecorGeometry::new(&input, text);
     let rect = geo.pill.map_or(geo.digits, |pill| geo.digits.union(&pill));
     let mut all = tiny_skia::Pixmap::new(rect.w, rect.h)?;
@@ -3286,7 +3299,7 @@ fn depth_clock(host: &mut Host, out: &mut Out, scene: &Scene, text: &mut TextPai
             out.painted.halo = Some(k);
         }
     }
-    let k = key((geo.digits, &frame.lines, ink.fg.to_rgba8(), cfg.clock_style, &frame.fonts, l.size, l.line_h));
+    let k = key((geo.digits, &frame.lines, ink.fg.to_rgba8(), input.two_tone.then(|| ink.accent.to_rgba8()), cfg.clock_style, &frame.fonts, l.size, l.line_h));
     if out.painted.digits != Some(k) && !geo.digits.is_empty() && host.paint(id, DIGITS, Place::Rect(geo.digits), None, false, true, |pm| paint::paint_digits(pm, text, geo, &input))? {
         out.painted.digits = Some(k);
     }
@@ -3480,7 +3493,7 @@ pub fn render_preview(input: &desktop::PreviewInput) -> Result<serde_json::Value
         let tone = desktop::region_tone(&tone, (l.center.0 / lw, l.center.1 / lh), (l.size * TONE_HALF_W_EM / lw, l.block_h * TONE_HALF_H_BLOCK / lh));
         let ink = desktop::ink_for(Some(tone), input.primary);
         let date = input.date.as_ref();
-        let dinput = DecorInput { logical: (lw, lh), scale120, cfg, lines: &input.lines, date, ink, fonts: &fonts, safe: Default::default(), pill: paint::Pill::Own };
+        let dinput = DecorInput { logical: (lw, lh), scale120, cfg, lines: &input.lines, date, ink, fonts: &fonts, safe: Default::default(), pill: paint::Pill::Own, two_tone: input.two_tone };
         let geo = DecorGeometry::new(&dinput, &mut text);
         let plane = |w: u32, h: u32| tiny_skia::Pixmap::new(w.max(1), h.max(1)).ok_or_else(|| "bad plane size".to_string());
         let mut halo = plane(geo.halo_buffer.0, geo.halo_buffer.1)?;
