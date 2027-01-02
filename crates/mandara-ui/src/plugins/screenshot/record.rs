@@ -225,6 +225,7 @@ pub(super) fn section(p: &PanelCx, first: usize, palette: &MandaraPalette, cx: &
             let fg = if on { palette.on_primary } else { palette.on_surface };
             div()
                 .id(gpui::SharedString::from(id))
+                .flex_none()
                 .h(px(CHIP_H_PX))
                 .px(px(tokens::MD))
                 .rounded_full()
@@ -243,7 +244,8 @@ pub(super) fn section(p: &PanelCx, first: usize, palette: &MandaraPalette, cx: &
                     });
                 })
         };
-        let mut chips = div().row().flex_wrap().gap(px(tokens::XS)).child(chip("rec-out-focused".into(), t("Focused display").into(), String::new(), chosen.trim().is_empty()));
+        // One row, which scrolls with more displays than fit.
+        let mut chips = div().id("rec-outputs").row().overflow_x_scroll().gap(px(tokens::XS)).child(chip("rec-out-focused".into(), t("Focused display").into(), String::new(), chosen.trim().is_empty()));
         for o in &outputs {
             chips = chips.child(chip(format!("rec-out-{}", o.name), o.name.clone(), o.name.clone(), chosen == o.name));
         }

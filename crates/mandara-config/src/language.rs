@@ -109,12 +109,16 @@ pub struct BarForm {
     item_capsules: bool,
     item_shape: BarItemShape,
     capsule_fill: BarCapsuleFill,
+    /// On the form a bar keeps: whether it has followed Material to its
+    /// slimmer sizes, which it does once ([`Self::tighten`]).
+    slim: bool,
 }
 
 impl Default for BarForm {
-    /// As bars ship.
+    /// As bars ship. (A form kept before there were slimmer sizes says
+    /// nothing about them.)
     fn default() -> Self {
-        Self::of(&BarConfig::default())
+        Self { slim: false, ..Self::of(&BarConfig::default()) }
     }
 }
 
@@ -129,21 +133,23 @@ impl BarForm {
         item_capsules: true,
         item_shape: BarItemShape::Connected,
         capsule_fill: BarCapsuleFill::Container,
+        slim: true,
     };
 
     /// Material's as it was until 0.89, with more room than a pointer needs.
     const ROOMY: Self = Self { height: 44.0, chip_spacing: 4.0, text_scale: 1.1, icon_scale: 1.15, item_inset: 4.0, ..Self::MATERIAL };
 
     /// A bar that followed Material to its roomier form follows it to this
-    /// one. What you set yourself is in the kept form as well, and stays.
-    /// Returns whether anything changed.
+    /// one, once: a size set later is yours, whatever it is. What you set
+    /// yourself before is in the kept form as well, and stays. Returns whether
+    /// it was still to do.
     pub(crate) fn tighten(bar: &mut BarConfig) -> bool {
-        let Some(own) = bar.own_form else { return false };
-        let mut changed = false;
-        let mut follow = |value: &mut f32, own: f32, was: f32, now: f32| {
+        let Some(own) = bar.own_form.as_mut().filter(|own| !own.slim) else { return false };
+        own.slim = true;
+        let own = *own;
+        let follow = |value: &mut f32, own: f32, was: f32, now: f32| {
             if *value == was && own != was {
                 *value = now;
-                changed = true;
             }
         };
         let (was, now) = (Self::ROOMY, Self::MATERIAL);
@@ -152,7 +158,7 @@ impl BarForm {
         follow(&mut bar.text_scale, own.text_scale, was.text_scale, now.text_scale);
         follow(&mut bar.icon_scale, own.icon_scale, was.icon_scale, now.icon_scale);
         follow(&mut bar.item_inset, own.item_inset, was.item_inset, now.item_inset);
-        changed
+        true
     }
 
     fn of(bar: &BarConfig) -> Self {
@@ -165,6 +171,7 @@ impl BarForm {
             item_capsules: bar.item_capsules,
             item_shape: bar.item_shape,
             capsule_fill: bar.capsule_fill,
+            slim: true,
         }
     }
 
@@ -485,7 +492,7 @@ mod tests {
             edit(&mut styled, &crate::bar_styles::clear);
             assert_eq!(BarForm::of(styled.bar()), BarForm::MATERIAL, "{style:?} gone, the bar follows again");
             switch(&mut styled, DesignLanguage::default());
-            assert_eq!(BarForm::of(styled.bar()), BarForm::default(), "{style:?}");
+            assert_eq!(BarForm::of(styled.bar()), BarForm::of(&BarConfig::default()), "{style:?}");
         }
     }
 
@@ -497,12 +504,17 @@ mod tests {
         cfg.bar_mut().text_scale = BarForm::ROOMY.text_scale;
         switch(&mut cfg, DesignLanguage::Material);
         let own = cfg.bar().own_form;
+        cfg.bar_mut().own_form.as_mut().unwrap().slim = false;
         BarForm::ROOMY.write(cfg.bar_mut());
         cfg.bar_mut().item_inset = 7.0;
         assert!(cfg.migrate_legacy());
         assert_eq!(BarForm::of(cfg.bar()), BarForm { text_scale: BarForm::ROOMY.text_scale, item_inset: 7.0, ..BarForm::MATERIAL });
         assert_eq!(cfg.bar().own_form, own, "the way back is as it was");
+        cfg.bar_mut().height = BarForm::ROOMY.height;
         assert!(!cfg.migrate_legacy(), "only once");
+        assert_eq!(cfg.bar().height, BarForm::ROOMY.height, "set again, it is yours");
+        let kept: BarForm = toml::from_str("height = 40.0").unwrap();
+        assert!(!kept.slim, "a form kept by an older Mandara");
         let mut plain = ShellConfig::default();
         BarForm::ROOMY.write(plain.bar_mut());
         assert!(!plain.migrate_legacy(), "a bar that never followed is yours");

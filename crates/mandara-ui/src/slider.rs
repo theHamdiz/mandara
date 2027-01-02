@@ -169,6 +169,8 @@ const KNOB_PX: f32 = 24.0;
 const KNOB_GROW_PX: (f32, f32) = (2.0, 10.0);
 const KNOB_RING_PX: f32 = 2.0;
 const KNOB_END_PAD_PX: f32 = 4.0;
+/// From the edges of Material's slimmer track, so that it still grows.
+const KNOB_PAD_M3_PX: f32 = 1.0;
 const KNOB_ICON_GAP_PX: f32 = 2.0;
 const KNOB_GLOW: (f32, f32) = (0.35, 6.0);
 /// The Segmented design: how many steps share the travel, the gap between
@@ -410,14 +412,19 @@ pub fn pill_pieces(width: f32, v: f32, press: f32) -> [Piece; 3] {
     let rest = Piece { kind: PieceKind::Rest, x: 0.0, y, w: width, h, start_r: r, end_r: r };
     let fill = Piece { kind: PieceKind::Fill { t0: 0.0, t1: 1.0 }, x: 0.0, y, w: open_fill_end(v, width), h, start_r: r, end_r: r };
     let p = press.max(0.0);
-    let kw = KNOB_PX + KNOB_GROW_PX.0 * p;
-    let kh = (KNOB_PX + KNOB_GROW_PX.1 * p).min(d.track_h - 2.0 * KNOB_END_PAD_PX);
+    let (kw, kh) = pill_knob(p, d.track_h, crate::m3::or(KNOB_END_PAD_PX, KNOB_PAD_M3_PX));
     let lo = ICON_END_PX + KNOB_ICON_GAP_PX + kw / 2.0;
     let hi = (width - KNOB_END_PAD_PX - kw / 2.0).max(lo);
     let centre = value_x(v, width).clamp(lo, hi);
     let kr = kw.min(kh) / 2.0;
     let knob = Piece { kind: PieceKind::Knob, x: centre - kw / 2.0, y: (d.h - kh) / 2.0, w: kw, h: kh, start_r: kr, end_r: kr };
     [rest, fill, knob]
+}
+
+/// The Pill's knob, width and height, at press `p` on a track `track_h` high,
+/// `pad` from its edges at least.
+fn pill_knob(p: f32, track_h: f32, pad: f32) -> (f32, f32) {
+    (KNOB_PX + KNOB_GROW_PX.0 * p, (KNOB_PX + KNOB_GROW_PX.1 * p).min(track_h - 2.0 * pad))
 }
 
 /// A glass knob's width and height.
@@ -1239,6 +1246,10 @@ mod tests {
         let ([.., resting], [.., held]) = (pill_pieces(260.0, 0.5, 0.0), pill_pieces(260.0, 0.5, 1.0));
         assert_eq!((resting.w, resting.h), (KNOB_PX, KNOB_PX), "a circle at rest");
         assert!(held.w > resting.w && held.h > held.w, "an upright pill while pressed");
+        let track = Size::Large.drawn_in(true, false).track_h;
+        let (rest, held) = (pill_knob(0.0, track, KNOB_PAD_M3_PX), pill_knob(1.0, track, KNOB_PAD_M3_PX));
+        assert_eq!(rest, (KNOB_PX, KNOB_PX));
+        assert!(held.0 > rest.0 && held.1 > held.0 && held.1 < track, "in Material too: {held:?}");
     }
 
     #[test]

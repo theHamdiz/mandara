@@ -1275,7 +1275,7 @@ impl Render for SessionView {
                                 .child(hint),
                         ),
                 )
-                .into_any_element();
+                .read_on(behind.as_ref());
         }
 
         if grid {
@@ -1333,7 +1333,7 @@ impl Render for SessionView {
                                 .child(hint),
                         ),
                 )
-                .into_any_element();
+                .read_on(behind.as_ref());
         }
 
         // Dock: on a screen side (by default the one opposite the sidebar),
