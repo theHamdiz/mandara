@@ -90,6 +90,8 @@ pub struct Scene {
     pub items: Vec<Item>,
     pub bars: SmallVec<[Bar; 4]>,
     pub pills: SmallVec<[Pill; 6]>,
+    /// How fast each item goes, px a second. Empty: they all rest.
+    pub speeds: Vec<(f32, f32)>,
     /// The corner radius of everything else.
     pub radius: f32,
 }
@@ -98,6 +100,13 @@ impl Scene {
     /// Whether `bar` of this scene is there in `other` as it is.
     pub fn keeps(&self, bar: usize, other: &Scene) -> bool {
         self.bars.get(bar).is_some_and(|b| other.bars.iter().any(|o| b.is(o)))
+    }
+
+    /// How fast `items` go together.
+    fn speed(&self, items: &[usize]) -> (f32, f32) {
+        let (x, y) = items.iter().filter_map(|i| self.speeds.get(*i)).fold((0.0, 0.0), |sum, v| (sum.0 + v.0, sum.1 + v.1));
+        let n = items.len().max(1) as f32;
+        (x / n, y / n)
     }
 
     fn pill(&self, zone: usize) -> Option<&Pill> {
@@ -246,6 +255,32 @@ impl Leg {
         Self { fate, riders, from, to, bow: (nx * bow, ny * bow), wait: 0.0, way, lifts: far > BOW_FROM_PX && !stays }
     }
 
+    /// Sets out at `speed`, px a second: what it has of it along its way.
+    fn pushed(mut self, (x, y): (f32, f32)) -> Self {
+        let (a, b) = (center(&self.from.rect), center(&self.to.rect));
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let far = dx.hypot(dy);
+        if far > STILL_PX {
+            self.way.add_velocity([(x * dx + y * dy) / (far * far), 0.0, 0.0, 0.0]);
+        }
+        self
+    }
+
+    /// How fast it goes, px a second.
+    pub fn speed(&self) -> (f32, f32) {
+        if self.wait > 0.0 {
+            return (0.0, 0.0);
+        }
+        let (a, b) = (center(&self.from.rect), center(&self.to.rect));
+        let v = self.way.velocity()[0];
+        ((b.0 - a.0) * v, (b.1 - a.1) * v)
+    }
+
+    /// Whether it is on its way already.
+    fn goes(&self) -> bool {
+        self.way.velocity()[0] != 0.0
+    }
+
     fn distance(&self) -> f32 {
         let (a, b) = (center(&self.from.rect), center(&self.to.rect));
         (b.0 - a.0).hypot(b.1 - a.1)
@@ -311,7 +346,8 @@ impl Leg {
 
     /// Moves it on by `dt` seconds. `true` until it has landed.
     fn step(&mut self, dt: f32) -> bool {
-        if self.wait > 0.0 {
+        // (Motion may have been switched off since: then nothing waits.)
+        if self.wait > 0.0 && !mandara_core::spring::motion_profile().reduce {
             // (A bar that doesn't animate doesn't wait either.)
             let speed = mandara_core::spring::surface_speed();
             self.wait = if speed > 0.0 { self.wait - dt * mandara_core::spring::time_scale() * speed } else { 0.0 };
@@ -373,7 +409,7 @@ impl Plan {
             let a = over_kept(plate(old, &olds), stays_old);
             let b = over_kept(plate(new, &news), stays_new);
             let riders = group.iter().map(|(o, n)| Rider { old: Some(*o), new: Some(*n) }).collect();
-            legs.push(Leg::new(Fate::Moves, riders, a, b, spring, surface, stays_old && stays_new));
+            legs.push(Leg::new(Fate::Moves, riders, a, b, spring, surface, stays_old && stays_new).pushed(old.speed(&olds)));
         }
         legs.retain(|leg| !leg.is_still(old, new));
         // The nearest lands first: it sets out first, and the rest follow in
@@ -381,14 +417,14 @@ impl Plan {
         legs.sort_by(|a, b| a.distance().total_cmp(&b.distance()));
         let gap = GAP_S.min(LONGEST_WAIT_S / legs.len().max(1) as f32);
         for (i, leg) in legs.iter_mut().enumerate() {
-            leg.wait = gap * i as f32;
+            leg.wait = if leg.goes() { 0.0 } else { gap * i as f32 };
         }
         let moving = legs.len();
         let over = |r: Plate, out: Outward| Plate { rect: shifted(r.rect, (out.0 * EDGE_TRAVEL_PX, out.1 * EDGE_TRAVEL_PX)), alpha: 0.0, ..r };
         for (o, item) in old.items.iter().enumerate().filter(|(o, _)| !taken[*o]) {
             let here = Plate { rect: item.rect, ..over_kept(plate(old, &[o]), was_kept(o)) };
             let riders = SmallVec::from_elem(Rider { old: Some(o), new: None }, 1);
-            legs.push(Leg::new(Fate::Leaves, riders, here, over(here, old.bars[item.bar].outward), spring, surface, true));
+            legs.push(Leg::new(Fate::Leaves, riders, here, over(here, old.bars[item.bar].outward), spring, surface, true).pushed(old.speed(&[o])));
         }
         // New ones come in once the others are mostly there.
         let after = if moving == 0 { 0.0 } else { FRESH_AFTER * settle_s(spring) + gap * moving as f32 };
@@ -541,6 +577,35 @@ mod tests {
         });
         assert_eq!(p.legs[0].seat(Some(old.items[1].rect), Some(new.items[1].rect)), new.items[1].rect);
         assert!((0.25..0.9).contains(&took), "{took}");
+    }
+
+    /// Another change on the way: what flew goes on as fast, and nothing that
+    /// is in the air waits for its turn.
+    #[test]
+    fn what_is_in_the_air_sets_out_again_as_fast_as_it_went() {
+        let (top, left) = (across(&["a", "b", "c"], 4.0, 0), down(&["a", "b", "c"]));
+        let mut first = plan(&top, &left);
+        for _ in 0..30 {
+            first.step(1.0 / 144.0);
+        }
+        let mut air = left.clone();
+        for (i, item) in air.items.iter_mut().enumerate() {
+            let (leg, _) = first.leg_of(i).unwrap();
+            item.rect = leg.seat(None, Some(item.rect));
+            item.at.0 = 100 + i;
+            air.speeds.push(leg.speed());
+        }
+        let bottom = across(&["a", "b", "c"], 960.0, 0);
+        let second = plan(&air, &bottom);
+        for (i, v) in air.speeds.iter().enumerate() {
+            let (leg, _) = second.leg_of(i).unwrap();
+            assert_eq!(leg.wait, 0.0);
+            let (a, b) = (center(&leg.from.rect), center(&leg.to.rect));
+            let way = (b.0 - a.0, b.1 - a.1);
+            let along = |v: (f32, f32)| (v.0 * way.0 + v.1 * way.1) / way.0.hypot(way.1);
+            assert!(v.0.hypot(v.1) > 10.0, "{v:?}");
+            assert!((along(leg.speed()) - along(*v)).abs() < 0.5, "{:?} {v:?}", leg.speed());
+        }
     }
 
     #[test]

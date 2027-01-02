@@ -40,6 +40,8 @@ const NEXT_ARRIVAL_S: f32 = 0.05;
 const EDITED_AGAIN: Duration = Duration::from_millis(600);
 /// The most a widget grows or shrinks into another.
 const SIZES: (f32, f32) = (0.4, 2.5);
+/// What is fainter than this can't be pressed yet.
+const SEEN: f32 = 0.5;
 
 /// The planes of a widget on its way out, by where it was in the list.
 fn ghost_planes(i: usize) -> (usize, usize) {
@@ -111,6 +113,13 @@ impl Pose {
         (cx + self.by.0 - w / 2.0, cy + self.by.1 - h / 2.0, w, h)
     }
 
+    /// What of a widget painted in the box `b` is seen at `p`.
+    fn under(self, b: Box4, p: (f32, f32)) -> Option<(f32, f32)> {
+        let (cx, cy) = middle(b);
+        let back = |p: f32, c: f32, by: f32| c + (p - c - by) / self.scale;
+        (self.alpha >= SEEN).then(|| (back(p.0, cx, self.by.0), back(p.1, cy, self.by.1)))
+    }
+
     /// Shows `pieces` (the planes of a widget in the box `outer`) so; at
     /// rest, where and as large as they were painted.
     fn show(self, host: &mut impl Planes, id: u32, pieces: &[Piece], outer: Box4, scale120: u32) {
@@ -140,6 +149,10 @@ struct Fade {
     out: bool,
 }
 
+/// How fast something goes, physical px a second: across, down, and in
+/// [`extent`].
+type Speed = (f32, f32, f32);
+
 /// A widget on its way.
 pub(super) struct Glide {
     x: SpringValue<f32>,
@@ -162,11 +175,13 @@ impl Glide {
         Self { x: spring(by.0, WAY_REST_PX), y: spring(by.1, WAY_REST_PX), size: spring(scale - 1.0, SIZE_REST), fade: None, wait }
     }
 
-    /// From the box `shown` to the box `now`. `hands_over`: what was there
-    /// looked otherwise, and fades out on the way.
-    fn between(shown: Box4, now: Box4, hands_over: bool, wait: f32) -> Self {
+    /// From the box `shown`, where it goes at `speed`, to the box `now`.
+    /// `hands_over`: what was there looked otherwise, and fades out on the
+    /// way.
+    fn between(shown: Box4, speed: Speed, now: Box4, hands_over: bool, wait: f32) -> Self {
         let ((ax, ay), (bx, by)) = (middle(shown), middle(now));
-        let mut it = Self::from((ax - bx, ay - by), (extent(shown) / extent(now)).clamp(SIZES.0, SIZES.1), wait);
+        let mut it = Self::from((ax - bx, ay - by), (extent(shown) / extent(now)).clamp(SIZES.0, SIZES.1), if speed == Speed::default() { wait } else { 0.0 });
+        it.push(speed, now);
         it.fade = hands_over.then_some(Fade { age: -HAND_OVER_S, lasts: FADE_IN_S, out: false });
         it
     }
@@ -183,12 +198,17 @@ impl Glide {
         Self { fade: Some(Fade { age: 0.0, lasts: FADE_IN_S, out: true }), ..Self::from((0.0, 0.0), 1.0, wait) }
     }
 
-    /// Down and out of sight.
-    fn away(k: f32) -> Self {
-        let mut it = Self::from((0.0, 0.0), 1.0, 0.0);
+    /// Down and out of sight, for a widget painted in the box `outer` that is
+    /// on its way as `now`.
+    fn away(k: f32, now: Option<&Self>, outer: Box4) -> Self {
+        let seen = now.map_or(Pose::REST, Self::pose);
+        let mut it = Self::from(seen.by, seen.scale, 0.0);
+        it.push(now.map_or_else(Speed::default, |now| now.speed(outer)), outer);
         it.y.set_target(SINK_PX * k);
         it.size.set_target(-SHRINK);
-        it.fade = Some(Fade { age: 0.0, lasts: FADE_OUT_S, out: true });
+        // (From as faint as it is: the curve below, the other way round.)
+        let gone = 0.5 - ((1.0 - 2.0 * (1.0 - seen.alpha)).clamp(-1.0, 1.0).asin() / 3.0).sin();
+        it.fade = Some(Fade { age: gone * FADE_OUT_S, lasts: FADE_OUT_S, out: true });
         it
     }
 
@@ -201,14 +221,38 @@ impl Glide {
         Pose { by: (self.x.value(), self.y.value()), scale: 1.0 + self.size.value(), alpha }
     }
 
-    /// Its place is `by` from where it was: it goes on from where it is.
+    /// Its place is `by` from where it was: it goes on from where it is, as
+    /// fast as it does, and with the spring of the way it has now.
     fn shift(&mut self, by: (f32, f32)) {
         self.x.shift(by.0);
         self.y.shift(by.1);
+        let way = WAY.for_a_way_of(self.x.value().hypot(self.y.value()));
+        for spring in [&mut self.x, &mut self.y, &mut self.size] {
+            spring.set_config(way);
+        }
+    }
+
+    /// Goes on at `speed` with a widget painted in the box `outer`.
+    fn push(&mut self, speed: Speed, outer: Box4) {
+        for (spring, v) in [(&mut self.x, speed.0), (&mut self.y, speed.1), (&mut self.size, speed.2 / extent(outer))] {
+            spring.add_velocity([v, 0.0, 0.0, 0.0]);
+        }
+    }
+
+    /// How fast the widget painted in the box `outer` goes now.
+    fn speed(&self, outer: Box4) -> Speed {
+        if self.wait > 0.0 {
+            return Speed::default();
+        }
+        (self.x.velocity()[0], self.y.velocity()[0], self.size.velocity()[0] * extent(outer))
     }
 
     /// `true` until it is there.
     fn step(&mut self, dt: f32) -> bool {
+        // Switched off on the way: it is there, or gone.
+        if mandara_core::spring::motion_profile().reduce {
+            return false;
+        }
         let speed = mandara_core::spring::time_scale();
         if self.wait > 0.0 {
             self.wait -= dt * speed;
@@ -235,9 +279,10 @@ impl Glide {
 pub(super) enum Arrival {
     /// It is new.
     Rises { wait: f32 },
-    /// It was there, or one of its kind: in this box, looking otherwise.
-    /// `hands_over`: the planes of that one fade out on the way.
-    From { shown: Box4, hands_over: bool, wait: f32 },
+    /// It was there, or one of its kind: in this box, on its way like this,
+    /// looking otherwise. `hands_over`: the planes of that one fade out on
+    /// the way.
+    From { shown: Box4, speed: Speed, hands_over: bool, wait: f32 },
 }
 
 /// What a [`Ghost`] turns into.
@@ -278,6 +323,10 @@ impl ClockWay {
     fn seen(&self) -> Option<Box4> {
         let shown = self.shown.as_ref()?;
         Some(self.glide.as_ref().map_or(Pose::REST, |g| g.pose()).of(shown.outer))
+    }
+
+    fn speed(&self) -> Speed {
+        self.glide.as_ref().zip(self.shown.as_ref()).map_or_else(Speed::default, |(glide, shown)| glide.speed(shown.outer))
     }
 }
 
@@ -339,25 +388,50 @@ impl State {
         self.way.glide.as_ref().map_or(Pose::REST, |g| g.pose()).of(self.outer)
     }
 
-    /// It is laid out where it will be; `before`: its box until then, if it
-    /// only moved. Sends it on its way there.
-    pub(super) fn lands(&mut self, before: Option<Box4>, scale120: u32) {
-        let now = self.outer;
+    fn speed(&self) -> Speed {
+        self.way.glide.as_ref().map_or_else(Speed::default, |g| g.speed(self.outer))
+    }
+
+    /// The place of its picture that is seen at `p`, physical px: while it
+    /// is on its way, not the one it was painted for.
+    pub(super) fn picture_at(&self, p: (f32, f32)) -> Option<(f32, f32)> {
+        self.way.glide.as_ref().map_or(Some(p), |g| g.pose().under(self.outer, p))
+    }
+
+    /// It is being dragged, as widget `i`: it is where the pointer has it.
+    pub(super) fn held(&mut self, host: &mut impl Planes, id: u32, i: usize, scale120: u32) {
+        self.way.arrival = None;
+        if self.way.glide.take().is_some() {
+            Pose::REST.show(host, id, &pieces(planes(i), (self.rect, self.live_rect)), self.outer, scale120);
+        }
+    }
+
+    /// It is laid out in the box `now`, where it will be, and goes there.
+    /// `moved`: it is another place, not only another text in it.
+    pub(super) fn lands(&mut self, now: Box4, moved: bool, scale120: u32) {
+        let (seen, speed) = (self.seen(), self.speed());
+        let before = std::mem::replace(&mut self.outer, now);
         match self.way.arrival.take() {
             Some(Arrival::Rises { wait }) => {
                 let k = scale120 as f32 / SCALE_DENOMINATOR as f32;
                 self.way.glide = Some(Box::new(Glide::rises(k, wait)));
             }
-            Some(Arrival::From { shown, hands_over, wait }) => {
-                self.way.glide = Some(Box::new(Glide::between(shown, now, hands_over, wait)));
+            Some(Arrival::From { shown, speed, hands_over, wait }) => {
+                self.way.glide = Some(Box::new(Glide::between(shown, speed, now, hands_over, wait)));
             }
-            None => {
-                let Some(before) = before else { return };
+            None if !moved || before.2 <= 0.0 => {}
+            None if (before.2, before.3) == (now.2, now.3) => {
                 let by = (before.0 - now.0, before.1 - now.1);
                 match self.way.glide.as_mut() {
                     Some(glide) => glide.shift(by),
                     None => self.way.glide = Some(Box::new(Glide::from(by, 1.0, 0.0))),
                 }
+            }
+            // It was fitted into the room a bar or the dock leaves it.
+            None => {
+                let mut glide = Glide::between(seen, speed, now, false, 0.0);
+                glide.fade = self.way.glide.as_ref().and_then(|g| g.fade);
+                self.way.glide = Some(Box::new(glide));
             }
         }
     }
@@ -386,7 +460,7 @@ impl OutWidgets {
     pub fn clock_goes(&mut self, host: &mut impl Planes, o: &OutputCx<'_>, next: Option<ClockShown>, visible: bool) -> bool {
         let clock = &mut self.ways.clock;
         clock.fresh = false;
-        if clock.shown.is_none() && next.is_none() {
+        if clock.shown.is_none() && next.is_none() && clock.ghost.is_none() {
             return false;
         }
         let may = visible && !self.ways.still && self.ways.on == Some((o.physical, o.scale120)) && !mandara_core::spring::motion_profile().reduce;
@@ -406,7 +480,7 @@ impl OutWidgets {
         if clock.shown == next {
             return false;
         }
-        let seen = clock.seen();
+        let (seen, speed) = (clock.seen(), clock.speed());
         let was = std::mem::replace(&mut clock.shown, next);
         if clock.glide.is_none() && clock.ghost.is_none() {
             self.ways.stepped = None;
@@ -430,7 +504,7 @@ impl OutWidgets {
                 }
                 let edited = clock.changed.replace(Instant::now()).is_some_and(|at| at.elapsed() < EDITED_AGAIN);
                 let same = was.look == now.look || edited || !fades;
-                let mut glide = Glide::between(seen, now.outer, !same, 0.0);
+                let mut glide = Glide::between(seen, speed, now.outer, !same, 0.0);
                 if same && let Some(before) = &clock.glide {
                     (glide.fade, glide.wait) = (before.fade, before.wait);
                 }
@@ -441,12 +515,9 @@ impl OutWidgets {
                 }
                 !same
             }
-            (Some(was), Some(seen), None) if fades => {
+            (Some(was), Some(_), None) if fades => {
                 drop(clock.ghost.take(), host);
-                let (from, to) = (middle(seen), middle(was.outer));
-                let mut glide = Glide::away(k);
-                glide.shift((from.0 - to.0, from.1 - to.1));
-                clock.glide = None;
+                let glide = Glide::away(k, clock.glide.take().as_ref(), was.outer);
                 clock.ghost = ghost(host, was, glide, None);
                 clock.fresh = true;
                 true
@@ -557,10 +628,10 @@ impl OutWidgets {
                     && let Some(ghost) = clock.ghost.as_mut().filter(|g| g.becomes.is_none())
                 {
                     clock.fresh = false;
-                    let shown = ghost.glide.pose().of(ghost.outer);
+                    let (shown, speed) = (ghost.glide.pose().of(ghost.outer), ghost.glide.speed(ghost.outer));
                     ghost.glide = Glide::hands_over(0.0);
                     ghost.becomes = Some(Becomes::Widget(w.id.clone()));
-                    self.states[i] = fresh(Some(Arrival::From { shown, hands_over: true, wait: 0.0 }), Some(now));
+                    self.states[i] = fresh(Some(Arrival::From { shown, speed, hands_over: true, wait: 0.0 }), Some(now));
                     continue;
                 }
                 let arrival = fades.then_some(Arrival::Rises { wait: ARRIVE_S + new as f32 * NEXT_ARRIVAL_S });
@@ -582,7 +653,7 @@ impl OutWidgets {
             }
             let painted = !(st.rect.is_empty() && st.live_rect.is_empty());
             let (shown, direct) = (st.seen(), direct(&st, i));
-            let arrival = painted.then_some(Arrival::From { shown, hands_over: !direct, wait: moved as f32 * NEXT_S });
+            let arrival = painted.then_some(Arrival::From { shown, speed: st.speed(), hands_over: !direct, wait: moved as f32 * NEXT_S });
             if direct {
                 if i != j {
                     take(host);
@@ -609,10 +680,8 @@ impl OutWidgets {
                 host.remove_plane(o.id, b);
                 continue;
             }
-            let seen = st.seen();
-            let (from, to) = (middle(seen), middle(st.outer));
-            let mut glide = Glide::away(k);
-            glide.shift((from.0 - to.0, from.1 - to.1));
+            let (seen, speed) = (st.seen(), st.speed());
+            let mut glide = Glide::away(k, st.way.glide.as_deref(), st.outer);
             let mut becomes = None;
             // A clock here goes on as the one among the wallpaper's layers.
             let clock = &mut self.ways.clock;
@@ -621,7 +690,7 @@ impl OutWidgets {
                 && let Some(shown) = &clock.shown
             {
                 clock.fresh = false;
-                clock.glide = Some(Glide::between(seen, shown.outer, true, 0.0));
+                clock.glide = Some(Glide::between(seen, speed, shown.outer, true, 0.0));
                 (glide, becomes) = (Glide::hands_over(0.0), Some(Becomes::Clock));
             }
             let pieces = SmallVec::from_slice(&pieces(ghost_planes(j), (st.rect, st.live_rect)));
@@ -703,5 +772,60 @@ impl OutWidgets {
         }
         self.show_ways(host, id, scale120);
         self.gliding()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WAS: Box4 = (100.0, 100.0, 200.0, 100.0);
+    const NOW: Box4 = (900.0, 500.0, 200.0, 100.0);
+
+    fn half_way() -> Glide {
+        let mut glide = Glide::between(WAS, Speed::default(), NOW, false, 0.0);
+        for _ in 0..12 {
+            glide.step(1.0 / 60.0);
+        }
+        glide
+    }
+
+    /// Whatever it is told on the way, it goes on from where it is seen, as
+    /// fast as it went.
+    #[test]
+    fn another_change_on_the_way_goes_on_from_there() {
+        let glide = half_way();
+        let (seen, speed) = (glide.pose().of(NOW), glide.speed(NOW));
+        assert!(speed.0 > 100.0 && speed.1 > 50.0, "{speed:?}");
+        // To a third place, twice as large.
+        let third = (300.0, 800.0, 400.0, 200.0);
+        let next = Glide::between(seen, speed, third, false, 0.0);
+        let (a, b) = (next.pose().of(third), next.speed(third));
+        assert!((a.0 - seen.0).abs() < 0.01 && (a.2 - seen.2).abs() < 0.01, "{a:?} {seen:?}");
+        assert!((b.0 - speed.0).abs() < 0.1 && (b.1 - speed.1).abs() < 0.1, "{b:?} {speed:?}");
+        // Its place moved: also with the spring of the way that is left.
+        let mut moved = half_way();
+        moved.shift((-1200.0, 0.0));
+        assert_eq!(moved.speed(NOW), speed);
+        let left = moved.pose().by;
+        assert_eq!(moved.x.config(), WAY.for_a_way_of(left.0.hypot(left.1)));
+        // Away: from as faint as it was, too.
+        let mut rises = Glide::rises(1.0, 0.0);
+        for _ in 0..8 {
+            rises.step(1.0 / 60.0);
+        }
+        let (was, away) = (rises.pose(), Glide::away(1.0, Some(&rises), NOW).pose());
+        assert!(was.alpha > 0.05 && was.alpha < 0.95, "{}", was.alpha);
+        assert!((away.alpha - was.alpha).abs() < 1e-3 && (away.scale - was.scale).abs() < 1e-3, "{away:?} {was:?}");
+        assert_eq!(Glide::away(1.0, None, NOW).pose().alpha, 1.0);
+    }
+
+    #[test]
+    fn a_widget_on_its_way_is_pressed_where_it_is_seen() {
+        let glide = half_way();
+        let seen = glide.pose().of(NOW);
+        let under = glide.pose().under(NOW, (seen.0, seen.1)).unwrap();
+        assert!((under.0 - NOW.0).abs() < 0.01 && (under.1 - NOW.1).abs() < 0.01, "{under:?}");
+        assert_eq!(Glide::rises(1.0, 0.1).pose().under(NOW, (950.0, 520.0)), None, "not there yet");
     }
 }

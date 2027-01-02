@@ -99,7 +99,7 @@ pub use mandara_config::desktop_cards::GameStyle;
 /// Where the view lives.
 pub enum Surface {
     Panel(PanelCx),
-    Desktop { widget: String },
+    Desktop { widget: crate::cards::CardOf },
     /// A card in the sidebar, as wide as the sidebar lets it be.
     Sidebar,
 }
@@ -243,7 +243,7 @@ impl SudokuView {
         Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), input: None, choosing: false, picker: Picker::default(), settle: None, measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
     }
 
-    fn desktop(&self) -> Option<&str> {
+    fn desktop(&self) -> Option<&crate::cards::CardOf> {
         match &self.surface {
             Surface::Desktop { widget } => Some(widget),
             Surface::Panel(_) | Surface::Sidebar => None,
@@ -272,7 +272,7 @@ impl SudokuView {
         }
         let Some(widget) = self.desktop() else { return (1.0, GameStyle::Solid) };
         let cfg = crate::state::config(cx).read(cx).get();
-        crate::cards::placed(cfg, widget, mandara_config::desktop_cards::SUDOKU, cx).map_or((1.0, GameStyle::default()), |w| {
+        widget.placed(cfg, mandara_config::desktop_cards::SUDOKU, cx).map_or((1.0, GameStyle::default()), |w| {
             let o: mandara_config::desktop_cards::GameCardOptions = mandara_config::desktop_cards::as_card(w).map(mandara_config::desktop_cards::options).unwrap_or_default();
             (o.width(mandara_config::desktop_cards::SUDOKU) / REF_W * w.place.scale(), o.style)
         })

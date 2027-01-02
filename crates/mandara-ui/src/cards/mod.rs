@@ -28,12 +28,12 @@ pub mod visualizer;
 
 use std::time::{Duration, Instant};
 
-use self::passage::{From, Passage};
+use self::passage::{From, Passage, Seen};
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer, LayerShellOptions};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Global, Pixels, Task,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px,
+    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowId, WindowKind, WindowOptions, point, px,
     size,
 };
 use mandara_config::ShellConfig;
@@ -367,30 +367,31 @@ pub struct Root {
 
 impl Root {
     fn new(view: gpui::AnyView, place: Key, from: From) -> Self {
-        Self { view, place, fades: None, passage: Passage::new(from) }
+        let passage = Passage::new(from, is_strip(&place.card));
+        Self { view, place, fades: None, passage }
     }
 
     /// Out of sight, then its surface closes.
     fn leave(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
         if mandara_core::spring::motion_profile().reduce {
-            forget(&self.place, cx);
-            window.remove_window();
-            return;
+            return self.close(window, cx);
         }
         if self.passage.as_ref().is_some_and(Passage::leaving) {
             return;
         }
-        let (away, after) = Passage::away(self.passage.as_ref());
+        let (away, after) = Passage::away(self.passage.as_ref(), is_strip(&self.place.card));
         self.passage = Some(away);
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(after).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                forget(&this.place, cx);
-                window.remove_window();
-            });
+            let _ = this.update_in(cx, |this, window, cx| this.close(window, cx));
         })
         .detach();
+    }
+
+    fn close(&self, window: &mut gpui::Window, cx: &mut App) {
+        forget(window.window_handle().window_id(), cx);
+        window.remove_window();
     }
 
     /// The card's pane and what it is made of, if it stands on one and
@@ -404,7 +405,7 @@ impl Root {
         let (x, y, w, h) = self.place.rect;
         let (scale, faded) = {
             let cfg = crate::state::config(cx).read(cx).get();
-            let widget = placed(cfg, &self.place.widget, &self.place.card, cx);
+            let widget = placed(cfg, &self.place.widget, window.window_handle().window_id(), &self.place.card, cx);
             if dc::GAMES.contains(&self.place.card.as_str()) && widget.is_some_and(|w| card_opts::<dc::GameCardOptions>(w).style != dc::GameStyle::Glass) {
                 return None;
             }
@@ -426,18 +427,21 @@ impl gpui::Render for Root {
         cx: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
         use gpui::{ParentElement as _, Styled as _, prelude::FluentBuilder as _};
-        if self.passage.as_mut().is_some_and(|p| !p.step(Instant::now())) {
-            self.passage = None;
-        }
-        let pose = self.passage.as_ref().map(|p| p.pose(is_strip(&self.place.card)));
-        if pose.is_some() {
+        let under_way = self.passage.as_mut().map(|p| p.step(Instant::now()));
+        let pose = self.passage.as_ref().map(Passage::pose);
+        if under_way == Some(true) {
             window.request_animation_frame();
+        } else if self.passage.as_ref().is_some_and(Passage::leaving) {
+            // (Drawn out of sight a last time.)
+            self.close(window, cx);
+        } else {
+            self.passage = None;
         }
         let (pane, behind) = self.pane(window, cx).unzip();
         gpui::div()
             .relative()
             .size_full()
-            .when_some(pose, |el, ((x, y), shown)| el.left(px(x)).top(px(y)).opacity(shown))
+            .when_some(pose, |el, pose| el.left(px(pose.by.0)).top(px(pose.by.1)).opacity(pose.shown))
             .children(pane)
             .child(self.view.clone())
             .read_on(behind.as_ref())
@@ -457,6 +461,12 @@ impl Handle {
         match self {
             Handle::NowPlaying(h, _) | Handle::Other(h) => (*h).into(),
         }
+    }
+
+    /// Where the card is seen on its surface.
+    fn seen(&self, cx: &App) -> Seen {
+        let (Handle::NowPlaying(h, _) | Handle::Other(h)) = self;
+        h.read(cx).ok().and_then(|root| root.passage.as_ref()).map_or(Seen::REST, Passage::seen)
     }
 
     /// Closes the surface: once the card is out of sight, or (`now`) at once.
@@ -488,8 +498,8 @@ struct OpenSurface {
 #[derive(Default)]
 struct Host {
     open: Vec<OpenSurface>,
-    /// The widgets of cards on their way out, and their surfaces.
-    leaving: Vec<(Key, DesktopWidget, AnyWindowHandle)>,
+    /// The surfaces of cards on their way out, and their widgets.
+    leaving: Vec<(AnyWindowHandle, DesktopWidget)>,
     clock: MediaClock,
     /// Re-check once the earliest grace period ends.
     timer: Option<(Instant, Task<()>)>,
@@ -497,19 +507,36 @@ struct Host {
 
 impl Global for Host {}
 
-/// The widget a card of kind `card` is, also while it is on its way out and
-/// the configuration doesn't have it (or has another by that name).
-pub(crate) fn placed<'a>(cfg: &'a ShellConfig, id: &str, card: &str, cx: &'a App) -> Option<&'a DesktopWidget> {
-    cfg.desktop.widgets.get(id).filter(|w| dc::as_card(w).is_some_and(|c| c.card == card)).or_else(|| {
-        let leaving = &cx.try_global::<Host>()?.leaving;
-        leaving.iter().find(|(key, ..)| key.widget == id && key.card == card).map(|(_, w, _)| w)
-    })
+/// Which widget a card's view is, and the surface it is on: for a moment two
+/// of one name may be there, one on its way out.
+#[derive(Clone)]
+pub struct CardOf {
+    widget: String,
+    surface: WindowId,
 }
 
-/// The surface of the card at `place` closes.
-fn forget(place: &Key, cx: &mut App) {
+impl CardOf {
+    fn on(window: &gpui::Window, widget: String) -> Self {
+        Self { widget, surface: window.window_handle().window_id() }
+    }
+
+    /// The widget as it is set now, if it is a card of kind `card`.
+    pub(crate) fn placed<'a>(&self, cfg: &'a ShellConfig, card: &str, cx: &'a App) -> Option<&'a DesktopWidget> {
+        placed(cfg, &self.widget, self.surface, card, cx)
+    }
+}
+
+/// The widget `id` shown on `surface`, if it is a card of kind `card`: on its
+/// way out as it was, whatever the configuration has by that name now.
+fn placed<'a>(cfg: &'a ShellConfig, id: &str, surface: WindowId, card: &str, cx: &'a App) -> Option<&'a DesktopWidget> {
+    let leaving = cx.try_global::<Host>().and_then(|host| host.leaving.iter().find(|(h, _)| h.window_id() == surface));
+    leaving.map(|(_, w)| w).or_else(|| cfg.desktop.widgets.get(id)).filter(|w| dc::as_card(w).is_some_and(|c| c.card == card))
+}
+
+/// The card's surface `surface` closes.
+fn forget(surface: WindowId, cx: &mut App) {
     if let Some(host) = cx.try_global::<Host>()
-        && let Some(i) = host.leaving.iter().position(|(key, ..)| key == place)
+        && let Some(i) = host.leaving.iter().position(|(h, _)| h.window_id() == surface)
     {
         cx.global_mut::<Host>().leaving.swap_remove(i);
     }
@@ -659,11 +686,11 @@ fn reconcile(cx: &mut App) {
         crate::bar::gaps::Live::on(&cfg, output, cx)
     });
     // (Its display may have gone before it was out of sight.)
-    host.leaving.retain(|(_, _, surface)| alive(*surface, cx));
+    host.leaving.retain(|(surface, _)| alive(*surface, cx));
     // Close what is no longer wanted (or whose window / display went away).
     let still = crate::desktop_edit::active(cx) || mandara_core::spring::motion_profile().reduce;
     let mut keep = Vec::new();
-    let mut before: Vec<Key> = Vec::new();
+    let mut before: Vec<(Key, Seen)> = Vec::new();
     for mut entry in std::mem::take(&mut host.open) {
         let live = alive(entry.handle.any(), cx);
         if !live {
@@ -683,13 +710,14 @@ fn reconcile(cx: &mut App) {
             );
             // (One that only makes room is replaced where it is.)
             let next = entry.key.elsewhere(want.iter().map(|(key, _)| key));
-            let replaced = next.is_some_and(|key| From::surface(Some(entry.key.rect), key.rect, still) != From::Nowhere);
+            let replaced = next.is_some_and(|key| From::surface(Some((entry.key.rect, Seen::REST)), key.rect, still) != From::Nowhere);
             let now = still || replaced || current_display != entry.display;
             if !now && let Handle::Other(surface) = &entry.handle {
-                host.leaving.push((entry.key.clone(), entry.widget, (*surface).into()));
+                host.leaving.push(((*surface).into(), entry.widget));
             }
+            let seen = entry.handle.seen(cx);
             entry.handle.close(now, cx);
-            before.push(entry.key);
+            before.push((entry.key, seen));
         }
     }
     host.open = keep;
@@ -698,7 +726,8 @@ fn reconcile(cx: &mut App) {
             continue;
         }
         let Some(shown) = cfg.desktop.widgets.get(&key.widget).cloned() else { continue };
-        let from = From::surface(key.elsewhere(before.iter()).map(|was| was.rect), key.rect, still);
+        let was = key.elsewhere(before.iter().map(|(was, _)| was)).and_then(|was| before.iter().find(|(key, _)| key == was));
+        let from = From::surface(was.map(|(was, seen)| (was.rect, *seen)), key.rect, still);
         let rect = Bounds {
             origin: point(px(key.rect.0 as f32), px(key.rect.1 as f32)),
             size: size(px(key.rect.2 as f32), px(key.rect.3 as f32)),
@@ -729,7 +758,7 @@ fn reconcile(cx: &mut App) {
             }
             CALENDAR => cx
                 .open_window(opts, move |window, cx| {
-                    let view = cx.new(|cx| calendar_card::CalendarView::new(widget, window, cx));
+                    let view = cx.new(|cx| calendar_card::CalendarView::new(CardOf::on(window, widget), window, cx));
                     cx.new(|_| Root::new(view.into(), place, from))
                 })
                 .map(Handle::Other),
@@ -739,7 +768,7 @@ fn reconcile(cx: &mut App) {
                     let view = cx.new(|cx| {
                         crate::games::sudoku::view::SudokuView::new(
                             model,
-                            crate::games::sudoku::view::Surface::Desktop { widget },
+                            crate::games::sudoku::view::Surface::Desktop { widget: CardOf::on(window, widget) },
                             window,
                             cx,
                         )
@@ -753,7 +782,7 @@ fn reconcile(cx: &mut App) {
                     let view = cx.new(|cx| {
                         crate::games::tiles::view::TilesView::new(
                             model,
-                            crate::games::sudoku::view::Surface::Desktop { widget },
+                            crate::games::sudoku::view::Surface::Desktop { widget: CardOf::on(window, widget) },
                             window,
                             cx,
                         )
@@ -767,7 +796,7 @@ fn reconcile(cx: &mut App) {
                     let view = cx.new(|cx| {
                         crate::games::slide::view::SlideView::new(
                             model,
-                            crate::games::sudoku::view::Surface::Desktop { widget },
+                            crate::games::sudoku::view::Surface::Desktop { widget: CardOf::on(window, widget) },
                             window,
                             cx,
                         )
@@ -781,7 +810,7 @@ fn reconcile(cx: &mut App) {
                     let view = cx.new(|cx| {
                         crate::games::mines::view::MinesView::new(
                             model,
-                            crate::games::sudoku::view::Surface::Desktop { widget },
+                            crate::games::sudoku::view::Surface::Desktop { widget: CardOf::on(window, widget) },
                             None,
                             window,
                             cx,
@@ -796,7 +825,7 @@ fn reconcile(cx: &mut App) {
                     let view = cx.new(|cx| {
                         crate::games::jigsaw::view::JigsawView::new(
                             model,
-                            crate::games::sudoku::view::Surface::Desktop { widget },
+                            crate::games::sudoku::view::Surface::Desktop { widget: CardOf::on(window, widget) },
                             window,
                             cx,
                         )
@@ -824,8 +853,7 @@ fn reconcile(cx: &mut App) {
             card => {
                 let kind = visualizer::Kind::of(card);
                 cx.open_window(opts, move |window, cx| {
-                    let view =
-                        cx.new(|cx| visualizer::VisualizerView::new(widget, kind, window, cx));
+                    let view = cx.new(|cx| visualizer::VisualizerView::new(CardOf::on(window, widget), kind, window, cx));
                     cx.new(|_| Root::new(view.into(), place, from))
                 })
                 .map(Handle::Other)

@@ -1085,7 +1085,7 @@ impl DockView {
         let (ow, oh) = output_size(&self.monitor, cx);
         let thick = surface_thickness(&self.cfg);
         match self.cfg.position {
-            DockPosition::Bottom => (r.0, oh - thick - self.off_edge(cx) + r.1, r.2, r.3),
+            DockPosition::Bottom => (r.0, oh - thick - self.off_edge(cx) - self.step_over.value() + r.1, r.2, r.3),
             DockPosition::Left => r,
             DockPosition::Right => (ow - thick + r.0, r.1, r.2, r.3),
         }
@@ -1096,6 +1096,10 @@ impl DockView {
         let cfg = config(cx).read(cx).get();
         if inline_active_for(cfg, &self.monitor, cx) {
             return 0.0;
+        }
+        // (A strip that waits for a new height to settle still has the old.)
+        if let Some(reserved) = cx.try_global::<Strips>().and_then(|strips| strips.0.get(&self.monitor)) {
+            return *reserved;
         }
         let live = crate::bar::gaps::Live::on(cfg, &self.monitor, cx);
         crate::shell::ExclusionView::zone_for(BarPosition::Bottom, cfg, &self.monitor, &live) - crate::shell::ExclusionView::dock_zone(BarPosition::Bottom, cfg, &live)
@@ -1112,10 +1116,21 @@ impl DockView {
         // Where it stands, whatever comes to its edge meanwhile.
         let seat = match self.cfg.position {
             DockPosition::Bottom => Seat::left_at(self.stands),
+            // (Without a room of its own it would move behind theirs.)
+            DockPosition::Left | DockPosition::Right if self.shares_side(cx) => self.seat,
             DockPosition::Left | DockPosition::Right => Seat::default(),
         };
         self.sit(seat, window);
         cx.notify();
+    }
+
+    /// Whether anything else reserves room on the side it is on.
+    fn shares_side(&self, cx: &App) -> bool {
+        let cfg = config(cx).read(cx).get();
+        let right = self.cfg.position == DockPosition::Right;
+        let live = crate::bar::gaps::Live::on(cfg, &self.monitor, cx);
+        let edge = if right { BarPosition::Right } else { BarPosition::Left };
+        crate::shell::ExclusionView::zone_for(edge, cfg, &self.monitor, &live) > 0.0 || crate::shell::sidebar_may_reserve(cfg) && cfg.sidebar_on_right() == right
     }
 
     /// Moves the surface to `seat`, its margin and zone together.
@@ -1141,11 +1156,13 @@ impl DockView {
         if seat == self.seat && stands == self.stands {
             return;
         }
-        let left = self.step_over.value() + self.stands - stands;
-        self.stands = stands;
-        let hidden = self.hide.value() >= 1.0;
-        self.step_over.snap_to(if hidden { 0.0 } else { left });
-        self.step_over.set_target(0.0);
+        let moved = std::mem::replace(&mut self.stands, stands) - stands;
+        if self.hide.value() >= 1.0 {
+            self.step_over.snap_to(0.0);
+        } else {
+            self.step_over.shift(moved);
+            self.step_over.set_target(0.0);
+        }
         self.sit(seat, window);
         cx.notify();
     }
@@ -1787,6 +1804,7 @@ impl Render for DockView {
         moving |= self.hide.step(dt);
         if self.bows_out && self.hide.value() >= 1.0 {
             window.remove_window();
+            cx.defer(release_stacks);
         }
         // To its new place from where it stood.
         moving |= self.step_over.step(dt);
@@ -2189,7 +2207,7 @@ impl Render for DockView {
             };
             let rest_band = cfg.margin + cfg.padding * 2.0 + cfg.icon_size + max_grow;
             match cfg.position {
-                DockPosition::Bottom => (r.0, oh - self.off_edge(cx) - rest_band, r.2, rest_band),
+                DockPosition::Bottom => (r.0, oh - self.off_edge(cx) - self.step_over.value() - rest_band, r.2, rest_band),
                 DockPosition::Left => (0.0, r.1, rest_band, r.3),
                 DockPosition::Right => (ow - rest_band, r.1, rest_band, r.3),
             }
@@ -2946,6 +2964,32 @@ pub fn stays_out_for_launcher(cfg: &DockConfig, launcher_open: bool) -> bool {
     launcher_open && cfg.position == DockPosition::Bottom
 }
 
+/// Lets go of the stacks' folders once the last dock is gone, one sliding out
+/// included: it draws them until then.
+fn release_stacks(cx: &mut App) {
+    if !cx.windows().iter().any(|w| w.downcast::<DockView>().is_some()) {
+        stacks::release(cx);
+    }
+}
+
+/// How far the strip of the bars at each output's bottom edge keeps a dock
+/// off it, as it told the compositor.
+#[derive(Default)]
+struct Strips(HashMap<String, f32>);
+impl Global for Strips {}
+
+/// The strip at the bottom of `monitor` now reserves `room` besides the
+/// dock's own: the dock there stands that far off the edge from now on.
+pub(crate) fn stand_off(monitor: &str, room: f32, cx: &mut App) {
+    cx.default_global::<Strips>().0.insert(monitor.to_owned(), room);
+    let dock = cx.try_global::<Docks>().and_then(|docks| docks.0.iter().find(|(name, ..)| name == monitor).map(|(_, _, h)| *h));
+    if let Some(dock) = dock {
+        cx.defer(move |cx| {
+            let _ = dock.update(cx, |v, window, cx| v.take_seat(v.seat, window, cx));
+        });
+    }
+}
+
 /// Opens / closes / reopens dock surfaces to match the config and active
 /// outputs. A dock that opens is shown for a moment whatever its hiding
 /// mode, so switching it on (Studio, Plugins, `mandara msg dock on`) always
@@ -3029,7 +3073,7 @@ fn reconcile(cx: &mut App) {
         }
     }
     if docks.is_empty() {
-        stacks::release(cx);
+        cx.defer(release_stacks);
     }
     // The bars make no more room for a dock that is gone.
     let gone = crate::bar::gaps::drop_dock_widths(|monitor| docks.iter().any(|(name, ..)| name == monitor), cx);

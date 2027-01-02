@@ -4804,6 +4804,8 @@ impl Render for ShellView {
                     let has_action = slot.panel.is_some() || slot.on_click.is_some();
                     let id = slot.id.clone();
                     let id2 = id.clone();
+                    // (An item on its way is pressed where it is seen.)
+                    let r = spots[i].map_or(r, |spot| spot.rect);
                     root = root.child(
                         place(r)
                             .id(("slot", z * SLOT_ID_STRIDE + i))
@@ -4956,6 +4958,8 @@ impl Render for ShellView {
                         weight: look.weight,
                         under: look.under.hsla(),
                         tile: tiles.get(i).copied().flatten().map(|placed| (placed, self.tile_color(slot, look, &placed, &palette), look.edge)),
+                        shown: spot.content,
+                        tile_shown: spot.tile,
                     });
                 }
                 root = root.child(rearrange::clipped(content, clip, |el| {
@@ -6055,6 +6059,9 @@ impl Render for ExclusionView {
             window.set_exclusive_zone(px(zone));
             window.set_input_region(Some(&[]));
             self.recheck = None;
+            if self.position == BarPosition::Bottom {
+                crate::plugins::dock::stand_off(&self.monitor, zone - dock.1, cx);
+            }
         } else if let Some(wait) = self.settle.due_in(now) {
             self.recheck = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(wait).await;

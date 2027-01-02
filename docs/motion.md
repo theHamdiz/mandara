@@ -112,9 +112,12 @@ your screen at that moment.
 - **Desktop widgets glide** to where they are going and grow or shrink on the
   way. A clock that becomes another clock fades into it as it travels, the
   wallpaper's own clock too. Widgets and cards that go sink out of sight, and
-  new ones rise in.
+  new ones rise in. (The wave, the mirrored bars and the now-playing card only
+  fade. A compositor without `wp_alpha_modifier_v1` shows widgets at once
+  instead of fading them.)
 
-Change your mind halfway and everything turns round from where it is. Your
+Change your mind halfway and everything goes on from where it is, as fast as
+it was going. Your
 spring sets the feel; on a long way a bouncy one is damped so that nothing
 flies past its place by more than a few pixels. The bar's speed under
 **Surface transitions** applies to its items, and with reduced motion the new

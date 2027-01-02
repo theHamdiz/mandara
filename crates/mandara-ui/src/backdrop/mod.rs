@@ -3187,7 +3187,12 @@ impl ClockFrame {
         let whole = |plane, rect: Rect| widgets::Piece { plane, rect, buffer: (rect.w, rect.h) };
         let halo = widgets::Piece { buffer: if viewport { geo.halo_buffer } else { (geo.halo.w, geo.halo.h) }, ..whole(HALO, geo.halo) };
         widgets::ClockShown {
-            look: key((cfg.clock_style, &self.fonts.display, geo.pill.is_some())),
+            look: {
+                // (Asked for on every frame of its way.)
+                let mut look = std::collections::hash_map::DefaultHasher::new();
+                (std::mem::discriminant(&cfg.clock_style), &self.fonts.display, geo.pill.is_some()).hash(&mut look);
+                look.finish()
+            },
             outer: (x0 * s, y0 * s, (x1 - x0) * s, (y1 - y0) * s),
             pieces: [halo, whole(DIGITS, geo.digits), whole(PILL, pill)],
         }

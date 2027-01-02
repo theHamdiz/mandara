@@ -864,6 +864,8 @@ struct State {
     outer: (f32, f32, f32, f32),
     /// [`Laid::crowded`], as last painted.
     crowded: bool,
+    /// What the bars and the dock kept clear of it then.
+    clear: Option<Insets>,
     vis: Option<(visualizer::Geometry, visualizer::Painter, f32)>,
     frame_at: Option<Instant>,
     inks: Option<Inks>,
@@ -1021,12 +1023,12 @@ impl OutWidgets {
             .iter()
             .rev()
             .filter(|st| !st.id.is_empty())
-            .find_map(|st| st.hits.as_ref()?.hit(p).map(|a| (st.id.clone(), a.clone())))
+            .find_map(|st| st.hits.as_ref()?.hit(st.picture_at(p)?).map(|a| (st.id.clone(), a.clone())))
     }
 
     /// The widget under `p` (physical px), the topmost first.
     fn under(&mut self, p: (f32, f32)) -> Option<&mut State> {
-        self.states.iter_mut().rev().find(|st| !st.id.is_empty() && st.hits.as_ref().is_some_and(|h| h.hit(p).is_some()))
+        self.states.iter_mut().rev().find(|st| !st.id.is_empty() && st.picture_at(p).zip(st.hits.as_ref()).is_some_and(|(p, h)| h.hit(p).is_some()))
     }
 
     /// A wheel step over `p` (physical px): moves the text of the widget
@@ -2518,6 +2520,9 @@ pub fn step_static(
             };
         }
         let moving = scene.moving.as_deref() == Some(w.id.as_str());
+        if moving {
+            st.held(host, o.id, i, o.scale120);
+        }
         let opacity = w.place.opacity();
         if matches!(w.kind, WidgetKind::Visualizer(_)) && !visible {
             released_scratch |= st.scratch() > 0;
@@ -2613,12 +2618,16 @@ pub fn step_static(
             laid.comp.show(first);
             let rect = laid.rect(false, o.scale120, output);
             let live_rect = laid.rect(true, o.scale120, output);
-            let before = std::mem::replace(&mut st.outer, laid.outer);
+            let clear = o.keep_clear(scene, laid.crowded);
+            let other_room = st.clear.replace(clear).is_some_and(|before| before != clear);
             if glides && !moving {
                 // (A widget that only got wider, a clock at ten, didn't move.)
-                let at = (before.0 - laid.outer.0, before.1 - laid.outer.1);
-                let moved = (before.2, before.3) == (laid.outer.2, laid.outer.3) && at.0.abs().max(at.1.abs()) > MOVE_EPSILON_PX;
-                st.lands(moved.then_some(before), o.scale120);
+                let (before, now) = (st.outer, laid.outer);
+                let same_size = (before.2, before.3) == (now.2, now.3);
+                let moved = (before.0 - now.0).abs().max((before.1 - now.1).abs()) > MOVE_EPSILON_PX;
+                st.lands(now, moved && (same_size || other_room), o.scale120);
+            } else {
+                st.outer = laid.outer;
             }
             st.crowded = laid.crowded;
             st.hits = HitMap::of(&laid);
@@ -4310,6 +4319,31 @@ pub(super) mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    /// Another bar takes some of its room: a widget fitted into what is left
+    /// goes there from where it was. One in the hand doesn't wait for that.
+    #[test]
+    fn a_widget_glides_into_the_room_a_bar_leaves_it() {
+        use mandara_config::desktop_widgets::{Anchor, DecorShape};
+        let (fonts, names, shared) = (FontNames::default(), ["DP-1"], Shared::default());
+        let o = display((1000, 600), 1.0, &names, &fonts);
+        let (mut host, mut ws, mut text) = (Recorder::default(), OutWidgets::default(), TextPainter::new());
+        let mut disc = shape("disc", DecorShape::Disc, Anchor::Center);
+        disc.place.scale = 3.0;
+        let mut step = |host: &mut Recorder, ws: &mut OutWidgets, safe: Insets, moving: bool| {
+            let mut scene = scene(vec![disc.clone()]);
+            scene.moving = moving.then(|| "disc".into());
+            step_static(host, ws, &OutputCx { safe, ..o }, &scene, &shared, &mut text, Local::now(), 0).unwrap();
+        };
+        step(&mut host, &mut ws, Insets::default(), false);
+        let (was, plane) = (host.rects[&planes(0).0], planes(0).0);
+        step(&mut host, &mut ws, Insets { left: 560.0, ..Insets::default() }, false);
+        assert!(ws.gliding() && host.rects[&plane].w < was.w, "{:?} {was:?}", host.rects[&plane]);
+        let seen = host.views[&plane].dest;
+        assert!((seen.0 - was.x).abs() <= 3 && (seen.2 - was.w as i32).abs() <= 6, "{seen:?} for {was:?}");
+        step(&mut host, &mut ws, Insets { left: 560.0, ..Insets::default() }, true);
+        assert!(!ws.gliding() && host.views.is_empty());
     }
 
     /// A desktop rearranged: what stays glides with its pixels, what is gone

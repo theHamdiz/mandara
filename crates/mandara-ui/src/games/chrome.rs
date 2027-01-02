@@ -356,7 +356,7 @@ impl<T: Played + Game> Frame<T> {
             Surface::Sidebar => (self.measured.get().max(1.0), sidebar_card::style(crate::state::config(cx).read(cx).get(), T::ID)),
             Surface::Desktop { widget } => {
                 let cfg = crate::state::config(cx).read(cx).get();
-                crate::cards::placed(cfg, widget, T::ID, cx).map_or((reference, GameStyle::default()), |w| {
+                widget.placed(cfg, T::ID, cx).map_or((reference, GameStyle::default()), |w| {
                     let o: dc::GameCardOptions = dc::as_card(w).map(dc::options).unwrap_or_default();
                     (o.width(T::ID) * w.place.scale(), o.style)
                 })

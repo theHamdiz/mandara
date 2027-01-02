@@ -15,12 +15,15 @@ use std::sync::{Arc, Weak};
 
 use gpui::{AnyElement, Hsla};
 use mandara_config::side_bars::SideBarShape;
+use smallvec::SmallVec;
 
 use super::*;
 use crate::bar::flight::{Bar, Fate, Item, Pill, Plan, Plate, Scene, ramp};
 use crate::bar::items::Placed;
 use crate::glass::Layer;
 
+/// The style of a bar that is leaving: no bar is the same again.
+const LEAVING: u8 = u8::MAX;
 /// New items are given this many frames to say how long they are.
 const MOST_WAIT: u32 = 3;
 /// The zones an arrangement caught in the air stands in, one per plate.
@@ -140,6 +143,28 @@ pub(super) struct Chip {
     pub weight: gpui::FontWeight,
     pub under: Hsla,
     pub tile: Option<(Placed, Color, Option<Color>)>,
+    /// How visible its content and its capsule were.
+    pub shown: f32,
+    pub tile_shown: f32,
+}
+
+impl Chip {
+    /// As it is seen at `spot`.
+    fn moved(&self, spot: &Spot) -> Self {
+        Self {
+            rect: spot.rect,
+            content: along_with(self.content, &self.rect, &spot.rect),
+            tile: self.tile.map(|(placed, color, edge)| (carried(placed, &self.rect, spot), color, edge)),
+            shown: spot.content,
+            tile_shown: spot.tile,
+            ..*self
+        }
+    }
+
+    /// Where it is while nothing has set out yet.
+    fn spot(&self) -> Spot {
+        Spot { rect: self.rect, content: self.shown, tile: self.tile_shown, clip: false, lift: 0.0 }
+    }
 }
 
 /// How deep a frame round the screen is at its left, top, right and bottom:
@@ -402,17 +427,44 @@ impl ShellView {
             None => self.scene_pills(&mut old),
         }
         let mut ghosts = Vec::with_capacity(self.chips.len());
-        for chip in std::mem::take(&mut self.chips) {
+        for mut chip in std::mem::take(&mut self.chips) {
             let (z, i) = chip.at;
             let Some(slot) = self.zone(z).and_then(|zone| zone.get(i)) else { continue };
             let Some(bar) = self.bar_index(&old, z) else { continue };
-            let leg = in_air.and_then(|(f, plan)| {
-                let n = f.new.items.iter().position(|item| item.at == chip.at)?;
-                plan.legs.iter().position(|leg| leg.riders.iter().any(|r| r.new == Some(n)))
-            });
-            let at = leg.map_or(chip.at, |leg| (IN_THE_AIR + leg, i));
+            let mut host = slot.host.clone();
+            let (mut at, mut speed) = (chip.at, (0.0, 0.0));
+            if let Some((f, plan)) = in_air
+                && let Some(n) = f.new.items.iter().position(|item| item.at == chip.at)
+                && let Some((l, rider)) = plan.legs.iter().enumerate().find_map(|(l, leg)| Some((l, leg.riders.iter().find(|r| r.new == Some(n))?)))
+            {
+                (at, speed) = ((IN_THE_AIR + l, i), plan.legs[l].speed());
+                // Its old self goes on while that is the one to be seen.
+                if let Some(o) = rider.old
+                    && f.ghosts[o].host != host
+                    && let Some(spot) = self.old_spot(f, o).filter(|spot| spot.content > chip.shown)
+                {
+                    (host, chip) = (f.ghosts[o].host.clone(), f.ghosts[o].chip.moved(&spot));
+                }
+            }
             old.items.push(Item { id: slot.id.clone().into(), at, rect: chip.rect, bar });
-            ghosts.push(Ghost { host: slot.host.clone(), chip });
+            old.speeds.push(speed);
+            ghosts.push(Ghost { host, chip });
+        }
+        // What was leaving is there still: it goes on, or comes back.
+        if let Some((f, plan)) = in_air {
+            for (l, leg) in plan.legs.iter().enumerate().filter(|(_, leg)| leg.fate == Fate::Leaves) {
+                let Some(o) = leg.riders.first().and_then(|r| r.old) else { continue };
+                let Some(spot) = self.old_spot(f, o).filter(|spot| spot.content > HIDDEN_EPSILON) else { continue };
+                let (item, was) = (&f.old.items[o], &f.old.bars[f.old.items[o].bar]);
+                let bar = old.bars.iter().position(|b| b.key == was.key).unwrap_or_else(|| {
+                    old.bars.push(Bar { style: LEAVING, ..was.clone() });
+                    old.bars.len() - 1
+                });
+                let chip = f.ghosts[o].chip.moved(&spot);
+                old.items.push(Item { id: item.id.clone(), at: (IN_THE_AIR + l, o), rect: chip.rect, bar });
+                old.speeds.push(leg.speed());
+                ghosts.push(Ghost { host: f.ghosts[o].host.clone(), chip });
+            }
         }
         // (The list of shapes is written over in this frame.)
         let shapes = self.shapes.borrow().clone();
@@ -580,7 +632,7 @@ impl ShellView {
         let Some(f) = &self.flight else { return here };
         let ghost = host.and_then(|host| f.ghosts.iter().position(|g| g.host.as_ref() == Some(host)));
         let Some(plan) = &f.plan else {
-            return ghost.map(|o| Spot { rect: f.old.items[o].rect, content: 1.0, tile: 1.0, clip: false, lift: 0.0 });
+            return ghost.map(|o| f.ghosts[o].chip.spot());
         };
         let Some(n) = f.new.items.iter().position(|item| item.at == at) else {
             // (It had nothing to show when the others set out.)
@@ -591,12 +643,16 @@ impl ShellView {
         let old = rider.old.map(|o| f.old.items[o].rect);
         let k = leg.progress().clamp(0.0, 1.0);
         let turns = old.is_some_and(|old| resizes(&old, &f.new.items[n].rect));
-        let taken_over = if rider.old.is_some() && rider.old == ghost { 1.0 } else { selves(k, turns).1 };
-        let had_tile = rider.old.is_some_and(|o| f.ghosts[o].chip.tile.is_some());
+        let was = rider.old.map(|o| &f.ghosts[o].chip);
+        let taken_over = match was {
+            Some(was) if rider.old == ghost => was.shown + (1.0 - was.shown) * k,
+            _ => selves(k, turns).1,
+        };
+        let tile = was.filter(|was| was.tile.is_some()).map(|was| was.tile_shown + (1.0 - was.tile_shown) * k);
         Some(Spot {
             rect: leg.seat(old, Some(f.new.items[n].rect)),
             content: leg.presence() * taken_over,
-            tile: if had_tile { 1.0 } else { leg.presence() * ramp(0.5, 1.0, k) },
+            tile: tile.unwrap_or_else(|| leg.presence() * ramp(0.5, 1.0, k)),
             clip: turns,
             lift: leg.lift(),
         })
@@ -609,19 +665,19 @@ impl ShellView {
         let Some(f) = &self.flight else { return Vec::new() };
         let landed = f.plan.as_ref().map_or(0.0, Plan::landed);
         let mut els = Vec::new();
-        let mut shown = Vec::new();
+        let mut shown: SmallVec<[Drawn; 8]> = SmallVec::new();
         let mut draw = |drawn: Drawn| {
             if drawn.alpha > HIDDEN_EPSILON {
                 els.extend(self.shape(&drawn, palette, glass, scale));
                 shown.push(drawn);
             }
         };
-        let now: Vec<Drawn> = self.shapes.borrow_mut().extract_if(.., |d| f.flies(d.bar)).collect();
+        let now: SmallVec<[Drawn; 8]> = self.shapes.borrow_mut().extract_if(.., |d| f.flies(d.bar)).collect();
         // The pills as they are in this frame: their springs went on since the
         // items' plates were sent after them.
         let mut here = Scene::default();
         self.scene_pills(&mut here);
-        for (shapes, scene, other, landing) in [(&f.shapes, &f.old, &f.new, false), (&now, &f.new, &f.old, true)] {
+        for (shapes, scene, other, landing) in [(&f.shapes[..], &f.old, &f.new, false), (&now[..], &f.new, &f.old, true)] {
             for drawn in shapes {
                 let Some(b) = scene.bars.iter().position(|b| b.key == drawn.bar) else { continue };
                 if scene.keeps(b, other) {
@@ -676,7 +732,7 @@ impl ShellView {
             }
         }
         // What this frame showed, for a change that comes in the middle.
-        self.shapes.borrow_mut().append(&mut shown);
+        self.shapes.borrow_mut().extend(shown);
         els
     }
 
@@ -732,8 +788,9 @@ impl ShellView {
     /// Where item `o` of the old arrangement is now, and how visible it and
     /// its capsule still are; `None` once (or if) it stays where it is.
     fn old_spot(&self, f: &Rearrangement, o: usize) -> Option<Spot> {
-        let rect = f.ghosts[o].chip.rect;
-        let Some(plan) = &f.plan else { return Some(Spot { rect, content: 1.0, tile: 1.0, clip: false, lift: 0.0 }) };
+        let was = &f.ghosts[o].chip;
+        let rect = was.rect;
+        let Some(plan) = &f.plan else { return Some(was.spot()) };
         let (leg, rider) = plan.leg_from(o)?;
         let k = leg.progress().clamp(0.0, 1.0);
         let new = rider.new.map(|n| &f.new.items[n]);
@@ -743,8 +800,8 @@ impl ShellView {
         let turns = new.is_some_and(|new| resizes(&rect, &new.rect));
         Some(Spot {
             rect: leg.seat(Some(rect), new.map(|new| new.rect)),
-            content: leg.presence() * if new.is_some() { selves(k, turns).0 } else { 1.0 },
-            tile: if keeps_tile { 0.0 } else { leg.presence() * (1.0 - ramp(0.0, 0.5, k)) },
+            content: was.shown * leg.presence() * if new.is_some() { selves(k, turns).0 } else { 1.0 },
+            tile: if keeps_tile { 0.0 } else { was.tile_shown * leg.presence() * (1.0 - ramp(0.0, 0.5, k)) },
             clip: turns,
             lift: leg.lift(),
         })
