@@ -3,6 +3,7 @@
 //! config), background jobs, an on/off switch, a status note and a Wi-Fi
 //! QR code.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::components::notice::{ERROR_LINES, Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use std::cell::RefCell;
@@ -281,6 +282,7 @@ pub(super) fn page_matches(query: &str, p: &MandaraPalette, cx: &mut Context<Stu
             .cursor_pointer()
             .bg(p.surface_container_high.hsla())
             .hover(|s| s.bg(p.primary.with_alpha(ALPHA_12).hsla()))
+            .lit_button(DIM_36_PX)
             .child(icon(icon_name, ICON_15_PX, p.primary))
             .child(label.to_owned())
             .child(icon(mandara_ui::bidi::dir_icon("chevron-right"), ICON_12_PX, p.on_surface_variant))

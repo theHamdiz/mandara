@@ -18,6 +18,7 @@
 //! The list is read once, in the background, when the Looks gallery first
 //! shows ([`looks`]); writes update it in place.
 
+use mandara_ui::components::glass::Lit as _;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -624,6 +625,7 @@ impl StudioView {
                 .justify_center()
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover.hsla()))
+                .lit_button(DIM_26_PX)
                 .child(icon(glyph, ICON_12_PX, if danger { p.urgent_coral } else { p.on_surface_variant }))
                 .tooltip(tip(hint, p))
         };

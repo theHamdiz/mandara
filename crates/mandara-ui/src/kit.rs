@@ -290,11 +290,12 @@ pub fn icon_button(
         .unwrap_or(fg.with_alpha(0.0))
         .mix(fg, alpha::PRESSED)
         .with_alpha(bg.map(|b| b.alpha()).unwrap_or(alpha::ICON_BUTTON_HOVER_MIN).max(alpha::ICON_BUTTON_HOVER_MIN));
+    let hover_bg = if bg.is_none() { crate::components::glass::hover_veil(fg, hover_bg) } else { hover_bg };
     let id: ElementId = id.into();
     let design = crate::style::button_design();
     let el = div().id(id.clone()).size(px(size)).flex_none();
     let el = if design == crate::components::ButtonDesign::Classic {
-        el.rounded_full().when_some(bg, |el, bg| crate::components::glass::Lit::lit(el.bg(bg.hsla()), px(size / 2.0))).hover(move |s| s.bg(hover_bg.hsla()))
+        crate::components::glass::lit_as_styled(el.rounded_full().when_some(bg, |el, bg| el.bg(bg.hsla())).hover(move |s| s.bg(hover_bg.hsla())), size)
     } else {
         crate::components::buttons::dress(el, id.clone(), size, true, crate::components::buttons::Ink { bg, hover: hover_bg, outline: None }, design, None)
     };

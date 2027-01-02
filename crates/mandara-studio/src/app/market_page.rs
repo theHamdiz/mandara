@@ -4,6 +4,7 @@
 //! (`store_page.rs`) drives the query; Discover's "New & updated" and
 //! "Community picks" shelves reuse the same listing and cards.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::bidi::Bidi as _;
 use std::collections::{BTreeMap, HashMap};
@@ -539,6 +540,7 @@ impl StudioView {
                 .text_size(px(TEXT_11_PX))
                 .font_weight(FontWeight::MEDIUM)
                 .hover(|s| s.bg(p.surface_container_high.hsla()))
+                .lit_button(DIM_24_PX)
                 .child(icon(glyph, ICON_11_PX, p.on_surface))
                 .when(card_w >= LINK_LABEL_MIN_W_PX, |d| d.child(label))
                 .tooltip(super::compositor_page::tip(label, p))

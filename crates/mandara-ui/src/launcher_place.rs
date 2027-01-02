@@ -398,7 +398,9 @@ pub fn for_config_with_bar(
     place(&Inputs {
         position: look.position,
         screen,
-        size: (w, content_h.min(max_h)),
+        // (What shows is bounded by its caller; an answer's card may need more
+        // than the height set.)
+        size: (w, content_h),
         max_h,
         bar,
         bar_here,

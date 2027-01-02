@@ -1014,7 +1014,6 @@
 "{action} failed ({call}): {error}" = "{action} thất bại ({call}): {error}"
 "{count} themes · add your own in {folder}" = "{count} chủ đề · thêm của bạn trong {folder}"
 "{days}d {hours}h" = "{days} ngày {hours} giờ"
-"{expression} · Enter copies" = "{expression} · Enter để sao chép"
 "{file} doesn't include {drop_in}" = "{file} chưa include {drop_in}"
 "{file} is missing" = "không thấy {file}"
 "{file} sources Mandara's drop-in" = "{file} đã source drop-in của Mandara"
@@ -12867,3 +12866,5 @@
 "How far the colours part at the edge, like in a prism" = "Các màu tách ra ở mép đến mức nào, như trong lăng kính"
 "Edge light" = "Ánh sáng mép"
 "How bright the light on the edge is" = "Ánh sáng trên mép sáng đến mức nào"
+"Packages" = "Gói"
+"Conversion" = "Chuyển đổi"

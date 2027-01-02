@@ -3,6 +3,7 @@
 //! plugins and their shared UI kit.
 
 pub mod alerts;
+pub mod answers;
 pub mod apps;
 pub mod backdrop;
 pub mod bar;

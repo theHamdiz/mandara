@@ -57,6 +57,7 @@ use super::panel_fx::{
     glow, header, meter, partner, percent_text, readable, redraw_in, sparkline,
 };
 use super::resources::demo;
+use crate::components::glass::Lit as _;
 use crate::components::glass;
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
@@ -849,6 +850,7 @@ fn action(key: Key, name: &str, pids: Vec<u32>, h: &Shared, palette: &MandaraPal
                 .hover(move |s| s.bg(coral.with_alpha(hover_fill).hsla()))
                 .when(!pinned, |el| el.invisible().group_hover("proc-row", |s| s.visible()))
         })
+        .lit_button(pill_h_px())
         .child(icon(if armed { "check" } else { "close" }, SMALL_ICON_PX, if armed { ink } else { soft }))
         .child(label)
         .on_click(move |_, _, cx| {
@@ -1302,6 +1304,7 @@ impl View {
                 .font_weight(FontWeight::SEMIBOLD)
                 .when(on, |el| el.bg(accent.with_alpha(alpha(SEG_ACTIVE, palette)).hsla()).text_color(accent.hsla()))
                 .when(!on, |el| el.bg(palette.on_surface.with_alpha(GROUP_TOGGLE_OFF_ALPHA).hsla()).text_color(palette.on_surface_variant.hsla()).hover(move |s| s.bg(hover.hsla())))
+                .lit_button(pill_h_px())
                 .child(icon("grid", SMALL_ICON_PX, if on { accent } else { palette.on_surface_variant }))
                 .child(t("Group"))
                 .on_click(move |_, _, cx| {

@@ -36,6 +36,7 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::{follow, follow_with, model_view};
+use crate::components::glass::Lit as _;
 use crate::components::notice::{Level, notice};
 use crate::bidi::Bidi as _;
 use crate::card_drafts::TextDraft;
@@ -461,6 +462,7 @@ fn chip(list: Option<&TodoList>, count: usize, active: bool, palette: &MandaraPa
                 .bg(if active { tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla() } else { palette.on_surface.with_alpha(CHIP_IDLE_ALPHA).hsla() })
                 .text_color(if active { palette.on_surface.hsla() } else { palette.on_surface_variant.hsla() })
                 .hover(|s| s.bg(tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla()))
+                .lit_button(chip_h_px())
         })
         .child(marker)
         .child(label)
@@ -643,6 +645,7 @@ fn menu(m: Menu, book: &TodoBook, palette: &MandaraPalette, ids: &'static Ids, u
                     .text_size(px(text::body_s()))
                     .bg(palette.on_surface.with_alpha(CHIP_IDLE_ALPHA).hsla())
                     .hover(|s| s.bg(tint.with_alpha(CHIP_ACTIVE_ALPHA).hsla()))
+                    .lit_button(chip_h_px())
                     .child(div().size(px(CHIP_DOT_PX)).rounded_full().bg(tint.hsla()))
                     .child(list_name(l))
                     .on_click(move |_, _, cx| {

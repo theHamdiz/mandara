@@ -9,6 +9,7 @@
 //! Entries that name no time (a config edited by hand) are listed too, with
 //! their own remove button: they are ignored, never dropped unasked.
 
+use mandara_ui::components::glass::Lit as _;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -149,6 +150,7 @@ impl RenderOnce for Arrow {
             .cursor_pointer()
             .text_color(ink.hsla())
             .hover(move |s| s.bg(hover.hsla()))
+            .lit_button(DIM_26_PX)
             .child(glyph)
             .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                 let step = on.clone();

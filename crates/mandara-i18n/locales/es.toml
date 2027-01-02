@@ -1007,7 +1007,6 @@
 "{action} failed ({call}): {error}" = "{action} falló ({call}): {error}"
 "{count} themes · add your own in {folder}" = "{count} temas · añade los tuyos en {folder}"
 "{days}d {hours}h" = "{days} d {hours} h"
-"{expression} · Enter copies" = "{expression} · Enter copia"
 "{file} doesn't include {drop_in}" = "{file} no incluye {drop_in}"
 "{file} is missing" = "Falta {file}"
 "{file} sources Mandara's drop-in" = "{file} incluye el archivo de Mandara"
@@ -13203,3 +13202,5 @@
 "How far the colours part at the edge, like in a prism" = "Cuánto se separan los colores en el borde, como en un prisma"
 "Edge light" = "Luz del borde"
 "How bright the light on the edge is" = "Cuánto brilla la luz en el borde"
+"Packages" = "Paquetes"
+"Conversion" = "Conversión"

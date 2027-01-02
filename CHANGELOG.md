@@ -6,6 +6,38 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.91.0 — 2027-01-02
+
+The launcher answers you: sums, units, colors and your system, each on a card of
+its own.
+
+### New
+
+- **Answers above the results.** Type `10 km to mi`, `72 f`, `#3a86ff`, `0xff` or
+  a sum, and the launcher shows the answer on a large card, with other ways to
+  write it under it. Enter copies it; a click on another value copies that one.
+  It works in every launcher look and design language, and in Arabic too.
+- **`fetch` in the launcher.** `fetch`, `fastfetch` or `neofetch` shows your
+  system with its logo, packages, processor, graphics, memory and disk, and stays
+  as long as you need it. Enter copies it as text.
+
+## 0.90.1 — 2027-01-02
+
+Buttons that appear under the pointer are made of glass too, in every panel and
+in Studio.
+
+### Fixed
+
+- **Buttons that show up on hover follow Liquid glass.** The actions on a
+  clipboard entry sit on a small piece of frosted glass that softens the text
+  behind it, and the icon buttons in lists, headers and cards light up as glass
+  under the pointer instead of turning into a flat gray disc: to-dos, notes,
+  ports, containers, processes, clocks, notifications, the shelf and the rest.
+- **The same in Studio**, for its remove, hide, reset, play and close buttons,
+  its chips and the button on each wallpaper.
+- **In Material 3**, the actions on a clipboard entry stand out from the row they
+  are on.
+
 ## 0.90.0 — 2027-01-02
 
 Material 3 is calmer and more compact, its main menu has a proper rail, and

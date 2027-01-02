@@ -1014,7 +1014,6 @@
 "{action} failed ({call}): {error}" = "{action} విఫలమైంది ({call}): {error}"
 "{count} themes · add your own in {folder}" = "{count} థీమ్‌లు · మీ సొంతవి {folder}లో జోడించండి"
 "{days}d {hours}h" = "{days}రో {hours}గం"
-"{expression} · Enter copies" = "{expression} · Enter కాపీ చేస్తుంది"
 "{file} doesn't include {drop_in}" = "{file}లో {drop_in} లేదు"
 "{file} is missing" = "{file} లేదు"
 "{file} sources Mandara's drop-in" = "{file} Mandara డ్రాప్-ఇన్‌ను source చేస్తుంది"
@@ -12868,3 +12867,5 @@
 "How far the colours part at the edge, like in a prism" = "పట్టకంలో లాగా అంచు వద్ద రంగులు ఎంత విడిపోతాయి"
 "Edge light" = "అంచు కాంతి"
 "How bright the light on the edge is" = "అంచుపై కాంతి ఎంత ప్రకాశవంతంగా ఉంది"
+"Packages" = "ప్యాకేజీలు"
+"Conversion" = "మార్పిడి"

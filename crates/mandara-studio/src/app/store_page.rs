@@ -24,6 +24,7 @@
 //! showing in a visible window, and its crossfade only requests frames
 //! while it moves.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::m3;
 use mandara_ui::bidi::Bidi as _;
 use std::cell::RefCell;
@@ -1001,6 +1002,7 @@ impl StudioView {
                 .bg(if active { p.on_surface.hsla() } else { p.on_surface.with_alpha(ALPHA_6).hsla() })
                 .text_color(fg.hsla())
                 .when(!active, |el| el.hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_10).hsla())))
+                .lit_button(CHIP_H_PX)
                 .child(div().min_w(px(0.0)).truncate().child(label))
                 .when_some(count, |el, n| el.child(div().flex_none().text_color(fg.with_alpha(ALPHA_70).hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(n.to_string())))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1331,6 +1333,7 @@ impl StudioView {
                 .bg(p.surface_base.with_alpha(ALPHA_72).hsla())
                 .shadow(mandara_core::glass_rim(p.specular_rim_light, p.specular_rim_shadow))
                 .hover(|s| s.bg(p.surface_container_high.hsla()))
+                .lit_button(DIM_32_PX)
                 .child(icon(glyph, ICON_14_PX, p.on_surface))
         };
         let controls = div()

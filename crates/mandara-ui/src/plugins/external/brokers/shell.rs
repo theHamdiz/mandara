@@ -249,7 +249,7 @@ fn named(words: &[String]) -> Vec<&str> {
 
 /// What the launcher finds that belongs to the apps area. It also finds
 /// copied text, files and open windows, which have areas of their own.
-const PUBLIC_RESULTS: &[&str] = &["app", "app-action", "calc", "emoji", "wallpapers", "universe"];
+const PUBLIC_RESULTS: &[&str] = &["app", "app-action", "calc", "number", "conversion", "color", "emoji", "wallpapers", "universe"];
 
 fn keep_public(mut found: Value) -> Value {
     if let Some(list) = found.as_array_mut() {

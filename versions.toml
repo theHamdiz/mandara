@@ -4,33 +4,33 @@
 
 [mandara-agent]
 kind = "binary"
-version = "0.84.0"
-hash = "eddeb0ed018f248fd815caf86966a5f0"
+version = "0.85.0"
+hash = "0f49edbd0f6ab62fe60f3a7b47a018c3"
 
 [mandara-app]
 kind = "binary"
-version = "0.90.0"
-hash = "3e41d374bb829d9f772a151eee37ae32"
+version = "0.91.0"
+hash = "fd38f50596234c73afbd36012efb8ab3"
 
 [mandara-av1]
 kind = "library"
-version = "0.80.0"
-hash = "b1b2bc137e441e4e0cfbfa976e3b7f4f"
+version = "0.81.0"
+hash = "ef32099a8f68f0aa921b264763acc63b"
 
 [mandara-boot-look]
 kind = "binary"
-version = "0.84.0"
-hash = "91c1ca6db3485e6a1ba65161cc1263a1"
+version = "0.85.0"
+hash = "597538858d8eaac4ccc90fceeb76d46f"
 
 [mandara-compositor]
 kind = "library"
-version = "0.80.0"
-hash = "ca029e5e729ab95762eed74e3614b1b2"
+version = "0.81.0"
+hash = "2c672e4e8a3930a41b2cd9d91679fe8d"
 
 [mandara-config]
 kind = "library"
-version = "0.81.0"
-hash = "424279da7e68c0345127913ba5ed1557"
+version = "0.82.0"
+hash = "76c257a734197a73c4e2222311d2d21b"
 
 [mandara-core]
 kind = "library"
@@ -44,23 +44,23 @@ hash = "e81138cae5b8478f3af83810f9d786a6"
 
 [mandara-glass]
 kind = "library"
-version = "0.4.0"
-hash = "8a15382517a9b579a3a92f0847c5d1ab"
+version = "0.5.0"
+hash = "bbd11e308c556113e8e27a83254fd59b"
 
 [mandara-greeter]
 kind = "library"
-version = "0.87.0"
-hash = "414388da83f81ea3aa3008fc42a354c0"
+version = "0.88.0"
+hash = "e2cb59a466c39dffdfd4435842284719"
 
 [mandara-i18n]
 kind = "library"
-version = "0.79.0"
-hash = "c3eeedba386f4f6acdfdc6e325d728a4"
+version = "0.80.0"
+hash = "a94ecbec7ff6eec4a86c57ebee7dd6c8"
 
 [mandara-install]
 kind = "library"
-version = "0.74.0"
-hash = "c0678c7976be4fdfeafea0ce0a148b6c"
+version = "0.75.0"
+hash = "906e484c228ac6e6062a9943e11ee9e7"
 
 [mandara-media]
 kind = "library"
@@ -69,18 +69,18 @@ hash = "150363020fe7a480b0145fed84372741"
 
 [mandara-plugins]
 kind = "library"
-version = "0.82.0"
-hash = "1d058e2e5e761ae163940ab647f29d3d"
+version = "0.83.0"
+hash = "cc35e2131acc98158facaee10a25e31a"
 
 [mandara-services]
 kind = "library"
-version = "0.85.0"
-hash = "125cddabe2883fc83a5d7a96ac760065"
+version = "0.86.0"
+hash = "0200f2a6949f1b4bebcd7b6dff2424c6"
 
 [mandara-studio]
 kind = "library"
-version = "0.89.0"
-hash = "d32ca9118135a441b216c2ced094bcea"
+version = "0.90.0"
+hash = "913f9e8193d59e796069d33b58511e41"
 
 [mandara-theme]
 kind = "library"
@@ -89,8 +89,8 @@ hash = "46af67d2b2a26005597d6516a28ca10c"
 
 [mandara-ui]
 kind = "library"
-version = "0.87.0"
-hash = "37eebd39f5dd109ea0528ab08f4cc121"
+version = "0.88.0"
+hash = "35a1946b4f8d25f9401be11fe8e9d5ad"
 
 [mandara-version]
 kind = "library"
@@ -99,13 +99,13 @@ hash = "5c37305f59464e95202da83d6389d55c"
 
 [mandara-wallgen]
 kind = "binary"
-version = "0.78.0"
-hash = "1c117c176756a249619b509b8847bfa3"
+version = "0.79.0"
+hash = "31f75b722fbcded90e59c384d59cff64"
 
 [mandara-wallgen-model]
 kind = "library"
-version = "0.80.0"
-hash = "893d6cf753cd47c9e88999f693305798"
+version = "0.81.0"
+hash = "078b3edc675b161ad7fa31255cb37247"
 
 [mandara-webp]
 kind = "library"
@@ -129,5 +129,5 @@ hash = "ad17f684f35cd935f47275f396c22751"
 
 [xtask]
 kind = "tool"
-version = "0.83.0"
-hash = "cb83cf49f4f9dc9e437510979cc349fc"
+version = "0.84.0"
+hash = "215d76403e01949c8500bb53fc2ce2d4"

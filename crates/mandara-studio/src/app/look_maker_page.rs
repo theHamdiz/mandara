@@ -13,6 +13,7 @@
 //! before it and your answers; the drawn Looks, their palettes, the desktops'
 //! pictures and their painter go ([`Maker::release`]).
 
+use mandara_ui::components::glass::Lit as _;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -857,6 +858,7 @@ impl StudioView {
             .rounded(px(RADIUS_8_PX))
             .bg(p.on_surface.with_alpha(if open { ALPHA_10 } else { ALPHA_5 }).hsla())
             .hover(move |s| s.bg(hover.hsla()))
+            .lit_button(DIM_28_PX)
             .row()
             .items_center()
             .gap(px(SPACE_6_PX))
@@ -1234,6 +1236,7 @@ fn glyph_button(id: impl Into<SharedString>, glyph: &'static str, name: &'static
         .justify_center()
         .cursor_pointer()
         .hover(move |s| s.bg(hover.hsla()))
+        .lit_button(DIM_34_PX)
         .role(gpui::Role::Button)
         .aria_label(name)
         .tooltip(tip(name, p))

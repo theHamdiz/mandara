@@ -6862,7 +6862,6 @@
 "{engine} · {running} running of {total}" = "{engine} · {running} در حال اجرا از {total}"
 "{event} in {minutes} min" = "{event} تا {minutes} دقیقهٔ دیگر"
 "{event} now" = "{event} هم‌اکنون"
-"{expression} · Enter copies" = "{expression} · Enter کپی می‌کند"
 "{failed} of {count} could not be ended: {error}" = "{failed} از {count} پایان داده نشد: {error}"
 "{failed} of {count} failed: {error}" = "{failed} از {count} ناموفق بود: {error}"
 "{file} already exists" = "{file} از قبل وجود دارد"
@@ -12970,3 +12969,5 @@
 "How far the colours part at the edge, like in a prism" = "رنگ‌ها در لبه چقدر از هم جدا می‌شوند، مثل منشور"
 "Edge light" = "نور لبه"
 "How bright the light on the edge is" = "نور روی لبه چقدر روشن است"
+"Packages" = "بسته‌ها"
+"Conversion" = "تبدیل"
