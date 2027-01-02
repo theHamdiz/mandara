@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.92.0 — 2027-01-02
+
 The launcher learns how you search and runs several actions behind one keyword.
 The look maker speaks every design language and leaves alone what you want to keep.
 
