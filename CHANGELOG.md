@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.91.0 — 2027-01-02
+
 The launcher answers you: sums, units, colors and your system, each on a card of
 its own.
 
