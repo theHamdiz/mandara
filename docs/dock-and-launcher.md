@@ -91,8 +91,29 @@
     `dock stack add|open <folder>`, `dock applications open` and
     `dock trash` script it.
 - **Launcher** (Super+Space): fuzzy search over apps, settings, every plugin
-  and command, a calculator, **slash commands** (`/g`, `/yt`, `/wiki`,
-  `/gh`, `/todo`, `/note` and your own) and **skills** (named routines).
+  and command, **slash commands** (`/g`, `/yt`, `/wiki`, `/gh`, `/todo`,
+  `/note` and your own) and **[workflows](#launcher-workflows)**.
+  **Answers** come first, on a card above the other results, in every
+  launcher look and design language: Enter copies the answer, a click on one
+  of the values under it copies that one.
+  - **Sums:** `12*7`, `sqrt 16`, `200 * 15%`, or `=` before anything.
+  - **Units:** `10 km to mi`, `72 f`, `1,5 kg`, `1 GiB in MB`: length, weight,
+    temperature, volume, speed, area, data, time, energy, power, pressure and
+    angles. A value on its own (`10 km`) turns into what it is usually
+    compared with.
+  - **Colors:** `#3a86ff`, `rgb(…)`, `hsl(…)`, `oklch(…)` and the others, each
+    written as hex, `rgb`, `hsl` and `oklch` beside a swatch.
+  - **Time and dates:** `time in tokyo`, `3pm london to cairo`, `days until
+    25 dec`, `in 3 weeks`, `2027-03-20 + 10 days`.
+  - **Money:** `25 usd to egp`, `€40 in yen`. The day's rates are fetched only
+    when you ask, and kept for half a day.
+  - **Numbers:** `0xff`, `0b1010`, `255 in hex`.
+  - **Your system:** `fetch`, `fastfetch` or `neofetch` shows this computer
+    (system, kernel, uptime, packages, shell, compositor, display, processor,
+    graphics, memory and disk) and stays until you clear the search. Enter
+    copies it as text. Nothing else needs to be installed for it.
+  Digits and units can be written in Arabic too (`١٠ كم إلى ميل`).
+  `mandara msg launcher search "10 km to mi"` returns the same answers.
   **Providers** with their own prefixes: `:` emoji (English or Arabic
   names), `@` open windows, `#` clipboard history, `*` wallpapers, `~` files,
   `&` GPUI Universe projects. Universe results show the project link, and
@@ -109,16 +130,23 @@
   (the `org.freedesktop.FileManager1` service, as browsers use). When none
   does, the folder opens in your file manager. With keyboard hints on
   (Beacon shows them), they show the shortcut while a file is selected.
-  The empty search field lists what a query can start with, the same in
-  every look: `/`, `=`, the AI Shell Agent's `!` while it is switched on
+  The empty search field shows what a query can start with as small chips, the
+  same in every look: `/`, `=`, the AI Shell Agent's `!` while it is switched on
   ([Local shell commands](command-agent.md)), then each provider that is on
-  with the prefix you gave it. It follows Studio while the launcher is open.
+  with the prefix you gave it. Click one to start with it. Typed, a prefix or a
+  workflow's keyword turns into a chip in front of your words; Backspace at its
+  end takes it away again. They follow Studio while the launcher is open.
   Recent-file metadata, usage history, wallpaper folders, apps and icons load in the
   background, so a slow drive keeps typing and other shell commands responsive.
   Selection follows the same item when the results refresh. Catalog snapshots
   are released after the last launcher closes. `launcher search` and
   `launcher run` wait only for the data they need and stop waiting after ten
   seconds if a drive does not respond.
+  **It learns your words.** What you choose for `fi` comes first the next time
+  you type `fi`. Initials work (`vsc` for Visual Studio Code), a slip of the
+  finger still finds the app (`fierfox`), and so does a name typed with the
+  Arabic layout on, or the other way round. *Studio → Launcher → Search*
+  switches the learning off or forgets it.
   It learns what you open (frecency, kept on this computer, with up to 1,024
   recent ranking entries), shows pinned
   and recent apps first (drag a pinned one onto another to give it that
@@ -193,3 +221,57 @@
   nor do special workspaces) gather
   under "Other". Arrow keys and Alt+Tab still move one window at a time
   through the sections.
+
+## Launcher workflows
+
+A workflow is several actions in a row behind one name. Type its keyword in the
+launcher, then any words it needs, and press Enter: `all lighthouse` looks the
+word up on the web, in Wikipedia and on YouTube. Its name finds it too, and
+`/keyword` works the same way.
+
+Make them in **Studio → Launcher → Apps → Workflows**: a name, a
+keyword and steps in order. A few ready-made ones, like the `all` above, are a
+good start: add one there and it is yours. Each step is one of these:
+
+| Step | What it does | Example |
+| --- | --- | --- |
+| Mandara command | what `mandara msg` can do, except `launcher workflow run`, and except `launcher run` and `hooks run` next to steps of another kind (they could start it again) | `theme mode dark` |
+| Open | an app by its name or id, a file or a folder | `~/Documents` |
+| Web address | opens it in your browser | `https://en.wikipedia.org/w/index.php?search={query}` |
+| Read output | runs a shell line, waits for it (a minute at most) and keeps what it prints | `date +%A` |
+| Start a program | starts it and goes on, without waiting to see how it ends | `steam` |
+| Copy text | puts the text on the clipboard | `{result}` |
+| Notification | shows the text | `{result}` |
+| Pause | waits, up to ten minutes | `2s` |
+
+Any step can hold `{query}` (what you typed after the keyword), `{clipboard}`
+(what you copied) and `{result}` (what the last Mandara command or *Read output*
+step answered; the other steps leave it as it was). In an address they are
+encoded, and in a shell line they are quoted, so a stray character can't turn
+into a command. For the same reason they can't stand where a shell works things
+out itself: in a sum like `$((…))`, a `[[ … ]]` test or a here-document. A step
+that fails ends the workflow, and a notification tells you which one and why. A
+program from *Start a program* counts as done once it has started.
+
+From a terminal, a shortcut or a hook:
+
+```bash
+mandara msg launcher workflow list
+mandara msg launcher workflow run all lighthouse
+```
+
+The second one waits for the last step and fails when a step does, so a script
+or a hook can go on from there.
+
+In `config.toml` a workflow is a `[[launcher.skills]]` entry, each step a line
+that begins with its kind (`mandara:` may be left out):
+
+```toml
+[[launcher.skills]]
+name = "Room on the disk"
+keyword = "disk"
+icon = "disk"
+steps = ["run:df -hP \"$HOME\" | awk 'NR==2 {print $4}'", "notify:{result}"]
+```
+
+The other kinds are `url:`, `open:`, `exec:`, `copy:` and `wait:`.

@@ -6,6 +6,85 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The launcher learns how you search and runs several actions behind one keyword.
+The look maker speaks every design language and leaves alone what you want to keep.
+
+### New
+
+- **Made looks in every design language.** Ask the look maker for Mandara, liquid
+  glass or Material 3, or let it surprise you. Each of its 25 art styles now has
+  three ways to look: clear, frosted, prism, milk or lens glass with light clocks,
+  or tonal plates with shaped clocks and connected buttons. Styles also borrow a
+  scene, a clock or a typeface from each other, so far more desktops come out.
+- **Keep what you like.** *What should it bring?* in the look maker switches off its
+  drawn shapes, its desktop widgets or its bars. Yours stay exactly as they are,
+  in the preview too.
+- **Launcher workflows.** Put several actions behind one keyword: open an app, go
+  to an address, read what a program prints, copy it, pause, show a notification
+  or run a Mandara command. Type the keyword and your words, and each step can
+  use them, the clipboard, or what the last command or program answered. Build them in
+  Studio → Launcher → Apps, where a few ready-made ones wait for you.
+  The skills you had are workflows now and work as before.
+- **Time, dates and money.** `time in tokyo`, `3pm london to cairo`, `days until
+  25 dec`, `in 3 weeks` and `25 usd to egp` are answered on the same card, in
+  Arabic too. Exchange rates are fetched only when you ask for them.
+- **A launcher that learns your words.** What you choose for `fi` comes first the
+  next time. Initials work (`vsc`), a slip of the finger still finds the app, and
+  so does a name typed with the Arabic layout on.
+- **Prefixes as chips.** The empty search field shows what a search can start
+  with (`=` for sums, `@` for windows, `:` for emoji and the others) as small
+  chips you can click. Type one and it becomes a chip in the field, and so does
+  a workflow's keyword. They glide in and out, and keep still with reduced motion.
+
+### Fixed
+
+- **Desktop widgets keep their size when you change the design language.** The
+  cards that Material 3 and Liquid glass put around a widget fit inside its place
+  on the desktop, so widgets no longer grow into each other, and they are exactly
+  as before when you go back.
+- **The three buttons under a panel match the panel.** Under the music panel they
+  take the cover's colors instead of a plain background.
+- **Readable bars in Liquid glass.** Looks whose bar items have a background of
+  their own no longer turn into white blocks in a dark theme.
+- **Slash commands in Studio fit their row.** The short word no longer covers the
+  name beside it, or sticks out of the card in right-to-left languages.
+- **Latin words in a right-to-left launcher** are typed next to the search icon,
+  like Arabic ones, instead of at the far side of the field.
+
+## 0.91.0 — 2027-01-02
+
+The launcher answers you: sums, units, colors and your system, each on a card of
+its own.
+
+### New
+
+- **Answers above the results.** Type `10 km to mi`, `72 f`, `#3a86ff`, `0xff` or
+  a sum, and the launcher shows the answer on a large card, with other ways to
+  write it under it. Enter copies it; a click on another value copies that one.
+  It works in every launcher look and design language, and in Arabic too.
+- **`fetch` in the launcher.** `fetch`, `fastfetch` or `neofetch` shows your
+  system with its logo, packages, processor, graphics, memory and disk, and stays
+  as long as you need it. Enter copies it as text.
+
+## 0.90.1 — 2027-01-02
+
+Buttons that appear under the pointer are made of glass too, in every panel and
+in Studio.
+
+### Fixed
+
+- **Buttons that show up on hover follow Liquid glass.** The actions on a
+  clipboard entry sit on a small piece of frosted glass that softens the text
+  behind it, and the icon buttons in lists, headers and cards light up as glass
+  under the pointer instead of turning into a flat gray disc: to-dos, notes,
+  ports, containers, processes, clocks, notifications, the shelf and the rest.
+- **The same in Studio**, for its remove, hide, reset, play and close buttons,
+  its chips and the button on each wallpaper.
+- **In Material 3**, the actions on a clipboard entry stand out from the row they
+  are on.
+
+## 0.90.0 — 2027-01-02
+
 Material 3 is calmer and more compact, its main menu has a proper rail, and
 Liquid glass is easier to read.
 

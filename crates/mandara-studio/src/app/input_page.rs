@@ -9,6 +9,7 @@
 //! `hyprland.conf` `input {}`), never to your own compositor file; "Your
 //! config" keeps whatever your file says.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::bidi::Bidi as _;
 use std::rc::Rc;
 
@@ -202,7 +203,7 @@ impl StudioView {
                     .row()
                     .items_center()
                     .justify_center()
-                    .when(to.is_some(), |el| el.cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())))
+                    .when(to.is_some(), |el| el.cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())).lit_button(DIM_28_PX))
                     .when(to.is_none(), |el| el.opacity(ALPHA_30))
                     .child(icon(glyph, ICON_13_PX, p.on_surface_variant))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {

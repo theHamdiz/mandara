@@ -17,6 +17,7 @@
 //! ←/→ (mirrored in RTL) collapse or expand the current group, Enter
 //! toggles it.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::bidi::Bidi as _;
 use std::collections::HashMap;
 
@@ -731,6 +732,7 @@ impl StudioView {
             .items_center()
             .justify_center()
             .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+            .lit_button(DIM_30_PX)
             .child(gpui::svg().path(mandara_ui::icons::path("chevron-right")).size(px(ICON_14_PX)).text_color(p.on_surface_variant.hsla()).when(mandara_i18n::language().is_rtl(), |el| el.with_transformation(gpui::Transformation::rotate(gpui::radians(CHEVRON_RTL_RAD)))))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show(Section::Performance, cx)));
         let head = widget_head(t("Shell status"), vec![state, details.into_any_element()]);
@@ -795,6 +797,7 @@ impl StudioView {
             .items_center()
             .justify_center()
             .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+            .lit_button(DIM_30_PX)
             .child(icon(if dark { "sun" } else { "moon" }, ICON_16_PX, p.on_surface_variant))
             .on_click(move |_: &ClickEvent, _, cx| update_config(cx, move |c| c.theme.mode = if dark { ThemeMode::Light } else { ThemeMode::Dark }));
         let mock_w = inner_w.max(0.0);
@@ -944,6 +947,7 @@ impl StudioView {
                 .gap(px(SPACE_10_PX))
                 .cursor_pointer()
                 .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla()))
+                .lit_button(HOME_LINK_H_PX)
                 .text_size(px(TEXT_13_5_PX))
                 .child(icon(section.icon(), ICON_16_PX, p.on_surface_variant))
                 .child(div().flex_1().min_w(px(0.0)).truncate().text_start().child(section.label()))

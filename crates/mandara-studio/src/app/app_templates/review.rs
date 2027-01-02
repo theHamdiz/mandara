@@ -2,6 +2,7 @@
 
 mod scroll;
 
+use mandara_ui::components::glass::Lit as _;
 use super::{Job, StudioView, button, layout};
 use crate::tokens::*;
 use gpui::{
@@ -153,6 +154,7 @@ impl StudioView {
             .cursor_pointer()
             .bg(palette.primary.with_alpha(ALPHA_8).hsla())
             .hover(move |style| style.bg(palette.primary.with_alpha(ALPHA_12).hsla()))
+            .lit_button(DIM_30_PX)
             .focusable()
             .tab_index(0)
             .focus(move |style| style.border_2().border_color(palette.primary.hsla()))

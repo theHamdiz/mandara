@@ -1181,6 +1181,10 @@ pub struct Look {
     pub chrome_tone: Tone,
     pub chrome_color: String,
     pub tape_angle: f32,
+    /// The plate is the design language's, on a widget that has none: the
+    /// widget keeps the size it has without ([`Look::worn`]). Never saved.
+    #[serde(skip)]
+    pub lent: bool,
 }
 
 impl Default for Look {
@@ -1221,6 +1225,7 @@ impl Default for Look {
             chrome_tone: Tone::Accent,
             chrome_color: String::new(),
             tape_angle: style::TAPE_ANGLE_DEFAULT_DEG,
+            lent: false,
         }
     }
 }

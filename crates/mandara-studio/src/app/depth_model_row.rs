@@ -8,6 +8,7 @@
 //! every [`POLL`] only while a download runs. Without the shell (tests,
 //! embedding) it downloads in Studio itself.
 
+use mandara_ui::components::glass::Lit as _;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -179,6 +180,7 @@ impl StudioView {
                 .text_size(px(TEXT_12_5_PX))
                 .font_weight(FontWeight::MEDIUM)
                 .hover(|s| s.bg(p.primary.with_alpha(ALPHA_22).hsla()))
+                .lit_button(DIM_32_PX)
                 .child(mandara_ui::bidi::paragraph(t(label)))
         };
         let row = div().row().items_center().gap(px(SPACE_9_PX));

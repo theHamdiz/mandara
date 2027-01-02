@@ -25,6 +25,7 @@ use mandara_core::ToGpui as _;
 use mandara_theme::MandaraPalette;
 
 use crate::bidi::Bidi as _;
+use crate::components::glass::{self, Lit as _};
 use crate::icons::icon;
 
 /// Movement (logical px) after which a press is a drag, not a click.
@@ -185,7 +186,7 @@ impl HStrip {
         let offset = -f32::from(self.scroll.offset().x);
         let max = f32::from(self.scroll.max_offset().x);
         let width = f32::from(self.scroll.bounds().size.width);
-        let hover = palette.primary.with_alpha(0.18);
+        let hover = glass::hover_veil(palette.on_surface, crate::glass::opaque(palette.surface_container_high, palette).mix(palette.primary, 0.18));
         let chevron = |side: &'static str, glyph: &'static str, toward: f32| {
             let scroll = self.scroll.clone();
             div()
@@ -200,8 +201,8 @@ impl HStrip {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .bg(crate::glass::opaque(palette.surface_container_high, palette).hsla())
-                .shadow(vec![crate::plugins::panel_fx::glow(palette.surface_dim.with_alpha(0.6), 8.0, 0.0, 2.0)])
+                .map(|el| glass::plate(el, palette.surface_container_high, CHEVRON_PX / 2.0, palette, || vec![crate::plugins::panel_fx::glow(palette.surface_dim.with_alpha(0.6), 8.0, 0.0, 2.0)]))
+                .lit_on_hover(px(CHEVRON_PX / 2.0))
                 .hover(move |s| s.bg(hover.hsla()))
                 .child(icon(glyph, CHEVRON_ICON_PX, palette.on_surface))
                 .on_click(move |_, window, cx| {

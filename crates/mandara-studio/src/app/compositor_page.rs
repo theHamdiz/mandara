@@ -21,6 +21,7 @@
 //! `~/.config/mandara/generated/<compositor>` and reloads — the user's own
 //! compositor files are never edited here.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::components::notice::{Level, notice};
 use mandara_ui::m3;
 use mandara_ui::bidi::Bidi as _;
@@ -368,6 +369,7 @@ pub(super) fn opt_slider(
                         .justify_center()
                         .cursor_pointer()
                         .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+                        .lit_button(DIM_24_PX)
                         .child(icon("close", ICON_11_PX, p.on_surface_variant))
                         .on_click(move |_, _, cx| {
                             let reset = reset.clone();
@@ -1412,6 +1414,7 @@ impl StudioView {
                     .cursor_pointer()
                     .bg(p.primary.with_alpha(ALPHA_12).hsla())
                     .hover(|s| s.bg(p.primary.with_alpha(ALPHA_22).hsla()))
+                    .lit_button(DIM_34_PX)
                     .child(icon("crosshair", ICON_15_PX, p.primary))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.open_picker(Some(i), cx)
@@ -1427,6 +1430,7 @@ impl StudioView {
                     .justify_center()
                     .cursor_pointer()
                     .hover(|s| s.bg(p.urgent_coral.with_alpha(ALPHA_14).hsla()))
+                    .lit_button(DIM_34_PX)
                     .child(icon("trash", ICON_15_PX, p.on_surface_variant))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.list_fields.retain(|k, _| !k.starts_with("wr-"));
@@ -1588,6 +1592,7 @@ impl StudioView {
             .justify_center()
             .cursor_pointer()
             .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
+            .lit_button(DIM_30_PX)
             .child(icon("close", ICON_13_PX, p.on_surface_variant))
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                 Self::comp_state(cx).picker = None;
@@ -2076,6 +2081,7 @@ impl StudioView {
                 .cursor_pointer()
                 .bg(p.surface_container_high.hsla())
                 .hover(|s| s.bg(p.primary.with_alpha(ALPHA_14).hsla()))
+                .lit_button(DIM_28_PX)
                 .child(label)
                 .on_click(move |_, _, cx| update_config(cx, &apply))
         };
@@ -2340,6 +2346,7 @@ impl StudioView {
                             .justify_center()
                             .cursor_pointer()
                             .hover(|s| s.bg(p.urgent_coral.with_alpha(ALPHA_14).hsla()))
+                            .lit_button(DIM_30_PX)
                             .child(icon("trash", ICON_14_PX, p.on_surface_variant))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.list_fields.retain(|k, _| !k.starts_with("niri-out-"));

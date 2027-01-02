@@ -48,6 +48,7 @@
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use self::kept::Kept;
 use crate::alerts::ToastPosition;
 use crate::bar_items::{self, Layout};
 use crate::bar_styles::BarStyle;
@@ -65,6 +66,7 @@ use crate::{BarLayout, BarPosition, ShellConfig, ThemeMode};
 use mandara_theme::{Color, SchemeVariant, ThemeSource};
 
 pub mod aside;
+pub mod kept;
 
 /// Name of the profile holding the setup from before the first look.
 pub const BEFORE_PROFILE: &str = "Before looks";
@@ -182,6 +184,12 @@ pub struct LooksState {
     /// while it is on ([`aside`]), and it sets [`WHOLE_PATHS`] too.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub whole_desktop: bool,
+    /// What it leaves as you have it ([`kept`]), and what of that is your own
+    /// setup's rather than another Look's.
+    #[serde(skip_serializing_if = "Kept::nothing")]
+    pub kept: Kept,
+    #[serde(skip_serializing_if = "Kept::nothing")]
+    pub kept_own: Kept,
     /// The desktop widgets the look added.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub widgets: Vec<OwnedWidget>,
@@ -228,6 +236,8 @@ impl Default for LooksState {
             hidden_themes: Vec::new(),
             trial: None,
             whole_desktop: false,
+            kept: Kept::default(),
+            kept_own: Kept::default(),
             widgets: Vec::new(),
             widgets_tracked: false,
             mirrored: None,
@@ -1049,6 +1059,14 @@ fn layer_undo(start: &Table, before: &Table, c: &ShellConfig, layer: &crate::use
 }
 
 impl LookBar {
+    /// `bar` as a Look would say it.
+    pub fn of(bar: &crate::BarConfig) -> Self {
+        match bar.style {
+            Some(style) => Self::Style(style),
+            None => Self::Plain { layout: bar.layout, position: bar.position, screen_frame: bar.screen_frame, opacity: bar.opacity, capsules: bar.capsules, height: Some(bar.height) },
+        }
+    }
+
     pub fn layout(self) -> BarLayout {
         match self {
             LookBar::Plain { layout, .. } => layout,
@@ -1185,6 +1203,7 @@ impl LookDef {
         active: &str,
     ) -> ShellConfig {
         let mut c = cfg.clone();
+        let kept = layer.map(|l| l.kept).unwrap_or_default();
         // Your own main bar, not as Material had it: the look sets this one.
         c.main_bar_out_of_material();
         // Your items, before anything moves.
@@ -1282,20 +1301,30 @@ impl LookDef {
         if let Some(style) = c.bar().style {
             style.switch_on_signature(&mut c, &placed);
         }
-        let mut target = layer
-            .and_then(|l| l.widgets.clone())
-            .unwrap_or_else(|| self.widgets());
-        if c.general.locale.is_rtl() {
-            target.iter_mut().for_each(mirror);
-        }
-        aside::change(&mut c.desktop.widgets, aside::owner(&prev), if whole { active } else { aside::SHARED }, target.len());
-        let widgets = merge_widgets(&mut c, target);
+        // (Bars it leaves alone are put back as one: nothing above is undone
+        // piece by piece.)
+        let on_kept = kept.bars(&mut c, cfg, &prev, &mut settings);
+        let (widgets, mirrored) = if kept.widgets {
+            aside::change(&mut c.desktop.widgets, aside::owner(&prev), aside::SHARED, 0);
+            (prev.widgets.clone(), prev.mirrored)
+        } else {
+            let mut target = layer
+                .and_then(|l| l.widgets.clone())
+                .unwrap_or_else(|| self.widgets());
+            if c.general.locale.is_rtl() {
+                target.iter_mut().for_each(mirror);
+            }
+            aside::change(&mut c.desktop.widgets, aside::owner(&prev), if whole { active } else { aside::SHARED }, target.len());
+            (merge_widgets(&mut c, target), Some(c.general.locale.is_rtl()))
+        };
         c.desktop.widgets.migrated = true;
         crate::desktop_widgets::sync_depth_clock(&mut c);
-        let wants = self.wants(&placed, &c, whole);
+        let mut wants = self.wants(if kept.bars { &[] } else { &placed }, &c, whole);
+        wants.extend(on_kept);
         // What the previous look switched on and this one doesn't need goes
         // back off; what both need stays on (and stays the looks' doing).
         undo_plugins(&mut c, &prev, &wants);
+        let kept_own = kept.own_after(&prev);
         let mut state = LooksState {
             active: active.to_string(),
             wallpaper_colors: matches!(c.theme.source, ThemeSource::Wallpaper { .. }),
@@ -1303,9 +1332,11 @@ impl LookDef {
             hidden: prev.hidden,
             hidden_themes: prev.hidden_themes,
             whole_desktop: whole,
+            kept,
+            kept_own,
             widgets,
             widgets_tracked: true,
-            mirrored: Some(c.general.locale.is_rtl()),
+            mirrored,
             settings,
             ..LooksState::default()
         };
@@ -1680,10 +1711,21 @@ const DECORATION_OPACITY: f32 = 0.55;
 
 /// Snapshot of `cfg` to restore later — `None` when a look is already
 /// active (the snapshot of your own setup is kept, not replaced by a look).
+///
+/// A Look that leaves your bars or widgets alone keeps the snapshot up to date
+/// with them: what you changed there is your own setup.
 pub fn before_snapshot(cfg: &ShellConfig, saved: &str) -> Option<crate::profiles::Profile> {
-    if !cfg.looks.active.is_empty() {
+    if cfg.looks.active.is_empty() {
+        return snapshot_setup(cfg, saved);
+    }
+    if !cfg.looks.kept_own.any() {
         return None;
     }
+    let before = crate::profiles::find(BEFORE_PROFILE)?;
+    snapshot_setup(&restore(cfg, &before).ok()?, saved)
+}
+
+fn snapshot_setup(cfg: &ShellConfig, saved: &str) -> Option<crate::profiles::Profile> {
     crate::profiles::snapshot_paths(
         cfg,
         BEFORE_PROFILE,
@@ -1732,6 +1774,8 @@ pub fn restore(
     });
     bar_items::bring_back(&mut c, &mine, shown_before);
     bar_items::hidden(cfg).keep(&mut c);
+    // Bars and widgets the Look left alone were your own all the while.
+    cfg.looks.kept_own.stay(&mut c, cfg);
     // Which sliders are visualizers, and keeping your component designs,
     // are your choices, not the look's.
     c.style.keep_slider_visualizers(&cfg.style);

@@ -17,6 +17,7 @@ use mandara_services::recording::plan;
 use mandara_services::recording::session::format_elapsed;
 use mandara_theme::MandaraPalette;
 
+use crate::components::glass::Lit as _;
 use crate::components::notice::{Level, height as notice_height, notice};
 use crate::bidi::Bidi as _;
 use crate::hstrip::HStrip;
@@ -238,6 +239,7 @@ pub(super) fn section(p: &PanelCx, first: usize, displays: &HStrip, palette: &Ma
                 .text_color(fg.hsla())
                 .bg(if on { palette.primary.hsla() } else { palette.surface_container_high.hsla() })
                 .hover(move |s| if on { s } else { s.bg(palette_hover(fg)) })
+                .lit_button(CHIP_H_PX)
                 .child(label)
                 .on_click(move |_, _, cx| {
                     if strip.dragged() {

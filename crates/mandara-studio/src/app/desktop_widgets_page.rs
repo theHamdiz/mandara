@@ -16,6 +16,7 @@
 //!   a fast mouse sends many pointer events a frame, each one used to copy,
 //!   compare, serialise and mirror the whole config.
 
+use mandara_ui::components::glass::Lit as _;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -894,6 +895,7 @@ impl StudioView {
                             .items_center()
                             .justify_center()
                             .hover(|s| s.bg(p.urgent_coral.with_alpha(ALPHA_14).hsla()))
+                            .lit_button(DIM_28_PX)
                             .child(mandara_ui::icons::icon("trash", ICON_12_PX, p.on_surface_variant))
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                 let id = del.clone();

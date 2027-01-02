@@ -1719,7 +1719,7 @@ fn lay_out_fit(
     text: &mut TextPainter,
     known: Option<&mut draw::Sizes>,
 ) -> Option<Laid> {
-    let k = o.k(w.place.scale()) * fit.scale;
+    let mut k = o.k(w.place.scale()) * fit.scale;
     let look = w.kind.look();
     let fonts = o.fonts.for_look(look);
     // A faith plugin's widget speaks the plugin's own language unless it has one.
@@ -1744,486 +1744,17 @@ fn lay_out_fit(
         fonts: &fonts,
         known,
     };
-    let (comp, own_turn) = match &w.kind {
-        WidgetKind::Clock(c) => {
-            let s = clock_strings(
-                now,
-                c,
-                scene.h24,
-                scene.weather.as_ref(),
-                scene.hijri,
-                scene.rtl,
-                scene.week_start,
-            );
-            (layout::clock(c, &s, k, align, s.rtl, &mut m), 0.0)
+    let (mut comp, own_turn) = content(w, o, scene, sampler, now, (k, align, fit.less), (rtl, plugin), &mut m)?;
+    if let Some(look) = look {
+        // Around a plate its design language lends it, the widget is drawn
+        // smaller: it takes the room it has in every other.
+        let worn = look.worn((comp.size.0 / k, comp.size.1 / k));
+        if let Some((scale, _)) = worn {
+            k *= scale;
+            (comp, _) = content(w, o, scene, sampler, now, (k, align, fit.less), (rtl, plugin), &mut m)?;
         }
-        WidgetKind::Monitor(mw) => {
-            let lines = monitor_lines(mw, sampler, scene.units, scene.rtl);
-            match mw.style {
-                MonitorStyle::Column => (layout::monitor(mw, &lines, k, rtl, &mut m), 0.0),
-                MonitorStyle::Gauges => (layout::monitor_gauges(mw, &lines, k, rtl, &mut m), 0.0),
-                MonitorStyle::Meters => (monitor_more::meters(mw, &lines, k, rtl, &mut m), 0.0),
-                MonitorStyle::Bars => (monitor_more::bars(mw, &lines, k, rtl, &mut m), 0.0),
-                MonitorStyle::Thermals => (monitor_more::thermals(mw, &lines, k, rtl, &mut m), 0.0),
-            }
-        }
-        WidgetKind::Decoration(d) => {
-            // Lines of text are centred unless told otherwise.
-            let align = if d.look.align == mandara_config::desktop_widgets::Align::Auto {
-                DECORATION_ALIGN
-            } else {
-                align
-            };
-            (
-                layout::decoration(d, k, Some(o.physical.0 as f32), d.sideways.clockwise(&w.place), align, &mut m),
-                d.rotation.clamp(ranges::ANGLE_DEG.0, ranges::ANGLE_DEG.1),
-            )
-        }
-        WidgetKind::Weather(ww) => {
-            use mandara_config::desktop_widgets::WeatherLayout;
-            let s = texts::weather(ww, scene, now);
-            let l = Lingo::of(&ww.locale, scene.rtl, None);
-            let comp = match ww.layout {
-                WeatherLayout::Sentence => {
-                    let text = scene
-                        .forecast
-                        .as_ref()
-                        .map(|f| weather_more::sentence(ww, f, &l))
-                        .unwrap_or_default();
-                    Composition::of(weather_more::sentence_layout(
-                        ww, &s, &text, k, align, &mut m,
-                    ))
-                }
-                WeatherLayout::Disc => Composition::of(weather_more::disc_layout(
-                    ww,
-                    &s,
-                    &l,
-                    scene.units,
-                    k,
-                    &mut m,
-                )),
-                WeatherLayout::Hourly => Composition::of(weather_more::hourly_layout(
-                    ww,
-                    scene.forecast.as_ref(),
-                    &l,
-                    scene.units,
-                    scene.h24,
-                    k,
-                    &mut m,
-                )),
-                WeatherLayout::Ribbon
-                | WeatherLayout::Thermometer
-                | WeatherLayout::HumidityRose => Composition::of(weather_cards::layout(
-                    ww,
-                    &s,
-                    scene.forecast.as_ref(),
-                    &l,
-                    scene.units,
-                    k,
-                    &mut m,
-                )),
-                _ => layout::weather_widget(ww, &s, k, align, &mut m),
-            };
-            (comp, 0.0)
-        }
-        WidgetKind::WorldClock(wc) => (
-            layout::world_clock(wc, &texts::cities(wc, scene, now), k, rtl, &mut m),
-            0.0,
-        ),
-        WidgetKind::Countdown(c) => {
-            let s = texts::countdown(c, scene, now);
-            (layout::countdown(c, &s, k, align, &mut m), 0.0)
-        }
-        WidgetKind::Progress(p) => (
-            progress::progress(
-                p,
-                now,
-                &Lingo::of(&p.locale, scene.rtl, None),
-                scene.week_start,
-                k,
-                align,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Todo(t) => (
-            productive::todo(
-                t,
-                &scene.data.todos,
-                &scene.data.lists,
-                &Lingo::of(&t.locale, scene.rtl, None),
-                k,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Note(n) => (
-            productive::note(
-                n,
-                &scene.data.notes,
-                &Lingo::of(&n.locale, scene.rtl, None),
-                k,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Pomodoro(p) => {
-            let state = scene
-                .data
-                .pomodoro
-                .clone()
-                .unwrap_or_else(PomodoroState::idle);
-            (
-                productive::pomodoro(
-                    p,
-                    &state,
-                    now,
-                    &Lingo::of(&p.locale, scene.rtl, None),
-                    k,
-                    &mut m,
-                ),
-                0.0,
-            )
-        }
-        WidgetKind::Quote(q) => (
-            productive::quote(
-                q,
-                now,
-                scene.data.turns.get(&w.id).copied().unwrap_or(0),
-                &Lingo::of(&q.locale, scene.rtl, None),
-                k,
-                align,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Date(d) => (
-            datecal::date_widget(
-                d,
-                &scene.data.events,
-                now,
-                &Lingo::of(&d.locale, scene.rtl, None),
-                scene.hijri,
-                scene.hijri_offset,
-                scene.week_start,
-                scene.h24,
-                k,
-                align,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Sky(sk) => (
-            skyview::sky_widget(
-                sk,
-                scene.data.place,
-                now,
-                &Lingo::of(&sk.locale, scene.rtl, None),
-                scene.h24,
-                k,
-                align,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Profile(p) => {
-            let me = scene.data.me.clone().unwrap_or_else(|| MeInfo {
-                name: String::new(),
-                login: String::new(),
-                host: String::new(),
-                uptime_s: 0,
-                avatar: None,
-                dnd: false,
-            });
-            (
-                identity::profile(p, &me, &Lingo::of(&p.locale, scene.rtl, None), k, &mut m),
-                0.0,
-            )
-        }
-        WidgetKind::Shortcuts(sw) => (
-            identity::shortcuts(
-                sw,
-                scene
-                    .data
-                    .tiles
-                    .get(&w.id)
-                    .map(Vec::as_slice)
-                    .unwrap_or_default(),
-                &Lingo::of(&sw.locale, scene.rtl, None),
-                k,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Toggles(tw) => {
-            let states: Vec<(String, bool)> = toggle_ids(tw)
-                .into_iter()
-                .filter_map(|id| scene.data.toggles.iter().find(|(t, _)| *t == id).cloned())
-                .collect();
-            (
-                identity::toggles(
-                    tw,
-                    &states,
-                    &Lingo::of(&tw.locale, scene.rtl, None),
-                    k,
-                    &mut m,
-                ),
-                0.0,
-            )
-        }
-        WidgetKind::Sliders(sw) => {
-            let wanted = if sw.levels.is_empty() {
-                vec!["volume".to_string(), "brightness".to_string()]
-            } else {
-                sw.levels.clone()
-            };
-            let levels: Vec<(String, f32)> = wanted
-                .into_iter()
-                .filter_map(|id| scene.data.levels.iter().find(|(t, _)| *t == id).cloned())
-                .collect();
-            (
-                identity::sliders(
-                    sw,
-                    &levels,
-                    &Lingo::of(&sw.locale, scene.rtl, None),
-                    k,
-                    &mut m,
-                ),
-                0.0,
-            )
-        }
-        WidgetKind::Palette(pw) => (
-            identity::palette(
-                pw,
-                &scene.data.palette,
-                &Lingo::of(&pw.locale, scene.rtl, None),
-                k,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Pet(pw) => {
-            let mood = pets::Mood { poked: pets::poked(scene, &w.id, now), music: scene.active_audio(), ahead: pets::ahead(&w.id) };
-            (
-                pets::pet(pw, scene.data.pets.get(&w.id), now, mood, k, &mut m),
-                0.0,
-            )
-        }
-        WidgetKind::Bubbles(b) => (fun::bubbles(b, now, k), 0.0),
-        WidgetKind::Photo(p) => (
-            fun::photo(
-                p,
-                scene.data.pictures.get(&w.id),
-                if p.folder.trim().is_empty() {
-                    "~/Pictures"
-                } else {
-                    p.folder.trim()
-                },
-                &Lingo::of(&Default::default(), scene.rtl, None),
-                k,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Sticker(st) => (
-            fun::sticker(
-                st,
-                scene.data.pictures.get(&w.id),
-                &Lingo::of(&Default::default(), scene.rtl, None),
-                k,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Media(mw) => (
-            media_view::media(
-                mw,
-                scene.data.media.as_ref(),
-                now,
-                &Lingo::of(&mw.locale, scene.rtl, None),
-                k,
-                &mut m,
-            ),
-            0.0,
-        ),
-        // The machine is read once in the background. Until then show the
-        // loading empty state — skipping the plane made `desktop_widgets`
-        // count the item while nothing appeared on the desktop (#268).
-        WidgetKind::Fetch(f) => {
-            let l = Lingo::of(&f.locale, scene.rtl, None);
-            match scene.data.fetch.as_ref() {
-                Some(info) => (
-                    info::fetch(f, info, &scene.data.palette, &l, k, &mut m),
-                    0.0,
-                ),
-                None => (
-                    empty::layout(&info::fetch_waiting(), f.look.font, &l, k, &mut m),
-                    0.0,
-                ),
-            }
-        }
-        WidgetKind::ScreenTime(st) => (
-            info::screen_time(
-                st,
-                scene.data.screen.as_ref(),
-                &Lingo::of(&st.locale, scene.rtl, None),
-                k,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Prayer(p) => {
-            let l = Lingo::of_plugin(&p.locale, scene.rtl, plugin);
-            match scene.data.prayer.as_ref() {
-                Some(times) => (info::prayer(p, times, now, &l, scene.h24, k, &mut m), 0.0),
-                // The Prayer times plugin is off: say so, with the way to turn it on.
-                None => (
-                    empty::layout(&info::prayer_off(), p.look.font, &l, k, &mut m),
-                    0.0,
-                ),
-            }
-        }
-        WidgetKind::Jannah(jw) => (
-            jannah::jannah(
-                jw,
-                scene.data.jannah.as_ref()?,
-                &Lingo::of_plugin(&jw.locale, scene.rtl, plugin),
-                k,
-                align,
-                fit.less,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Hadith(hw) => (
-            hadith::hadith(
-                hw,
-                scene.data.hadith.as_ref()?,
-                &Lingo::of_plugin(&hw.locale, scene.rtl, plugin),
-                k,
-                align,
-                fit.less,
-                &mut m,
-            )?,
-            0.0,
-        ),
-        WidgetKind::Quran(qw) => (
-            quran::quran(
-                qw,
-                scene.data.quran.as_ref()?,
-                &Lingo::of_plugin(&qw.locale, scene.rtl, plugin),
-                k,
-                align,
-                fit.less,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Search(sw) => (
-            info::search(sw, &Lingo::of(&sw.locale, scene.rtl, None), k, &mut m),
-            0.0,
-        ),
-        WidgetKind::Glance(g) => {
-            let gi = scene.data.glance.clone().unwrap_or(GlanceInfo {
-                icon: "clock",
-                text: String::new(),
-                action: None,
-            });
-            (
-                info::glance(
-                    g,
-                    &gi,
-                    scene.weather.as_ref(),
-                    now,
-                    &Lingo::of(&g.locale, scene.rtl, None),
-                    k,
-                    align,
-                    &mut m,
-                ),
-                0.0,
-            )
-        }
-        WidgetKind::Github(gw) => (
-            feeds::github(
-                gw,
-                &w.id,
-                scene.data.github.get(&w.id).unwrap_or(&Feed::default()),
-                &Lingo::of(&gw.locale, scene.rtl, None),
-                k,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Currency(cw) => (
-            feeds::currency(
-                cw,
-                &w.id,
-                scene.data.rates.get(&w.id).unwrap_or(&Feed::default()),
-                &Lingo::of(&cw.locale, scene.rtl, None),
-                k,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::AiUsage(aw) => (
-            feeds::ai_usage(
-                aw,
-                &w.id,
-                scene.data.ai_usage.get(&w.id).unwrap_or(&Feed::default()),
-                &Lingo::of(&aw.locale, scene.rtl, None),
-                k,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Games(gw) => (
-            feeds::games(
-                gw,
-                &scene.data.games,
-                &Lingo::of(&gw.locale, scene.rtl, None),
-                k,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Notebook(n) => (
-            productive::notebook(
-                n,
-                &scene.data.notes,
-                &Lingo::of(&n.locale, scene.rtl, None),
-                mandara_config::desktop_widgets::Sideways::Auto.clockwise(&w.place),
-                k,
-                &mut m,
-            ),
-            0.0,
-        ),
-        WidgetKind::Visualizer(v) => {
-            let geometry = visualizer::Geometry::new(v, k);
-            (
-                Composition::of(vec![
-                    layout::Mark::new(
-                        layout::MarkKind::Rect {
-                            x: 0.0,
-                            y: 0.0,
-                            w: geometry.size.0,
-                            h: geometry.size.1,
-                            radius: 0.0,
-                            width: 0.0,
-                        },
-                        layout::InkRole::Accent,
-                    )
-                    .dim(0.0)
-                    .live(),
-                ]),
-                0.0,
-            )
-        }
-        WidgetKind::Card(_) => return None,
-    };
-    let mut comp = match look {
-        Some(l) => layout::with_plate(comp, l, k, align, &mut m),
-        None => comp,
-    };
+        comp = layout::with_plate(comp, worn.as_ref().map_or(look, |(_, worn)| worn), k, align, &mut m);
+    }
     // A long text starts at its top.
     comp.show(0);
     let rotation = own_turn + w.place.rotation();
@@ -2253,6 +1784,497 @@ fn lay_out_fit(
         outer: (x, y, outer.0, outer.1),
         margin,
         crowded,
+    })
+}
+
+/// What `w` shows, without its frame, at `k` px per reference px, and how far
+/// it is turned by itself.
+#[expect(clippy::too_many_arguments, reason = "lay_out's arguments, and what it has worked out")]
+fn content(
+    w: &DesktopWidget,
+    o: &OutputCx<'_>,
+    scene: &WidgetScene,
+    sampler: Option<&sysmon::Sampler>,
+    now: &DateTime<Local>,
+    (k, align, less): (f32, f32, f32),
+    (rtl, plugin): (bool, Option<mandara_i18n::Lang>),
+    m: &mut Measurer<'_, '_>,
+) -> Option<(Composition, f32)> {
+    Some(match &w.kind {
+        WidgetKind::Clock(c) => {
+            let s = clock_strings(
+                now,
+                c,
+                scene.h24,
+                scene.weather.as_ref(),
+                scene.hijri,
+                scene.rtl,
+                scene.week_start,
+            );
+            (layout::clock(c, &s, k, align, s.rtl, m), 0.0)
+        }
+        WidgetKind::Monitor(mw) => {
+            let lines = monitor_lines(mw, sampler, scene.units, scene.rtl);
+            match mw.style {
+                MonitorStyle::Column => (layout::monitor(mw, &lines, k, rtl, m), 0.0),
+                MonitorStyle::Gauges => (layout::monitor_gauges(mw, &lines, k, rtl, m), 0.0),
+                MonitorStyle::Meters => (monitor_more::meters(mw, &lines, k, rtl, m), 0.0),
+                MonitorStyle::Bars => (monitor_more::bars(mw, &lines, k, rtl, m), 0.0),
+                MonitorStyle::Thermals => (monitor_more::thermals(mw, &lines, k, rtl, m), 0.0),
+            }
+        }
+        WidgetKind::Decoration(d) => {
+            // Lines of text are centred unless told otherwise.
+            let align = if d.look.align == mandara_config::desktop_widgets::Align::Auto {
+                DECORATION_ALIGN
+            } else {
+                align
+            };
+            (
+                layout::decoration(d, k, Some(o.physical.0 as f32), d.sideways.clockwise(&w.place), align, m),
+                d.rotation.clamp(ranges::ANGLE_DEG.0, ranges::ANGLE_DEG.1),
+            )
+        }
+        WidgetKind::Weather(ww) => {
+            use mandara_config::desktop_widgets::WeatherLayout;
+            let s = texts::weather(ww, scene, now);
+            let l = Lingo::of(&ww.locale, scene.rtl, None);
+            let comp = match ww.layout {
+                WeatherLayout::Sentence => {
+                    let text = scene
+                        .forecast
+                        .as_ref()
+                        .map(|f| weather_more::sentence(ww, f, &l))
+                        .unwrap_or_default();
+                    Composition::of(weather_more::sentence_layout(
+                        ww, &s, &text, k, align, m,
+                    ))
+                }
+                WeatherLayout::Disc => Composition::of(weather_more::disc_layout(
+                    ww,
+                    &s,
+                    &l,
+                    scene.units,
+                    k,
+                    m,
+                )),
+                WeatherLayout::Hourly => Composition::of(weather_more::hourly_layout(
+                    ww,
+                    scene.forecast.as_ref(),
+                    &l,
+                    scene.units,
+                    scene.h24,
+                    k,
+                    m,
+                )),
+                WeatherLayout::Ribbon
+                | WeatherLayout::Thermometer
+                | WeatherLayout::HumidityRose => Composition::of(weather_cards::layout(
+                    ww,
+                    &s,
+                    scene.forecast.as_ref(),
+                    &l,
+                    scene.units,
+                    k,
+                    m,
+                )),
+                _ => layout::weather_widget(ww, &s, k, align, m),
+            };
+            (comp, 0.0)
+        }
+        WidgetKind::WorldClock(wc) => (
+            layout::world_clock(wc, &texts::cities(wc, scene, now), k, rtl, m),
+            0.0,
+        ),
+        WidgetKind::Countdown(c) => {
+            let s = texts::countdown(c, scene, now);
+            (layout::countdown(c, &s, k, align, m), 0.0)
+        }
+        WidgetKind::Progress(p) => (
+            progress::progress(
+                p,
+                now,
+                &Lingo::of(&p.locale, scene.rtl, None),
+                scene.week_start,
+                k,
+                align,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Todo(t) => (
+            productive::todo(
+                t,
+                &scene.data.todos,
+                &scene.data.lists,
+                &Lingo::of(&t.locale, scene.rtl, None),
+                k,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Note(n) => (
+            productive::note(
+                n,
+                &scene.data.notes,
+                &Lingo::of(&n.locale, scene.rtl, None),
+                k,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Pomodoro(p) => {
+            let state = scene
+                .data
+                .pomodoro
+                .clone()
+                .unwrap_or_else(PomodoroState::idle);
+            (
+                productive::pomodoro(
+                    p,
+                    &state,
+                    now,
+                    &Lingo::of(&p.locale, scene.rtl, None),
+                    k,
+                    m,
+                ),
+                0.0,
+            )
+        }
+        WidgetKind::Quote(q) => (
+            productive::quote(
+                q,
+                now,
+                scene.data.turns.get(&w.id).copied().unwrap_or(0),
+                &Lingo::of(&q.locale, scene.rtl, None),
+                k,
+                align,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Date(d) => (
+            datecal::date_widget(
+                d,
+                &scene.data.events,
+                now,
+                &Lingo::of(&d.locale, scene.rtl, None),
+                scene.hijri,
+                scene.hijri_offset,
+                scene.week_start,
+                scene.h24,
+                k,
+                align,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Sky(sk) => (
+            skyview::sky_widget(
+                sk,
+                scene.data.place,
+                now,
+                &Lingo::of(&sk.locale, scene.rtl, None),
+                scene.h24,
+                k,
+                align,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Profile(p) => {
+            let me = scene.data.me.clone().unwrap_or_else(|| MeInfo {
+                name: String::new(),
+                login: String::new(),
+                host: String::new(),
+                uptime_s: 0,
+                avatar: None,
+                dnd: false,
+            });
+            (
+                identity::profile(p, &me, &Lingo::of(&p.locale, scene.rtl, None), k, m),
+                0.0,
+            )
+        }
+        WidgetKind::Shortcuts(sw) => (
+            identity::shortcuts(
+                sw,
+                scene
+                    .data
+                    .tiles
+                    .get(&w.id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+                &Lingo::of(&sw.locale, scene.rtl, None),
+                k,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Toggles(tw) => {
+            let states: Vec<(String, bool)> = toggle_ids(tw)
+                .into_iter()
+                .filter_map(|id| scene.data.toggles.iter().find(|(t, _)| *t == id).cloned())
+                .collect();
+            (
+                identity::toggles(
+                    tw,
+                    &states,
+                    &Lingo::of(&tw.locale, scene.rtl, None),
+                    k,
+                    m,
+                ),
+                0.0,
+            )
+        }
+        WidgetKind::Sliders(sw) => {
+            let wanted = if sw.levels.is_empty() {
+                vec!["volume".to_string(), "brightness".to_string()]
+            } else {
+                sw.levels.clone()
+            };
+            let levels: Vec<(String, f32)> = wanted
+                .into_iter()
+                .filter_map(|id| scene.data.levels.iter().find(|(t, _)| *t == id).cloned())
+                .collect();
+            (
+                identity::sliders(
+                    sw,
+                    &levels,
+                    &Lingo::of(&sw.locale, scene.rtl, None),
+                    k,
+                    m,
+                ),
+                0.0,
+            )
+        }
+        WidgetKind::Palette(pw) => (
+            identity::palette(
+                pw,
+                &scene.data.palette,
+                &Lingo::of(&pw.locale, scene.rtl, None),
+                k,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Pet(pw) => {
+            let mood = pets::Mood { poked: pets::poked(scene, &w.id, now), music: scene.active_audio(), ahead: pets::ahead(&w.id) };
+            (
+                pets::pet(pw, scene.data.pets.get(&w.id), now, mood, k, m),
+                0.0,
+            )
+        }
+        WidgetKind::Bubbles(b) => (fun::bubbles(b, now, k), 0.0),
+        WidgetKind::Photo(p) => (
+            fun::photo(
+                p,
+                scene.data.pictures.get(&w.id),
+                if p.folder.trim().is_empty() {
+                    "~/Pictures"
+                } else {
+                    p.folder.trim()
+                },
+                &Lingo::of(&Default::default(), scene.rtl, None),
+                k,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Sticker(st) => (
+            fun::sticker(
+                st,
+                scene.data.pictures.get(&w.id),
+                &Lingo::of(&Default::default(), scene.rtl, None),
+                k,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Media(mw) => (
+            media_view::media(
+                mw,
+                scene.data.media.as_ref(),
+                now,
+                &Lingo::of(&mw.locale, scene.rtl, None),
+                k,
+                m,
+            ),
+            0.0,
+        ),
+        // The machine is read once in the background. Until then show the
+        // loading empty state — skipping the plane made `desktop_widgets`
+        // count the item while nothing appeared on the desktop (#268).
+        WidgetKind::Fetch(f) => {
+            let l = Lingo::of(&f.locale, scene.rtl, None);
+            match scene.data.fetch.as_ref() {
+                Some(info) => (
+                    info::fetch(f, info, &scene.data.palette, &l, k, m),
+                    0.0,
+                ),
+                None => (
+                    empty::layout(&info::fetch_waiting(), f.look.font, &l, k, m),
+                    0.0,
+                ),
+            }
+        }
+        WidgetKind::ScreenTime(st) => (
+            info::screen_time(
+                st,
+                scene.data.screen.as_ref(),
+                &Lingo::of(&st.locale, scene.rtl, None),
+                k,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Prayer(p) => {
+            let l = Lingo::of_plugin(&p.locale, scene.rtl, plugin);
+            match scene.data.prayer.as_ref() {
+                Some(times) => (info::prayer(p, times, now, &l, scene.h24, k, m), 0.0),
+                // The Prayer times plugin is off: say so, with the way to turn it on.
+                None => (
+                    empty::layout(&info::prayer_off(), p.look.font, &l, k, m),
+                    0.0,
+                ),
+            }
+        }
+        WidgetKind::Jannah(jw) => (
+            jannah::jannah(
+                jw,
+                scene.data.jannah.as_ref()?,
+                &Lingo::of_plugin(&jw.locale, scene.rtl, plugin),
+                k,
+                align,
+                less,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Hadith(hw) => (
+            hadith::hadith(
+                hw,
+                scene.data.hadith.as_ref()?,
+                &Lingo::of_plugin(&hw.locale, scene.rtl, plugin),
+                k,
+                align,
+                less,
+                m,
+            )?,
+            0.0,
+        ),
+        WidgetKind::Quran(qw) => (
+            quran::quran(
+                qw,
+                scene.data.quran.as_ref()?,
+                &Lingo::of_plugin(&qw.locale, scene.rtl, plugin),
+                k,
+                align,
+                less,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Search(sw) => (
+            info::search(sw, &Lingo::of(&sw.locale, scene.rtl, None), k, m),
+            0.0,
+        ),
+        WidgetKind::Glance(g) => {
+            let gi = scene.data.glance.clone().unwrap_or(GlanceInfo {
+                icon: "clock",
+                text: String::new(),
+                action: None,
+            });
+            (
+                info::glance(
+                    g,
+                    &gi,
+                    scene.weather.as_ref(),
+                    now,
+                    &Lingo::of(&g.locale, scene.rtl, None),
+                    k,
+                    align,
+                    m,
+                ),
+                0.0,
+            )
+        }
+        WidgetKind::Github(gw) => (
+            feeds::github(
+                gw,
+                &w.id,
+                scene.data.github.get(&w.id).unwrap_or(&Feed::default()),
+                &Lingo::of(&gw.locale, scene.rtl, None),
+                k,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Currency(cw) => (
+            feeds::currency(
+                cw,
+                &w.id,
+                scene.data.rates.get(&w.id).unwrap_or(&Feed::default()),
+                &Lingo::of(&cw.locale, scene.rtl, None),
+                k,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::AiUsage(aw) => (
+            feeds::ai_usage(
+                aw,
+                &w.id,
+                scene.data.ai_usage.get(&w.id).unwrap_or(&Feed::default()),
+                &Lingo::of(&aw.locale, scene.rtl, None),
+                k,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Games(gw) => (
+            feeds::games(
+                gw,
+                &scene.data.games,
+                &Lingo::of(&gw.locale, scene.rtl, None),
+                k,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Notebook(n) => (
+            productive::notebook(
+                n,
+                &scene.data.notes,
+                &Lingo::of(&n.locale, scene.rtl, None),
+                mandara_config::desktop_widgets::Sideways::Auto.clockwise(&w.place),
+                k,
+                m,
+            ),
+            0.0,
+        ),
+        WidgetKind::Visualizer(v) => {
+            let geometry = visualizer::Geometry::new(v, k);
+            (
+                Composition::of(vec![
+                    layout::Mark::new(
+                        layout::MarkKind::Rect {
+                            x: 0.0,
+                            y: 0.0,
+                            w: geometry.size.0,
+                            h: geometry.size.1,
+                            radius: 0.0,
+                            width: 0.0,
+                        },
+                        layout::InkRole::Accent,
+                    )
+                    .dim(0.0)
+                    .live(),
+                ]),
+                0.0,
+            )
+        }
+        WidgetKind::Card(_) => return None,
     })
 }
 

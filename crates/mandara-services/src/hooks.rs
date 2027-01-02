@@ -24,6 +24,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
 use mandara_config::Skill;
+use mandara_config::routine::StepKind;
 use mandara_config::power::{HookEvent, HooksConfig};
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -40,7 +41,9 @@ const LOG_MAX_BYTES: u64 = 512 * 1024;
 const MANDARA_PREFIX: &str = "mandara:";
 const SKILL_PREFIX: &str = "skill:";
 /// Environment variable prefix of event data.
-const ENV_PREFIX: &str = "MANDARA_";
+pub const ENV_PREFIX: &str = "MANDARA_";
+/// What happened, in the environment of a hook.
+pub const EVENT_VAR: &str = "MANDARA_EVENT";
 
 /// What a hook command does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -247,6 +250,19 @@ fn mandara_argv(words: Vec<String>) -> Vec<String> {
     argv
 }
 
+/// `argv` with the time left told to a workflow, which the running shell
+/// follows: ending the program that waits for it wouldn't end its steps.
+fn told_its_time(argv: &[String], deadline: Instant) -> std::borrow::Cow<'_, [String]> {
+    const RUN: [&str; 4] = ["msg", "launcher", "workflow", "run"];
+    let Some((program, line)) = argv.split_first() else { return argv.into() };
+    if Some(program.as_str()) != mandara_config::paths::self_exe().to_str() || !line.iter().take(RUN.len()).eq(RUN) || line.len() == RUN.len() {
+        return argv.into();
+    }
+    let mut argv = argv.to_vec();
+    argv.insert(RUN.len() + 1, format!("--within={}ms", deadline.saturating_duration_since(Instant::now()).as_millis()));
+    argv.into()
+}
+
 /// The programs a command runs: one, or a skill's steps in order.
 fn argvs_for(command: &str, skills: &[Skill]) -> Result<Vec<Vec<String>>, String> {
     match parse_action(command)? {
@@ -256,7 +272,11 @@ fn argvs_for(command: &str, skills: &[Skill]) -> Result<Vec<Vec<String>>, String
             .iter()
             .find(|s| s.name.eq_ignore_ascii_case(&name))
             .map(|s| {
-                s.steps.iter().filter_map(|step| split_words(step).ok()).filter(|w| !w.is_empty()).map(mandara_argv).collect()
+                // Steps of other kinds are the running shell's to follow.
+                if !s.is_plain() {
+                    return vec![mandara_argv(["launcher", "workflow", "run", &s.name].map(String::from).to_vec())];
+                }
+                s.steps.iter().filter_map(|step| split_words(StepKind::of(step).1).ok()).filter(|w| !w.is_empty()).map(mandara_argv).collect()
             })
             .ok_or_else(|| mandara_i18n::tf("No skill named “{name}”", &[("name", &name)])),
     }
@@ -370,7 +390,7 @@ fn execute_untracked(job: &Job, vars: &[(String, String)]) -> HookRun {
                 if !job.may_go_on() {
                     break;
                 }
-                let (code, timed_out, error) = run_argv(argv, vars, deadline);
+                let (code, timed_out, error) = run_argv(&told_its_time(argv, deadline), vars, deadline);
                 (run.code, run.timed_out, run.error) = (code, timed_out, error);
                 if run.timed_out || run.error.is_some() || run.code != Some(0) {
                     break;
@@ -500,6 +520,19 @@ mod tests {
         assert_eq!(split_words("echo $(rm -rf ~)").unwrap(), ["echo", "$(rm", "-rf", "~)"]);
         assert!(split_words("echo 'oops").is_err());
         assert!(split_words("echo \"oops").is_err());
+    }
+
+    #[test]
+    fn a_workflow_is_told_how_long_it_has() {
+        let skills = [Skill { name: "Both".into(), steps: vec!["mandara:theme mode dark".into(), "copy:x".into()], ..Default::default() }, Skill { name: "Plain".into(), steps: vec!["mandara:theme mode dark".into()], ..Default::default() }];
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let both = argvs_for("skill:both", &skills).unwrap();
+        let told = told_its_time(&both[0], deadline);
+        assert_eq!((told.len(), told[6].as_str()), (7, "Both"));
+        assert!(mandara_config::routine::pause(told[5].strip_prefix("--within=").unwrap()).is_some_and(|d| d > Duration::from_secs(3)));
+        let plain = argvs_for("skill:plain", &skills).unwrap();
+        assert_eq!(plain[0][1..], ["msg", "theme", "mode", "dark"], "the kind is no part of the command");
+        assert_eq!(told_its_time(&plain[0], deadline)[..], plain[0][..]);
     }
 
     #[test]

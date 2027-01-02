@@ -360,6 +360,8 @@ pub struct PanelCx {
     progress: Rc<Cell<f32>>,
     /// Times the panel has started opening ([`Self::opening`]).
     openings: Rc<Cell<u32>>,
+    /// What the panel paints over the host's surface ([`Self::set_ground`]).
+    ground: Rc<Cell<Option<[gpui::Hsla; 2]>>>,
     monitor: Rc<str>,
     /// Built for a sidebar card ([`Self::is_card`]).
     card: bool,
@@ -395,7 +397,7 @@ impl PanelCx {
 
     /// Context for a surface on output `monitor` (compositor output name).
     pub fn for_monitor(monitor: &str) -> Self {
-        Self { progress: Rc::default(), openings: Rc::default(), monitor: Rc::from(monitor), card: false }
+        Self { progress: Rc::default(), openings: Rc::default(), ground: Rc::default(), monitor: Rc::from(monitor), card: false }
     }
 
     /// Compositor output name of the surface (empty if unknown).
@@ -405,7 +407,7 @@ impl PanelCx {
 
     /// A fresh progress cell on the same monitor (one per panel).
     pub fn fork(&self) -> Self {
-        Self { progress: Rc::default(), openings: Rc::default(), monitor: self.monitor.clone(), card: false }
+        Self { progress: Rc::default(), openings: Rc::default(), ground: Rc::default(), monitor: self.monitor.clone(), card: false }
     }
 
     /// A context for building a sidebar card on the same monitor. The host
@@ -413,12 +415,24 @@ impl PanelCx {
     /// sidebar opens, dropped when it closes), so a plugin may skip the
     /// bar item, the panel and their background work.
     pub fn for_card(&self) -> Self {
-        Self { progress: Rc::default(), openings: Rc::default(), monitor: self.monitor.clone(), card: true }
+        Self { progress: Rc::default(), openings: Rc::default(), ground: Rc::default(), monitor: self.monitor.clone(), card: true }
     }
 
     /// Whether this build is for a sidebar card only ([`Self::for_card`]).
     pub fn is_card(&self) -> bool {
         self.card
+    }
+
+    /// What a panel that colours its whole surface puts along its top and
+    /// bottom edge, over the host's own: what the host attaches there (the
+    /// panel's button tab) is made of the same. `None` is the plain surface.
+    pub fn set_ground(&self, ground: Option<[gpui::Hsla; 2]>) {
+        self.ground.set(ground);
+    }
+
+    /// The last [`Self::set_ground`].
+    pub fn ground(&self) -> Option<[gpui::Hsla; 2]> {
+        self.ground.get()
     }
 
     /// Morph progress of the panel, `0` (collapsed) to `1` (open).

@@ -178,7 +178,7 @@ pub fn entries() -> Vec<Setting> {
         s(Launcher, PROVIDERS, "/launcher/providers/files/global", tk("Files in plain searches"), tk("Mix matching files into every search"), Toggle),
         s(Launcher, FILE_SEARCH, "/launcher/file_engine/enabled", tk("Files from skwird"), tk("When the skwird file index runs, the best matching names in your whole home join the file results. Hidden folders and node_modules stay out"), Toggle),
         s(Launcher, FILE_SEARCH, "/launcher/file_engine/start", tk("Start skwird when the launcher opens"), tk("Starts skwird if it is installed and not running. Where its socket is enabled, it starts on its own anyway"), Toggle),
-        s(Launcher, PROVIDERS, "/launcher/providers/actions/enabled", tk("Actions & settings"), tk("Themes, session actions, plugins, Studio pages, commands and skills"), Toggle),
+        s(Launcher, PROVIDERS, "/launcher/providers/actions/enabled", tk("Actions & settings"), tk("Themes, session actions, plugins, Studio pages, commands and workflows"), Toggle),
         s(Launcher, PROVIDERS, "/launcher/providers/actions/prefix", tk("Actions prefix"), tk("Typed first to list only actions and commands"), Text { placeholder: ">" }),
         s(Launcher, PROVIDERS, "/launcher/providers/actions/global", tk("Actions in plain searches"), tk("Off: plain searches list apps (and the providers above) only"), Toggle),
         s(Launcher, PROVIDERS, "/launcher/providers/universe/enabled", tk("GPUI Universe"), tk("Find GPUI projects by name; Enter opens the project link"), Toggle),

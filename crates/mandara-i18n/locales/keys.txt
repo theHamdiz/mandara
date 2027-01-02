@@ -94,6 +94,7 @@
 1 unread notification
 1 update
 1 verse
+1 week
 1 when left out: another at random; negative: that many back through what was shown
 1 window
 100% CPU
@@ -358,6 +359,7 @@ A saying that changes every day, or your own
 A second, stronger warning
 A sense of humour is a sense of proportion.
 A shape and a tone for every icon, always the same ones
+A shell line can't use {name} inside a sum, a [[ ]] test or a here-document
 A shortcut has too many arguments or an oversized value.
 A shortcut sequence can contain at most four keys.
 A shortcut value cannot contain a null character.
@@ -406,6 +408,7 @@ A wave that spreads from where you press
 A website or feed address
 A wide rail of flower buttons and tiles inside a screen frame
 A work desk along the bottom: focus timer in the middle, tasks, notes and system load in zones of their own
+A workflow can't start another one
 A “Mandara” Kvantum theme in ~/.cache/mandara/themes/kvantum
 A “Mandara” color scheme in ~/.config/wezterm/colors
 A “Mandara” editor theme
@@ -544,9 +547,9 @@ Add owner/name repositories in Studio → Plugins → CI status
 Add people to this computer and look after their accounts and photos
 Add reminders at exact times; the ones you have stay
 Add rule
-Add skill
 Add slash command
 Add source folders in Settings to enable Back up now.
+Add step
 Add the WebAssembly target
 Add the command {name} to {dir}
 Add the launcher
@@ -900,7 +903,7 @@ Apps you trust, e.g. a voice assistant that always listens. Case-insensitive reg
 Apps you used lately, after the running ones
 Apps, launcher and tray
 Apps, settings, commands
-Apps, settings, commands, “/” slash commands and skills, “=” calculator; off disables the keybind, edge and menu entry
+Apps, settings, commands, “/” slash commands and workflows, “=” calculator; off disables the keybind, edge and menu entry
 Aqua
 Aqua folders
 Aqueous has no standalone configuration checker. It validates its own files in ~/.config/aqueous when it reloads them, and Mandara writes nothing there.
@@ -1964,6 +1967,7 @@ Control external monitors
 Control the focus timer
 Controller
 Conversations with Maya Angelou
+Conversion
 Converting this video to AV1 for your wallpaper. It plays once it's ready; your current wallpaper stays until then.
 Converting {name} for your wallpaper
 Converting {name}…
@@ -2087,6 +2091,7 @@ Couldn't download {collection}
 Couldn't download {language}: {error}
 Couldn't fetch the picture: {error}
 Couldn't find the server {host}
+Couldn't get exchange rates
 Couldn't import the look: {error}
 Couldn't install
 Couldn't install {app}
@@ -2241,6 +2246,7 @@ Dark low-poly shards with a calm, readable menu
 Dark theme folder
 Dark theme wallpaper
 Dark wallpaper
+Dark, quiet and awake
 Darken everything behind the launcher (a bar it hangs from stays bright)
 Darkens the background so text stays readable
 Darkens the desktop while a panel or the sidebar is open
@@ -2642,6 +2648,7 @@ Draw the wallpaper's foreground subject over the clock (with the Fill mode)
 Drawing
 Drawing order
 Drawing vs filling
+Drawn shapes
 Draws the cursor in software: fixes an invisible or flickering cursor on some GPUs (Hyprland, Umbriel)
 Draws the wallpaper's subject over the desktop clock and widgets: hand-tuned, or with a small depth model downloaded on demand
 Drift in on a slant
@@ -4274,6 +4281,7 @@ It comes from your daily collections once one is downloaded
 It couldn't apply {settings}, so it keeps their current values for now. Studio saved them to your settings file, which the shell reads again when it restarts.
 It crashes or runs past its time budget: {error}
 It draws the wallpaper's subject over the desktop clock; switch the depth effect off in Studio → Wallpaper instead
+It ended with code {code}
 It fails to start: {error}
 It follows screen sharing, so sharing is still watched and shows its notice
 It holds Mandara Studio, the settings and the session actions
@@ -4302,6 +4310,7 @@ It runs the program directly with its arguments, never through a shell. Quote an
 It shows nothing: its bar item, panel, sidebar card, desktop widgets, Studio tabs and launcher results are all empty
 It still answers the motion preset commands while Motion is off. Restart the shell to update it.
 It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it.
+It took too long and was stopped
 It was switched back on, so it was not undone
 It's Mandara's {example} example, republished unchanged
 It's the unchanged plugin template (still named {name})
@@ -4453,6 +4462,7 @@ Keep ticked tasks
 Keep ties of kinship
 Keep toolbar
 Keep up to {count} communities
+Keep what I copied
 Keep windows clear of the dock
 Keep your tongue
 Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes
@@ -4498,6 +4508,7 @@ Keypad {key}
 Keyring
 Keyring prompter status; demo previews the unlock dialog; close cancels it
 Keyrings & passwords
+Keyword
 Khatm complete
 Khatm progress
 Khmer
@@ -4879,6 +4890,7 @@ Look far away
 Look for fields that can be cleared by thinking alone; very dense fields may still need a guess
 Look for this app as a Flatpak (Flathub) or an AppImage instead.
 Look into every folder inside it (otherwise one level, like the picker)
+Look it up everywhere
 Look only
 Look up the coordinates of the configured place name and use the best match
 Look up the place name above
@@ -5046,6 +5058,7 @@ Mandara can't tell which bootloader starts this machine ({why}), so the menu can
 Mandara can't uninstall itself from here
 Mandara can't update every pending source here
 Mandara can't update this distribution itself yet; use its own package manager
+Mandara command
 Mandara command, e.g. launcher toggle
 Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again
 Mandara couldn't write where this app goes.
@@ -5433,6 +5446,7 @@ Move your subscriptions between feed readers as an OPML file. Importing adds fee
 Moves
 Moves here from the other edge
 Moves with the music
+Movie night
 Moving clouds, rain and stars (off with reduced motion)
 Moving shapes stretch along their travel and round off at rest
 Moving to the Trash…
@@ -5496,7 +5510,6 @@ Name the profile first
 Name, command or PID…
 Name, e.g. Files
 Name, image or project…
-Named routines: each step is a Mandara command, run in order. Find them by name in the launcher or as /name.
 Names
 Names and codes
 Names beside fan items and under grid icons
@@ -5605,7 +5618,6 @@ New shelf
 New shelf height
 New shelf view
 New shelf width
-New skill
 New sound from a matching app goes to the chosen device, e.g. calls to a headset and music to the speakers.
 New tab
 New variations
@@ -5613,6 +5625,7 @@ New wallpaper at login
 New window
 New window side
 New windows become master
+New workflow
 New-tab button
 Newest
 Newest first
@@ -5964,6 +5977,7 @@ No window has focus
 No window is focused
 No window rules yet. Add one, or pick a running window to start from it.
 No window {id}
+No workflow is called “{name}”
 No workflow runs yet
 No {what} to change here
 Node fields
@@ -6455,7 +6469,6 @@ Order
 Order inside each list (open tasks stay above done ones)
 Order of results without a search
 Organic warp
-Ornaments
 Other
 Other items
 Other settings
@@ -6514,6 +6527,7 @@ PROCESS
 Package
 Package: installed system-wide by your package manager, for every user.
 Package: {package}
+Packages
 Packages for the next boot
 Packaging badges
 Padding
@@ -7142,6 +7156,7 @@ Read it all
 Read it, build it, fork it
 Read local snapshots
 Read on the website
+Read output
 Read the configured Home Assistant favourites
 Read the exact reviewed paths in bounded pages
 Read the folder again
@@ -7603,6 +7618,7 @@ Room for the device's name before it trails off
 Room for the latest notification before it trails off
 Room for the network's name before it trails off
 Room for the title in the bar
+Room on the disk
 Rose
 Rose Gold
 Rose evening glass: headline clock, system monitor, media card and glass pills.
@@ -7663,6 +7679,7 @@ Run checks
 Run event hooks
 Run git fetch in one repository (by folder name or path) and return its new state
 Run it from a terminal by that name
+Run it now
 Run template setup commands
 Run test
 Run the last reviewed filesystem action with administrator approval
@@ -7785,6 +7802,7 @@ Saved. Restart this app for the new permissions to take effect.
 Saves arrangements as profiles and applies them when the same monitors connect
 Saves captures to ~/Pictures/Screenshots
 Saves setups as profiles you can switch between, and exports or imports your settings
+Saves the clipboard as a note
 Saves the history in Mandara's data folder
 Saves the wallpapers you pick in Mandara's data folder
 Saves your game and best scores in Mandara's state folder
@@ -7946,6 +7964,7 @@ Search what you copied; Enter copies it again
 Search widgets
 Search your installed apps; checked apps stay in the dock.
 Search, e.g. Cairo or Europe
+Searches the web, Wikipedia and YouTube for your words
 Searches wallhaven.cc and downloads the wallpapers you pick
 Searching GitHub…
 Searching Wallhaven…
@@ -8099,6 +8118,7 @@ Settings:        mandara studio
 Settings: {title}
 Setup
 Seven
+Several actions in a row behind one name. Type its keyword in the launcher, then any words it needs. In a step, {query} is what you typed after the keyword, {clipboard} what you copied, and {result} what the last command or program answered. A step that fails ends the workflow and tells you why.
 Several events start with “{id}”: use more of the id
 Sha'ban
 Shade every cell holding the selected cell's digit
@@ -8357,8 +8377,6 @@ Size of the tabs and buttons
 Size unavailable
 Sketch transition
 Sketch: the outline is drawn first, then the image fills in
-Skill
-Skills
 Skills are acquired only through the repetition of actions.
 Skip
 Skip and reset buttons
@@ -8547,15 +8565,18 @@ Start / stop recording
 Start KeePassXC
 Start Mandara to manage devices here ({error}).
 Start a dev server and it shows up here
+Start a program
 Start a stopped container
 Start a task (indeterminate until a value is set)
 Start a unit (system units ask for authorization)
+Start a workflow by its name or keyword, with any words it needs
 Start all
 Start an app at login again
 Start an encrypted backup of the configured folders
 Start an installed app (desktop id) or a command at login
 Start at login
 Start dwl with “dwl -s mandara”, and Mandara starts with it
+Start from
 Start from the example plugin
 Start hotspot
 Start it with `mandara`; its CPU and memory appear here live.
@@ -8922,6 +8943,7 @@ Tell me what company thou keepest, and I'll tell thee what thou art.
 Tell me when charged
 Tell the app it is tiled, even when floating
 Tell this device which blocks are unused. This does not remove files or increase filesystem free space.
+Tells how much space is left in your home
 Telugu
 Temperature
 Temperatures and wind speed in weather and system panels
@@ -9681,13 +9703,14 @@ Theme: {name}
 Themes
 Themes & looks…
 Themes → Boot
-Themes, session actions, plugins, Studio pages, commands and skills
+Themes, session actions, plugins, Studio pages, commands and workflows
 Themes, wallpapers, icons and fonts
 Then {collection}
 There are no fonts in this archive
 There are too many sources; remove one first
 There is already a collection called {name}
 There is no app permission change to undo.
+There is no app, file or folder called “{name}”
 There is no connection to the network.
 There is no default keyring; create one in your keyring app
 There is no display named {name}
@@ -9871,6 +9894,7 @@ This version ({version}) isn't recommended: {class}: {reason}
 This volume is encrypted. Enter its passphrase to open it.
 This week {used}
 This week {used} of {budget} ({percent}%)
+This workflow needs words after its name
 This workspace
 This workspace only
 Those presets also set matching window animations in your compositor's Mandara drop-in
@@ -10676,6 +10700,7 @@ Weather unavailable
 Weather, feeds and online services
 Weather, prayer times, world clocks and more at a glance
 Web & shortcuts
+Web address
 Web addresses as colourful tiles
 Web browser
 Web browsers
@@ -10732,6 +10757,7 @@ What opens when you right-click the bar between and around its items
 What plays: station, title, format, buffer, volume
 What pressing Esc during snipping does
 What scripts can show
+What should it bring?
 What should it show?
 What should your desktop show?
 What the Overview hot corner and compositor overview toggle open. Workspace modes need MangoWM 0.19+
@@ -10742,7 +10768,7 @@ What the bar shows for this layout, e.g. EN or ع
 What the grid shows when it opens. Typing searches every app.
 What the idle stage, the critical battery action and the session menu's Sleep do
 What the launcher has learnt
-What the launcher shows for a query (apps, settings, commands, slash commands, skills)
+What the launcher shows for a query (apps, settings, commands, slash commands, workflows)
 What the menu offers, top to bottom. Add your own programs at the end.
 What the photos from Wikimedia Commons show; used for the next puzzle
 What the play button starts when no station is chosen yet
@@ -10809,10 +10835,11 @@ Which art style do you like?
 Which bootloader and splash this machine uses, where their files are, and the backups Boot look kept
 Which colors do you like?
 Which container engine the panel talks to
+Which corners do you like?
+Which design language?
 Which edge it lives on; the power dock takes the other. Auto follows the locale (right for Arabic)
 Which lines are drawn first
 Which servers listen on which ports, who can reach them, and a quick way to end them
-Which shapes do you like?
 Which units the panel shows when it opens
 Which windows
 While a fullscreen app is focused
@@ -10917,6 +10944,8 @@ Word clock
 Word count
 Words by a Brushwood Gate
 Work is love made visible.
+Workflow
+Workflows
 Working day ends
 Working day starts
 Working out the plan with your system…
@@ -11028,6 +11057,8 @@ Your apps in a Launchpad-style grid, on the right of the dock; drop an app on it
 Your avatar above the password field
 Your backup archive
 Your backups will appear here
+Your bars and widgets stay
+Your bars stay
 Your best time yet
 Your bind wins; Mandara leaves this chord out of its drop-in
 Your bookmarked ayahs, newest first
@@ -11140,7 +11171,9 @@ Your version of scroll can't blur behind windows. A newer one can.
 Your wallpaper, an image of your choice or a solid color
 Your wallpaper, frosted, behind the regular sidebars; lower the opacity to see it
 Your web browser
+Your widgets stay
 Your words in the field (optional)
+Your workflows: name, keyword and steps
 Yours
 Zen
 Zhuangzi
@@ -11255,7 +11288,6 @@ command — e.g. notify-send Locked, mandara:theme mode dark or skill:Focus
 command, e.g. brightnessctl set 10%
 command, e.g. pkill -USR1 kitty
 command, e.g. systemctl --user restart pipewire
-commands separated by ;  e.g. notifications dnd on; pomodoro start
 comment or remove (your files), regenerate (Mandara's drop-in)
 community name
 con (nowledge-co/con-terminal) is a terminal you can add in Applications → Mandara apps. Mandara then updates its copy with its other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it
@@ -11728,6 +11760,7 @@ the root side (through pkexec)
 the text login
 the text to share
 the whole config as JSON
+the workflow's name or keyword
 theme (catalog id[/variant], a prepared or installed name, or a Mandara theme for limine), then --dry-run, --gfxmode WxH, --wallpaper image|PATH, --branding TEXT
 theme = "mandara"
 theme id or name (see `theme list`)
@@ -11811,6 +11844,7 @@ widget id (config get /desktop/widgets/items)
 widgets
 wifi, bluetooth, dnd, night-light, keep-awake, dark, mute
 window id
+words for {query}
 words in Arabic or in your language
 words in Arabic or in your language, or a reference
 words in the family's or designer's name, and options
@@ -11977,6 +12011,7 @@ your default
 {count} variants
 {count} wallpapers · {folder}
 {count} wallpapers, shown in the slideshow's order
+{count} weeks
 {count} words
 {days} d ago
 {days} d {hours} h
@@ -12016,7 +12051,6 @@ your default
 {engine} · {running} running of {total}
 {event} in {minutes} min
 {event} now
-{expression} · Enter copies
 {failed} of {count} could not be ended: {error}
 {failed} of {count} failed: {error}
 {feed} and {more} more feeds
@@ -12063,6 +12097,7 @@ your default
 {host} has no address
 {host} isn't one of the catalog's pinned releases, so Mandara can't vouch for what it sends. Install it anyway?
 {host} refused the connection
+{hours} h
 {hours} h ago
 {hours} h {minutes} min
 {hours} h {minutes} min left
@@ -12377,8 +12412,6 @@ your default
 ~/Downloads/office.conf or .ovpn
 ~/Pictures/Screenshots · off = clipboard only
 ٠١٢٣ instead of 0123 in the clock panel and its calendar
-“/” slash commands
-“=” calculate
 “Add a task” row
 “Clear all” asks once more
 “Manage compositor drop-in” is off, so Mandara writes nothing for {compositor}; your own config is in charge.
@@ -12390,15 +12423,9 @@ your default
 “{key}” worked with your previous version, but {compositor} {version} no longer accepts it: it was probably renamed or removed in this update.
 “{name}” is not a valid container name
 “{name}” isn't a theme folder name Mandara installs
-“{prefix}” GPUI Universe
-“{prefix}” actions
-“{prefix}” ask the AI agent
-“{prefix}” clipboard
-“{prefix}” emoji
-“{prefix}” files
-“{prefix}” wallpapers
-“{prefix}” windows
+“{name}” stopped at step {n}
 “{repo}” isn't an owner/name repository
+“{text}” isn't a pause like 2s or 500ms
 “{theme}” isn't a valid theme name
 “{user}” isn't a GitHub user name
 “{value}” is no date: use YYYY-MM-DD, today, tomorrow or +N days, and put a title of several words in quotes

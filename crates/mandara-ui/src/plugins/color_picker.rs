@@ -50,6 +50,7 @@ use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, header_h, LINK_HOVER_ALPHA, PanelShape, section_h_px, ViewSet, WASH_TRACK, empty_state, header, pill_button,
     readable, redraw_in, section,
 };
+use crate::components::glass::Lit as _;
 use crate::bidi::Bidi as _;
 use crate::style::DisplayText as _;
 use crate::fonts::{fonts, tabular_nums};
@@ -666,6 +667,7 @@ impl View {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(fg.hsla())
                     .hover(move |s| s.bg(fg.with_alpha(LINK_HOVER_ALPHA).hsla()))
+                    .lit_button(CLEAR_H_PX)
                     .child(t("Clear"))
                     .on_click(|_, _, cx| {
                         {

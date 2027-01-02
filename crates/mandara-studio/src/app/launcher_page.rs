@@ -3,8 +3,9 @@
 //! screen diagram of the seven placements), Search (one row per kind of
 //! result, the ranking and a glance at what it has learnt: frecency from
 //! `launcher-usage.toml`), Results, Apps (your own names and icons,
-//! `[launcher.overrides]`, slash commands and skills) and Behaviour.
+//! `[launcher.overrides]`, slash commands and workflows) and Behaviour.
 
+use mandara_ui::components::glass::Lit as _;
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::style::ClipRounded as _;
 use std::rc::Rc;
@@ -437,6 +438,7 @@ impl StudioView {
                             .justify_center()
                             .cursor_pointer()
                             .hover(|s| s.bg(p.urgent_coral.with_alpha(ALPHA_14).hsla()))
+                            .lit_button(DIM_32_PX)
                             .tooltip(tip(t("Delete"), p))
                             .child(icon("trash", ICON_15_PX, p.on_surface_variant))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {

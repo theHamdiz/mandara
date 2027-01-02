@@ -33,7 +33,7 @@ pub const SHARED: &str = "";
 
 /// Whose widgets are on the desktop.
 pub(super) fn owner(looks: &LooksState) -> &str {
-    if looks.whole_desktop { &looks.active } else { SHARED }
+    if looks.whole_desktop && !looks.kept.widgets { &looks.active } else { SHARED }
 }
 
 /// Sets the widgets of `from` aside and brings those of `to` back.
@@ -108,6 +108,7 @@ pub(crate) fn no_look(c: &mut ShellConfig) {
     bring_back(&mut c.desktop.widgets);
     c.looks.active.clear();
     c.looks.whole_desktop = false;
+    (c.looks.kept, c.looks.kept_own) = Default::default();
 }
 
 /// Adds what waits aside for your ordinary desktop to the widgets in sight,
