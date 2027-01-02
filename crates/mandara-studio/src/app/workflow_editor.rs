@@ -63,7 +63,7 @@ fn change(cx: &mut Context<StudioView>, edit: impl FnOnce(&mut Vec<Skill>) + 'st
 /// Runs the workflow at `i`: two may go by the same name.
 fn start(i: usize, cx: &App) {
     let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() else { return };
-    let words = ["launcher", "workflow", "run", &format!("#{}", i + 1)].map(String::from).to_vec();
+    let words = ["launcher", "workflow", "run", &format!("{}{}", mandara_ui::overlays::launcher_flow::PLACE, i + 1)].map(String::from).to_vec();
     std::thread::spawn(move || {
         if let Err(error) = (ipc.0)(words) {
             tracing::warn!("workflow: {error}");

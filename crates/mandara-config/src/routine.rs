@@ -100,8 +100,16 @@ impl Values {
     }
 }
 
-/// A pause as it is written: `2s`, `500ms`, `1m`, or plain seconds.
+/// The longest a whole workflow may take.
+pub const WORKFLOW_MAX: Duration = Duration::from_secs(60 * 60);
+
+/// A pause between two steps, [`time`] up to [`WAIT_MAX`].
 pub fn pause(text: &str) -> Option<Duration> {
+    time(text).map(|d| d.min(WAIT_MAX))
+}
+
+/// A length of time as it is written: `2s`, `500ms`, `1m`, or plain seconds.
+pub fn time(text: &str) -> Option<Duration> {
     let text = text.trim();
     let digits = text.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(text.len());
     let n: f64 = text[..digits].parse().ok()?;
@@ -111,7 +119,7 @@ pub fn pause(text: &str) -> Option<Duration> {
         "m" | "min" => n * 60.0,
         _ => return None,
     };
-    Duration::try_from_secs_f64(seconds).ok().map(|d| d.min(WAIT_MAX))
+    Duration::try_from_secs_f64(seconds).ok()
 }
 
 impl crate::Skill {

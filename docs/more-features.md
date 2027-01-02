@@ -430,7 +430,7 @@ displays at negative layout coordinates.
   profile, Wi-Fi and Bluetooth on / off. Commands run directly (no shell
   unless you write `sh -c`), with event details only in `MANDARA_*`
   environment variables and a time limit; `mandara:<command>` and
-  `skill:<name>` run Mandara commands and launcher workflows, which the time
-  limit holds for too. (One that needs words:
+  `skill:<name>` run Mandara commands and launcher workflows, which get the
+  same variables and the same time limit. (One that needs words:
   `mandara:launcher workflow run <name> <words>`.) Per-template
   post-hooks run after app theme files are written.

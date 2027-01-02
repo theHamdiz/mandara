@@ -103,7 +103,10 @@ pub fn filled(template: &str, given: &[Given]) -> Result<String, String> {
                     within.pop();
                     within.push(In::Open { round, until });
                 }
-                '<' | '[' | '$' => lost |= starts("<<") || starts("[[ ") || starts("$'"),
+                // (`a[…]`: a place in a list is a sum too.)
+                '[' if line.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') => within.push(In::Read),
+                '[' => lost |= rest.strip_prefix("[[").is_some_and(|after| after.starts_with(|c: char| c.is_whitespace() || c == '\\')),
+                '<' | '$' => lost |= starts("<<") || starts("$'"),
                 _ => {}
             },
         }
@@ -112,6 +115,11 @@ pub fn filled(template: &str, given: &[Given]) -> Result<String, String> {
     }
     let set: String = given.iter().filter(|(name, _)| template.contains(name)).map(|(name, value)| format!("{}='{}'; ", variable(name), value.replace('\'', "'\\''"))).collect();
     Ok(set + &line)
+}
+
+/// Variables set for every command of a line that follows, as its first words.
+pub fn exported<'a>(vars: impl IntoIterator<Item = (&'a str, &'a str)>) -> String {
+    vars.into_iter().map(|(name, value)| format!("export {name}='{}'; ", value.replace('\'', "'\\''"))).collect()
 }
 
 /// A backtick ends the command one began, or begins one.
@@ -249,6 +257,7 @@ mod tests {
             "printf '%s' \"`printf %s {query}`\"",
             "(printf %s {query})",
             "echo $((1 + 1)) >/dev/null; printf %s {query}",
+            "a=1; [ -n {query} ] && printf %s {query}",
         ] {
             assert_eq!(says(template), evil, "{template}");
         }
@@ -267,6 +276,10 @@ mod tests {
             "echo $[{query}]",
             "(( {query} > 1 )) && echo more",
             "[[ {query} -gt 1 ]] && echo more",
+            "[[\t{query} -gt 1 ]] && echo more",
+            "[[\n{query} -gt 1 ]] && echo more",
+            "a[{query}]=1",
+            "a[\"{query}\"]=1; echo $a",
             "echo ${x:-{query}}",
             "echo ${x:-\"{query}\"}",
             "cat <<EOF\n{query}\nEOF",
@@ -275,6 +288,12 @@ mod tests {
             assert!(filled(template, &[("{query}", "a[$(echo run)]")]).is_err(), "{template}");
             assert!(filled(template, &[("{result}", "x")]).is_ok(), "{template}: nothing to fill in");
         }
+    }
+
+    #[test]
+    fn a_line_and_what_it_starts_read_its_variables() {
+        let line = exported([("MANDARA_EVENT", "it's $HOME"), ("MANDARA_LEVEL", "9")]) + "sh -c 'printf \"%s|%s\" \"$MANDARA_EVENT\" \"$MANDARA_LEVEL\"'";
+        assert_eq!(output(&line, LIMIT).as_deref(), Ok("it's $HOME|9"));
     }
 
     #[test]

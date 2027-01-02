@@ -235,6 +235,10 @@ fn between(q: &str, today: NaiveDate) -> Option<Answer> {
         (date(a, today, Side::Ahead)?, date(b, today, Side::Ahead)?)
     };
     let days = (to - from).num_days();
+    // "Until" a day that has passed, or "since" one still to come.
+    if days < 0 && (from == today) != (to == today) && (after(q, &UNTIL).is_some() || after(q, &SINCE).is_some()) {
+        return None;
+    }
     let (weeks, rest) = (days.abs() / DAYS_A_WEEK as i64, days.abs() % DAYS_A_WEEK as i64);
     let named = |d: NaiveDate| long_date(&d);
     let asked = if from == today { named(to) } else if to == today { named(from) } else { format!("{} → {}", named(from), named(to)) };
@@ -381,6 +385,7 @@ mod tests {
         assert_eq!(value("how many days until 2027-01-03"), "1 day");
         assert_eq!(value("days since 2026-12-25"), "8 days");
         assert_eq!(value("days since dec 25"), "8 days");
+        assert!(ask("days until 25 dec 2025").is_none() && ask("days since 2027-12-25").is_none(), "that would read the wrong way round");
         assert_eq!(value("days between 1 mar 2027 and 1 apr 2027"), "31 days");
         assert_eq!(ask("days until 25 dec").unwrap().also, ["51 weeks"]);
         assert!(ask("days until friday").unwrap().value == "6 days" && ask("until dawn").is_none() && ask("days gone").is_none());
