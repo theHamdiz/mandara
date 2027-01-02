@@ -1,11 +1,16 @@
 //! What the launcher can answer on its own: arithmetic, numbers in other
-//! bases, units and colors. Each is read from the whole query, so a search
+//! bases, units, colors, dates, the time elsewhere and money. Each is read from the whole query, so a search
 //! for an app is never taken for a question.
+
+mod money;
+mod when;
 
 use mandara_i18n::tk;
 use mandara_theme::Color;
 
 use crate::apps::calculate;
+
+pub use money::{BASE as RATES_BASE, wants_rates};
 
 /// What kind of question an [`Answer`] replies to.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -14,6 +19,9 @@ pub enum Kind {
     Number,
     Units,
     Color,
+    Time,
+    Date,
+    Currency,
 }
 
 impl Kind {
@@ -21,8 +29,10 @@ impl Kind {
     pub fn label(self) -> &'static str {
         match self {
             Kind::Math | Kind::Number => tk("Calculator"),
-            Kind::Units => tk("Conversion"),
+            Kind::Units | Kind::Currency => tk("Conversion"),
             Kind::Color => tk("Color"),
+            Kind::Time => tk("Time"),
+            Kind::Date => tk("Date"),
         }
     }
 
@@ -33,6 +43,9 @@ impl Kind {
             Kind::Number => "number",
             Kind::Units => "conversion",
             Kind::Color => "color",
+            Kind::Time => "time",
+            Kind::Date => "date",
+            Kind::Currency => "currency",
         }
     }
 }
@@ -48,11 +61,23 @@ pub struct Answer {
     /// The answer written other ways, each copied by a click.
     pub also: Vec<String>,
     pub swatch: Option<Color>,
+    /// A word about the answer, beside the question.
+    pub note: Option<String>,
+    /// Whether `value` is the answer, and not word that there is none yet.
+    pub ready: bool,
+}
+
+/// What some answers depend on besides the question.
+#[derive(Clone, Debug, Default)]
+pub struct World {
+    pub h24: bool,
+    /// The day's rates against [`RATES_BASE`], once asked for.
+    pub rates: Option<Result<mandara_services::desktop_feeds::Rates, String>>,
 }
 
 impl Answer {
     fn new(kind: Kind, asked: impl Into<String>, value: impl Into<String>) -> Self {
-        Self { kind, asked: asked.into(), value: value.into(), also: Vec::new(), swatch: None }
+        Self { kind, asked: asked.into(), value: value.into(), also: Vec::new(), swatch: None, note: None, ready: true }
     }
 }
 
@@ -65,6 +90,16 @@ pub fn answer(query: &str, asked: bool) -> Option<Answer> {
         return None;
     }
     color(q).or_else(|| bases(q)).or_else(|| units(q)).or_else(|| math(q, asked))
+}
+
+/// [`answer`], and what depends on the clock and on the day's rates.
+pub fn answer_now(query: &str, asked: bool, world: &World) -> Option<Answer> {
+    let q = plain(query);
+    let q = q.trim();
+    if q.is_empty() || q.len() > MAX_QUERY {
+        return None;
+    }
+    when::answer(q, chrono::Local::now(), world.h24).or_else(|| money::answer(q, world.rates.as_ref())).or_else(|| answer(q, asked))
 }
 
 /// The longest query read as a question.

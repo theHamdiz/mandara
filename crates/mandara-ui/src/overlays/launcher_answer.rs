@@ -165,6 +165,9 @@ impl LauncherView {
         let (shape, name) = match a.kind {
             Kind::Math | Kind::Number => (Shape::Cookie, "calculator"),
             Kind::Units => (Shape::Clover, "ruler"),
+            Kind::Currency => (Shape::Clover, "coins"),
+            Kind::Time => (Shape::Cookie, "clock"),
+            Kind::Date => (Shape::Clover, "calendar"),
             Kind::Color => (Shape::Cookie, "palette"),
         };
         let shape = if m3::on() { shape } else { Shape::Squircle };
@@ -173,6 +176,10 @@ impl LauncherView {
             None => badges::plate(shape, BADGE, ink.badge.bg, icon(name, glyph, ink.badge.fg)),
         };
         let shown = answers::grouped(&a.value);
+        let asked = match &a.note {
+            Some(note) => format!("{} · {}", crate::bidi::ltr_isolate(&a.asked), crate::bidi::isolate(note)),
+            None => crate::bidi::ltr_isolate(&a.asked),
+        };
         let room = (width - PAD * 2.0 - BADGE - tokens::MD - COPY_ROOM).max(VALUE_PX);
         let head = div()
             .row()
@@ -185,7 +192,7 @@ impl LauncherView {
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()
-                    .child(div().h(px(ASKED_H)).truncate().text_size(px(text::body_s())).text_color(ink.soft.hsla()).child(super::result_line(crate::bidi::ltr_isolate(&a.asked))))
+                    .child(div().h(px(ASKED_H)).truncate().text_size(px(text::body_s())).text_color(ink.soft.hsla()).child(super::result_line(asked)))
                     .child(
                         div()
                             .h(px(VALUE_H))
@@ -199,7 +206,7 @@ impl LauncherView {
                             .child(crate::bidi::ltr_isolate(&shown)),
                     ),
             )
-            .child(copies(ink, p));
+            .when(a.ready, |el| el.child(copies(ink, p)));
         let chips = a.also.iter().enumerate().map(|(i, other)| {
             let copied = other.clone();
             let chip = div().id(("launcher-answer-also", i)).h(px(CHIP_H)).px(px(tokens::MD)).row().items_center().min_w(px(0.0)).cursor_pointer().text_size(px(text::body_s())).text_color(ink.text.hsla());

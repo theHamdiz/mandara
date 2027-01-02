@@ -162,10 +162,7 @@ pub fn rates(base: &str, fetch: bool, cx: &mut App) -> Feed<Rates> {
             cx,
             move || {
                 let r = feeds::exchange_rates(&b)?;
-                if let Ok(json) = serde_json::to_vec(&r) {
-                    let _ = std::fs::create_dir_all(feeds::cache_dir());
-                    let _ = mandara_config::write_atomic(&file, &json);
-                }
+                keep_rates(&file, &r);
                 Ok(r)
             },
             {
@@ -175,6 +172,35 @@ pub fn rates(base: &str, fetch: bool, cx: &mut App) -> Feed<Rates> {
         );
     }
     state(cx).rates.get(&base).map(Entry::feed).unwrap_or_default()
+}
+
+/// The day's rates against `base`, from the cache the currency widget fills
+/// too, or anew once it is old. Without a connection yesterday's do.
+pub fn day_rates(base: &'static str, cx: &App) -> gpui::Task<Result<Rates, String>> {
+    cx.background_executor().spawn(async move {
+        let file = disk(&format!("rates-{base}.json"));
+        let kept = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Rates>(&b).ok());
+        let age = std::fs::metadata(&file).ok().and_then(|m| m.modified().ok()).and_then(|at| at.elapsed().ok());
+        if let Some(rates) = &kept
+            && age.is_some_and(|a| a < RATES_TTL)
+        {
+            return Ok(rates.clone());
+        }
+        match mandara_services::runtime::unblock(move || feeds::exchange_rates(base)).await {
+            Ok(rates) => {
+                keep_rates(&file, &rates);
+                Ok(rates)
+            }
+            Err(error) => kept.ok_or(error),
+        }
+    })
+}
+
+fn keep_rates(file: &std::path::Path, rates: &Rates) {
+    if let Ok(json) = serde_json::to_vec(rates) {
+        let _ = std::fs::create_dir_all(feeds::cache_dir());
+        let _ = mandara_config::write_atomic(file, &json);
+    }
 }
 
 /// Claude Code's tokens per day over the last `days` days.

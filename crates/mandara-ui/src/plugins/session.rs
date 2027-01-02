@@ -242,6 +242,19 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         LAUNCHER_ID,
+        CommandSpec::new("launcher workflow list", mandara_i18n::tk("Your workflows: name, keyword and steps"), |_, cx| Ok(crate::overlays::launcher_flow::listed(cx))).example("launcher workflow list"),
+    );
+    r.command(
+        LAUNCHER_ID,
+        CommandSpec::new("launcher workflow run", mandara_i18n::tk("Start a workflow by its name or keyword, with any words it needs"), |a, cx| {
+            crate::overlays::launcher_flow::run_named(a.get(0).unwrap_or_default(), a.rest(1), cx)
+        })
+        .arg(ArgSpec::required("name", ArgKind::String, mandara_i18n::tk("the workflow's name or keyword")))
+        .arg(ArgSpec::optional("words", ArgKind::String, mandara_i18n::tk("words for {query}")))
+        .example("launcher workflow run focus"),
+    );
+    r.command(
+        LAUNCHER_ID,
         CommandSpec::new("launcher placement", mandara_i18n::tk("Where the launcher opens: in the middle of the screen or attached to the top / bottom edge at the left, middle or right (no argument: the current one)"), |a, cx| {
             let chosen = match a.get(0) {
                 Some(id) => Some(LauncherPosition::from_id(id).ok_or_else(|| format!("unknown placement {id:?}"))?),

@@ -20,6 +20,8 @@ mod app_menu;
 mod beacon_keyboard;
 mod launcher_agent;
 mod launcher_answer;
+mod launcher_rank;
+pub mod launcher_flow;
 mod launcher_data;
 mod launcher_hint;
 mod launcher_looks;
@@ -265,7 +267,10 @@ enum Run {
         command: mandara_config::SlashCommand,
         query: String,
     },
-    Skill(mandara_config::Skill),
+    Skill {
+        skill: mandara_config::Skill,
+        query: String,
+    },
 }
 
 /// What activating a result does (see [`plan`]).
@@ -285,6 +290,8 @@ enum Effect {
     Commands(Vec<Vec<String>>),
     Url(String),
     Shell(String),
+    /// A workflow's steps, with the words typed for it.
+    Workflow(Box<mandara_config::Skill>, String),
     Fail(String),
 }
 
@@ -1116,9 +1123,9 @@ fn build_index_with(
                 tr(&sk.description)
             },
             bundled_icon(&sk.icon),
-            tk("Skill"),
-            &format!("skill routine {} {}", sk.name, sk.description),
-            Run::Skill(sk.clone()),
+            tk("Workflow"),
+            &format!("skill workflow routine {} {} {}", sk.keyword, sk.name, sk.description),
+            Run::Skill { skill: sk.clone(), query: String::new() },
         ));
     }
     out
@@ -1141,7 +1148,7 @@ fn usage_key(item: &Item) -> String {
         Item::Entry(e) => match &e.run {
             Run::Command { words, .. } => format!("cmd:{}", words.join(" ")),
             Run::Slash { command, .. } => format!("slash:{}", command.trigger),
-            Run::Skill(skill) => format!("skill:{}", skill.name),
+            Run::Skill { skill, .. } => format!("skill:{}", skill.name),
         },
         Item::Answer(_) | Item::System(_) => String::new(),
     }
@@ -1193,6 +1200,8 @@ struct SearchCtx {
     plugin_sources: Vec<String>,
     /// The machine, once it was asked for (`fetch`).
     system: Option<Arc<crate::desktop_info::Facts>>,
+    /// The clock's format and the day's exchange rates, for answers.
+    world: crate::answers::World,
     /// GPUI Universe catalog used by launcher search.
     universe: Arc<Vec<mandara_services::studio_feed::UniverseProject>>,
 }
@@ -1215,6 +1224,7 @@ impl SearchCtx {
             pinned: l.pinned.clone(),
             recent_count: l.usage.recent_count as usize,
             providers: l.providers.clone(),
+            world: crate::answers::World { h24: cfg.general.clock_24h, rates: None },
             ..Self::default()
         };
         if !crate::plugins::gpui_universe::on(&cfg.plugins) {
@@ -1717,19 +1727,7 @@ fn run_command(words: Vec<String>, gesture: bool, cx: &mut App) {
     let show = registry.resolve(&words).is_ok_and(|r| {
         OUTPUT_COMMANDS.contains(&r.spec.path) || words.last().is_some_and(|w| w == "status")
     });
-    // Run as from inside the shell even when `launcher run` came over IPC:
-    // nothing typed into the launcher is a held-modifier gesture.
-    let run = |cx: &mut App| {
-        crate::dismiss::with_origin(crate::dismiss::Origin::InProcess, cx, |cx| {
-            registry.execute(&words, cx)
-        })
-    };
-    let output = if gesture {
-        crate::plugins::external::as_gesture(|| run(cx))
-    } else {
-        run(cx)
-    };
-    match output {
+    match run_line(&words, gesture, cx) {
         Ok(mandara_plugins::Output::Pending(rx)) => {
             cx.spawn(async move |cx| {
                 let result = rx.recv().await;
@@ -1747,6 +1745,26 @@ fn run_command(words: Vec<String>, gesture: bool, cx: &mut App) {
             }
         }
         Err(err) => notify_failure(&label, err, cx),
+    }
+}
+
+/// Runs a command line through the registry.
+fn run_line(words: &[String], gesture: bool, cx: &mut App) -> Result<mandara_plugins::Output, String> {
+    let registry = cx
+        .global::<mandara_plugins::PluginRegistry>()
+        .commands
+        .clone();
+    // Run as from inside the shell even when `launcher run` came over IPC:
+    // nothing typed into the launcher is a held-modifier gesture.
+    let run = |cx: &mut App| {
+        crate::dismiss::with_origin(crate::dismiss::Origin::InProcess, cx, |cx| {
+            registry.execute(words, cx)
+        })
+    };
+    if gesture {
+        crate::plugins::external::as_gesture(|| run(cx))
+    } else {
+        run(cx)
     }
 }
 
@@ -1801,6 +1819,7 @@ fn typed_args(query: &str, line: &[String]) -> Vec<String> {
 fn plan(item: &Item, query: &str) -> Effect {
     match item {
         Item::App(app) => Effect::App(app.clone()),
+        Item::Answer(a) if !a.ready => Effect::Prompt(query.to_string()),
         Item::Answer(a) => Effect::Copy(a.value.replace('\u{a0}', " ")),
         Item::System(Some(facts)) => Effect::Copy(launcher_answer::written(facts)),
         Item::System(None) => Effect::Prompt(query.to_string()),
@@ -1837,14 +1856,7 @@ fn plan(item: &Item, query: &str) -> Effect {
                     slash_effect(command, query.trim())
                 }
             }
-            Run::Skill(skill) => Effect::Commands(
-                skill
-                    .steps
-                    .iter()
-                    .map(|s| words(s))
-                    .filter(|w| !w.is_empty())
-                    .collect(),
-            ),
+            Run::Skill { skill, query } => launcher_flow::planned(skill, query),
         },
     }
 }
@@ -1908,6 +1920,7 @@ fn describe(effect: &Effect) -> String {
         ),
         Effect::Url(url) => format!("url: {url}"),
         Effect::Shell(line) => format!("exec: {line}"),
+        Effect::Workflow(skill, query) => launcher_flow::told(skill, query),
         Effect::Fail(err) => format!("error: {err}"),
     }
 }
@@ -2064,6 +2077,7 @@ fn execute(effect: Effect, force_launch: bool, gesture: bool, cx: &mut App) {
                 notify_failure(&line, err.to_string(), cx);
             }
         }
+        Effect::Workflow(skill, query) => launcher_flow::run(*skill, query, gesture, cx),
         Effect::Fail(err) => notify(t("Launcher").into(), err, cx),
     }
 }
@@ -2084,7 +2098,7 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
     if ctx.plugin_routed {
         ctx.plugin_hits.iter().cloned().map(Item::Hit).collect()
     } else if let Some(expr) = q.strip_prefix('=') {
-        crate::answers::answer(expr, true).map(Item::Answer).into_iter().collect()
+        crate::answers::answer_now(expr, true, &ctx.world).map(Item::Answer).into_iter().collect()
     } else if let Some((id, rest)) =
         routed.filter(|(id, _)| *id != "actions" && !q.starts_with('/'))
     {
@@ -2141,7 +2155,13 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
         let fuzzy = rank_with(fuzzy(pool, q), q, &ctx.usage)
             .into_iter()
             .filter(|i| !names.contains(&item_names(i).0));
-        let mut found: Vec<Item> = lines.into_iter().chain(fuzzy).collect();
+        let called = called_skills(q, index);
+        let called_names: Vec<String> = called.iter().map(usage_key).collect();
+        let mut found: Vec<Item> = called
+            .into_iter()
+            .chain(lines.into_iter().chain(fuzzy).filter(|i| called_names.is_empty() || !called_names.contains(&usage_key(i))))
+            .collect();
+        launcher_rank::forgive(&mut found, apps, q, &ctx.usage);
         if let Some(open) = reddit_entry(q, index) {
             found.insert(0, open);
         }
@@ -2167,7 +2187,7 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
             );
         }
         // A question the launcher can answer itself is answered first.
-        if let Some(answer) = crate::answers::answer(q, false) {
+        if let Some(answer) = crate::answers::answer_now(q, false, &ctx.world) {
             found.insert(0, Item::Answer(answer));
         } else if crate::answers::wants_system(q) {
             found.insert(0, Item::System(ctx.system.clone()));
@@ -2246,35 +2266,43 @@ fn rank(found: Vec<Item>, q: &str) -> Vec<Item> {
 /// [`rank`], with frecency deciding within a tier (before fuzzy order).
 fn rank_with(mut found: Vec<Item>, q: &str, usage: &UsageSnapshot) -> Vec<Item> {
     let q = q.trim().to_lowercase();
+    let typed = launcher_rank::typed(&q);
     found.sort_by_cached_key(|i| {
-        let (name, line) = item_names(i);
-        let line = (!line.is_empty()).then_some(line);
-        let tier = if name == q
-            || line.as_deref() == Some(q.as_str())
-            || matches!(i, Item::App(a) if a.synonym_is(&q))
-        {
-            0
-        } else if name.starts_with(&q) || line.as_deref().is_some_and(|l| l.starts_with(&q)) {
-            1
-        } else if word_prefix(&name, &q)
-            || matches!(i, Item::Entry(e) if word_prefix(&e.keywords, &q))
-            || matches!(i, Item::App(a) if !a.synonyms.is_empty() && word_prefix(&a.synonyms, &q))
-        {
-            2
-        } else if all_words_prefix(i, &q) {
-            3
-        } else {
-            4
-        };
+        let key = usage_key(i);
         let kind = match i {
             Item::Entry(e) if e.badge == tk("Command") => 2,
             Item::Entry(e) if e.badge == tk("Studio") => 1,
             _ => 0,
         };
-        (tier, kind, std::cmp::Reverse(usage.frecency(&usage_key(i))))
+        let learned = if typed.is_empty() { 0 } else { usage.frecency(&launcher_rank::learned_key(&typed, &key)) };
+        (std::cmp::Reverse(learned), tier(i, &q), kind, std::cmp::Reverse(usage.frecency(&key)))
     });
     found
 }
+
+/// How well `q` (lowercase) fits what an item is called; the lower the
+/// better. From [`LOOSE`] on, its letters are merely somewhere in it.
+fn tier(item: &Item, q: &str) -> u8 {
+    let (name, line) = item_names(item);
+    let line = (!line.is_empty()).then_some(line);
+    if name == q || line.as_deref() == Some(q) || matches!(item, Item::App(a) if a.synonym_is(q)) {
+        0
+    } else if name.starts_with(q) || line.as_deref().is_some_and(|l| l.starts_with(q)) {
+        1
+    } else if word_prefix(&name, q)
+        || matches!(item, Item::Entry(e) if word_prefix(&e.keywords, q))
+        || matches!(item, Item::App(a) if !a.synonyms.is_empty() && word_prefix(&a.synonyms, q))
+        || (line.is_none() && launcher_rank::initials(&name, q))
+    {
+        2
+    } else if all_words_prefix(item, q) {
+        3
+    } else {
+        LOOSE
+    }
+}
+
+const LOOSE: u8 = 4;
 
 /// `/trigger words…`: slash commands and skills by trigger, then any
 /// documented command whose path the typed words start with (the rest
@@ -2299,14 +2327,8 @@ fn slash_results(rest: &str, index: &[Item]) -> Vec<Item> {
                 };
                 out.push(Item::Entry(e));
             }
-            Run::Skill(skill)
-                if skill
-                    .name
-                    .to_lowercase()
-                    .replace(' ', "-")
-                    .starts_with(&first) =>
-            {
-                out.push(item.clone())
+            Run::Skill { skill, .. } if skill.called().starts_with(&first) => {
+                out.push(skill_entry(e, skill, if skill.called() == first { &tail } else { "" }))
             }
             _ => {}
         }
@@ -2322,6 +2344,30 @@ fn slash_results(rest: &str, index: &[Item]) -> Vec<Item> {
             }),
     );
     out
+}
+
+/// A workflow's entry with the words typed for it.
+fn skill_entry(entry: &Entry, skill: &mandara_config::Skill, words: &str) -> Item {
+    let mut entry = entry.clone();
+    if !words.is_empty() {
+        entry.label = format!("{} — “{words}”", tr(&skill.name));
+    }
+    entry.run = Run::Skill { skill: skill.clone(), query: words.to_string() };
+    Item::Entry(entry)
+}
+
+/// The workflows whose keyword `q` begins with, whole.
+fn called_skills(q: &str, index: &[Item]) -> Vec<Item> {
+    index
+        .iter()
+        .filter_map(|item| match item {
+            Item::Entry(e) => match &e.run {
+                Run::Skill { skill, .. } => skill.called_by(q).map(|words| skill_entry(e, skill, words)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether a typed word is a valid value for an argument.
@@ -2519,6 +2565,7 @@ fn with_results(
             (words.to_string(), search, found)
         });
     let system = crate::answers::wants_system(&query).then(|| crate::desktop_info::facts(cx));
+    let rates = crate::answers::wants_rates(query.trim_start_matches('=')).then(|| crate::desktop_feeds::day_rates(crate::answers::RATES_BASE, cx));
     let mut requests = [
         usage,
         apps.as_ref().map(|request| request.ready()),
@@ -2546,7 +2593,7 @@ fn with_results(
     if let Some(universe) = universe {
         requests.push(universe);
     }
-    if requests.is_empty() && file_search.is_none() && system.is_none() {
+    if requests.is_empty() && file_search.is_none() && system.is_none() && rates.is_none() {
         ctx.universe = crate::universe_search::snapshot(cx);
         if universe_lease {
             crate::universe_search::release_command(cx);
@@ -2573,6 +2620,9 @@ fn with_results(
             }
             if let Some(system) = system {
                 ctx.system = Some(Arc::new(system.await));
+            }
+            if let Some(rates) = rates {
+                ctx.world.rates = Some(rates.await);
             }
             let output = cx.update(|cx| {
                 let cancelled = || t("Cancelled").to_string();
@@ -2805,6 +2855,8 @@ pub struct LauncherView {
     answers: bool,
     /// Reading the machine for `fetch`.
     system_task: Option<gpui::Task<()>>,
+    /// Getting the day's exchange rates.
+    rates_task: Option<gpui::Task<()>>,
     /// Waits for the engine the launcher was allowed to start.
     file_engine_start: Option<gpui::Task<()>>,
     /// Whether the search was already asked again after that engine started.
@@ -3209,6 +3261,7 @@ impl LauncherView {
             file_search: None,
             answers: false,
             system_task: None,
+            rates_task: None,
             file_engine_start: None,
             file_engine_retried: false,
             file_engine_started: false,
@@ -3599,10 +3652,11 @@ impl LauncherView {
             Default::default()
         };
         let query = self.effective_query();
-        self.answers = crate::answers::wants_system(&query) || crate::answers::answer(&query, false).is_some();
+        self.answers = crate::answers::wants_system(&query) || crate::answers::answer_now(&query, false, &self.ctx.world).is_some();
         self.ready_index(&query, cx);
         self.ctx.ask_plugins(&query, cx);
         self.ask_system(&query, cx);
+        self.ask_rates(&query, cx);
         self.schedule_spilled_clipboard(&query, cx);
         self.schedule_file_search(&query, cx);
         let grid = self.grid_active();
@@ -3622,6 +3676,29 @@ impl LauncherView {
             self.reflow.snap_to(1.0);
         }
         self.keep_app_menu();
+    }
+
+    /// Gets the day's exchange rates the first time money is asked about.
+    fn ask_rates(&mut self, query: &str, cx: &mut Context<Self>) {
+        if self.ctx.world.rates.is_some() || self.rates_task.is_some() || !crate::answers::wants_rates(query.trim_start_matches('=')) {
+            return;
+        }
+        let rates = crate::desktop_feeds::day_rates(crate::answers::RATES_BASE, cx);
+        self.rates_task = Some(cx.spawn(async move |this, cx| {
+            let rates = rates.await;
+            this.update(cx, |this, cx| {
+                // Without an answer, the next question asks again.
+                if rates.is_err() {
+                    this.rates_task = None;
+                }
+                this.ctx.world.rates = Some(rates);
+                this.refilter_preserving_selection(cx);
+                if this.rates_task.is_none() {
+                    this.ctx.world.rates = None;
+                }
+            })
+            .ok();
+        }));
     }
 
     /// Reads the machine for `fetch`, each time it is asked for anew; the
@@ -3850,7 +3927,13 @@ impl LauncherView {
                 self.set_query(query, cx);
                 cx.notify();
             }
-            effect => self.launch(&usage_key(item), effect, force_launch, cx),
+            effect => {
+                let key = usage_key(item);
+                if launcher_looks::is_plain(&self.query, &self.ctx.providers) {
+                    launcher_rank::learn(&self.query, &key, &config(cx).read(cx).snapshot());
+                }
+                self.launch(&key, effect, force_launch, cx)
+            }
         }
     }
 
@@ -7389,6 +7472,7 @@ mod tests {
                 file_search: None,
             answers: false,
             system_task: None,
+            rates_task: None,
                 file_engine_start: None,
                 file_engine_retried: false,
                 file_engine_started: false,

@@ -256,6 +256,10 @@ fn argvs_for(command: &str, skills: &[Skill]) -> Result<Vec<Vec<String>>, String
             .iter()
             .find(|s| s.name.eq_ignore_ascii_case(&name))
             .map(|s| {
+                // Steps of other kinds are the running shell's to follow.
+                if !s.is_plain() {
+                    return vec![mandara_argv(["launcher", "workflow", "run", &s.name].map(String::from).to_vec())];
+                }
                 s.steps.iter().filter_map(|step| split_words(step).ok()).filter(|w| !w.is_empty()).map(mandara_argv).collect()
             })
             .ok_or_else(|| mandara_i18n::tf("No skill named “{name}”", &[("name", &name)])),

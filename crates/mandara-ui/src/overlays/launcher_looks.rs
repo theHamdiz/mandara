@@ -256,7 +256,7 @@ fn group_of(item: &Item) -> &'static str {
         },
         Item::Entry(e) => match e.run {
             Run::Slash { .. } => tk("Web & shortcuts"),
-            Run::Skill(_) => tk("Skills"),
+            Run::Skill { .. } => tk("Workflows"),
             Run::Command { .. } => tk("Actions & settings"),
         },
     }
