@@ -6862,7 +6862,6 @@
 "{engine} · {running} running of {total}" = "{engine} · {total}টির মধ্যে {running}টি চলছে"
 "{event} in {minutes} min" = "{minutes} মিনিট পরে {event}"
 "{event} now" = "এখন {event}"
-"{expression} · Enter copies" = "{expression} · Enter চাপলে কপি হবে"
 "{failed} of {count} could not be ended: {error}" = "{count}টির মধ্যে {failed}টি শেষ করা যায়নি: {error}"
 "{failed} of {count} failed: {error}" = "{count}টির মধ্যে {failed}টি ব্যর্থ হয়েছে: {error}"
 "{file} already exists" = "{file} ইতিমধ্যে আছে"
@@ -12971,3 +12970,5 @@
 "How far the colours part at the edge, like in a prism" = "প্রিজমের মতো কিনারায় রংগুলো কতটা আলাদা হয়"
 "Edge light" = "কিনারার আলো"
 "How bright the light on the edge is" = "কিনারার আলো কতটা উজ্জ্বল"
+"Packages" = "প্যাকেজ"
+"Conversion" = "রূপান্তর"

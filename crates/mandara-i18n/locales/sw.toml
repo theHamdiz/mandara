@@ -1014,7 +1014,6 @@
 "{action} failed ({call}): {error}" = "{action} imeshindwa ({call}): {error}"
 "{count} themes · add your own in {folder}" = "Mandhari {count} · ongeza yako katika {folder}"
 "{days}d {hours}h" = "{days}siku {hours}saa"
-"{expression} · Enter copies" = "{expression} · Enter hunakili"
 "{file} doesn't include {drop_in}" = "{file} haijumuishi {drop_in}"
 "{file} is missing" = "{file} haipo"
 "{file} sources Mandara's drop-in" = "{file} inajumuisha faili-jalizi ya Mandara"
@@ -12867,3 +12866,5 @@
 "How far the colours part at the edge, like in a prism" = "Jinsi rangi zinavyotengana kwenye ukingo, kama kwenye prizimu"
 "Edge light" = "Mwanga wa ukingo"
 "How bright the light on the edge is" = "Jinsi mwanga kwenye ukingo ulivyo mkali"
+"Packages" = "Vifurushi"
+"Conversion" = "Ubadilishaji"

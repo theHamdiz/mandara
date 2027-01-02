@@ -19,6 +19,7 @@
 mod app_menu;
 mod beacon_keyboard;
 mod launcher_agent;
+mod launcher_answer;
 mod launcher_data;
 mod launcher_hint;
 mod launcher_looks;
@@ -223,10 +224,10 @@ fn overlay_spec(
 )]
 enum Item {
     App(DesktopApp),
-    Calc {
-        expr: String,
-        value: f64,
-    },
+    /// What the launcher can answer on its own (a sum, a conversion, a
+    /// color), and the system's card: cards at the head of the results.
+    Answer(crate::answers::Answer),
+    System(Option<Arc<crate::desktop_info::Facts>>),
     /// A provider result (emoji, window, clipboard entry, wallpaper, file,
     /// app action).
     Hit(Hit),
@@ -1128,7 +1129,7 @@ fn haystack(item: &Item) -> String {
         Item::App(a) => a.haystack(),
         Item::Entry(e) => format!("{} {} {}", e.label, e.detail, e.keywords),
         Item::Hit(h) => h.haystack(),
-        Item::Calc { .. } => String::new(),
+        Item::Answer(_) | Item::System(_) => String::new(),
     }
 }
 
@@ -1142,7 +1143,7 @@ fn usage_key(item: &Item) -> String {
             Run::Slash { command, .. } => format!("slash:{}", command.trigger),
             Run::Skill(skill) => format!("skill:{}", skill.name),
         },
-        Item::Calc { .. } => String::new(),
+        Item::Answer(_) | Item::System(_) => String::new(),
     }
 }
 
@@ -1190,6 +1191,8 @@ struct SearchCtx {
     plugin_routed: bool,
     /// Providers queried for this text, including those still waiting for data.
     plugin_sources: Vec<String>,
+    /// The machine, once it was asked for (`fetch`).
+    system: Option<Arc<crate::desktop_info::Facts>>,
     /// GPUI Universe catalog used by launcher search.
     universe: Arc<Vec<mandara_services::studio_feed::UniverseProject>>,
 }
@@ -1798,7 +1801,9 @@ fn typed_args(query: &str, line: &[String]) -> Vec<String> {
 fn plan(item: &Item, query: &str) -> Effect {
     match item {
         Item::App(app) => Effect::App(app.clone()),
-        Item::Calc { value, .. } => Effect::Copy(format_number(*value)),
+        Item::Answer(a) => Effect::Copy(a.value.replace('\u{a0}', " ")),
+        Item::System(Some(facts)) => Effect::Copy(launcher_answer::written(facts)),
+        Item::System(None) => Effect::Prompt(query.to_string()),
         Item::Hit(h) => match &h.action {
             HitAction::Copy(text) => Effect::Copy(text.clone()),
             HitAction::Command(words) => Effect::Commands(vec![words.clone()]),
@@ -2079,14 +2084,7 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
     if ctx.plugin_routed {
         ctx.plugin_hits.iter().cloned().map(Item::Hit).collect()
     } else if let Some(expr) = q.strip_prefix('=') {
-        apps::calculate(expr)
-            .map(|value| {
-                vec![Item::Calc {
-                    expr: expr.trim().to_string(),
-                    value,
-                }]
-            })
-            .unwrap_or_default()
+        crate::answers::answer(expr, true).map(Item::Answer).into_iter().collect()
     } else if let Some((id, rest)) =
         routed.filter(|(id, _)| *id != "actions" && !q.starts_with('/'))
     {
@@ -2168,16 +2166,11 @@ fn search_with(query: &str, apps: &[DesktopApp], index: &[Item], ctx: &SearchCtx
                 }),
             );
         }
-        // A bare arithmetic expression also offers its result.
-        if let Some(value) = apps::calculate(q).filter(|_| q.chars().any(|c| "+-*/^%(".contains(c)))
-        {
-            found.insert(
-                0,
-                Item::Calc {
-                    expr: q.to_string(),
-                    value,
-                },
-            );
+        // A question the launcher can answer itself is answered first.
+        if let Some(answer) = crate::answers::answer(q, false) {
+            found.insert(0, Item::Answer(answer));
+        } else if crate::answers::wants_system(q) {
+            found.insert(0, Item::System(ctx.system.clone()));
         }
         // Last: search the web for it (the first `url:` slash command).
         if let Some(Item::Entry(web)) = index
@@ -2207,7 +2200,7 @@ fn item_names(item: &Item) -> (String, String) {
             },
         ),
         Item::Hit(h) => (h.label.to_lowercase(), String::new()),
-        Item::Calc { .. } => (String::new(), String::new()),
+        Item::Answer(_) | Item::System(_) => (String::new(), String::new()),
     }
 }
 
@@ -2235,7 +2228,7 @@ fn all_words_prefix(item: &Item, q: &str) -> bool {
         Item::App(a) if single => format!("{} {} {}", a.name, a.keywords, a.synonyms).to_lowercase(),
         Item::App(a) => a.haystack().to_lowercase(),
         Item::Hit(h) => h.haystack().to_lowercase(),
-        Item::Calc { .. } => return false,
+        Item::Answer(_) | Item::System(_) => return false,
     };
     !words.is_empty() && words.iter().all(|w| word_prefix(&text, w))
 }
@@ -2525,6 +2518,7 @@ fn with_results(
             let found = cx.background_executor().spawn(within(found, deadline));
             (words.to_string(), search, found)
         });
+    let system = crate::answers::wants_system(&query).then(|| crate::desktop_info::facts(cx));
     let mut requests = [
         usage,
         apps.as_ref().map(|request| request.ready()),
@@ -2552,7 +2546,7 @@ fn with_results(
     if let Some(universe) = universe {
         requests.push(universe);
     }
-    if requests.is_empty() && file_search.is_none() {
+    if requests.is_empty() && file_search.is_none() && system.is_none() {
         ctx.universe = crate::universe_search::snapshot(cx);
         if universe_lease {
             crate::universe_search::release_command(cx);
@@ -2576,6 +2570,9 @@ fn with_results(
                 && let Some(found) = found.await
             {
                 ctx.more_files = Some(launcher_ext::MoreFiles::new(words, found, Vec::new()));
+            }
+            if let Some(system) = system {
+                ctx.system = Some(Arc::new(system.await));
             }
             let output = cx.update(|cx| {
                 let cancelled = || t("Cancelled").to_string();
@@ -2624,8 +2621,12 @@ fn result_json(item: &Item, query: &str, cx: &App) -> serde_json::Value {
         Item::App(a) => {
             serde_json::json!({ "kind": "app", "label": a.name, "detail": a.comment, "effect": effect })
         }
-        Item::Calc { expr, value } => {
-            serde_json::json!({ "kind": "calc", "label": format_number(*value), "detail": expr, "effect": effect })
+        Item::Answer(a) => {
+            serde_json::json!({ "kind": a.kind.id(), "label": a.value.replace('\u{a0}', " "), "detail": a.asked.replace('\u{a0}', " "), "also": a.also.iter().map(|o| o.replace('\u{a0}', " ")).collect::<Vec<_>>(), "effect": effect })
+        }
+        Item::System(facts) => {
+            let rows: serde_json::Map<_, _> = facts.iter().flat_map(|f| launcher_answer::facts(f)).map(|(name, value)| (name.to_lowercase(), value.into())).collect();
+            serde_json::json!({ "kind": "system", "label": facts.as_ref().map(|f| f.info.os.as_str()).unwrap_or_default(), "facts": rows, "effect": effect })
         }
         Item::Hit(h) => {
             let mut value = serde_json::json!({ "kind": h.provider, "label": h.label, "detail": h.detail, "effect": effect });
@@ -2799,6 +2800,11 @@ pub struct LauncherView {
     /// The file engine's search under way: its words, what gives up on it
     /// when dropped, and what adds its answer.
     file_search: Option<(String, file_engine::Search, gpui::Task<()>)>,
+    /// The query is a question the launcher answers: the results are a list
+    /// under the answer, in the Grid layout too.
+    answers: bool,
+    /// Reading the machine for `fetch`.
+    system_task: Option<gpui::Task<()>>,
     /// Waits for the engine the launcher was allowed to start.
     file_engine_start: Option<gpui::Task<()>>,
     /// Whether the search was already asked again after that engine started.
@@ -3201,6 +3207,8 @@ impl LauncherView {
             clipboard_spilled_inflight: None,
             clipboard_spilled_task: None,
             file_search: None,
+            answers: false,
+            system_task: None,
             file_engine_start: None,
             file_engine_retried: false,
             file_engine_started: false,
@@ -3591,8 +3599,10 @@ impl LauncherView {
             Default::default()
         };
         let query = self.effective_query();
+        self.answers = crate::answers::wants_system(&query) || crate::answers::answer(&query, false).is_some();
         self.ready_index(&query, cx);
         self.ctx.ask_plugins(&query, cx);
+        self.ask_system(&query, cx);
         self.schedule_spilled_clipboard(&query, cx);
         self.schedule_file_search(&query, cx);
         let grid = self.grid_active();
@@ -3612,6 +3622,28 @@ impl LauncherView {
             self.reflow.snap_to(1.0);
         }
         self.keep_app_menu();
+    }
+
+    /// Reads the machine for `fetch`, each time it is asked for anew; the
+    /// card shows what was last read meanwhile.
+    fn ask_system(&mut self, query: &str, cx: &mut Context<Self>) {
+        if !crate::answers::wants_system(query) {
+            self.system_task = None;
+            return;
+        }
+        if self.system_task.is_some() {
+            return;
+        }
+        let facts = crate::desktop_info::facts(cx);
+        self.system_task = Some(cx.spawn(async move |this, cx| {
+            let facts = facts.await;
+            this.update(cx, |this, cx| {
+                this.ctx.system = Some(Arc::new(facts));
+                this.refilter_preserving_selection(cx);
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Makes the index if `query` needs one (browsing shows only apps).
@@ -3669,6 +3701,7 @@ impl LauncherView {
         match self.look.style {
             LauncherStyle::Classic => {
                 self.look.layout == LauncherLayout::Grid
+                    && !self.answers
                     && launcher_looks::is_plain(&self.query, &self.ctx.providers)
             }
             LauncherStyle::Beacon => self.agent.is_none() && self.mode == Some(BeaconMode::Apps),
@@ -4352,17 +4385,6 @@ fn fuzzy<'a>(items: impl Iterator<Item = Candidate<'a>>, needle: &str) -> Vec<It
     scored.into_iter().map(|(_, item)| item.into_item()).collect()
 }
 
-fn format_number(v: f64) -> String {
-    if (v - v.round()).abs() < 1e-9 && v.abs() < 1e15 {
-        format!("{}", v.round() as i64)
-    } else {
-        format!("{v:.6}")
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_string()
-    }
-}
-
 /// The key that moves the caret the way `key` points: in right-to-left text
 /// the next letter is on the left.
 pub(crate) fn reading_key(key: &str, rtl: bool) -> &str {
@@ -4506,10 +4528,8 @@ impl LauncherView {
             }
             Item::Entry(e) => (e.label.clone(), e.detail.clone()),
             Item::Hit(h) => (h.label.clone(), h.detail.clone()),
-            Item::Calc { expr, value } => (
-                format_number(*value),
-                tf("{expression} · Enter copies", &[("expression", &crate::bidi::ltr_isolate(expr))]),
-            ),
+            Item::Answer(a) => (a.value.clone(), a.asked.clone()),
+            Item::System(_) => (t("System").to_string(), String::new()),
         };
         let material = crate::m3::on();
         let fg = crate::plugins::panel_fx::readable(palette.primary, palette)
@@ -4976,10 +4996,9 @@ impl LauncherView {
                 .bg(seat.hsla())
                 .child(icon(e.icon, size * LEAD_ICON_FRAC, ink))
                 .into_any_element(),
-            Item::Calc { .. } => tile()
-                .bg(palette.primary_container.hsla())
-                .text_color(palette.primary.hsla())
-                .child("=")
+            Item::Answer(_) | Item::System(_) => tile()
+                .bg(seat.hsla())
+                .child(icon("calculator", size * LEAD_ICON_FRAC, ink))
                 .into_any_element(),
             Item::Hit(h) => match &h.lead {
                 Lead::Glyph(g) => tile()
@@ -5128,7 +5147,8 @@ impl Render for LauncherView {
             row_lead_px()
         };
         let grid = self.grid_active();
-        let grouped = !grid && !self.sections.is_empty();
+        let lead = launcher_answer::lead_h(&self.results).filter(|_| !grid);
+        let grouped = !grid && (!self.sections.is_empty() || lead.is_some());
         let chips = grid && look.grid_categories && !self.categories.is_empty();
         // Material shows what a query can start with as chips.
         let material = crate::m3::on();
@@ -5172,7 +5192,7 @@ impl Render for LauncherView {
             launcher_looks::grid_geom(width - pad() * 2.0, look.grid_icon(), look.grid_columns)
         });
         let lay = if grouped {
-            launcher_looks::list_layout(n, &self.sections, row_h, launcher_looks::header_h())
+            launcher_looks::list_layout(n, &self.sections, row_h, launcher_looks::header_h(), lead)
         } else {
             Default::default()
         };
@@ -5185,7 +5205,8 @@ impl Render for LauncherView {
             (vis_rows as f32 * g.tile_h, 0, 0, g.tile_h)
         } else if grouped {
             (
-                lay.total.min(max_rows as f32 * row_h).max(row_h),
+                // A card always shows whole, with room for a row or two.
+                lay.total.min((max_rows as f32 * row_h).max(lead.map_or(0.0, |h| h + 2.0 * row_h)).min((most_h - chrome).max(lead.unwrap_or(0.0)))).max(row_h),
                 0,
                 0,
                 row_h,
@@ -5241,20 +5262,11 @@ impl Render for LauncherView {
         if grouped {
             // The highlight and the scroll follow the selected row (and its
             // heading, scrolling up to the first row of a section).
-            if let Some(&top) = lay.item_y.get(self.selected) {
-                let above = if lay
-                    .headers
-                    .iter()
-                    .any(|(y, _)| (top - launcher_looks::header_h() - y).abs() < 0.5)
-                {
-                    launcher_looks::header_h()
-                } else {
-                    0.0
-                };
+            if let Some((top, above)) = lay.chosen(self.selected, launcher_looks::header_h()) {
                 self.list_scroll.set_target(launcher_looks::follow(
                     self.list_scroll.target(),
                     top,
-                    row_h,
+                    lay.item_h(self.selected, row_h),
                     above,
                     list_h,
                     lay.total,
@@ -5322,7 +5334,7 @@ impl Render for LauncherView {
             list.child(grid_el)
         } else if grouped {
             let grouped_el =
-                self.grouped_element(&lay, list_h, row_h, lead_px, false, &palette, cx);
+                self.grouped_element(&lay, (place.rect.w - pad() * 2.0, list_h), row_h, lead_px, false, &palette, cx);
             list.child(grouped_el)
         } else {
             let items: Vec<(usize, Item)> = self
@@ -6845,7 +6857,7 @@ mod tests {
         // A bare expression leads the plain list.
         assert_eq!(effect(&search("sqrt(16)+1", &[], &index), ""), "copy: 5");
         assert!(search("=2+", &[], &index).is_empty());
-        assert_eq!(format_number(0.1 + 0.2), "0.3");
+        assert_eq!(crate::answers::number(0.1 + 0.2), "0.3");
     }
 
     #[test]
@@ -7375,6 +7387,8 @@ mod tests {
                 clipboard_spilled_inflight: None,
                 clipboard_spilled_task: None,
                 file_search: None,
+            answers: false,
+            system_task: None,
                 file_engine_start: None,
                 file_engine_retried: false,
                 file_engine_started: false,

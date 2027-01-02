@@ -1023,7 +1023,6 @@
 # ── Formatted messages ───────────────────────────────────────
 "{action} failed ({call}): {error}" = "فشل {action} ({call}): {error}"
 "{count} themes · add your own in {folder}" = "السمات: {count} · أضف سماتك في {folder}"
-"{expression} · Enter copies" = "{expression} · Enter للنسخ"
 "{file} doesn't include {drop_in}" = "{file} لا يتضمن {drop_in}"
 "{file} is missing" = "{file} غير موجود"
 "{file} sources Mandara's drop-in" = "{file} يتضمن ملف المندرة المُضمَّن"
@@ -13301,3 +13300,5 @@
 "How far the colours part at the edge, like in a prism" = "مدى افتراق الألوان عند الحافة، كما في المنشور"
 "Edge light" = "ضوء الحافة"
 "How bright the light on the edge is" = "شدة الضوء على الحافة"
+"Packages" = "الحزم"
+"Conversion" = "تحويل"

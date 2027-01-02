@@ -39,7 +39,7 @@ use mandara_core::{SpringConfig, ToGpui};
 use mandara_i18n::{t, tk};
 use mandara_theme::{Color, MandaraPalette};
 
-use super::{Item, LauncherView, Run, format_number};
+use super::{Item, LauncherView, Run};
 use crate::glass::ReadOn as _;
 use crate::bidi::Bidi as _;
 use crate::components::glass;
@@ -244,7 +244,8 @@ pub(super) fn cycle(current: Option<GridFilter>, all: &[GridFilter], back: bool)
 fn group_of(item: &Item) -> &'static str {
     match item {
         Item::App(_) => tk("Applications"),
-        Item::Calc { .. } => tk("Calculator"),
+        Item::Answer(a) => a.kind.label(),
+        Item::System(_) => tk("System"),
         Item::Hit(h) => match h.provider {
             "windows" => tk("Windows"),
             "files" => tk("Files"),
@@ -271,8 +272,13 @@ pub(super) const TOP_HIT: &str = tk("Top hit");
 pub(super) fn group_results(found: Vec<Item>, top_hit: bool) -> Listed {
     let mut out = Vec::with_capacity(found.len());
     let mut sections = Vec::new();
-    let mut rest = found.into_iter();
-    if top_hit && rest.len() >= 2
+    let mut rest = found.into_iter().peekable();
+    // An answer is a card of its own: it needs no heading, and leaves no
+    // other result to be called the best.
+    let answer = rest.next_if(|item| matches!(item, Item::Answer(_) | Item::System(_)));
+    let answered = answer.is_some();
+    out.extend(answer);
+    if top_hit && !answered && rest.len() >= 2
         && let Some(first) = rest.next()
     {
         sections.push((0, TOP_HIT));
@@ -330,12 +336,14 @@ pub(super) fn add_below(shown: &[Item], headings: &[(usize, &'static str)], sele
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct ListLayout {
     pub item_y: Vec<f32>,
+    /// The first item is a card this tall, not a row.
+    pub lead: Option<f32>,
     pub headers: Vec<(f32, &'static str)>,
     pub total: f32,
 }
 
-pub(super) fn list_layout(n: usize, sections: &[(usize, &'static str)], row_h: f32, header_h: f32) -> ListLayout {
-    let mut out = ListLayout { item_y: Vec::with_capacity(n), ..Default::default() };
+pub(super) fn list_layout(n: usize, sections: &[(usize, &'static str)], row_h: f32, header_h: f32, lead: Option<f32>) -> ListLayout {
+    let mut out = ListLayout { item_y: Vec::with_capacity(n), lead: lead.filter(|_| n > 0), ..Default::default() };
     let mut y = 0.0;
     let mut next = sections.iter().peekable();
     for i in 0..n {
@@ -348,10 +356,34 @@ pub(super) fn list_layout(n: usize, sections: &[(usize, &'static str)], row_h: f
             next.next();
         }
         out.item_y.push(y);
-        y += row_h;
+        y += if i == 0 { out.lead.unwrap_or(row_h) } else { row_h };
     }
     out.total = y;
     out
+}
+
+impl ListLayout {
+    /// How tall item `i` is.
+    pub(super) fn item_h(&self, i: usize, row_h: f32) -> f32 {
+        self.lead.filter(|_| i == 0).unwrap_or(row_h)
+    }
+
+    /// How much of the mark under the chosen row shows while it is at `y`: it
+    /// fades on its way to a card, which rings itself.
+    fn mark_alpha(&self, y: f32) -> f32 {
+        match (self.lead, self.item_y.get(1)) {
+            (Some(_), Some(first)) => ((y - first) / first + 1.0).clamp(0.0, 1.0).powi(3),
+            (Some(_), None) => 0.0,
+            _ => 1.0,
+        }
+    }
+
+    /// Where the chosen item is, and the heading above it that comes along.
+    pub(super) fn chosen(&self, selected: usize, header_h: f32) -> Option<(f32, f32)> {
+        let top = *self.item_y.get(selected)?;
+        let headed = self.headers.iter().any(|(y, _)| (top - header_h - y).abs() < 0.5);
+        Some((top, if headed { header_h } else { 0.0 }))
+    }
 }
 
 /// The scroll offset keeping the row at `[top, top + row_h)` in a view of
@@ -453,12 +485,13 @@ pub(super) fn title_of(item: &Item) -> String {
         Item::App(a) => a.name.clone(),
         Item::Entry(e) => e.label.clone(),
         Item::Hit(h) => h.label.clone(),
-        Item::Calc { value, .. } => format_number(*value),
+        Item::Answer(a) => a.value.clone(),
+        Item::System(_) => t("System").to_string(),
     }
 }
 
 /// One keyboard hint: key caps and what they do.
-fn hint(keys: &[&str], what: &'static str, palette: &MandaraPalette) -> AnyElement {
+pub(super) fn hint(keys: &[&str], what: &'static str, palette: &MandaraPalette) -> AnyElement {
     let cap = |k: &str| {
         div()
             .h(px(KEYCAP_H))
@@ -773,7 +806,7 @@ impl LauncherView {
     /// The grouped results in a `view_h` window scrolled by
     /// [`Self::list_scroll`]: only rows in view are built. `beacon`: the
     /// selected row is filled with the accent.
-    pub(super) fn grouped_element(&mut self, lay: &ListLayout, view_h: f32, row_h: f32, lead_px: f32, beacon: bool, palette: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn grouped_element(&mut self, lay: &ListLayout, (width, view_h): (f32, f32), row_h: f32, lead_px: f32, beacon: bool, palette: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let scroll = self.list_scroll.value();
         let look = self.look.clone();
         let mut list = div().relative().h(px(view_h)).w_full().overflow_hidden();
@@ -787,14 +820,15 @@ impl LauncherView {
         let mark = glass::mark(|| "launcher-row-mark".into(), Some(radius), || if !beacon && crate::glass::lies_on_glass(palette) { glass::mark_fill(palette) } else { fill.hsla() });
         let (glassy, (under, over)) = (mark.is_some(), mark.unzip());
         let material = crate::m3::on() && !glassy;
+        let mark = lay.mark_alpha(self.highlight.value());
         if material {
             let chosen = self.highlight.value() - scroll;
-            list = list.children(self.segments(lay, row_h, scroll, view_h, chosen, palette)).child(super::launcher_material::chosen(chosen, row_h, palette));
+            list = list.children(self.segments(lay, row_h, scroll, view_h, chosen, palette)).child(super::launcher_material::chosen(chosen, row_h, palette).opacity(mark));
         }
         list = match under {
             _ if material => list,
             Some(under) => list.child(under.clipped()),
-            None => list.child(div().absolute().left_0().right_0().top(px(self.highlight.value() - scroll)).h(px(row_h)).rounded(px(radius)).bg(fill.hsla())),
+            None => list.child(div().absolute().left_0().right_0().top(px(self.highlight.value() - scroll)).h(px(row_h)).rounded(px(radius)).bg(fill.hsla()).opacity(mark)),
         };
         for (y, label) in lay.headers.iter().copied() {
             if y + header_h() < scroll || y > scroll + view_h {
@@ -818,9 +852,14 @@ impl LauncherView {
                     .child(div().w_full().text_start().child(t(label))),
             );
         }
-        let visible: Vec<usize> = (0..self.results.len()).filter(|i| lay.item_y.get(*i).is_some_and(|y| y + row_h > scroll && *y < scroll + view_h)).collect();
+        let visible: Vec<usize> = (0..self.results.len()).filter(|i| lay.item_y.get(*i).is_some_and(|y| y + lay.item_h(*i, row_h) > scroll && *y < scroll + view_h)).collect();
         for i in visible {
             let item = self.results[i].clone();
+            if let Some(h) = lay.lead.filter(|_| i == 0) {
+                let card = self.answer_card(&item, h, width, palette, cx);
+                list = list.child(div().absolute().left_0().right_0().top(px(lay.item_y[i] - scroll)).child(card));
+                continue;
+            }
             let selected = beacon && !material && i == self.selected;
             let row = self.list_row(i, &item, row_h, lead_px, &look, selected, palette, cx);
             list = list.child(div().absolute().left_0().right_0().top(px(lay.item_y[i] - scroll)).when(glassy && i == self.selected, |el| el.child(glass::Chosen(i))).child(row));
@@ -832,7 +871,8 @@ impl LauncherView {
     fn segments<'a>(&'a self, lay: &'a ListLayout, row_h: f32, scroll: f32, view_h: f32, chosen: f32, palette: &'a MandaraPalette) -> impl Iterator<Item = gpui::Div> + 'a {
         let n = self.results.len().min(lay.item_y.len());
         let end = move |from: usize| self.sections.iter().map(|(at, _)| *at).find(|at| *at > from).unwrap_or(n).min(n);
-        std::iter::successors((n > 0).then(|| (0, end(0))), move |(_, from)| (*from < n).then(|| (*from, end(*from))))
+        let first = usize::from(lay.lead.is_some());
+        std::iter::successors((n > first).then(|| (first, end(first))), move |(_, from)| (*from < n).then(|| (*from, end(*from))))
             .flat_map(move |(from, to)| super::launcher_material::segments(lay.item_y[from] - scroll, to - from, row_h, view_h, chosen, palette))
     }
 
@@ -892,7 +932,7 @@ impl LauncherView {
         let inner_w = place.card.w - card_pad() * 2.0;
         let g = grid_geom(inner_w, look.grid_icon(), look.grid_columns);
         self.grid_cols = g.cols;
-        let lay = list_layout(self.results.len(), &self.sections, row_h, header_h());
+        let lay = list_layout(self.results.len(), &self.sections, row_h, header_h(), super::launcher_answer::lead_h(&self.results).filter(|_| !grid));
         let content_h = if grid {
             let chips_h = if chips { chips_h() + card_pad() } else { 0.0 };
             let rows = self.results.len().div_ceil(g.cols).max(1);
@@ -919,10 +959,9 @@ impl LauncherView {
         self.card_h.set_instant(instant);
         self.card_h.set_target(card_target);
         if !grid
-            && let Some(&top) = lay.item_y.get(self.selected)
+            && let Some((top, above)) = lay.chosen(self.selected, header_h())
         {
-            let above = if lay.headers.iter().any(|(y, _)| (top - header_h() - y).abs() < 0.5) { header_h() } else { 0.0 };
-            let target = follow(self.list_scroll.target(), top, row_h, above, list_h, lay.total);
+            let target = follow(self.list_scroll.target(), top, lay.item_h(self.selected, row_h), above, list_h, lay.total);
             self.list_scroll.set_target(target);
             self.highlight.set_target(top);
         }
@@ -1054,7 +1093,7 @@ impl LauncherView {
                 let grid_el = self.grid_element(g, list_h, &palette, cx);
                 div().flex().flex_col().gap(px(card_pad())).when(chips, |el| el.child(self.chips_element(&palette, Some(modes.len()), window, cx))).child(grid_el).into_any_element()
             } else {
-                self.grouped_element(&lay, list_h, row_h, lead_px, true, &palette, cx)
+                self.grouped_element(&lay, (inner_w, list_h), row_h, lead_px, true, &palette, cx)
             };
             let wheel_row = row_h;
             let card = place.card;
@@ -1277,7 +1316,7 @@ mod tests {
     #[test]
     fn grouped_rows_lay_out_under_their_headings_and_scroll_into_view() {
         let sections = [(0, TOP_HIT), (1, tk("Files")), (3, tk("Applications"))];
-        let lay = list_layout(5, &sections, 48.0, header_h());
+        let lay = list_layout(5, &sections, 48.0, header_h(), None);
         assert_eq!(lay.item_y, vec![header_h(), 2.0 * header_h() + 48.0, 2.0 * header_h() + 96.0, 3.0 * header_h() + 144.0, 3.0 * header_h() + 192.0]);
         assert_eq!(lay.headers.len(), 3);
         assert_eq!(lay.total, 3.0 * header_h() + 240.0);

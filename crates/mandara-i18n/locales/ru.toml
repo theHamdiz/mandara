@@ -1007,7 +1007,6 @@
 "{action} failed ({call}): {error}" = "{action}: ошибка ({call}): {error}"
 "{count} themes · add your own in {folder}" = "Тем: {count} · добавьте свои в {folder}"
 "{days}d {hours}h" = "{days} д {hours} ч"
-"{expression} · Enter copies" = "{expression} · Enter копирует"
 "{file} doesn't include {drop_in}" = "{file} не включает {drop_in}"
 "{file} is missing" = "{file} отсутствует"
 "{file} sources Mandara's drop-in" = "{file} подключает файл Mandara"
@@ -13247,3 +13246,5 @@
 "How far the colours part at the edge, like in a prism" = "Насколько цвета расходятся на краю, как в призме"
 "Edge light" = "Свет на крае"
 "How bright the light on the edge is" = "Яркость света на крае"
+"Packages" = "Пакеты"
+"Conversion" = "Преобразование"

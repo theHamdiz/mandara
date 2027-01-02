@@ -1014,7 +1014,6 @@
 "{action} failed ({call}): {error}" = "{action} अयशस्वी ({call}): {error}"
 "{count} themes · add your own in {folder}" = "{count} थीम · आपल्या स्वतःच्या {folder} मध्ये जोडा"
 "{days}d {hours}h" = "{days}दि {hours}ता"
-"{expression} · Enter copies" = "{expression} · Enter कॉपी करते"
 "{file} doesn't include {drop_in}" = "{file} मध्ये {drop_in} समाविष्ट नाही"
 "{file} is missing" = "{file} नाही"
 "{file} sources Mandara's drop-in" = "{file} Mandara चा ड्रॉप-इन source करते"
@@ -12868,3 +12867,5 @@
 "How far the colours part at the edge, like in a prism" = "प्रिझमप्रमाणे कडेला रंग किती वेगळे होतात"
 "Edge light" = "कडेचा प्रकाश"
 "How bright the light on the edge is" = "कडेवरचा प्रकाश किती तेजस्वी आहे"
+"Packages" = "पॅकेजेस"
+"Conversion" = "रूपांतर"

@@ -622,7 +622,7 @@ mod tests {
         let hit = Item::Hit(action_hit(&fox(), &fox().actions[1]));
         assert_eq!(app_of(&hit).map(|a| a.id.as_str()), Some("fox"));
         assert_eq!(app_of(&Item::App(fox())).map(|a| a.id.as_str()), Some("fox"));
-        assert!(app_of(&Item::Calc { expr: "1+1".into(), value: 2.0 }).is_none());
+        assert!(app_of(&Item::Answer(crate::answers::answer("1+1", false).unwrap())).is_none());
         let emoji = crate::launcher_ext::emoji_hits("smile", 1).remove(0);
         assert!(app_of(&Item::Hit(emoji)).is_none());
     }
@@ -685,7 +685,7 @@ mod tests {
         launcher.update(cx, |v, _| {
             v.query = "f".into();
             v.caret = 1;
-            v.results = vec![Item::App(fox()), Item::App(app("gimp")), Item::Calc { expr: "1+1".into(), value: 2.0 }];
+            v.results = vec![Item::App(fox()), Item::App(app("gimp")), Item::Answer(crate::answers::answer("1+1", false).unwrap())];
         });
         (window, launcher)
     }

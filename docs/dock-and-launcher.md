@@ -91,8 +91,25 @@
     `dock stack add|open <folder>`, `dock applications open` and
     `dock trash` script it.
 - **Launcher** (Super+Space): fuzzy search over apps, settings, every plugin
-  and command, a calculator, **slash commands** (`/g`, `/yt`, `/wiki`,
-  `/gh`, `/todo`, `/note` and your own) and **skills** (named routines).
+  and command, **slash commands** (`/g`, `/yt`, `/wiki`, `/gh`, `/todo`,
+  `/note` and your own) and **skills** (named routines).
+  **Answers** come first, on a card above the other results, in every
+  launcher look and design language: Enter copies the answer, a click on one
+  of the values under it copies that one.
+  - **Sums:** `12*7`, `sqrt 16`, `200 * 15%`, or `=` before anything.
+  - **Units:** `10 km to mi`, `72 f`, `1,5 kg`, `1 GiB in MB`: length, weight,
+    temperature, volume, speed, area, data, time, energy, power, pressure and
+    angles. A value on its own (`10 km`) turns into what it is usually
+    compared with.
+  - **Colors:** `#3a86ff`, `rgb(…)`, `hsl(…)`, `oklch(…)` and the others, each
+    written in every other notation beside a swatch.
+  - **Numbers:** `0xff`, `0b1010`, `255 in hex`.
+  - **Your system:** `fetch`, `fastfetch` or `neofetch` shows this computer
+    (system, kernel, uptime, packages, shell, compositor, display, processor,
+    graphics, memory and disk) and stays until you clear the search. Enter
+    copies it as text. Nothing else needs to be installed for it.
+  Digits and units can be written in Arabic too (`١٠ كم إلى ميل`).
+  `mandara msg launcher search "10 km to mi"` returns the same answers.
   **Providers** with their own prefixes: `:` emoji (English or Arabic
   names), `@` open windows, `#` clipboard history, `*` wallpapers, `~` files,
   `&` GPUI Universe projects. Universe results show the project link, and

@@ -1007,7 +1007,6 @@
 "{action} failed ({call}): {error}" = "{action} 失败（{call}）：{error}"
 "{count} themes · add your own in {folder}" = "{count} 个主题 · 可在 {folder} 中添加自定义主题"
 "{days}d {hours}h" = "{days}天{hours}小时"
-"{expression} · Enter copies" = "{expression} · Enter 复制"
 "{file} doesn't include {drop_in}" = "{file} 未包含 {drop_in}"
 "{file} is missing" = "{file} 不存在"
 "{file} sources Mandara's drop-in" = "{file} 已引用 Mandara 的附加配置"
@@ -13204,3 +13203,5 @@
 "How far the colours part at the edge, like in a prism" = "颜色在边缘分开的程度，如同棱镜"
 "Edge light" = "边缘光"
 "How bright the light on the edge is" = "边缘光线的亮度"
+"Packages" = "软件包"
+"Conversion" = "换算"
