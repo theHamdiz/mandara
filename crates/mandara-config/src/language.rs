@@ -286,6 +286,21 @@ impl ShellConfig {
         }
     }
 
+    /// Brings bars that were drawn for `was` into the form of the language
+    /// this one has: as [`Self::language_changed`], but every one of them.
+    /// `before`: what they were the last time in this language, where a
+    /// Look's own doesn't follow it.
+    pub(crate) fn bars_follow_from(&mut self, was: DesignLanguage, before: Option<&crate::bars::BarsConfig>) {
+        let (from, to) = (was.is_material(), self.style.language.is_material());
+        if from == to {
+            return;
+        }
+        let stays = |id: &String| to && before.and_then(|b| b.bars.get(id)).is_some_and(|bar| bar.own_form.is_none());
+        for (_, bar) in self.bars.bars.iter_mut().filter(|(id, _)| !stays(id)) {
+            if to { BarForm::into_material(bar) } else { BarForm::out_of_material(bar) }
+        }
+    }
+
     /// Gives the main bar the form it had before Material.
     pub(crate) fn main_bar_out_of_material(&mut self) {
         BarForm::out_of_material(self.bar_mut());

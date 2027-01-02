@@ -1345,8 +1345,7 @@ pub(super) fn finish(c: &mut ShellConfig, def: &LookDef, d: &Voice, seed: u64) {
     match d.language {
         DesignLanguage::Mandara => {}
         DesignLanguage::LiquidGlass => (c.style.language, c.style.glass) = (d.language, d.glass),
-        // (Component designs of your own say what controls are like.)
-        DesignLanguage::Material if c.looks.keep_components && !d.asked => {}
+        DesignLanguage::Material if !d.worn(c.looks.keep_components) => {}
         DesignLanguage::Material => c.style.language = d.language,
     }
 

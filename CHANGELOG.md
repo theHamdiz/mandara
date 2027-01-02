@@ -24,8 +24,8 @@ The look maker speaks every design language and leaves alone what you want to ke
   or tonal plates with shaped clocks and connected buttons. Styles also borrow a
   scene, a clock or a typeface from each other, so far more desktops come out.
 - **Keep what you like.** *What should it bring?* in the look maker switches off its
-  drawn shapes, its desktop widgets or its bars. Yours stay exactly as they are,
-  in the preview too.
+  desktop widgets or its bars, and yours stay exactly as they are, in the preview
+  too. It also leaves out drawn shapes if you don't want any.
 - **Launcher workflows.** Put several actions behind one keyword: open an app, go
   to an address, read what a program prints, copy it, pause, show a notification
   or run a Mandara command. Type the keyword and your words, and each step can
